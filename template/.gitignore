@@ -1,0 +1,8 @@
+node_modules/
+.env
+.env.local
+.momentum/
+temp/
+.playwright-mcp/
+.vite/
+.DS_Store

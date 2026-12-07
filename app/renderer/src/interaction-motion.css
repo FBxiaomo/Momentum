@@ -1,0 +1,170 @@
+/* Interaction polish only. Palette, typography, control geometry and message surfaces stay owned by index.css. */
+.sb-tabs { position: relative; isolation: isolate; }
+.selection-indicator {
+  position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none;
+  border-radius: var(--radius-lg); background: var(--color-sidebar-active); box-shadow: var(--shadow-xs);
+}
+.selection-indicator[data-positioned="true"] {
+  transition: transform 180ms cubic-bezier(.2,.7,.2,1), width 180ms cubic-bezier(.2,.7,.2,1);
+}
+.sb-tabs .sb-tab { position: relative; z-index: 1; }
+.sb-tabs .sb-tab.active { background: transparent; box-shadow: none; }
+
+:root :is(.sb-menu-btn,.sb-dropdown-item,.sb-tab,.sb-item,.inp-icon-btn,.inp-sel,.permission-mode-trigger,.btn-accent,.btn-raised) {
+  transition-property: background-color, color, box-shadow, transform;
+  transition-duration: 120ms, 120ms, 120ms, 90ms;
+  transition-timing-function: var(--ease-smooth);
+}
+:root :is(.sb-menu-btn,.sb-dropdown-item,.sb-tab,.sb-item,.inp-icon-btn,.inp-sel,.permission-mode-trigger,.btn-accent,.btn-raised):active:not(:disabled):not([aria-disabled="true"]) {
+  transform: translateY(1px);
+}
+.chat-fold { transition-timing-function: cubic-bezier(.2,.7,.2,1); }
+.sb-dropdown.open,.permission-mode-menu,.em-menu-enter,[data-context-menu] {
+  animation: em-menu-enter 140ms cubic-bezier(.2,.7,.2,1) both;
+}
+@keyframes em-menu-enter {
+  from { opacity: 0; translate: 0 4px; }
+  to { opacity: 1; translate: 0 0; }
+}
+.msg-avatar-spacer { width: 40px; height: 40px; flex-shrink: 0; }
+.msg-avatar-spacer.is-agent { width: 34px; height: 34px; }
+/* Reserve the existing heading line, so finishing a stream never shifts the text beneath it. */
+.msg-from-continuation { visibility: hidden; }
+.msg-output-meta { line-height: 1.6; }
+
+@media (prefers-reduced-motion: reduce) {
+  .selection-indicator[data-positioned="true"],.chat-fold,
+  :root :is(.sb-menu-btn,.sb-dropdown-item,.sb-tab,.sb-item,.inp-icon-btn,.inp-sel,.permission-mode-trigger,.btn-accent,.btn-raised) {
+    transition: none !important;
+  }
+  .sb-dropdown.open,.permission-mode-menu,.em-menu-enter,[data-context-menu],.msg-in,
+  .mint-live .mint-avatar ellipse { animation: none !important; }
+  ::view-transition-new(root) { animation: none !important; }
+}
+
+.execution-process-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  min-height: 26px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+.execution-process-toggle:hover { color: var(--color-text-primary); }
+.execution-process-toggle svg { transition: transform 180ms ease; }
+@media (prefers-reduced-motion: reduce) {
+  .execution-process-toggle, .execution-process-toggle svg { transition: none; }
+}
+
+/* Match the composer edge even when the message scroller reserves a scrollbar gutter. */
+.msg-in.msg-in-user { padding-right: max(0px, calc(var(--s8) - var(--chat-scrollbar-width, 0px))); }
+
+/* Keep matching horizontal insets for the message area and composer. */
+:root { --chat-block-gap: 12px; }
+.chat-message-content { padding-inline: calc(var(--chat-content-inset) - var(--s8)); padding-block: var(--chat-block-gap) 0; }
+.chat-flow-row { display: flex; flex-direction: column; gap: var(--chat-block-gap); padding-bottom: var(--chat-block-gap); }
+.assistant-flow, .assistant-content-flow, .completed-execution, .execution-transcript { display: flex; flex-direction: column; gap: var(--chat-block-gap); min-width: 0; }
+.assistant-flow:empty, .assistant-content-flow:empty { display: none; }
+.msg-conclusion .prose > :last-child { margin-bottom: 0; }
+
+/* Actions keep their layout space while hidden, so following status/process rows cannot overlap. */
+.bubble-actions-with-meta {
+  width: 100%;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+.bubble-actions-with-meta .msg-output-meta {
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+  justify-content: flex-end;
+  text-align: right;
+}
+/* Measured footer budget: 380px for long English usage + 3 actions at default scale.
+   Keep a 400px floor without per-message width measurement.
+   Clamp to available space so narrow panes can stack actions without widening the chat. */
+.msg-with-output-meta > .msg-agent-row {
+  --mint-bubble-min-width: calc(400px * var(--ui-scale));
+  min-width: min(100%, var(--mint-bubble-min-width));
+}
+.msg-with-output-meta .msg-agent-content {
+  min-width: min(var(--mint-bubble-min-width), 100%);
+  max-width: 100%;
+}
+.msg-agent-content .msg-output-meta {
+  justify-content: safe flex-end;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+/* Process segments share one compact, bounded viewport across original message rows. */
+.execution-process > .execution-process-toggle {
+  width: 100%; margin: 0; padding: 0; min-height: 26px; border-bottom: 0;
+}
+.execution-process-viewport:not([hidden]) { margin-top: var(--chat-block-gap); }
+.execution-process-viewport {
+  max-height: 240px; overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; scrollbar-gutter: stable;
+  color: var(--color-text-muted); font-size: var(--text-xs);
+}
+.execution-process-viewport[data-faded="true"] {
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
+}
+.execution-process-record > summary {
+  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px;
+  padding: 3px 0; cursor: pointer; list-style: none;
+}
+.execution-process-record > summary::-webkit-details-marker { display: none; }
+.execution-process-record > summary > svg { width: 14px; height: 14px; flex-shrink: 0; }
+.execution-process-record > summary:hover { color: var(--color-text-primary); }
+.execution-process-record[data-depth="1"] { margin-left: 0; }
+.execution-process-record[data-state="failed"] > summary { color: var(--color-danger); }
+.execution-process-detail { padding: 4px 0 8px 22px; color: var(--color-text-secondary); }
+.process-record-running {
+  flex-shrink: 0; width: 10px; height: 10px; border: 1px solid currentColor;
+  border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .process-record-running { animation: none; } }
+.execution-process-completed { margin-inline: calc(var(--s8) + var(--s4)); }
+.execution-time-heading, .execution-turn-time {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  padding: 0; margin-bottom: 0; min-height: 26px;
+  border: 0; border-bottom: 1px solid var(--color-border); background: transparent;
+  color: var(--color-text-muted); font-size: var(--text-xs); text-align: left;
+}
+.execution-time-heading { margin-inline: calc(var(--s8) + var(--s4)); width: calc(100% - 2 * (var(--s8) + var(--s4))); }
+.execution-turn-time:enabled { cursor: pointer; }
+.execution-turn-time:enabled:hover { color: var(--color-text-primary); }
+.execution-transcript-message { margin-bottom: 0; }
+
+/* The elapsed-time transcript already owns the message inset. */
+.execution-transcript .msg-system-row { padding-inline: 0; }
+.execution-process-toggle[data-state="failed"] { color: var(--color-danger); }
+
+/* The current segment is one live status disclosure at the transcript tail. */
+.execution-live-process { margin-inline: var(--chat-content-inset); padding-inline: var(--s4); min-width: 0; }
+.execution-process > .statusbar.execution-process-toggle {
+  width: 100%; margin: 0; padding: 0; border: 0;
+}
+.subagent-flow-row, .subagent-ai-content { display: flex; flex-direction: column; gap: var(--chat-block-gap); }
+.subagent-output { display: flex; flex-direction: column; gap: var(--chat-block-gap); }
+.subagent-output > * { flex-shrink: 0; }
+/* 正文与标题文字同起点：header 是「.msg-avatar(34px) + gap-3(0.75rem)」= 46px。
+   原来写死 44px（按 32+12 算的），实际头像基础尺寸是 34px（`.msg-assistant-identity`
+   里的 28px 只作用于主会话身份行，弹层 header 不含该类），正文比标题左偏 2px。
+   间距用 0.75rem 与 header 的 `gap-3` 同源，不引入第二套变量。 */
+.subagent-ai-content { margin-left: calc(34px + 0.75rem); min-width: 0; }
+.subagent-ai-content .execution-time-heading { margin-inline: 0; width: 100%; }
+.subagent-ai-content > .statusbar { margin-inline: 0; padding-inline: 0; }

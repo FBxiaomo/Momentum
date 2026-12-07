@@ -1,0 +1,46 @@
+node_modules/
+dist/
+dist-electron*/
+.env
+.env.local
+temp/
+.vite/
+.DS_Store
+*.log
+.eslintcache
+.playwright-mcp/
+.sandbox-policy-*/
+task-*.png
+.codegraph/
+*.png
+!app/renderer/src/assets/providers/*.png
+!app/renderer/src/assets/mint-avatar-strip*.png
+!assets/avatar/**
+!assets/appicon-*.png
+# 手机网页 PWA 图标是构建输入（public/ 会被 Vite 原样复制），需随源码入库
+!resources/em-mobile-web/public/*.png
+**/.DS_Store
+!assets/screenshots/*.png
+!docs/**/*.png
+.momentum/
+.workbuddy/
+prototype/
+
+# 私有文档与数据(不开源):private_docs 含开发记录/设计思路/本机路径,
+# 2026-10-26 由 docs/ 改名。docs/ 自本次起改为**公开**目录(官网页面与公共素材),进仓库;
+# 私有内容一律不进 docs/,放 private_docs/。
+# task.json 为运行数据,.npmrc 为本地 npm 源配置(CI 用 env 覆盖官方源,不受影响)
+private_docs/
+task.json
+.npmrc
+
+# 液态玻璃内部手册仅存放于 private_docs；产品资源只放公开接入说明
+/resources/visual-design/liquid-platform-guide.md
+
+/design-assets/labs/liquid-glass-template/README.md
+/design-assets/labs/liquid-glass-spectral/README.md
+
+# 本地代理与 IDE 状态
+.codeartsdoer/
+.arts/
+.security/

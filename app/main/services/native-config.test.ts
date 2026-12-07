@@ -1,0 +1,303 @@
+/** Integration tests against the installed SDK, with explicit temporary paths. */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Store } from "./store";
+import { NativeConfig } from "./native-config";
+import { NativeConfigStorage, atomicWrite, encode } from "./native-config-storage";
+import { trackRoutingSession } from "./auto-model-routing";
+
+vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => os.tmpdir() } }));
+const dirs: string[] = [];
+const read = (file: string) => JSON.parse(fs.readFileSync(file, "utf8"));
+function fixture(em: Record<string, any> = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-native-config-")); dirs.push(dir);
+  const store = new Store(dir);
+  atomicWrite(path.join(dir, "em-settings.json"), encode(em));
+  return { dir, store, file: (name: string) => path.join(dir, "agent", `${name}.json`) };
+}
+/** 夹具：用现行 API 写入供应商（不再依赖旧配置迁移）。 */
+async function seeded(em: Record<string, any> = {}) {
+  const { apiProviders, ...rest } = em;
+  const base = fixture(rest);
+  if (apiProviders) {
+    const repo = await NativeConfig.create(base.store);
+    await repo.saveProviders({ ...repo.view().apiProviders, ...apiProviders });
+  }
+  return base;
+}
+const custom = {
+  id: "custom-local", presetId: "custom", name: "Local", apiKey: "test-key", createdAt: 1,
+  baseUrl: "http://localhost:1234/v1", apiType: "openai-completions", model: "test-model",
+  models: ["test-model"], extraModels: [{ id: "test-model", name: "Test", contextWindow: 100000, maxTokens: 8000 }],
+};
+afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+
+describe("pi-native configuration", () => {
+  it("keeps the model route fingerprint stable across OAuth token refreshes", async () => {
+    const { store, file } = fixture();
+    const config = await NativeConfig.create(store);
+    const credentials = (access: string) => ({ "openai-codex": { type: "oauth", access, refresh: "fixture" } });
+    atomicWrite(file("auth"), encode(credentials("initial")));
+    const before = config.modelConfigRevision();
+    const routing = config.modelConfigRevision(false);
+    atomicWrite(file("auth"), encode(credentials("rotated")));
+    expect(config.modelConfigRevision()).not.toBe(before);
+    expect(config.modelConfigRevision(false)).toBe(routing);
+    atomicWrite(file("settings"), encode({ defaultProvider: "other", defaultModel: "other" }));
+    expect(config.modelConfigRevision(false)).not.toBe(routing);
+  });
+  it("switches the real SDK default provider and endpoint even when model ids are identical", async () => {
+    const provider = (id: string, port: number) => ({ ...custom, id, name:id, model:"shared",models:["shared"],baseUrl:`http://127.0.0.1:${port}/v1`,extraModels:[{...custom.extraModels[0],id:"shared"}] });
+    const one=provider("custom-switch-a",11111),two=provider("custom-switch-b",22222);
+    const {store,file}=await seeded({apiProviders:{current:one.id,configs:{[one.id]:one,[two.id]:two}}});
+    const repo=await NativeConfig.create(store);await repo.getRuntime();
+    expect(repo.getDefaultModel()?.provider).toBe(one.id);
+    expect(repo.getDefaultModel()?.baseUrl).toBe(one.baseUrl);
+    const providers=repo.view().apiProviders;providers.current=two.id;
+    await repo.saveProviders(providers);
+    expect(repo.view().apiProviders.current).toBe(two.id);
+    expect(repo.getDefaultModel()?.provider).toBe(two.id);
+    expect(repo.getDefaultModel()?.id).toBe("shared");
+    expect(repo.getDefaultModel()?.baseUrl).toBe(two.baseUrl);
+    expect(read(file("settings"))).toMatchObject({defaultProvider:two.id,defaultModel:"shared"});
+  },60000);
+
+
+
+
+  it("persists native AI routing without copying virtual models into models.json", async () => {
+    const { store, file } = fixture();
+    atomicWrite(file("models"), encode({ providers: { local: {
+      api: "openai-completions", baseUrl: "http://example.invalid", apiKey: "fixture",
+      models: [{ id: "strong", contextWindow: 10000, maxTokens: 2000 }, { id: "fast", contextWindow: 10000, maxTokens: 2000 }],
+    } } }));
+    const repo = await NativeConfig.create(store);
+    const config = { autoRouting: { planning: { provider: "local", model: "strong" }, execution: { provider: "local", model: "fast" } } };
+    await repo.setNativeAi(config);
+    expect(store.getSettings().nativeAi).toEqual(config);
+    expect((await repo.getRuntime()).getModel("local", "momentum-auto")?.api).toBe("pi-virtual");
+    expect(read(file("models")).providers.local.models.map((model: { id: string }) => model.id)).toEqual(["strong", "fast"]);
+    const reopened = await NativeConfig.create(new Store(store.getDataDir()));
+    const runtime = await reopened.getRuntime();
+    expect(runtime.getModel("local", "momentum-auto")).toBeDefined();
+    const release = trackRoutingSession(runtime, { model: runtime.getModel("local", "momentum-auto"), isIdle: false });
+    await expect(reopened.setNativeAi({})).rejects.toThrow("run finishes");
+    expect(store.getSettings().nativeAi).toEqual(config);
+    release();
+    await reopened.setNativeAi({});
+    expect((await reopened.getRuntime()).getModel("local", "momentum-auto")).toBeUndefined();
+  });
+  it("rolls back files and virtual-model registration when the synchronous projection fails", async () => {
+    const { store, file } = fixture();
+    atomicWrite(file("models"), encode({ providers: { local: { api: "openai-completions", baseUrl: "http://example.invalid", apiKey: "fixture",
+      models: [{ id: "strong", contextWindow: 10000, maxTokens: 2000 }, { id: "fast", contextWindow: 10000, maxTokens: 2000 }] } } }));
+    const repo = await NativeConfig.create(store);
+    const config = { autoRouting: { planning: { provider: "local", model: "strong" }, execution: { provider: "local", model: "fast" } } };
+    await repo.setNativeAi(config);
+    const runtime = await repo.getRuntime();
+    vi.spyOn(runtime, "registerVirtualModel").mockImplementationOnce(() => { throw new Error("projection failure"); });
+    await expect(repo.setNativeAi({ autoRouting: { planning: config.autoRouting.planning, execution: config.autoRouting.planning } })).rejects.toThrow("projection failure");
+    expect(store.getSettings().nativeAi).toEqual(config);
+    expect(runtime.getModel("local", "momentum-auto")).toBeDefined();
+  });
+  it("rechecks a run that starts while configuration preparation is awaiting", async () => {
+    const { store, file } = fixture();
+    atomicWrite(file("models"), encode({ providers: { local: { api: "openai-completions", baseUrl: "http://example.invalid", apiKey: "fixture",
+      models: [{ id: "strong", contextWindow: 10000, maxTokens: 2000 }, { id: "fast", contextWindow: 10000, maxTokens: 2000 }] } } }));
+    const repo = await NativeConfig.create(store);
+    const config = { autoRouting: { planning: { provider: "local", model: "strong" }, execution: { provider: "local", model: "fast" } } };
+    await repo.setNativeAi(config);
+    let finish!: () => void, entered!: () => void, busy = false;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const ready = new Promise<void>(resolve => { entered = resolve; });
+    const refresh = repo.refresh.bind(repo);
+    vi.spyOn(repo, "refresh").mockImplementationOnce(async () => { entered(); await gate; return refresh(); });
+    const saving = repo.setNativeAi({}, () => { if (busy) throw new Error("run started during preparation"); });
+    await ready; busy = true; finish();
+    await expect(saving).rejects.toThrow("run started during preparation");
+    expect(store.getSettings().nativeAi).toEqual(config);
+  });
+
+  it("refuses a 0.28-era flat config instead of silently dropping providers", async () => {
+    const { store } = fixture({ apiProviders: { current: "a", configs: { a: custom } } });
+    await expect(NativeConfig.create(store)).rejects.toThrow(/0\.28/);
+  });
+
+  it("ignores a dangling default provider instead of inventing an empty entry", async () => {
+    const { store, file } = await seeded({ apiProviders: { current: custom.id, configs: { [custom.id]: custom } } });
+    atomicWrite(file("settings"), encode({ defaultProvider: "ghost", defaultModel: "m" }));
+    const repo = await NativeConfig.create(store);
+    const view = repo.view().apiProviders;
+    expect(view.configs.ghost).toBeUndefined();
+    expect(view.current).not.toBe("ghost");
+    expect(Object.keys(view.configs)).toContain(custom.id);
+  });
+
+  it("把 SDK 数据档里有的供应商投影为内置，其余为自定义", async () => {
+    // 内置/自定义由 pi-init-static 能否按 id 读到 SDK 数据档决定。azure 曾因手维护清单没跟上
+    // SDK 1.0.3 的改名而被判成自定义（设置页变成可编辑表单、手动加的模型继承不到能力）。
+    const { store, file } = fixture();
+    const provider = { api: "openai-completions", baseUrl: "http://example.invalid", apiKey: "fixture",
+      models: [{ id: "m", contextWindow: 10000, maxTokens: 2000 }] };
+    atomicWrite(file("models"), encode({ providers: { azure: provider, meta: provider, "my-gateway": provider } }));
+    const repo = await NativeConfig.create(store);
+    const configs = repo.view().apiProviders.configs;
+    expect(configs["azure"]?.presetId).toBe("azure");
+    expect(configs["meta"]?.presetId).toBe("meta");
+    expect(configs["my-gateway"]?.presetId).toBe("custom");
+  });
+
+  it("prunes session-cache bindings that point at a provider which no longer exists", async () => {
+    const { dir, store } = await seeded({ apiProviders: { current: custom.id, configs: { [custom.id]: custom } } });
+    const cache = path.join(dir, "session-cache");
+    fs.mkdirSync(cache, { recursive: true });
+    atomicWrite(path.join(cache, "valid.json"), encode({ provider: custom.id, model: "test-model" }));
+    atomicWrite(path.join(cache, "ghost.json"), encode({ provider: "ghost", model: "test-model" }));
+    await NativeConfig.create(store);
+    expect(read(path.join(cache, "valid.json")).provider).toBe(custom.id);
+    expect(read(path.join(cache, "ghost.json")).provider).toBeUndefined();
+    expect(read(path.join(cache, "ghost.json")).model).toBeUndefined();
+  });
+
+  it("clears session-cache bindings in the same save that deletes the provider", async () => {
+    const two = { ...custom, id: "custom-two", name: "Two" };
+    const { dir, store } = await seeded({ apiProviders: { current: custom.id, configs: { [custom.id]: custom, [two.id]: two } } });
+    const cache = path.join(dir, "session-cache");
+    fs.mkdirSync(cache, { recursive: true });
+    atomicWrite(path.join(cache, "bound.json"), encode({ provider: two.id, model: "test-model" }));
+    const repo = await NativeConfig.create(store);
+    const view = repo.view().apiProviders;
+    delete view.configs[two.id];
+    await repo.saveProviders(view);
+    expect(read(path.join(cache, "bound.json")).provider).toBeUndefined();
+  });
+
+  it("keeps config backups bounded instead of growing one per save", async () => {
+    const { dir, store } = await seeded({ apiProviders: { current: custom.id, configs: { [custom.id]: custom } } });
+    const backups = path.join(dir, "config-backups");
+    fs.mkdirSync(backups, { recursive: true });
+    for (let index = 0; index < 25; index += 1) fs.mkdirSync(path.join(backups, `old-${index}`));
+    const repo = await NativeConfig.create(store);
+    const view = repo.view().apiProviders;
+    view.configs[custom.id] = { ...view.configs[custom.id]!, name: "Renamed" };
+    await repo.saveProviders(view);
+    expect(fs.readdirSync(backups).length).toBeLessThanOrEqual(20);
+  });
+
+  it("writes nothing on a fresh install that has no native config yet", async () => {
+    const { dir, store } = fixture();
+    await NativeConfig.create(store);
+    expect(fs.existsSync(path.join(dir, "agent"))).toBe(false);
+  });
+
+  it("rejects invalid model edits and stale saves without changing credentials or disk", async () => {
+    const { store, file } = await seeded({ apiProviders: { current: custom.id, configs: { [custom.id]: custom } } });
+    const repo = await NativeConfig.create(store);
+    const view = repo.view().apiProviders;
+    (view.configs[custom.id]!.extraModels![0] as any).input = ["invalid"];
+    const before = fs.readFileSync(file("models"), "utf8");
+    // 报错必须指向**用户真正的 models.json**，而不是内部临时校验文件（.validate-models-<uuid>.json）：
+    // 后者在用户机器上根本不存在，用户拿着它只会以为升级搞坏了东西。
+    const failure = await repo.saveProviders(view).catch((e: Error) => e.message) as string;
+    expect(failure).toContain("无法通过校验");
+    expect(failure).toContain(path.join("agent", "models.json"));
+    expect(failure).not.toContain(".validate-models-");
+    expect(fs.readFileSync(file("models"), "utf8")).toBe(before);
+    const stale = repo.view().apiProviders;
+    await repo.setThinkingLevel("low");
+    await expect(repo.saveProviders(stale)).rejects.toThrow("已更新");
+  }, 60000);
+
+  it("rejects adding a provider without an API key; re-saving an existing one is not blocked", async () => {
+    const { store, file } = fixture();
+    const repo = await NativeConfig.create(store);
+    // 新增 + 空 key → 拒绝，且不写凭据条目（auth.json 本身在初始化时就会被 SDK 建为空文件）
+    const first = repo.view().apiProviders;
+    await expect(repo.saveProviders({ ...first, configs: { ...first.configs, [custom.id]: { ...custom, apiKey: "" } } }))
+      .rejects.toThrow("缺少 API Key");
+    expect(read(file("auth"))[custom.id]).toBeUndefined();
+    expect(fs.existsSync(file("models"))).toBe(false);
+    // 新增 + 带 key → 成功
+    const second = repo.view().apiProviders;
+    await repo.saveProviders({ ...second, configs: { ...second.configs, [custom.id]: custom } });
+    expect(read(file("auth"))[custom.id]).toEqual({ type: "api_key", key: "test-key" });
+    // 编辑态（凭据已在 auth.json）→ 不被拦
+    await repo.saveProviders(repo.view().apiProviders);
+    expect(read(file("auth"))[custom.id].key).toBe("test-key");
+  }, 60000);
+
+  it("recovers a partially completed transaction before reading configuration", async () => {
+    const { dir } = fixture();
+    const target = path.join(dir, "agent", "settings.json");
+    atomicWrite(target, encode({ defaultModel: "after" }));
+    atomicWrite(path.join(dir, "native-config-transaction.json"), encode({ version: 1, backup: "test", changes: [
+      { file: target, before: encode({ defaultModel: "before" }), after: encode({ defaultModel: "after" }) },
+    ] }));
+    await new NativeConfigStorage(dir).initialize();
+    expect(read(target).defaultModel).toBe("before");
+    expect(fs.existsSync(path.join(dir, "native-config-transaction.json"))).toBe(false);
+  });
+
+  it("does not overwrite an independent edit when recovering", async () => {
+    const { dir } = fixture(); const target = path.join(dir, "agent", "settings.json");
+    atomicWrite(target, encode({ defaultModel: "external" }));
+    atomicWrite(path.join(dir, "native-config-transaction.json"), encode({ version: 1, backup: "test", changes: [
+      { file: target, before: "{}", after: encode({ defaultModel: "after" }) },
+    ] }));
+    const storage = new NativeConfigStorage(dir);
+    await expect(storage.initialize()).rejects.toThrow("外部修改");
+    await expect(storage.commit(new Map([[target, {}]]), "new-edit")).rejects.toThrow("未完成");
+    expect(read(target).defaultModel).toBe("external");
+  });
+  it("rolls back earlier credential writes when a later file write fails", async () => {
+    const { dir, file } = fixture();
+    const storage = new NativeConfigStorage(dir); await storage.initialize();
+    atomicWrite(file("settings"), encode({ defaultModel: "before" }));
+    const rename = fs.renameSync;
+    let failOnce = true;
+    vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === file("settings") && failOnce) { failOnce = false; throw new Error("simulated write failure"); }
+      return rename(from, to);
+    });
+    await expect(storage.commit(new Map([
+      [file("auth"), { test: { type: "api_key", key: "new-key" } }],
+      [file("settings"), { defaultModel: "after" }],
+    ]), "failure-test")).rejects.toThrow("simulated write failure");
+    expect(fs.existsSync(file("auth"))).toBe(false);
+    expect(read(file("settings"))).toEqual({ defaultModel: "before" });
+    expect(fs.existsSync(path.join(dir, "native-config-transaction.json"))).toBe(false);
+  });
+
+  it("refuses newer migration versions and preserves the original", async () => {
+    const { dir, store } = fixture({ nativeConfigVersion: 2, future: "keep" });
+    await expect(NativeConfig.create(store)).rejects.toThrow("更新版本");
+    expect(read(path.join(dir, "em-settings.json"))).toEqual({ nativeConfigVersion: 2, future: "keep" });
+  });
+
+  it("keeps runtime identity after editing and rejects an old editor even with a fresh list revision", async () => {
+    const { store } = await seeded({ apiProviders: { current: custom.id, configs: { [custom.id]: custom } } });
+    const repo = await NativeConfig.create(store);
+    const runtime = await repo.getRuntime();
+    const oldEditor = repo.view().apiProviders.configs[custom.id]!;
+    await repo.setThinkingLevel("high");
+    expect(await repo.getRuntime()).toBe(runtime);
+    const fresh = repo.view().apiProviders;
+    fresh.configs[custom.id] = { ...oldEditor, name: "Stale edit" };
+    await expect(repo.saveProviders(fresh)).rejects.toThrow("编辑期间已更新");
+  }, 60000);
+
+  it("persists a selected model as the pi-native default", async () => {
+    const { store, file } = await seeded({ apiProviders: { current: custom.id, configs: { [custom.id]: custom } } });
+    const repo = await NativeConfig.create(store);
+    const view = repo.view().apiProviders;
+    const second = { id: "second-model", name: "Second", contextWindow: 64000, maxTokens: 8000 };
+    view.configs[custom.id]!.extraModels = [...(view.configs[custom.id]!.extraModels ?? []), second];
+    await repo.saveProviders(view);
+    await repo.setDefaultModel(second.id);
+    expect(read(file("settings"))).toMatchObject({ defaultProvider: custom.id, defaultModel: second.id });
+    expect(repo.view().model).toBe(second.id);
+  }, 60000);
+
+});
