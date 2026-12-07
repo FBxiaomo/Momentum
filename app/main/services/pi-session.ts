@@ -164,7 +164,7 @@ async function buildSession(
 
   const ownToolNames = new Set(tools.map((tool) => tool.name));
   const permissionExtension: InlineExtension = {
-    name: "easymint-permission",
+    name: "momentum-permission",
     hidden: true,
     factory(pi) {
       pi.on("ui_prompt_start", () => { opts.onUiPrompt?.(true, sessionManager); });
@@ -173,7 +173,7 @@ async function buildSession(
         if (!opts.canUseTool) return;
         const origin = pi.getAllTools().find(tool => tool.name === event.toolName)?.sourceInfo.path;
         if (ownToolNames.has(event.toolName) && origin === `<sdk:${event.toolName}>`) return;
-        const trustedMcp = origin === "<inline:easymint-mcp>" || origin === "<inline:easymint-codemode>" || origin === "<inline:easymint-tool-search>";
+        const trustedMcp = origin === "<inline:momentum-mcp>" || origin === "<inline:momentum-codemode>" || origin === "<inline:momentum-tool-search>";
         if (!trustedMcp && normalizePermissionMode(opts.getPermissionMode?.() ?? opts.permissionMode) !== "full") {
           return { block: true, reason: "Pi 扩展工具仅在完全访问模式可用" };
         }
@@ -222,7 +222,7 @@ async function buildSession(
     additionalPromptTemplatePaths: packagePaths(installedPackages.prompts),
     additionalThemePaths: packagePaths(installedPackages.themes),
     extensionFactories: [...mcpExtensions, permissionExtension, {
-      name: "easymint-project-visual", hidden: true, factory: pi => {
+      name: "momentum-project-visual", hidden: true, factory: pi => {
         pi.on("before_agent_start", async (event) => {
           if(ruleRevision!==projectRuleRevision(opts.cwd)||event.messageType==="user"&&/(重新|刷新|重读|reload|refresh).{0,12}(项目规则|AGENTS|CLAUDE|CODEBUDDY|project rules)/iu.test(event.prompt)){
             ruleWarnings=[];ruleFiles=loadProjectRuleFiles(opts.cwd,ruleFiles,message=>ruleWarnings.push(message));ruleRevision=projectRuleRevision(opts.cwd);
@@ -230,14 +230,14 @@ async function buildSession(
           event.systemPromptOptions.contextFiles=ruleFiles;
           const visual = safeProjectDesignSection(opts.cwd).trim();
           const sections = event.systemPromptOptions.sections;
-          sections.easymint_rule_loading=ruleWarnings.length?`项目规则加载诊断（不是新规则）：\n${ruleWarnings.join("\n")}\n不得声称已读取失败的文件。`:"";
-          const open = "<easymint_project_visual>", close = "</easymint_project_visual>";
+          sections.momentum_rule_loading=ruleWarnings.length?`项目规则加载诊断（不是新规则）：\n${ruleWarnings.join("\n")}\n不得声称已读取失败的文件。`:"";
+          const open = "<momentum_project_visual>", close = "</momentum_project_visual>";
           // 只切掉宿主生成的外壳，不解析／替换任意用户正文中的标签。
-          sections.easymint_project_visual = visual.startsWith(open) && visual.endsWith(close)
+          sections.momentum_project_visual = visual.startsWith(open) && visual.endsWith(close)
             ? visual.slice(open.length, -close.length).trim() : visual;
           if (event.systemPromptOptions.forceSystemPrompt !== undefined) {
             // 已授权扩展可以提供opaque基底；SDK的force会跳过sections，补上当轮宿主拥有的段。
-            const current = ["easymint_rule_loading","easymint_project_visual"]
+            const current = ["momentum_rule_loading","momentum_project_visual"]
               .filter(key => sections[key]).map(key => `<${key}>\n${sections[key]}\n</${key}>`).join("\n\n");
             const core=getAgentDeliveryRules(opts.deliveryMode);
             const project=ruleFiles.length?`<project_context>\n${ruleFiles.map(file=>`## ${file.path}\n${file.content}`).join("\n\n")}\n</project_context>`:"";

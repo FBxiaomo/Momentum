@@ -162,7 +162,7 @@
   "ui.ChatPanel.elapsedUnknown": "用时未知",
   "app.back": "返回",
   "app.settings": "设置",
-  "app.composerPlaceholder": "给 EasyMint 发送消息...",
+  "app.composerPlaceholder": "给 Momentum 发送消息...",
   "app.connected": "已连接",
   "app.connecting": "连接中",
   "app.disconnected": "已断开",
@@ -175,7 +175,7 @@
   "app.installGeneric": "在浏览器菜单中找到「添加到主屏幕」（Chrome）或「发送到桌面」。",
   "app.startPairing": "开始配对",
   "app.installPrimary": "添加到主屏幕",
-  "app.pairGuideBody": "在 EasyMint 桌面端「设置」中开启手机访问，扫描生成的二维码即可连接。",
+  "app.pairGuideBody": "在 Momentum 桌面端「设置」中开启手机访问，扫描生成的二维码即可连接。",
   "app.pairWaiting": "等待电脑确认…",
   "app.pairCodeTitle": "配对验证码",
   "app.pairCodeHint": "请确认电脑上显示的是同一组数字",
@@ -209,5 +209,5 @@
   "app.installChrome": "在 iOS 版 Chrome 中，点击地址栏右侧的「分享」按钮，选择「添加到主屏幕」。",
   "app.installSafari": "在 Safari 中，点击工具栏中的「分享」按钮，选择「添加到主屏幕」。",
   "app.pairStartTitle": "连接电脑",
-  "app.pairStartBody": "这台手机已打开 EasyMint。点击下方按钮开始配对，电脑端会弹出确认窗口。"
+  "app.pairStartBody": "这台手机已打开 Momentum。点击下方按钮开始配对，电脑端会弹出确认窗口。"
 }

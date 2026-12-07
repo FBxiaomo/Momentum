@@ -7,15 +7,15 @@ import { createProjectDesignTool } from './project-design-tool';
 import { createPiSession, disposePiSession } from './pi-session';
 import { Store } from './store';
 vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => os.tmpdir() }, BrowserWindow: { getAllWindows: () => [] } }));
-const priorHome = process.env.EASYMINT_HOME, priorPi = process.env.PI_CODING_AGENT_DIR;
+const priorHome = process.env.MOMENTUM_HOME, priorPi = process.env.PI_CODING_AGENT_DIR;
 let root: string;
 const sessions: Awaited<ReturnType<typeof createPiSession>>[] = [];
 afterEach(async () => { for (const s of sessions.splice(0))
     await disposePiSession(s); if (root)
     fs.rmSync(root, { recursive: true, force: true }); if (priorHome === undefined)
-    delete process.env.EASYMINT_HOME;
+    delete process.env.MOMENTUM_HOME;
 else
-    process.env.EASYMINT_HOME = priorHome; if (priorPi === undefined)
+    process.env.MOMENTUM_HOME = priorHome; if (priorPi === undefined)
     delete process.env.PI_CODING_AGENT_DIR;
 else
     process.env.PI_CODING_AGENT_DIR = priorPi; });
@@ -24,7 +24,7 @@ it('hands the saved contract to the session and refreshes an already-open sessio
     const project = path.join(root, 'project'), agent = path.join(root, 'agent');
     fs.mkdirSync(project);
     fs.mkdirSync(agent);
-    process.env.EASYMINT_HOME = root;
+    process.env.MOMENTUM_HOME = root;
     process.env.PI_CODING_AGENT_DIR = agent;
     saveProjectDesign(project, { styleId: 'flat', layout: 'landing' }, 'technical', path.resolve('resources'));
     const definition = await createProjectDesignTool(project);
@@ -39,7 +39,7 @@ it('hands the saved contract to the session and refreshes an already-open sessio
     const after = await session.extensionRunner.emitBeforeAgentStart({ messageType: 'custom', message: { role: 'custom', customType: 'test', content: 'continue', display: false, timestamp: Date.now() } }, { cwd: project, customPrompt: 'Main task' + projectDesignSection(project) });
     expect(JSON.stringify(after)).toContain('glass; palette');
     expect(JSON.stringify(after)).not.toContain('flat; palette');
-    expect(fs.readFileSync(path.join(project, '.easymint/design/templates/template-landing.html'), 'utf8')).toContain('data-style="glass"');
+    expect(fs.readFileSync(path.join(project, '.momentum/design/templates/template-landing.html'), 'utf8')).toContain('data-style="glass"');
     await tool.execute('brand', { brandId: 'apple' }, new AbortController().signal);
     expect(readProjectDesign(project)?.selection.brandId).toBe('apple');
     await tool.execute('palette', { palette: 'coral' }, new AbortController().signal);
@@ -48,9 +48,9 @@ it('hands the saved contract to the session and refreshes an already-open sessio
     for(const styleId of ['liquid-glass','claymorphism','business','luxury','bento','colorful','retro','soft','editorial','dark','tech']) {
         await tool.execute('new-direction',{styleId},new AbortController().signal);
         expect(readProjectDesign(project)?.selection.styleId).toBe(styleId);
-        expect(fs.readFileSync(path.join(project,'.easymint/design/templates/template-landing.html'),'utf8')).toContain(`data-style="${styleId}"`);
+        expect(fs.readFileSync(path.join(project,'.momentum/design/templates/template-landing.html'),'utf8')).toContain(`data-style="${styleId}"`);
     }
-    const theme = path.join(project, '.easymint/design/theme.css');
+    const theme = path.join(project, '.momentum/design/theme.css');
     const savedTheme = fs.readFileSync(theme, 'utf8');
     fs.unlinkSync(theme);
     const damaged = await session.extensionRunner.emitBeforeAgentStart({ messageType: 'user', prompt: 'generate' }, { cwd: project, customPrompt: 'Main task' });
@@ -64,12 +64,12 @@ it('hands the saved contract to the session and refreshes an already-open sessio
 
 it('reports a recovery conflict without altering the user file or transaction', () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'em-visual-conflict-'));
-    const design = path.join(root, '.easymint/design');
+    const design = path.join(root, '.momentum/design');
     fs.mkdirSync(design, { recursive: true });
     const file = path.join(design, 'theme.css');
     const journal = path.join(design, '.transaction.json');
     fs.writeFileSync(file, 'user changes');
-    const transaction = JSON.stringify([{ relative: '.easymint/design/theme.css', before: 'old', after: 'new' }]);
+    const transaction = JSON.stringify([{ relative: '.momentum/design/theme.css', before: 'old', after: 'new' }]);
     fs.writeFileSync(journal, transaction);
     expect(safeProjectDesignSection(root)).toContain('恢复与现有文件发生冲突');
     expect(fs.readFileSync(file, 'utf8')).toBe('user changes');

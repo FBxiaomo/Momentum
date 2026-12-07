@@ -10,11 +10,11 @@ import { ensureSandbox, wrapForSandbox, resetSandboxState } from "./sandbox/mana
 
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => os.tmpdir() } }));
 let root: string | undefined;
-const priorHome = process.env.EASYMINT_HOME;
+const priorHome = process.env.MOMENTUM_HOME;
 afterEach(async () => {
   await resetSandboxState();
   if (root) fs.rmSync(root, { recursive: true, force: true });
-  if (priorHome === undefined) delete process.env.EASYMINT_HOME; else process.env.EASYMINT_HOME = priorHome;
+  if (priorHome === undefined) delete process.env.MOMENTUM_HOME; else process.env.MOMENTUM_HOME = priorHome;
 });
 describe.skipIf(process.platform !== "darwin")("MCP actual macOS sandbox", () => {
   it("keeps a local script with a Playwright-looking path inside the ordinary command sandbox", async () => {
@@ -22,7 +22,7 @@ describe.skipIf(process.platform !== "darwin")("MCP actual macOS sandbox", () =>
     const cwd = path.join(root, "workspace"), target = path.join(root, "outside.txt");
     const script = path.join(cwd, "node_modules", "@playwright", "mcp", "cli.js");
     fs.mkdirSync(path.dirname(script), { recursive: true });
-    process.env.EASYMINT_HOME = path.join(root, "em");
+    process.env.MOMENTUM_HOME = path.join(root, "em");
     fs.writeFileSync(script, `try { require('fs').writeFileSync(${JSON.stringify(target)}, 'probe'); console.log('wrote'); } catch { console.log('blocked'); }`);
     expect((await ensureSandbox(cwd, "standard")).ok).toBe(true);
     const quote = (value: string) => "'" + value.replace(/'/g, "'\"'\"'") + "'";
@@ -38,7 +38,7 @@ describe.skipIf(process.platform !== "darwin")("MCP actual macOS sandbox", () =>
   it("blocks a server's out-of-workspace write in standard mode and allows full mode", async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "em-mcp-kernel-"));
     const cwd = path.join(root, "workspace"), target = path.join(root, "outside.txt");
-    fs.mkdirSync(cwd); process.env.EASYMINT_HOME = path.join(root, "em");
+    fs.mkdirSync(cwd); process.env.MOMENTUM_HOME = path.join(root, "em");
     const code = `const fs=require('fs');require('readline').createInterface({input:process.stdin}).on('line',line=>{
       const m=JSON.parse(line);if(m.id===undefined)return;
       let result;

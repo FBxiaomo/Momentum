@@ -251,7 +251,7 @@ const READONLY_ALLOWED_TOOLS = new Set([
   // 这些工具只走 Node 文件系统 API。grep / find / glob 在 Pi SDK 中可能按需下载 rg / fd，
   // 不属于只读档可承诺的无写入、无联网路径。
   "read", "ls", "other_sessions",
-  // EasyMint 自身的纯查询工具；它们不启动进程、不写持久状态、不访问网络。
+  // Momentum 自身的纯查询工具；它们不启动进程、不写持久状态、不访问网络。
   "list_issues", "list_agents", "read_agent_log", "ask_user",
   // 子 Agent 结构化返回工具；只在已存在的只读 worker 中出现。
   "yield",
@@ -615,7 +615,7 @@ const WRITE_LAST_ARG_COMMANDS = new Set(["cp", "install", "ln", "rsync", "scp"])
 /**
  * **把源搬走**的命令：源文件会在原位置消失，它算"毁"不算"读"。
  *
- * 漏判的后果是致命的（2026-11-15 真实报告）：`mv ~/.easymint/runtime-tools/git D:/x` 只会被
+ * 漏判的后果是致命的（2026-11-15 真实报告）：`mv ~/.momentum/runtime-tools/git D:/x` 只会被
  * 记成"读了一次运行时"，保护面只校验写目标（D:/x）→ 放行。用户照做之后自带 Git/Bash 被搬空，
  * 之后每条消息的每个命令都在 `ensureWindowsRuntime` 里重新解压 400MB，表现为"一发送消息就未响应"。
  * `cmd` 的 `move/ren` 与 PowerShell 的 `Move-Item/Rename-Item` 同理（直接调用才认得出；
@@ -625,7 +625,7 @@ const MOVE_COMMANDS = new Set(["mv", "move", "ren", "rename", "move-item", "rena
 /**
  * 嵌套调用的 shell：`bash -c "…"` / `cmd /c …` / `powershell -Command …`。
  *
- * 不递归进去的话，上面所有判定都能被**包一层**绕过：`bash -c 'mv ~/.easymint/runtime-tools /d/x'`
+ * 不递归进去的话，上面所有判定都能被**包一层**绕过：`bash -c 'mv ~/.momentum/runtime-tools /d/x'`
  * 在解析器眼里只是"执行了 bash"，一个写目标都没有。深度上限 3（`bash -c "bash -c …"` 套娃没有意义）。
  */
 const NESTED_SHELLS: Record<string, readonly string[]> = {
@@ -751,7 +751,7 @@ function cleanTarget(raw: string): string | null {
 }
 
 /**
- * 命中**保护面**（系统核心 / 原始设备 / 持久化执行配置；标准模式另含凭据与 EasyMint 状态）的写目标。
+ * 命中**保护面**（系统核心 / 原始设备 / 持久化执行配置；标准模式另含凭据与 Momentum 状态）的写目标。
  * 保护面按模式取，见 `protectedTargetsForMode`。
  */
 export function findProtectedWriteTarget(command: string, cwd: string, mode: PermissionMode = "standard"): string | null {

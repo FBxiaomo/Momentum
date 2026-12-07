@@ -19,7 +19,7 @@ vi.mock("./pi-sdk", () => ({ getSessionManagerClass: vi.fn() }));
 vi.mock("./ipc-broadcast", () => ({ broadcast: vi.fn() }));
 
 const home = mkdtempSync(path.join(os.tmpdir(), "em-rename-fallback-"));
-process.env.EASYMINT_HOME = home;
+process.env.MOMENTUM_HOME = home;
 let service: typeof import("./session-service");
 beforeAll(async () => { service = await import("./session-service"); });
 afterAll(() => rmSync(home, { recursive: true, force: true }));

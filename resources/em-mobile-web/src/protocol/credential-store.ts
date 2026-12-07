@@ -12,9 +12,9 @@ export type StoredDevice = PcCredential & { lastConnectedAt?: number };
 export type DeviceBook = { devices: StoredDevice[]; activePcId: string | null };
 
 /** 多设备：一条记录装下整个设备本（含当前选中），避免两份 key 各自写坏后对不上 */
-const KEY = 'easymint.pc-devices.v1';
+const KEY = 'momentum.pc-devices.v1';
 /** 迁移用：旧版只存单条 */
-const LEGACY_KEY = 'easymint.pc-credential.v1';
+const LEGACY_KEY = 'momentum.pc-credential.v1';
 
 const OPTIONS = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 

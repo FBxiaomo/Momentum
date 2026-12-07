@@ -27,12 +27,12 @@ describe("受管理环境变量", () => {
     expect(environmentToolInternals.isDeniedUserVariable("JAVA_HOME")).toBe(false);
   });
 
-  it("迁移时只移除旧 EasyMint shell 加载块", () => {
+  it("迁移时只移除旧 Momentum shell 加载块", () => {
     const input = [
       "export KEEP=1",
-      "# >>> EasyMint managed environment >>>",
-      '[ -f "$HOME/.easymint/environment.sh" ] && . "$HOME/.easymint/environment.sh"',
-      "# <<< EasyMint managed environment <<<",
+      "# >>> Momentum managed environment >>>",
+      '[ -f "$HOME/.momentum/environment.sh" ] && . "$HOME/.momentum/environment.sh"',
+      "# <<< Momentum managed environment <<<",
       "alias ll='ls -l'",
       "",
     ].join("\n");

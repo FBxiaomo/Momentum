@@ -7,7 +7,7 @@ import { getAgentDeliveryRules, withAgentDeliveryRules } from "./agent-context-r
 const AGENT_DELIVERY_RULES = getAgentDeliveryRules();
 describe("public delivery responsibility", () => {
   it("preserves user text literally even when it contains host-looking tags or language markers", () => {
-    const before = `CUSTOM_ROLE\n<easymint_delivery_rules>USER_TEXT</easymint_delivery_rules>\n${THINKING_LANGUAGE_PROMPT}`;
+    const before = `CUSTOM_ROLE\n<momentum_delivery_rules>USER_TEXT</momentum_delivery_rules>\n${THINKING_LANGUAGE_PROMPT}`;
     const after = withAgentDeliveryRules(before);
     expect(after).toContain(before);
     expect(after.split(AGENT_DELIVERY_RULES)).toHaveLength(2);

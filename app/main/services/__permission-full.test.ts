@@ -60,15 +60,15 @@ describe("完全访问权限契约", () => {
     expect((await bash("gh auth status")).behavior).toBe("allow");
     expect((await bash("git push origin main")).behavior).toBe("allow");
     // 配对记录的读取按凭据档放开；持久改写仍被单独拦截（下一条用例）。
-    expect((await read(path.join(os.homedir(), ".easymint", "paired-devices.json"))).behavior).toBe("allow");
+    expect((await read(path.join(os.homedir(), ".momentum", "paired-devices.json"))).behavior).toBe("allow");
   });
 
   it("持久化执行载体与安全机制开关仍被拒（危险操作侧）", async () => {
     // 会自动执行代码的配置：改一次就等于把整个判定层绕过（下次会话 / 开机即生效）
     expect((await write(path.join(os.homedir(), "Library", "LaunchAgents", "x.plist"))).behavior).toBe("deny");
-    expect((await write(path.join(os.homedir(), ".easymint", "agent", "settings.json"))).behavior).toBe("deny");
+    expect((await write(path.join(os.homedir(), ".momentum", "agent", "settings.json"))).behavior).toBe("deny");
     for (const file of ["paired-devices.json", "paired-mobile-devices.json", "system-prompts.json", "system-prompts-v2.json"]) {
-      expect((await write(path.join(os.homedir(), ".easymint", file))).behavior, file).toBe("deny");
+      expect((await write(path.join(os.homedir(), ".momentum", file))).behavior, file).toBe("deny");
     }
     // 关闭安全机制 / 系统级变更：命令预检
     for (const command of [
@@ -87,17 +87,17 @@ describe("完全访问权限契约", () => {
     // 文件工具的路径就是**宿主**路径：Windows 上没有 /etc，`/etc/x` 会被 Node 解析成 `C:\etc\x`
     // （不是受保护目录）。要测"系统核心"这个语义，得用各平台真实的核心目录。
     const systemFile = process.platform === "win32"
-      ? path.win32.join(process.env.SystemRoot ?? "C:\\Windows", "easymint.conf")
-      : "/etc/easymint.conf";
+      ? path.win32.join(process.env.SystemRoot ?? "C:\\Windows", "momentum.conf")
+      : "/etc/momentum.conf";
     expect((await write(systemFile)).behavior).toBe("deny");
     expect((await write(path.join(CWD, ".mcp.json"))).behavior).toBe("deny");
-    expect((await write(path.join(os.homedir(), ".easymint", "agent-templates.json"))).behavior).toBe("deny");
+    expect((await write(path.join(os.homedir(), ".momentum", "agent-templates.json"))).behavior).toBe("deny");
     expect((await bash("launchctl unload x")).behavior).toBe("deny");
     expect((await bash("sudo apt install x")).behavior).toBe("deny");
   });
 
   it("技能目录按普通路径处理", async () => {
-    for (const target of [path.join(os.homedir(), ".easymint", "skills"), path.join(os.homedir(), ".easymint", "agent", "skills"), path.join(os.homedir(), ".easymint", "managed-skills"), path.join(os.homedir(), ".codex", "skills"), ...[".claude", ".codex", ".pi", ".github", ".agents"].map(source => path.join(CWD, source, "skills"))]) {
+    for (const target of [path.join(os.homedir(), ".momentum", "skills"), path.join(os.homedir(), ".momentum", "agent", "skills"), path.join(os.homedir(), ".momentum", "managed-skills"), path.join(os.homedir(), ".codex", "skills"), ...[".claude", ".codex", ".pi", ".github", ".agents"].map(source => path.join(CWD, source, "skills"))]) {
       expect((await write(path.join(target, "x", "SKILL.md"))).behavior, target).toBe("allow");
       expect((await bash(`echo x > ${JSON.stringify(path.join(target, "x", "SKILL.md"))}`)).behavior, target).toBe("allow");
     }
@@ -115,15 +115,15 @@ describe("完全访问权限契约", () => {
   // 完全访问不进沙盒后，"系统核心/设备/持久化载体"只剩执行前判定这一道
   it("shell 命令不得写入系统核心、原始设备与持久化执行配置", async () => {
     for (const command of [
-      "echo x > /etc/easymint.conf",
+      "echo x > /etc/momentum.conf",
       "cp ./payload /usr/bin/curl",
       "tee -a /etc/hosts",
       "sed -i '' s/a/b/ /etc/hosts",
       "dd of=/dev/mem if=/dev/zero count=1",
-      "echo x >> ~/.easymint/mcp.json",
-      "echo x >> ~/.easymint/paired-mobile-devices.json",
-      "echo x >> ~/.easymint/system-prompts.json",
-      "echo x >> ~/.easymint/experiences/index.json",
+      "echo x >> ~/.momentum/mcp.json",
+      "echo x >> ~/.momentum/paired-mobile-devices.json",
+      "echo x >> ~/.momentum/system-prompts.json",
+      "echo x >> ~/.momentum/experiences/index.json",
       "rm -rf /",
       "rm -rf ~",
     ]) {
@@ -140,7 +140,7 @@ describe("完全访问权限契约", () => {
   it("普通写入、进程管理、开浏览器与读系统公开文件不受影响", async () => {
     for (const command of [
       "npm run build",
-      "echo x > /tmp/easymint-ok.txt",
+      "echo x > /tmp/momentum-ok.txt",
       "echo x > /dev/null",
       "rm -rf node_modules",
       "cp -r ./src /tmp/backup",

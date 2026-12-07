@@ -1,7 +1,7 @@
 /**
  * Skill Registry — skill 调用统计中心索引。
  *
- * ~/.easymint/skill-registry.json 只存派生数据（usageCount/lastUsedAt/failCount），
+ * ~/.momentum/skill-registry.json 只存派生数据（usageCount/lastUsedAt/failCount），
  * 非真相源：损坏即删、可随时重建（skill 列表以磁盘扫描为准，统计从零重计）。
  */
 

@@ -7,7 +7,7 @@ import { DEFAULT_DATA, TARGET_OPTIONS, type ProjectFormData } from "./ProjectFor
 
 import { STYLE_PALETTES, STYLE_EFFECTS } from "./style-appearance";
 
-export const PROJECT_DRAFT_KEY = "easymint_project_draft_v1";
+export const PROJECT_DRAFT_KEY = "momentum_project_draft_v1";
 
 /** Restore editable fields and a recovery hint; project identity is verified against the main process. */
 export function parseProjectDraft(raw: string | null): { data: ProjectFormData; step: number; deploymentReset: boolean; pendingCreation?: PendingCreation } | null {

@@ -8,7 +8,7 @@
  * iOS「添加到主屏幕」的独立 web app 与 Safari 分属不同的存储分区，所以在那边这里通常是空的；
  * 现在不再需要从外部接管：先添加到主屏、再从主屏配对，deviceId 本来就在这个容器里生成。
  */
-const KEY = 'easymint.web.client.v1';
+const KEY = 'momentum.web.client.v1';
 
 let memory: string | null = null;
 

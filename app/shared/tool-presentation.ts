@@ -8,7 +8,7 @@ export interface PermissionBlock {
 }
 
 export type ToolPresentation = PermissionBlock | { kind: "edit_diff"; diff: string };
-const PERMISSION_MARKER = "[EASYMINT_PERMISSION]";
+const PERMISSION_MARKER = "[MOMENTUM_PERMISSION]";
 
 function permissionBlock(value: unknown): PermissionBlock | undefined {
   if (!value || typeof value !== "object") return undefined;

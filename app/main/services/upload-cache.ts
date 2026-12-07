@@ -1,7 +1,7 @@
 /**
  * Upload cache service — track, scan, cleanup uploaded files.
  *
- * Files stored in ~/.easymint/uploads/, metadata in .meta.json.
+ * Files stored in ~/.momentum/uploads/, metadata in .meta.json.
  * Auto-cleanup runs at startup: 60-day age or 10GB cap.
  */
 

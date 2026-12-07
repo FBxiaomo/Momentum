@@ -9,7 +9,7 @@ afterEach(async()=>{
   if(root)fs.rmSync(root,{recursive:true,force:true});root=undefined;
 });
 it("keeps first-turn memory off across the temporary SDK identity and does not overwrite it on resume",async()=>{
-  root=fs.mkdtempSync(path.join(os.tmpdir(),"em-memory-mode-"));vi.stubEnv("EASYMINT_HOME",root);vi.resetModules();
+  root=fs.mkdtempSync(path.join(os.tmpdir(),"em-memory-mode-"));vi.stubEnv("MOMENTUM_HOME",root);vi.resetModules();
   const {Store}=await import("./store"),{AgentService}=await import("./agent-service"),sessions=await import("./pi-session"),cache=await import("./session-cache");
   const model={id:"fixture",provider:"fixture",contextWindow:100_000,reasoning:false};
   const session={sessionId:"real-sdk-session",model,thinkingLevel:"off",isStreaming:false,abort:async()=>{},getAvailableThinkingLevels:()=>["off"],getContextUsage:()=>({tokens:0,contextWindow:100_000,percent:0})};
@@ -32,7 +32,7 @@ it("keeps first-turn memory off across the temporary SDK identity and does not o
 });
 
 it.each(["omit","rewind"])("synchronizes memory sources before a successful %s operation returns",async(action)=>{
-  root=fs.mkdtempSync(path.join(os.tmpdir(),"em-memory-mutation-"));vi.stubEnv("EASYMINT_HOME",root);vi.resetModules();
+  root=fs.mkdtempSync(path.join(os.tmpdir(),"em-memory-mutation-"));vi.stubEnv("MOMENTUM_HOME",root);vi.resetModules();
   const {Store}=await import("./store"),{AgentService}=await import("./agent-service"),{getSessionManagerClass}=await import("./pi-sdk"),{evidenceMessages}=await import("./memory/source");
   const SM=await getSessionManagerClass(),mgr=SM.inMemory(root);
   const u=mgr.appendMessage({role:"user",content:"以后使用中文",timestamp:Date.now()});

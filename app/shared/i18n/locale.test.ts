@@ -28,7 +28,7 @@ describe("UI language resolution", () => {
     const i18n = createUiI18n();
     expect(i18n.t("common.cancel")).toBe("取消");
     await i18n.changeLanguage("en");
-    expect(i18n.t("dialogs.enableExtensionMessage", { name: "My Extension" })).toBe("Enable “My Extension” in EasyMint?");
+    expect(i18n.t("dialogs.enableExtensionMessage", { name: "My Extension" })).toBe("Enable “My Extension” in Momentum?");
     expect(i18n.t("onboarding.models", { count: 1, model: "test" })).toBe("1 model · test");
     expect(i18n.t("onboarding.models", { count: 2, model: "test" })).toBe("2 models · test");
     await i18n.changeLanguage("zh-CN");

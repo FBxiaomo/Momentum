@@ -12,7 +12,7 @@ export const DEVELOP_LOG_CANDIDATES = [
   "开发记录.md",
   "private_docs/开发记录.md",
   "docs/开发记录.md",
-  ".easymint/开发记录.md",
+  ".momentum/开发记录.md",
 ] as const;
 
 export interface FileProbe {

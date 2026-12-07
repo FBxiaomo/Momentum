@@ -35,7 +35,7 @@ test('index.html：安装入口齐全且仍满足 CSP / 相对路径契约', () 
     // black-translucent：内容延伸到状态栏下方，由 env(safe-area-inset-top) 留白。
     // （default 会让 iOS 在状态栏下方硬切一条底色，主屏上看就是「顶部没适配」。）
     ['apple-mobile-web-app-status-bar-style', 'black-translucent'],
-    ['apple-mobile-web-app-title', 'EasyMint'],
+    ['apple-mobile-web-app-title', 'Momentum'],
   ]) {
     match(html, new RegExp(`<meta name="${name}" content="${value}"`), `删掉 <meta name="${name}">`);
   }
@@ -53,7 +53,7 @@ test('manifest：display / start_url / scope / id / icons 合法', () => {
   must(!('start_url' in manifest), '写回 start_url（主屏启动会丢掉 #p= 短码）');
   must(manifest.scope === './', '把 scope 改成绝对路径');
   must(manifest.id === './', '把 id 改成绝对路径');
-  must(manifest.name === 'EasyMint' && manifest.short_name === 'EasyMint', '改掉 name / short_name');
+  must(manifest.name === 'Momentum' && manifest.short_name === 'Momentum', '改掉 name / short_name');
   must(manifest.orientation === 'any', '把 orientation 改成 portrait');
   must(Array.isArray(manifest.icons) && manifest.icons.length >= 2, '删掉一项 icon');
   for (const icon of manifest.icons) {

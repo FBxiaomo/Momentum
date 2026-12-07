@@ -587,7 +587,7 @@ export default function App(): React.ReactElement {
   }), [activeModelProvider, attachments, compacting, composerControl, composerHandlers, contextUsage.maxTokens,
     contextUsage.percent, draft, model, permission, permissionLabel, running, session, thinking, thinkingOptions]);
 
-  if (!bootReady) return <div className="boot loading">正在打开 EasyMint…</div>;
+  if (!bootReady) return <div className="boot loading">正在打开 Momentum…</div>;
   if (isLeader === false) return (
     <div className="screen leader-blocked">
       <AmbientBackground />
@@ -605,7 +605,7 @@ export default function App(): React.ReactElement {
     onCancel={devices.length ? goBack : undefined}
     onRetry={pairError && pairCode ? retryPair : undefined} retrying={pairingBusy}
     onSubmitCode={(code) => void handlePair(code)} />;
-  else if (busy) content = <div className="screen"><Header title="EasyMint" /><div className="boot loading">正在加载 EasyMint…</div></div>;
+  else if (busy) content = <div className="screen"><Header title="Momentum" /><div className="boot loading">正在加载 Momentum…</div></div>;
   else if (page === 'home') content = <HomeScreen
     devices={devices} activePcId={activePcId} connection={connection}
     pairCode={pairCode} error={error}

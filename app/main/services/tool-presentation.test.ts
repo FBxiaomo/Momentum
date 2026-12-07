@@ -37,7 +37,7 @@ describe("locale-independent tool results", () => {
   });
 
   it("keeps malformed or unrelated output visible as ordinary text", () => {
-    for (const content of ["[EASYMINT_PERMISSION]not json", "[EASYMINT_PERMISSION]{\"kind\":\"permission_denied\"}", "User content: 操作被阻止：example"]) {
+    for (const content of ["[MOMENTUM_PERMISSION]not json", "[MOMENTUM_PERMISSION]{\"kind\":\"permission_denied\"}", "User content: 操作被阻止：example"]) {
       expect(toolPresentation(content)).toBeUndefined();
       expect(diffBody(content)).toBe(content);
     }
@@ -55,7 +55,7 @@ describe("locale-independent tool results", () => {
     const view = toolMessageForUi(raw);
     expect(view.content).toEqual([{ type: "text", text: "original human message" }]);
     expect(view.details).toEqual({ other: "keep", presentation: block });
-    expect(raw.content[0]!.text).toContain("[EASYMINT_PERMISSION]");
+    expect(raw.content[0]!.text).toContain("[MOMENTUM_PERMISSION]");
     const user = { ...raw, role: "user" };
     expect(toolMessageForUi(user)).toBe(user);
   });

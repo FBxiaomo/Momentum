@@ -4,7 +4,7 @@ import { getRandomBytes } from '../protocol/web-random';
  * BroadcastChannel leader 选举：多标签页只有 leader 持有唯一一条 WebSocket。
  * 不写 localStorage（契约 C6）。不支持 BroadcastChannel 时降级为单实例（直接成为 leader）。
  */
-const CHANNEL = 'easymint-web-leader';
+const CHANNEL = 'momentum-web-leader';
 
 function shortId(): string {
   const b = getRandomBytes(8);

@@ -16,7 +16,7 @@
  * 所以本模块在改写 fetch 的同时，也把小写代理变量写进 process.env 供那些路径使用。
  *
  * 策略：检测到代理才动手（检测不到 → 完全不改行为）；**环回、私有/本地网络、系统例外列表**一律直连。
- * 逃生阀：`EASYMINT_NO_SYSTEM_PROXY=1`（整个特性关掉）、`EASYMINT_PROXY_LAN=1`（只关"局域网直连"）。
+ * 逃生阀：`MOMENTUM_NO_SYSTEM_PROXY=1`（整个特性关掉）、`MOMENTUM_PROXY_LAN=1`（只关"局域网直连"）。
  *
  * 为什么必须排除私有网络（2026-09-15 实测，用户开着 VPN 时局域网模型不可用）：
  *   · 直连 `http://192.168.5.2:8888/v1/models` → **200**（13ms）；
@@ -40,7 +40,7 @@ export interface ProxyDeps {
 }
 
 /** 已接管的标记挂在 target 上（而非模块级开关）：语义是「这份 fetch 已被包装过」，测试注入各自的 target 时互不干扰 */
-const WRAPPED = Symbol.for("easymint.systemProxyWrapped");
+const WRAPPED = Symbol.for("momentum.systemProxyWrapped");
 
 type Marked = { [WRAPPED]?: string };
 
@@ -215,7 +215,7 @@ export function parseWindowsProxy(out: string): string | undefined {
 export interface BypassOptions {
   /** 系统代理自带的例外列表（macOS `ExceptionsList` / Windows `ProxyOverride`），支持 CIDR 与 `<local>` */
   exceptions?: readonly string[];
-  /** 私有/本地网络是否直连。默认 true；`EASYMINT_PROXY_LAN=1` 时传 false（少数环境要求局域网也走代理） */
+  /** 私有/本地网络是否直连。默认 true；`MOMENTUM_PROXY_LAN=1` 时传 false（少数环境要求局域网也走代理） */
   bypassLocalNetwork?: boolean;
 }
 
@@ -326,7 +326,7 @@ const DEFAULT_NO_PROXY = [
 ].join(",");
 
 /**
- * `EASYMINT_PROXY_LAN=1`（要求局域网也走代理）时用的 NO_PROXY：只剩环回。
+ * `MOMENTUM_PROXY_LAN=1`（要求局域网也走代理）时用的 NO_PROXY：只剩环回。
  * 必须与上一份区分开——否则默认串里的私网 CIDR 会把那个开关顶回去（NO_PROXY 说直连、
  * 开关说走代理，判定取"任一命中即直连"，结果开关失效）。
  */
@@ -342,8 +342,8 @@ export function installSystemProxyFetch(deps: ProxyDeps = {}): ProxyInstallResul
   const env = deps.env ?? process.env;
   const target = deps.target ?? globalThis;
   if ((target as Marked)[WRAPPED]) return { installed: false, reason: "已安装" };
-  if (env.EASYMINT_NO_SYSTEM_PROXY === "1") {
-    return { installed: false, reason: "已由 EASYMINT_NO_SYSTEM_PROXY=1 关闭" };
+  if (env.MOMENTUM_NO_SYSTEM_PROXY === "1") {
+    return { installed: false, reason: "已由 MOMENTUM_NO_SYSTEM_PROXY=1 关闭" };
   }
   const proxy = detectSystemProxy({ ...deps, env });
   if (!proxy) return { installed: false, reason: "未检测到系统代理" };
@@ -353,9 +353,9 @@ export function installSystemProxyFetch(deps: ProxyDeps = {}): ProxyInstallResul
   }
 
   // 局域网直连默认开启：代理（尤其 VPN 隧道）通常只管公网，把局域网目标交给它会超时。
-  // 少数环境要求"连内网也走代理"时用 EASYMINT_PROXY_LAN=1 关掉——那是显式的用户选择，
+  // 少数环境要求"连内网也走代理"时用 MOMENTUM_PROXY_LAN=1 关掉——那是显式的用户选择，
   // 此时 NO_PROXY 的默认值也一并退回"只剩环回"，免得两份默认值互相打架。
-  const bypassLocalNetwork = env.EASYMINT_PROXY_LAN !== "1";
+  const bypassLocalNetwork = env.MOMENTUM_PROXY_LAN !== "1";
   const noProxy = env.no_proxy || env.NO_PROXY
     || (bypassLocalNetwork ? DEFAULT_NO_PROXY : LOOPBACK_ONLY_NO_PROXY);
   const exceptions = detectSystemProxyExceptions({ ...deps, env });

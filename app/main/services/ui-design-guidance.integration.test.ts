@@ -8,15 +8,15 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => os.tmpdir() }, BrowserWindow: { getAllWindows: () => [] } }));
 let root: string;
-const priorHome = process.env.EASYMINT_HOME, priorPi = process.env.PI_CODING_AGENT_DIR;
+const priorHome = process.env.MOMENTUM_HOME, priorPi = process.env.PI_CODING_AGENT_DIR;
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "em-ui-guidance-"));
-  process.env.EASYMINT_HOME = root;
+  process.env.MOMENTUM_HOME = root;
   process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
   fs.mkdirSync(process.env.PI_CODING_AGENT_DIR);
 });
 afterAll(() => {
-  if (priorHome === undefined) delete process.env.EASYMINT_HOME; else process.env.EASYMINT_HOME = priorHome;
+  if (priorHome === undefined) delete process.env.MOMENTUM_HOME; else process.env.MOMENTUM_HOME = priorHome;
   if (priorPi === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = priorPi;
   fs.rmSync(root, { recursive: true, force: true });
 });

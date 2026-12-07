@@ -167,7 +167,7 @@ export async function webFetch(args: { url: string; prompt?: string }): Promise<
   try {
     if (!/^https?:\/\//i.test(args.url)) return "只支持 http/https URL";
     const resp = await fetch(args.url, {
-      headers: { "User-Agent": "EasyMint/1.0" },
+      headers: { "User-Agent": "Momentum/1.0" },
       signal: AbortSignal.timeout(15000),
     });
     if (!resp.ok) return `抓取失败 (${resp.status})`;

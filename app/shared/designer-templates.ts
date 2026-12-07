@@ -3,7 +3,7 @@
  *
  * 用途一致但视角不同，别把这三种混起来：
  *   - **播种**（`services/designer-seed.ts`）：把这 4 个文件从 `resources/em-html-editor/`
- *     拷进项目的 `.easymint/templates/`
+ *     拷进项目的 `.momentum/templates/`
  *   - **主会话选型**（UI设计模式 + task 工具指引）：由主会话在委派时指定用哪个
  *   - **子 Agent 使用**（旧设计任务兼容提示）：只按指定路径 Read，**不自行选型、不翻目录**
  *
@@ -35,7 +35,7 @@ export const DESIGNER_TEMPLATES: DesignerTemplateInfo[] = [
 ];
 
 /** 项目内种子模板目录（相对项目根） */
-export const DESIGNER_TEMPLATE_DIR = ".easymint/templates";
+export const DESIGNER_TEMPLATE_DIR = ".momentum/templates";
 
 /** Scene contracts are the normal start; explicit templates also support legacy projects. */
 

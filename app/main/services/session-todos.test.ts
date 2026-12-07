@@ -190,7 +190,7 @@ describe("deleteSessionTodos（删会话回收清单文件）", () => {
     expect(readSessionTodos(dir, sid)).toHaveLength(1);
     deleteSessionTodos(dir, sid);
     expect(readSessionTodos(dir, sid)).toEqual([]); // 文件没了 → 读回空
-    expect(existsSync(path.join(dir, ".easymint", "session-todos", `${sid}.json`))).toBe(false);
+    expect(existsSync(path.join(dir, ".momentum", "session-todos", `${sid}.json`))).toBe(false);
   });
 
   it("文件不存在时安全 no-op（不抛、不影响其他会话）", () => {

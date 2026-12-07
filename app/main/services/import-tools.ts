@@ -60,7 +60,7 @@ export async function createImportTools(): Promise<ToolDefinition[]> {
     name: "import_skill",
     label: "导入 Skill",
     description:
-      "从用户提供的来源安装 skill 到手写 skill 区（~/.easymint/skills/）。支持：GitHub/GitLab/Gitee 仓库链接、" +
+      "从用户提供的来源安装 skill 到手写 skill 区（~/.momentum/skills/）。支持：GitHub/GitLab/Gitee 仓库链接、" +
       "本地目录路径。导入前校验「目录/SKILL.md」结构；只拷贝文件，不执行仓库内任何脚本。" +
       "**仅在用户提供 skill 链接或目录时调用**；成功后告知用户：当前会话即可用 use_skill 加载，重启后进入技能列表",
     promptSnippet: "从链接/目录安装 skill",

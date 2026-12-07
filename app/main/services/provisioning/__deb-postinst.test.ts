@@ -31,8 +31,8 @@ const TEMPLATE = path.join(
   process.cwd(), "node_modules/app-builder-lib/templates/linux/after-install.tpl",
 );
 
-const BEGIN = "# >>> EasyMint bwrap-userns-profile (begin)";
-const END = "# <<< EasyMint bwrap-userns-profile (end)";
+const BEGIN = "# >>> Momentum bwrap-userns-profile (begin)";
+const END = "# <<< Momentum bwrap-userns-profile (end)";
 
 const scriptText = fs.readFileSync(SCRIPT, "utf-8");
 
@@ -41,7 +41,7 @@ const SRC = "usr/share/apparmor/extra-profiles/bwrap-userns-restrict";
 const DEST = "etc/apparmor.d/bwrap-userns-restrict";
 const ENABLED = "sys/module/apparmor/parameters/enabled";
 const SYSCTL = "proc/sys/kernel/apparmor_restrict_unprivileged_userns";
-const LOG = "var/log/easymint-apparmor.log";
+const LOG = "var/log/momentum-apparmor.log";
 
 const PROFILE_TEXT = [
   "abi <abi/4.0>,",
@@ -115,7 +115,7 @@ describe("同步守卫：前段必须与 electron-builder 模板逐字一致", (
     expect(
       prefix.trimEnd(),
       "deb.afterInstall 是「接管」而非「追加」：electron-builder 升级后必须把新模板同步到本文件前段，"
-      + "否则会静默丢掉 /usr/bin/easymint 软链、chrome-sandbox 权限与应用自身那份 AppArmor profile",
+      + "否则会静默丢掉 /usr/bin/momentum 软链、chrome-sandbox 权限与应用自身那份 AppArmor profile",
     ).toBe(template.trimEnd());
   });
 

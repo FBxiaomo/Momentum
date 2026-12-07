@@ -286,7 +286,7 @@ export function RunPanel({ projectPath }: RunPanelProps): JSX.Element {
       <div className="flex-1 min-h-0 overflow-y-auto px-[9px] pt-[3px] pb-2">
         {runnables.length === 0 ? (
           <div className="flex items-center justify-center h-full text-[length:var(--text-11)] text-text-muted text-center px-4">
-            {uiText("ui.RunPanel.noLaunchConfigurationDetected")}<br />{uiText("ui.RunPanel.mintGeneratesEasymintRunJsonAfterDevelopment")}</div>
+            {uiText("ui.RunPanel.noLaunchConfigurationDetected")}<br />{uiText("ui.RunPanel.mintGeneratesMomentumRunJsonAfterDevelopment")}</div>
         ) : (
           <div className="space-y-1.5">
             {runnables.map((r) => {

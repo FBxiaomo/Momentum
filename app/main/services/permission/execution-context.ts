@@ -165,8 +165,8 @@ export function createExecutionContext(
     PATH: pathValue,
     PWD: workspaceRealPath,
     INIT_CWD: workspaceRealPath,
-    EASYMINT_WORKSPACE: workspaceRealPath,
-    EASYMINT_RUNTIME: runtime.root,
+    MOMENTUM_WORKSPACE: workspaceRealPath,
+    MOMENTUM_RUNTIME: runtime.root,
   };
   if (process.platform === "win32") {
     environment.APPDATA = path.join(runtime.config, "AppData", "Roaming");

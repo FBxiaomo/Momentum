@@ -5,7 +5,7 @@
  */
 export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 'whenUnlockedThisDeviceOnly';
 
-const DB_NAME = 'easymint-web-v1';
+const DB_NAME = 'momentum-web-v1';
 const STORE = 'kv';
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;

@@ -89,7 +89,7 @@ export async function createManageSkillTool(projectPath: string | undefined): Pr
     name: "manage_skill",
     label: "管理技能",
     description:
-      "在 AI 管理区（~/.easymint/managed-skills/）创建/更新/删除 skill——只写 AI 管理区，"
+      "在 AI 管理区（~/.momentum/managed-skills/）创建/更新/删除 skill——只写 AI 管理区，"
       + "永不触碰用户手写 skill（authored/builtin 同名时返回 shadowed 错误且不写盘）。"
       + "适用场景：把验证过的工作方法沉淀为可复用 skill、修正自己创建的 skill。",
     promptSnippet: "创建/更新/删除 AI 管理区的 skill",

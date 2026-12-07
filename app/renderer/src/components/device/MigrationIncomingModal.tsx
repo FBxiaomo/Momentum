@@ -70,7 +70,7 @@ export function MigrationIncomingModal({ incoming, onClose, onAccept, onReject }
   const defaultProjectDir = useSettingsStore((s) => s.defaultProjectDir);
   useEffect(() => {
     if (incoming) {
-      setTargetPath(defaultProjectDir || "~/EasyMintProject");
+      setTargetPath(defaultProjectDir || "~/MomentumProject");
       setError(null);
       setAccepting(false);
       setAccepted(false);

@@ -17,7 +17,7 @@ async function loadWebCrypto() {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
 }
 
-const SALT = Buffer.from('easymint-remote-terminal-v1', 'utf8');
+const SALT = Buffer.from('momentum-remote-terminal-v1', 'utf8');
 const derive = (ikm, info) => Buffer.from(crypto.hkdfSync('sha256', ikm, SALT, Buffer.from(info, 'utf8'), 32));
 
 const web = await loadWebCrypto();

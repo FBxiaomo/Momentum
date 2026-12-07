@@ -13,7 +13,7 @@ export interface SessionKeys {
   serverToClient: Uint8Array;
 }
 
-const SALT = utf8ToBytes('easymint-remote-terminal-v1');
+const SALT = utf8ToBytes('momentum-remote-terminal-v1');
 
 export function randomId(): string {
   return Crypto.randomUUID();

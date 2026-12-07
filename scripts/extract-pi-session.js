@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * extract-pi-session.js - 从 Pi SDK 会话 JSONL（EasyMint 落盘格式）中提取对话核心内容
+ * extract-pi-session.js - 从 Pi SDK 会话 JSONL（Momentum 落盘格式）中提取对话核心内容
  *
  * 默认只输出 user/assistant 的纯文本对话，跳过思考块、工具调用、系统消息
  * 等噪音，最大限度节省 token。适合让 AI 快速读取一段历史会话。
  *
- * Pi 会话落盘位置：~/.easymint/agent/sessions/--<编码cwd>--/<时间戳>_<sessionId>.jsonl
+ * Pi 会话落盘位置：~/.momentum/agent/sessions/--<编码cwd>--/<时间戳>_<sessionId>.jsonl
  * （子目录名由 SDK 计算，与原生 pi 完全一致——EM 不自己算，避免编码漂移）
  * 每行是一个 SessionEntry：{type, id, parentId, timestamp, message}
  * （type !== "message" 的行是 header/session_info/compaction 等，直接跳过）
@@ -23,7 +23,7 @@
  *   -h, --help        显示帮助
  *
  * 示例：
- *   node scripts/extract-pi-session.js ~/.easymint/agent/sessions/--Users-x-project--/xxx_sid.jsonl
+ *   node scripts/extract-pi-session.js ~/.momentum/agent/sessions/--Users-x-project--/xxx_sid.jsonl
  *   node scripts/extract-pi-session.js abc.jsonl --thinking --tools
  *   node scripts/extract-pi-session.js abc.jsonl -o out.txt --max-chars 50000
  */
@@ -198,7 +198,7 @@ function main() {
   if (opts.help || !opts.file) {
     console.log(`用法: node ${path.basename(process.argv[1])} <pi会话jsonl文件> [选项]
 
-从 Pi SDK 会话 JSONL（EasyMint 落盘格式）中提取对话核心内容。
+从 Pi SDK 会话 JSONL（Momentum 落盘格式）中提取对话核心内容。
 默认只输出用户与 AI 的纯文本对话，跳过思考块、工具调用、系统消息。
 
 选项:
@@ -210,10 +210,10 @@ function main() {
   -o, --output 文件 写入文件而非 stdout
   -h, --help        显示此帮助
 
-会话文件位置: ~/.easymint/agent/sessions/--<编码cwd>--/<时间戳>_<sessionId>.jsonl
+会话文件位置: ~/.momentum/agent/sessions/--<编码cwd>--/<时间戳>_<sessionId>.jsonl
 
 示例:
-  node scripts/extract-pi-session.js ~/.easymint/agent/sessions/--Users-x-project--/abc_sid.jsonl
+  node scripts/extract-pi-session.js ~/.momentum/agent/sessions/--Users-x-project--/abc_sid.jsonl
   node scripts/extract-pi-session.js abc.jsonl --thinking --tools
   node scripts/extract-pi-session.js abc.jsonl -o out.txt --max-chars 50000`);
     process.exit(opts.help ? 0 : 2);

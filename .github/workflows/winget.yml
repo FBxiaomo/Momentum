@@ -43,7 +43,7 @@ jobs:
         if: ${{ steps.release.outputs.eligible == 'true' }}
         uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
         with:
-          identifier: tianemon.EasyMint
+          identifier: tianemon.Momentum
           release-tag: ${{ github.event.release.tag_name || github.event.workflow_run.head_branch || inputs.release_tag }}
           installers-regex: '\.exe$'
           fork-user: tianemon

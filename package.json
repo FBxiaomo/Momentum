@@ -1,15 +1,15 @@
 {
-  "name": "easymint",
+  "name": "momentum",
   "version": "1.7.0",
   "description": "AI 项目工作台 — 基于 Pi Agent Core 的智能编程助手，让不懂技术的人也能构建软件",
   "private": true,
   "license": "MIT",
-  "repository": "https://github.com/tianemon/EasyMint",
+  "repository": "https://github.com/tianemon/Momentum",
   "main": "app/main/dist/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "concurrently --kill-others \"node node_modules/vite/bin/vite.js --config app/renderer/vite.config.ts\" \"node scripts/dev-electron.cjs\"",
-    "dev:isolated": "EASYMINT_HOME=$HOME/.easymint-dev npm run dev",
+    "dev:isolated": "MOMENTUM_HOME=$HOME/.momentum-dev npm run dev",
     "dev:renderer": "node node_modules/vite/bin/vite.js --config app/renderer/vite.config.ts",
     "dev:electron": "npm run build:main && npm run build:preload && node node_modules/electron/cli.js .",
     "build": "npm run build:mobile-web && npm run build:renderer && npm run build:main && npm run build:preload && electron-builder",
@@ -102,8 +102,8 @@
     "zustand": "^5.0.14"
   },
   "build": {
-    "appId": "com.easymint.app",
-    "productName": "EasyMint",
+    "appId": "com.momentum.app",
+    "productName": "Momentum",
     "icon": "assets/icon.icns",
     "directories": {
       "output": "dist-electron"
@@ -228,7 +228,7 @@
         "deb",
         "tar.gz"
       ],
-      "maintainer": "EasyMint <dev@easymint.app>",
+      "maintainer": "Momentum <dev@momentum.app>",
       "category": "Development",
       "icon": "assets/icon.png",
       "artifactName": "${productName}-linux-${arch}.${ext}"

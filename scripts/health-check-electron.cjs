@@ -10,7 +10,7 @@ const repo = path.resolve(__dirname, '..');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'em-runtime-health-'));
 const project = path.join(root, 'project');
 const reportFile = process.argv[2] && path.resolve(process.argv[2]);
-process.env.EASYMINT_HOME = root;
+process.env.MOMENTUM_HOME = root;
 process.env.PI_CODING_AGENT_DIR = path.join(root, 'agent');
 app.disableHardwareAcceleration();
 const report = { electron: process.versions.electron, node: process.versions.node, isolatedData: true, requests: 0, checks: [], timingsMs: {}, memoryMB: [] };

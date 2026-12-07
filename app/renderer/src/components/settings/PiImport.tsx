@@ -49,7 +49,7 @@ export function piImportConfirmMessage(plan: PiImportSummary): string {
   if (skipped.length > 0) lines.push(uiText("ui.PiImport.skipped", { v0: skipped.join("、") }));
   if (plan.skippedMcpServers.length) lines.push(uiText("ui.PiImport.mcpServersNotImported", { v0: plan.skippedMcpServers.join("\n") }));
   if (plan.skippedSettings.length) lines.push(uiText("ui.PiImport.settingsNotImported", { v0: plan.skippedSettings.join("、") }));
-  lines.push(uiText("ui.PiImport.existingEasymintSettingsTakePrecedenceProjectSettings"));
+  lines.push(uiText("ui.PiImport.existingMomentumSettingsTakePrecedenceProjectSettings"));
   if (plan.oauth) lines.push(uiText("ui.PiImport.copiedOauthAccountsHaveSeparateTokensAnd"));
   if (plan.mcpOAuth) lines.push(uiText("ui.PiImport.mcpLoginCredentialsAreNotCopiedAuthorize"));
   return lines.join("\n");

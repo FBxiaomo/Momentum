@@ -70,7 +70,7 @@ export function AboutTab(): JSX.Element {
           形状口径一致（自带圆角）；不再固定用亮色版的 icon.png */}
       <img src={isDark ? "./appicon-dark.png" : "./appicon-light.png"} className="w-20 h-20 mb-2" />
       <div className="text-center">
-        <h2 className="text-2xl font-bold text-text-primary">EasyMint</h2>
+        <h2 className="text-2xl font-bold text-text-primary">Momentum</h2>
         <p className="text-sm text-text-secondary mt-1">{t("about.tagline")}</p>
       </div>
 
@@ -146,12 +146,12 @@ export function AboutTab(): JSX.Element {
       <div className="flex items-center gap-2 text-sm">
         <span className="text-text-secondary">{t("about.repository")}</span>
         <a
-          href="https://github.com/tianemon/EasyMint"
+          href="https://github.com/tianemon/Momentum"
           target="_blank"
           rel="noopener noreferrer"
           className="text-accent hover:underline"
         >
-          github.com/tianemon/EasyMint
+          github.com/tianemon/Momentum
         </a>
       </div>
 

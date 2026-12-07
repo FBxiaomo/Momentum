@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
  */
 const PI_PACKAGE = "@earendil-works/pi-coding-agent";
 const declaredPiVersion: string = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8")).dependencies[PI_PACKAGE];
-const cacheFile = `easymint-pi-mcp-${declaredPiVersion}.json`;
+const cacheFile = `momentum-pi-mcp-${declaredPiVersion}.json`;
 
 describe("Pi MCP patch (version derived from package.json)", () => {
   it("declares the Pi SDK as an exact version so the patch gate cannot drift", () => {

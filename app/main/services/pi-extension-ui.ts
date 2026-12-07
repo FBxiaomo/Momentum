@@ -189,7 +189,7 @@ export function createPiExtensionUi(projectPath?: string): ExtensionUIContext {
     get theme() { return undefined; },
     getAllThemes: () => [],
     getTheme: () => undefined,
-    setTheme: () => ({ success: false, error: "EasyMint 不支持 Pi 终端主题" }),
+    setTheme: () => ({ success: false, error: "Momentum 不支持 Pi 终端主题" }),
     getToolsExpanded: () => false,
     setToolsExpanded: () => {},
   };

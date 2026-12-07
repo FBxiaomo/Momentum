@@ -38,7 +38,7 @@ describe("visual preset generation handoff", () => {
       expect(UI_STYLE_OPTIONS.some((option) => option.value === preset.id)).toBe(true);
       const context = presetDesignContext(preset.id);
       expect(context).toContain(preset.id);
-      expect(context).toContain(".easymint/design/visual-spec.json");
+      expect(context).toContain(".momentum/design/visual-spec.json");
       const visual=createVisualSpec({styleId:preset.id});
       const snapshot=presetFromVisualSpec(visual);
       const preview=resolveStylePreset(preset,visual.selection);

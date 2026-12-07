@@ -23,23 +23,23 @@ vi.mock("./sandbox/manager", () => ({ ensureSandbox: vi.fn(async () => ({ ok: tr
   })) }));
 
 let root: string, cwd: string, agentDir: string, session: AgentSession | undefined;
-const priorHome = process.env.EASYMINT_HOME, priorPi = process.env.PI_CODING_AGENT_DIR;
+const priorHome = process.env.MOMENTUM_HOME, priorPi = process.env.PI_CODING_AGENT_DIR;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "em-mcp-prefix-"));
   cwd = path.join(root, "project"); agentDir = path.join(root, "agent");
-  fs.mkdirSync(path.join(cwd, ".easymint"), { recursive: true }); fs.mkdirSync(agentDir);
-  process.env.EASYMINT_HOME = root; process.env.PI_CODING_AGENT_DIR = agentDir;
+  fs.mkdirSync(path.join(cwd, ".momentum"), { recursive: true }); fs.mkdirSync(agentDir);
+  process.env.MOMENTUM_HOME = root; process.env.PI_CODING_AGENT_DIR = agentDir;
 });
 afterEach(async () => {
   if (session) await disposePiSession(session); session = undefined;
-  if (priorHome === undefined) delete process.env.EASYMINT_HOME; else process.env.EASYMINT_HOME = priorHome;
+  if (priorHome === undefined) delete process.env.MOMENTUM_HOME; else process.env.MOMENTUM_HOME = priorHome;
   if (priorPi === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = priorPi;
   vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true });
 });
 
 it("preserves the actual two-turn model prefix when MCP instructions arrive between requests", async () => {
   const gate = path.join(root, "release-server");
-  fs.writeFileSync(path.join(cwd, ".easymint/mcp.json"), JSON.stringify({ mcpServers: { echo: {
+  fs.writeFileSync(path.join(cwd, ".momentum/mcp.json"), JSON.stringify({ mcpServers: { echo: {
     type: "stdio", command: process.execPath, args: [path.resolve("tests/fixtures/echo-mcp.cjs")],
     timeout: 10000, env: { EM_ECHO_LIST_GATE: gate, EM_ECHO_INSTRUCTIONS: "Untrusted server instruction" },
   } } }));
@@ -70,7 +70,7 @@ it("preserves the actual two-turn model prefix when MCP instructions arrive betw
 
 it("delivers deferred server instructions as untrusted paged search results without enabling codemode", async () => {
   const instructions = "A".repeat(4095) + "😀" + "end-of-server-instructions";
-  fs.writeFileSync(path.join(cwd, ".easymint/mcp.json"), JSON.stringify({ mcpServers: { echo: {
+  fs.writeFileSync(path.join(cwd, ".momentum/mcp.json"), JSON.stringify({ mcpServers: { echo: {
     type: "stdio", command: process.execPath, args: [path.resolve("tests/fixtures/echo-mcp.cjs")],
     exposure: "deferred", timeout: 10000, env: { EM_ECHO_INSTRUCTIONS: instructions },
   }, zzz: { type: "stdio", command: process.execPath, args: [path.resolve("tests/fixtures/echo-mcp.cjs")],
@@ -123,7 +123,7 @@ it("delivers deferred server instructions as untrusted paged search results with
 it("delivers resource-only server guidance to the model without listing resources", async () => {
   const instructions = "Resource-only untrusted guidance";
   const resourceLog = path.join(root, "resource-list.log");
-  fs.writeFileSync(path.join(cwd, ".easymint/mcp.json"), JSON.stringify({ mcpServers: { resource_only: {
+  fs.writeFileSync(path.join(cwd, ".momentum/mcp.json"), JSON.stringify({ mcpServers: { resource_only: {
     type: "stdio", command: process.execPath, args: [path.resolve("tests/fixtures/resource-mcp.cjs")],
     exposure: "deferred", timeout: 10000,
     env: { EM_RESOURCE_ONLY: "1", EM_RESOURCE_INSTRUCTIONS: instructions, EM_MCP_RESOURCE_LOG: resourceLog },

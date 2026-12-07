@@ -7,7 +7,7 @@ import type { Store } from "./store";
 const fixture = vi.hoisted(() => {
   const fs = process.getBuiltinModule("node:fs"), os = process.getBuiltinModule("node:os"), path = process.getBuiltinModule("node:path");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "em-memory-model-"));
-  vi.stubEnv("EASYMINT_HOME", root);
+  vi.stubEnv("MOMENTUM_HOME", root);
   const current = { provider: "current", id: "default-model" };
   const chosen = { provider: "current", id: "session-model" };
   const old = { provider: "old", id: "old-model" };

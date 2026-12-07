@@ -176,7 +176,7 @@ async function runSingleSubagent(opts: SubagentOptions): Promise<SingleResult> {
   const resolvedPath = path.resolve(resolveHome(opts.cwd));
 
   // designer 类模板：先把种子模板/品牌库播进项目。原先只有「主会话以 designer 启动」才播种，
-  // 走 task 委派 mint-designer 的子 Agent 会去翻一个不存在的 .easymint/templates/（白耗回合）
+  // 走 task 委派 mint-designer 的子 Agent 会去翻一个不存在的 .momentum/templates/（白耗回合）
   const tpl = opts.agent ? getTemplate(opts.agent) : undefined;
   if (opts.agent && !tpl) return failBeforeStart("指定执行模板不存在，请刷新模板清单后重试", `指定模板已不可用：${opts.agent}`);
   if (!opts.readOnly && normalizePermissionMode(opts.permissionMode) !== "readonly" && tpl?.agentType === "designer") {

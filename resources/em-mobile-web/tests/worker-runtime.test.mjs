@@ -109,11 +109,11 @@ test('真实 Chrome：构造 module Worker 且 Worker 脚本在 CSP 下被加载
     };
     const book = JSON.stringify({ version: 1, devices: [cred], activePcId: 'pc-test' });
     const writeExpr = `new Promise((resolve) => {
-      const req = indexedDB.open('easymint-web-v1', 1);
+      const req = indexedDB.open('momentum-web-v1', 1);
       req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv'); };
       req.onsuccess = () => {
         const tx = req.result.transaction('kv', 'readwrite');
-        tx.objectStore('kv').put(${JSON.stringify(book)}, 'easymint.pc-devices.v1');
+        tx.objectStore('kv').put(${JSON.stringify(book)}, 'momentum.pc-devices.v1');
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
       };

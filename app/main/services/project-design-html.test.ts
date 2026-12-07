@@ -29,16 +29,16 @@ describe('source-preserving prototype updates',()=>{
   it('accepts real DOM serialization, empty marker values, reordered attributes and single quotes',()=>{
     const {before,update}=fixture();
     const serialized=serialize(parse(before));
-    expect(serialized).toContain('data-easymint-theme=""');
-    const html=serialized.replace('<style data-easymint-theme="">',"<STYLE media='all' data-easymint-theme=''>").replace('</style>','</STYLE>').replace('data-device-policy="auto" data-style="flat"',"data-device-policy=\"auto\" data-style='flat'");
+    expect(serialized).toContain('data-momentum-theme=""');
+    const html=serialized.replace('<style data-momentum-theme="">',"<STYLE media='all' data-momentum-theme=''>").replace('</style>','</STYLE>').replace('data-device-policy="auto" data-style="flat"',"data-device-policy=\"auto\" data-style='flat'");
     const result=updatePrototypeHtml(html,update);
     expect(result).toContain('data-style="glass"');
-    expect(result).toContain("<STYLE media='all' data-easymint-theme=''>");
+    expect(result).toContain("<STYLE media='all' data-momentum-theme=''>");
     expect(artwork(result)).toBe(artwork(fixture('glass','glass').before));
   });
   it('preserves business markup verbatim and supports legacy artwork without a marker',()=>{
     const {before,update}=fixture();
-    const legacy=before.replaceAll('data-easymint-artwork ','');
+    const legacy=before.replaceAll('data-momentum-artwork ','');
     update.templates[0]!.before=legacy;
     const business="<article data-user='authored'><!-- keep spacing -->  My &amp; content\n</article>";
     const result=updatePrototypeHtml(legacy.replace('</main>',business+'</main>'),update);
@@ -53,7 +53,7 @@ describe('source-preserving prototype updates',()=>{
   it('recognizes actual external file URLs with cache parameters, fragments and a relative base',()=>{
     const {before,update}=fixture();
     let external=before.replace('<head>','<head><base href="nested/">');
-    for(const resource of update.resources)external=external.replace(new RegExp(`<${resource.tag} data-easymint-${resource.marker}>[\\s\\S]*?</${resource.tag}>`),resource.tag==='style'?`<link rel="STYLESHEET" href="../../.easymint/design/${resource.file}?v=1#asset">`:`<script src="../../.easymint/design/${resource.file}?v=1#asset"></script>`);
+    for(const resource of update.resources)external=external.replace(new RegExp(`<${resource.tag} data-momentum-${resource.marker}>[\\s\\S]*?</${resource.tag}>`),resource.tag==='style'?`<link rel="STYLESHEET" href="../../.momentum/design/${resource.file}?v=1#asset">`:`<script src="../../.momentum/design/${resource.file}?v=1#asset"></script>`);
     expect(updatePrototypeHtml(external,update)).toContain('data-style="glass"');
     expect(()=>updatePrototypeHtml(external.replace('theme.css?v=1','another.css?v=1'),update)).toThrow('not linked');
     expect(()=>updatePrototypeHtml(external.replace('<base href="nested/">','<base href="https://example.com/nested/">'),update)).toThrow('not linked');
@@ -67,9 +67,9 @@ describe('source-preserving prototype updates',()=>{
   });
   it('does not mistake comment or script strings for managed nodes, nor accept duplicate or changed blocks',()=>{
     const {before,update}=fixture();
-    const fake='<!-- <style data-easymint-theme>fake</style> --><script>const example="<style data-easymint-theme>fake</style>";</script>';
+    const fake='<!-- <style data-momentum-theme>fake</style> --><script>const example="<style data-momentum-theme>fake</style>";</script>';
     expect(updatePrototypeHtml(before.replace('<head>','<head>'+fake),update)).toContain(fake);
-    expect(()=>updatePrototypeHtml(before.replace('<style data-easymint-theme>','<style data-easymint-theme="">/* user */'),update)).toThrow('theme has user changes');
-    expect(()=>updatePrototypeHtml(before.replace('</head>','<style data-easymint-theme=""></style></head>'),update)).toThrow('duplicate');
+    expect(()=>updatePrototypeHtml(before.replace('<style data-momentum-theme>','<style data-momentum-theme="">/* user */'),update)).toThrow('theme has user changes');
+    expect(()=>updatePrototypeHtml(before.replace('</head>','<style data-momentum-theme=""></style></head>'),update)).toThrow('duplicate');
   });
 });

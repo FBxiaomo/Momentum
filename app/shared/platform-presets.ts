@@ -1,5 +1,5 @@
 /**
- * 平台预设 — Pi 内置 provider 的 EasyMint 展示元数据（唯一权威表，v0.7.2 合并自 provider-brands + 旧预设表）
+ * 平台预设 — Pi 内置 provider 的 Momentum 展示元数据（唯一权威表，v0.7.2 合并自 provider-brands + 旧预设表）
  *
  * id 必须与 Pi 的 Provider.id 一致（同时是 pi-ai 模型数据档 providers/data/<id>.json 的文件名，
  * 模型数据层 pi-init-static.ts 按这个 id 直接读档，不另维护清单）。

@@ -218,7 +218,7 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
   // dialog:*
   /**
    * 目录选择器（「打开项目」浏览文件夹 / 新建项目选目录 / 设备传输与迁移选目录共用）：
-   * 默认落在「项目目录」——设置项 defaultProjectDir，默认 ~/EasyMintProject。
+   * 默认落在「项目目录」——设置项 defaultProjectDir，默认 ~/MomentumProject。
    *
    * 平台差异（依据 Electron 官方 dialog 文档 + main 进程既有工具）：
    * - defaultPath 必须是**绝对路径**，`~` 不会被解析 → 走 resolveHome（os.homedir() + path.join；
@@ -338,7 +338,7 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
   ipcMain.handle("file:createFolder", guard(z.object({ dirPath: pathString }).loose(), (data) =>
     fileService.createFolder(projectRootContaining(data.dirPath) ?? "", data.dirPath)));
 
-  // todos:* 用户待办（.easymint/todos.json——见 services/todo-service.ts）
+  // todos:* 用户待办（.momentum/todos.json——见 services/todo-service.ts）
   ipcMain.handle("todos:list", (_e, { projectPath }: { projectPath: string }) => listTodos(projectPath));
   ipcMain.handle("todos:add", (_e, { projectPath, title, note }: { projectPath: string; title: string; note?: string }) =>
     addTodo(projectPath, { title, note }));
@@ -694,7 +694,7 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
   });
 
   // shell:read-log — 读取后台命令输出日志(尾部 100KB 截断,弹层展示最近输出)。
-  // 日志在 <项目>/.easymint/shell-logs/ 内——路径须在项目根内(防任意文件读取)。空串/缺省按无内容处理
+  // 日志在 <项目>/.momentum/shell-logs/ 内——路径须在项目根内(防任意文件读取)。空串/缺省按无内容处理
   // 尾部读取实现与远程命令 shell.readLog 共用（services/shell-log.ts），只有路径校验这一层不同：
   //   这里路径来自渲染层→需项目根包含校验；手机那边只传 shellId，路径由 registry 给，天然受控。
   ipcMain.handle("shell:read-log", guard(z.object({ logPath: z.string().max(4096) }).loose(), ({ logPath }) => {
@@ -996,7 +996,7 @@ const filePath = p.join(projectPath, "task.json");
       })) };
   });
 
-  // file:saveUpload — save uploaded image to ~/.easymint/uploads/
+  // file:saveUpload — save uploaded image to ~/.momentum/uploads/
   ipcMain.handle("file:saveUpload", async (_e, { name, data }: { name: string; data: number[] }) => {
     const uploadDir = p.join(emHome(), "uploads");
     if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
@@ -1014,7 +1014,7 @@ const filePath = p.join(projectPath, "task.json");
 
   // file:readUpload — read an uploaded file and return as data URL (for history restore)
   ipcMain.handle("file:readUpload", async (_e, { filePath }: { filePath: string }) => {
-    // Security: only allow files under ~/.easymint/uploads/
+    // Security: only allow files under ~/.momentum/uploads/
     const allowedDir = p.resolve(p.join(emHome(), "uploads"));
     if (!p.resolve(filePath).startsWith(allowedDir)) return null;
     if (!fs.existsSync(filePath)) return null;
@@ -1025,7 +1025,7 @@ const filePath = p.join(projectPath, "task.json");
   });
 
   // file:readImage — 读取图片为 dataUrl，供内置图片查看器显示。
-  // 为何不复用 file:readUpload：那个通道被硬限制在 ~/.easymint/uploads/（上传缓存目录）下，读不了项目内的图片。
+  // 为何不复用 file:readUpload：那个通道被硬限制在 ~/.momentum/uploads/（上传缓存目录）下，读不了项目内的图片。
   // 为何返回 dataUrl 而非让渲染层直接用 file://：dev 下页面源是 http://localhost，Chromium 会拦截 file:// 资源。
   // 为何要体积上限：整张图以 base64 一次性进内存 + 走 IPC，超大图（设计稿/打包产物）会同时拖垮两侧。
   const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
@@ -1114,7 +1114,7 @@ const filePath = p.join(projectPath, "task.json");
   );
   // 前端预览清单(与传输内部同一扫描实现)
   ipcMain.handle("migration:scan", (_e, { projectPath }) => mig.scanProject(projectPath));
-  // 迁移忽略项(全局配置,.easymint/migration-ignore,类似 .gitignore)——读写原始文本(含注释)
+  // 迁移忽略项(全局配置,.momentum/migration-ignore,类似 .gitignore)——读写原始文本(含注释)
   ipcMain.handle("migration:getIgnore", () => readIgnoreFileRaw());
   ipcMain.handle("migration:saveIgnore", (_e, { content }: { content: string }) => {
     saveIgnoreFileRaw(content);

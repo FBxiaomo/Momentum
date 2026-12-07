@@ -15,7 +15,7 @@ vi.mock("../mcp-runtime",()=>({createMcpSessionExtensions:async()=>[],disposeMcp
 it("sends real memory-service references after the current user, with unchanged prior input and no duplicate delivery",async()=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"em-memory-tail-"));
   let session:any,service:MemoryService|undefined,db:MemoryDatabase|undefined;
-  vi.stubEnv("EASYMINT_HOME",root);vi.stubEnv("PI_CODING_AGENT_DIR",path.join(root,"agent"));
+  vi.stubEnv("MOMENTUM_HOME",root);vi.stubEnv("PI_CODING_AGENT_DIR",path.join(root,"agent"));
   try {
     const runtime=await ModelRuntime.create({modelsPath:null,authPath:path.join(root,"auth.json"),allowModelNetwork:false});
     const faux=fauxProvider({provider:"memory-tail-fixture",models:[{id:"fixture"}],tokensPerSecond:0});

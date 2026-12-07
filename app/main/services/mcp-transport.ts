@@ -110,7 +110,7 @@ export class ProtectedMcpTransport implements McpTransport {
         const createBrowserProfile = process.platform === "win32" ? () => {
           // Chrome remote debugging requires an explicit non-default profile.
           // Use a fresh directory for each local MCP connection.
-          return this.browserProfile = fs.mkdtempSync(path.join(os.tmpdir(), "easymint-playwright-"));
+          return this.browserProfile = fs.mkdtempSync(path.join(os.tmpdir(), "momentum-playwright-"));
         } : undefined;
         const invocation = isCodegraph ? codegraphInvocation(config.command, config.args ?? [], resolvedEnv!) : {
           command: config.command,

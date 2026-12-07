@@ -63,10 +63,10 @@ export function OnboardingPage(): JSX.Element {
   };
 
   const handleComplete = () => {
-    localStorage.setItem("easymint_setup_complete", "true");
+    localStorage.setItem("momentum_setup_complete", "true");
     window.electronAPI?.settings?.set?.("setupComplete", true);
     // App 在当前路由恢复工作台，重跑引导时保留本窗口的项目及会话参数。
-    window.dispatchEvent(new Event("easymint-setup-complete"));
+    window.dispatchEvent(new Event("momentum-setup-complete"));
   };
 
   const goPrev = useCallback(() => setCurrentStep((s) => Math.max(s - 1, 0)), []);
@@ -191,7 +191,7 @@ export function OnboardingPage(): JSX.Element {
               {/* Logo：直接用图标本身（素材自带圆角口径），不套卡片容器——容器形状会在图标四角外露（形状套两层）、
                   且图标本体只占图片 80.5%，套容器后可见图标更小。与关于页（无容器、图标直接 80px）一致。
                   图标跟随主题取亮/暗版（与关于页、Dock 同一套素材） */}
-              <img src={isDark ? "appicon-dark.png" : "appicon-light.png"} alt="EasyMint" className="w-24 h-24 mb-6" />
+              <img src={isDark ? "appicon-dark.png" : "appicon-light.png"} alt="Momentum" className="w-24 h-24 mb-6" />
 
               {/* 欢迎主文案（用户 2026-09-15 给的新文案，替换原来的标题 + 两段说明）。
                   **一排展示、不换行**（用户要求）：无头实测这行在 24px/600、PingFang SC 下宽 **681.0px**，

@@ -178,7 +178,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setUiLanguage: async (language) => {
     await window.electronAPI.settings.set("uiLanguage", language);
   },
-  defaultProjectDir: "~/EasyMintProject",
+  defaultProjectDir: "~/MomentumProject",
   model: "",
   availableModels: [],
   modelLabels: {},
@@ -288,7 +288,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         const settings = await window.electronAPI.settings.get();
         const providers = (settings.apiProviders as ApiProvidersData | undefined) ?? null;
         set({
-          defaultProjectDir: settings.defaultProjectDir || "~/EasyMintProject",
+          defaultProjectDir: settings.defaultProjectDir || "~/MomentumProject",
           model: settings.model ?? "",
           availableModels: settings.availableModels ?? [],
           contextThreshold: settings.contextThreshold ?? 75,

@@ -13,7 +13,7 @@ function fixture(){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"em-creation-owned-"));roots.push(root);const template=path.join(root,"template"),registry=path.join(root,"projects.json");fs.mkdirSync(template);fs.writeFileSync(path.join(template,"AGENTS.md"),"# {{PROJECT_NAME}}\n\n用户基础范围。\n");fs.writeFileSync(registry,"[]");
  const store={getDataDir:()=>root,getSettings:()=>({memory:{enabled:false}}),getProjects:()=>JSON.parse(fs.readFileSync(registry,"utf8")),saveProjects:(projects:unknown)=>fs.writeFileSync(registry,JSON.stringify(projects))} as unknown as Store;
  const service=new ProjectService(store,template),project=service.create({name:"Owned",path:root,directoryName:"project"});
- const profile=path.join(project.path,".easymint","project-profile.json"),rules=path.join(project.path,"AGENTS.md");
+ const profile=path.join(project.path,".momentum","project-profile.json"),rules=path.join(project.path,"AGENTS.md");
  const save=(text:string)=>service.saveCreationProfile(project.path,text,()=>{fs.mkdirSync(path.dirname(profile),{recursive:true});fs.writeFileSync(profile,JSON.stringify({platformSpec:text}));});
  return {root,store,service,project,profile,rules,save};
 }
@@ -28,7 +28,7 @@ it("registers a blank project with only local rules and never reuses guided crea
  expect(fs.readdirSync(f.project.path)).toEqual(existing);
 });
 it("switches a failed web creation to CLI without applying or deleting its old design",()=>{
- const f=fixture(),visual=path.join(f.project.path,".easymint","design","visual-spec.json");
+ const f=fixture(),visual=path.join(f.project.path,".momentum","design","visual-spec.json");
  f.service.saveCreationProfile(f.project.path,"WEB_PROFILE",()=>saveCreationProjectAssets(f.project.path,"WEB_PROFILE",{styleId:"glass",targets:["web"]},path.resolve("resources")));
  const original=fs.readFileSync(visual,"utf8");
  const cli=f.service.saveCreationProfile(f.project.path,"CLI_PROFILE",()=>saveCreationProjectAssets(f.project.path,"CLI_PROFILE"));

@@ -28,7 +28,7 @@ test('all explicit web Icon names have a defined shape',()=>{
  }
 });
 test('native and desktop tool icon sets and brain paths stay aligned when native checkout is present',t=>{
- const native=path.join(root,'../EasyMintMobile/src/components/icons.tsx');if(!existsSync(native))return t.skip('原生仓库未在旁边');
+ const native=path.join(root,'../MomentumMobile/src/components/icons.tsx');if(!existsSync(native))return t.skip('原生仓库未在旁边');
  const s=readFileSync(native,'utf8');const nativeBrain=section(s,'const BRAIN:', '/** 机器人');assert.deepEqual(paths(nativeBrain),paths(brain));
  const cases=text=>new Set([...text.matchAll(/case ["']([^"']+)["']/g)].map(m=>m[1]));
  assert.deepEqual([...cases(section(s,'function toolIconShape','/** 工具标题图标'))].sort(),[...cases(section(desktop,'function toolIconPaths','// ── Block types'))].sort());

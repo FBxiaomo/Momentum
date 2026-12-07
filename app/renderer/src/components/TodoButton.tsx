@@ -1,7 +1,7 @@
 import { appText } from "../lib/i18n";
 import { uiText, useUiLocale } from "../lib/i18n";
 /**
- * 待办按钮 — 输入卡片「待办」（用户想法/计划清单 .easymint/todos.json 的面板入口）。
+ * 待办按钮 — 输入卡片「待办」（用户想法/计划清单 .momentum/todos.json 的面板入口）。
  * 自包含：按钮 + 弹出面板（列表/勾选完成/删除/展开详情/添加）。
  * 与 Mint 执行追踪（session-todos TodoStrip）是两套清单——本组件管理用户待办。
  */

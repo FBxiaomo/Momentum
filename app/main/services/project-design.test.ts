@@ -17,7 +17,7 @@ describe('project visual pipeline', () => {
     it('ships the shared WebGL kernel, platform presets and native references with the liquid template', () => {
         const r = root();
         saveProjectDesign(r, {styleId:'liquid-glass'}, 'technical', resources);
-        const dir = path.join(r,'.easymint/design');
+        const dir = path.join(r,'.momentum/design');
         for (const file of ['LIQUID-USAGE.md','liquid-material.agsl','liquid-material-source.ts','liquid-webgl.ts','liquid-android-reference.kt','liquid-app-preset.json','liquid-template-preset.json']) {
             expect(fs.existsSync(path.join(dir,file))).toBe(true);
         }
@@ -42,17 +42,17 @@ describe('project visual pipeline', () => {
         expect(fs.readFileSync(path.join(dir,'liquid-webgl.ts'),'utf8')).toContain("'./liquid-template-preset.json'");
     });
 
-    it.each(STYLE_PRESETS.map(style=>style.id))('persists the actual %s preview theme, four layouts, controls and native projection', styleId => { const r = root(), spec = saveProjectDesign(r, { styleId, targets: ['web', 'ios-mobile'] }, 'technical', resources); const dir = path.join(r, '.easymint/design'); expect(readProjectDesign(r)).toEqual(spec); expect(fs.readFileSync(path.join(dir, 'theme.css'), 'utf8')).toBe(deriveThemeCss(spec)); for (const layout of ['landing', 'dashboard', 'form', 'detail']) {
+    it.each(STYLE_PRESETS.map(style=>style.id))('persists the actual %s preview theme, four layouts, controls and native projection', styleId => { const r = root(), spec = saveProjectDesign(r, { styleId, targets: ['web', 'ios-mobile'] }, 'technical', resources); const dir = path.join(r, '.momentum/design'); expect(readProjectDesign(r)).toEqual(spec); expect(fs.readFileSync(path.join(dir, 'theme.css'), 'utf8')).toBe(deriveThemeCss(spec)); for (const layout of ['landing', 'dashboard', 'form', 'detail']) {
         const html = fs.readFileSync(path.join(dir, 'templates', `template-${layout}.html`), 'utf8');
         expect(html).toContain(deriveThemeCss(spec));
         expect(html).toContain(`data-style="${styleId}"`);
         expect(html).toContain('sample-button');
-    } expect(JSON.parse(fs.readFileSync(path.join(dir, 'native-tokens.json'), 'utf8')).components).toEqual(presetFromVisualSpec(spec).recipes); expect(ensureProjectDesign(r)).toBe(true); expect(projectDesignSection(r)).toContain('visual-spec.json'); expect(JSON.parse(fs.readFileSync(path.join(r, '.easymint/project-profile.json'), 'utf8')).platformSpec).toBe('technical'); });
+    } expect(JSON.parse(fs.readFileSync(path.join(dir, 'native-tokens.json'), 'utf8')).components).toEqual(presetFromVisualSpec(spec).recipes); expect(ensureProjectDesign(r)).toBe(true); expect(projectDesignSection(r)).toContain('visual-spec.json'); expect(JSON.parse(fs.readFileSync(path.join(r, '.momentum/project-profile.json'), 'utf8')).platformSpec).toBe('technical'); });
     it('marks a custom brief without presenting the neutral base as the selected style', () => {
         const r = root(), spec = saveProjectDesign(r, { styleId: 'A calm editorial banking app' }, undefined, resources);
         expect(spec.selection.styleId).toBe('minimalism');
         expect(spec.selection.brief).toContain('banking');
-        const dir = path.join(r, '.easymint/design');
+        const dir = path.join(r, '.momentum/design');
         const contract = JSON.parse(fs.readFileSync(path.join(dir, 'scene-contract.json'), 'utf8'));
         expect(contract.mode).toBe('brief');
         expect(contract.note).toContain('not the selected style');
@@ -75,7 +75,7 @@ describe('project visual pipeline', () => {
         const r = root();
         const brief = '纯黑白静态界面，不使用入场动画';
         saveProjectDesign(r, { styleId: brief }, undefined, resources);
-        const dir = path.join(r, '.easymint/design');
+        const dir = path.join(r, '.momentum/design');
         const contract = JSON.parse(fs.readFileSync(path.join(dir, 'scene-contract.json'), 'utf8'));
         expect(contract.brief).toBe(brief);
         expect(contract).not.toHaveProperty('motion');
@@ -93,18 +93,18 @@ describe('project visual pipeline', () => {
         expect(fs.readFileSync(path.join(dir, 'PORTING.md'), 'utf8')).toContain('including whether animation is needed');
         const presetRoot = root();
         saveProjectDesign(presetRoot, { styleId: 'tech' }, undefined, resources);
-        const presetDir = path.join(presetRoot, '.easymint/design');
+        const presetDir = path.join(presetRoot, '.momentum/design');
         expect(JSON.parse(fs.readFileSync(path.join(presetDir, 'scene-contract.json'), 'utf8')).motion).toBeDefined();
         expect(fs.readFileSync(path.join(presetDir, 'DESIGN.md'), 'utf8')).toContain('## Motion and scenario requirements');
     });
-    it('updates the theme while retaining technical metadata and legacy/custom files', () => { const r = root(); fs.mkdirSync(path.join(r, '.easymint/templates'), { recursive: true }); fs.writeFileSync(path.join(r, '.easymint/templates/template-form.html'), 'user legacy'); saveProjectDesign(r, { styleId: 'flat' }, 'technical', resources); const updated = saveProjectDesign(r, { styleId: 'glass', effect: 'subtle', brandId: 'apple' }, undefined, resources); expect(updated.selection.styleId).toBe('glass'); expect(readProjectDesign(r)).toEqual(updated); expect(fs.readFileSync(path.join(r, '.easymint/templates/template-form.html'), 'utf8')).toBe('user legacy'); expect(JSON.parse(fs.readFileSync(path.join(r, '.easymint/project-profile.json'), 'utf8')).platformSpec).toBe('technical'); });
-    it('updates managed prototype style blocks and preserves actual user content', () => { const r = root(); saveProjectDesign(r, { styleId: 'flat' }, 'tech', resources); fs.mkdirSync(path.join(r, 'prototype')); const template = fs.readFileSync(path.join(r, '.easymint/design/templates/template-dashboard.html'), 'utf8').replace('YOUR WORKSPACE', 'USER CONTENT'); fs.writeFileSync(path.join(r, 'prototype/index.html'), template); const spec = saveProjectDesign(r, { styleId: 'glass' }, undefined, resources); const output = fs.readFileSync(path.join(r, 'prototype/index.html'), 'utf8'); expect(output).toContain('USER CONTENT'); expect(output.match(/<div class="sample-app[^>]+>/)?.[0]).toContain('data-style="glass"'); expect(output.match(/<div class="sample-app[^>]+>/)?.[0]).not.toContain('data-style="flat"'); expect(output).toContain(deriveThemeCss(spec)); expect(output).not.toContain(deriveThemeCss(createVisualSpec({ styleId: 'flat' }))); });
-    it('updates a prototype importing canonical project files and preserves its body', () => { const r = root(); saveProjectDesign(r, { styleId: 'flat' }, 'tech', resources); fs.mkdirSync(path.join(r, 'prototype')); let template = fs.readFileSync(path.join(r, '.easymint/design/templates/template-dashboard.html'), 'utf8'); for (const [marker, tag, file] of [['theme', 'style', 'theme.css'], ['components', 'style', 'components.css'], ['runtime', 'script', 'runtime.js']])
-        template = template.replace(new RegExp(`<${tag} data-easymint-${marker}>[\\s\\S]*?</${tag}>`), tag === 'style' ? `<link rel="stylesheet" href="../.easymint/design/${file}">` : `<script src="../.easymint/design/${file}"></script>`); fs.writeFileSync(path.join(r, 'prototype/index.html'), template); saveProjectDesign(r, { styleId: 'glass' }, undefined, resources); expect(fs.readFileSync(path.join(r, 'prototype/index.html'), 'utf8').match(/<div class="sample-app[^>]+>/)?.[0]).toContain('data-style="glass"'); });
-    it('allows a layout merge using an existing alternative template then adopts it atomically', () => { const r = root(); saveProjectDesign(r, { styleId: 'glass', layout: 'dashboard' }, 'tech', resources); fs.mkdirSync(path.join(r, 'prototype')); const file = path.join(r, 'prototype/index.html'); fs.writeFileSync(file, fs.readFileSync(path.join(r, '.easymint/design/templates/template-dashboard.html'), 'utf8')); expect(() => saveProjectDesign(r, { styleId: 'glass', layout: 'form' }, undefined, resources)).toThrow('content merge'); const merged = fs.readFileSync(path.join(r, '.easymint/design/templates/template-form.html'), 'utf8').replace('Studio', 'MERGED USER CONTENT'); fs.writeFileSync(file, merged); saveProjectDesign(r, { styleId: 'glass', layout: 'form' }, undefined, resources); expect(readProjectDesign(r)?.selection.layout).toBe('form'); expect(fs.readFileSync(file, 'utf8')).toContain('MERGED USER CONTENT'); });
+    it('updates the theme while retaining technical metadata and legacy/custom files', () => { const r = root(); fs.mkdirSync(path.join(r, '.momentum/templates'), { recursive: true }); fs.writeFileSync(path.join(r, '.momentum/templates/template-form.html'), 'user legacy'); saveProjectDesign(r, { styleId: 'flat' }, 'technical', resources); const updated = saveProjectDesign(r, { styleId: 'glass', effect: 'subtle', brandId: 'apple' }, undefined, resources); expect(updated.selection.styleId).toBe('glass'); expect(readProjectDesign(r)).toEqual(updated); expect(fs.readFileSync(path.join(r, '.momentum/templates/template-form.html'), 'utf8')).toBe('user legacy'); expect(JSON.parse(fs.readFileSync(path.join(r, '.momentum/project-profile.json'), 'utf8')).platformSpec).toBe('technical'); });
+    it('updates managed prototype style blocks and preserves actual user content', () => { const r = root(); saveProjectDesign(r, { styleId: 'flat' }, 'tech', resources); fs.mkdirSync(path.join(r, 'prototype')); const template = fs.readFileSync(path.join(r, '.momentum/design/templates/template-dashboard.html'), 'utf8').replace('YOUR WORKSPACE', 'USER CONTENT'); fs.writeFileSync(path.join(r, 'prototype/index.html'), template); const spec = saveProjectDesign(r, { styleId: 'glass' }, undefined, resources); const output = fs.readFileSync(path.join(r, 'prototype/index.html'), 'utf8'); expect(output).toContain('USER CONTENT'); expect(output.match(/<div class="sample-app[^>]+>/)?.[0]).toContain('data-style="glass"'); expect(output.match(/<div class="sample-app[^>]+>/)?.[0]).not.toContain('data-style="flat"'); expect(output).toContain(deriveThemeCss(spec)); expect(output).not.toContain(deriveThemeCss(createVisualSpec({ styleId: 'flat' }))); });
+    it('updates a prototype importing canonical project files and preserves its body', () => { const r = root(); saveProjectDesign(r, { styleId: 'flat' }, 'tech', resources); fs.mkdirSync(path.join(r, 'prototype')); let template = fs.readFileSync(path.join(r, '.momentum/design/templates/template-dashboard.html'), 'utf8'); for (const [marker, tag, file] of [['theme', 'style', 'theme.css'], ['components', 'style', 'components.css'], ['runtime', 'script', 'runtime.js']])
+        template = template.replace(new RegExp(`<${tag} data-momentum-${marker}>[\\s\\S]*?</${tag}>`), tag === 'style' ? `<link rel="stylesheet" href="../.momentum/design/${file}">` : `<script src="../.momentum/design/${file}"></script>`); fs.writeFileSync(path.join(r, 'prototype/index.html'), template); saveProjectDesign(r, { styleId: 'glass' }, undefined, resources); expect(fs.readFileSync(path.join(r, 'prototype/index.html'), 'utf8').match(/<div class="sample-app[^>]+>/)?.[0]).toContain('data-style="glass"'); });
+    it('allows a layout merge using an existing alternative template then adopts it atomically', () => { const r = root(); saveProjectDesign(r, { styleId: 'glass', layout: 'dashboard' }, 'tech', resources); fs.mkdirSync(path.join(r, 'prototype')); const file = path.join(r, 'prototype/index.html'); fs.writeFileSync(file, fs.readFileSync(path.join(r, '.momentum/design/templates/template-dashboard.html'), 'utf8')); expect(() => saveProjectDesign(r, { styleId: 'glass', layout: 'form' }, undefined, resources)).toThrow('content merge'); const merged = fs.readFileSync(path.join(r, '.momentum/design/templates/template-form.html'), 'utf8').replace('Studio', 'MERGED USER CONTENT'); fs.writeFileSync(file, merged); saveProjectDesign(r, { styleId: 'glass', layout: 'form' }, undefined, resources); expect(readProjectDesign(r)?.selection.layout).toBe('form'); expect(fs.readFileSync(file, 'utf8')).toContain('MERGED USER CONTENT'); });
     it('ships the selected scene, mobile source and implementation guide without a motion destination',()=>{
         for(const style of STYLE_PRESETS){const r=root();saveProjectDesign(r,{styleId:style.id},undefined,resources);
-            const dir=path.join(r,'.easymint/design');
+            const dir=path.join(r,'.momentum/design');
             const contract=JSON.parse(fs.readFileSync(path.join(dir,'scene-contract.json'),'utf8'));
             expect(contract.styleId).toBe(style.id);expect(contract.sources.mobile).toBe('showcase-mobile.html');
             expect(fs.readFileSync(path.join(dir,'DESIGN.md'),'utf8')).toContain('same renderers');
@@ -114,14 +114,14 @@ describe('project visual pipeline', () => {
     });
     it('keeps a scene prototype linked while updating its effect and preserving edited content',()=>{
         const r=root();saveProjectDesign(r,{styleId:'flat'},undefined,resources);fs.mkdirSync(path.join(r,'prototype'));
-        const file=path.join(r,'prototype/index.html');fs.writeFileSync(file,fs.readFileSync(path.join(r,'.easymint/design/showcase.html'),'utf8').replace('日常精选','USER COLLECTION'));
+        const file=path.join(r,'prototype/index.html');fs.writeFileSync(file,fs.readFileSync(path.join(r,'.momentum/design/showcase.html'),'utf8').replace('日常精选','USER COLLECTION'));
         saveProjectDesign(r,{styleId:'flat',effect:'subtle'},undefined,resources);
         const html=fs.readFileSync(file,'utf8');expect(html).toContain('USER COLLECTION');expect(html).toContain('data-style="flat" data-effect="subtle" data-sc-mode="page"');
     });
     it('gives agents the actual scene markup below the read ceiling without changing the standalone previews', () => {
         const r = root();
         saveProjectDesign(r, { styleId: 'minimalism' }, undefined, resources);
-        const dir = path.join(r, '.easymint/design');
+        const dir = path.join(r, '.momentum/design');
         const source = fs.readFileSync(path.join(dir, 'scene-source.html'), 'utf8');
         const preview = fs.readFileSync(path.join(dir, 'showcase.html'), 'utf8');
         expect(Buffer.byteLength(source)).toBeLessThan(50 * 1024);
@@ -129,11 +129,11 @@ describe('project visual pipeline', () => {
         expect(source).toContain('src="runtime.js"');
         expect(source.match(/<main class="sample-main">[\s\S]*?<\/main>/u)?.[0])
             .toBe(preview.match(/<main class="sample-main">[\s\S]*?<\/main>/u)?.[0]);
-        expect(preview).toContain('data-easymint-runtime');
+        expect(preview).toContain('data-momentum-runtime');
     });
     it('can adopt another scene only when its previous scene has no user changes',()=>{
         const r=root();saveProjectDesign(r,{styleId:'flat'},undefined,resources);fs.mkdirSync(path.join(r,'prototype'));
-        const file=path.join(r,'prototype/index.html');fs.copyFileSync(path.join(r,'.easymint/design/showcase.html'),file);
+        const file=path.join(r,'prototype/index.html');fs.copyFileSync(path.join(r,'.momentum/design/showcase.html'),file);
         saveProjectDesign(r,{styleId:'business'},undefined,resources);expect(fs.readFileSync(file,'utf8')).toContain('data-sc-scene="operations"');
         fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('项目总览','USER WORKSPACE'));
         expect(()=>saveProjectDesign(r,{styleId:'editorial'},undefined,resources)).toThrow('scene has user changes');
@@ -141,11 +141,11 @@ describe('project visual pipeline', () => {
     /** 连写四套 HTML/CSS（每次 saveProjectDesign 都重生成整套资源）。单跑约 1.7s，全量并行时
         磁盘 IO 争用会把它放大到 6s 以上，撞上 vitest 默认 5s —— 断言没失败，只是排队。 */
     }, 15000);
-    it('refuses missing assets instead of providing a stale generation contract', () => { const r = root(); saveProjectDesign(r, { styleId: 'glass' }, '', resources); fs.unlinkSync(path.join(r, '.easymint/design/theme.css')); expect(() => projectDesignSection(r)).toThrow('asset missing'); });
-    it('exports native component states and normalizes brand primitives without losing flat geometry', () => { const r = root(); const spec = saveProjectDesign(r, { styleId: 'flat', brandId: 'apple' }, '', resources); expect(spec.primitive.radius.primary).toBe('0px'); expect(spec.semantic.controls.primary.border).toContain(spec.semantic.accent); expect(spec.provenance.traits).toBeDefined(); expect(JSON.parse(fs.readFileSync(path.join(r, '.easymint/design/native-tokens.json'), 'utf8')).states).toEqual(spec.states); });
+    it('refuses missing assets instead of providing a stale generation contract', () => { const r = root(); saveProjectDesign(r, { styleId: 'glass' }, '', resources); fs.unlinkSync(path.join(r, '.momentum/design/theme.css')); expect(() => projectDesignSection(r)).toThrow('asset missing'); });
+    it('exports native component states and normalizes brand primitives without losing flat geometry', () => { const r = root(); const spec = saveProjectDesign(r, { styleId: 'flat', brandId: 'apple' }, '', resources); expect(spec.primitive.radius.primary).toBe('0px'); expect(spec.semantic.controls.primary.border).toContain(spec.semantic.accent); expect(spec.provenance.traits).toBeDefined(); expect(JSON.parse(fs.readFileSync(path.join(r, '.momentum/design/native-tokens.json'), 'utf8')).states).toEqual(spec.states); });
     it('refuses to leave an existing unlinked prototype silently unchanged', () => { const r = root(); saveProjectDesign(r, { styleId: 'flat' }, '', resources); fs.mkdirSync(path.join(r, 'prototype')); fs.writeFileSync(path.join(r, 'prototype/index.html'), '<h1>User prototype</h1>'); expect(() => saveProjectDesign(r, { styleId: 'glass' }, '', resources)).toThrow('not linked'); expect(readProjectDesign(r)?.selection.styleId).toBe('flat'); expect(fs.readFileSync(path.join(r, 'prototype/index.html'), 'utf8')).toBe('<h1>User prototype</h1>'); });
-    it('refuses to overwrite any user-edited managed file, without partially changing the spec', () => { const r = root(); saveProjectDesign(r, { styleId: 'flat' }, '', resources); const before = readProjectDesign(r); fs.appendFileSync(path.join(r, '.easymint/design/components.css'), '\n/* user */'); expect(() => saveProjectDesign(r, { styleId: 'glass' }, '', resources)).toThrow('user changes'); expect(readProjectDesign(r)).toEqual(before); });
-    it('recovers an interrupted update and never follows a managed symlink outside the project', () => { const r = root(); saveProjectDesign(r, { styleId: 'flat' }, '', resources); const file = path.join(r, '.easymint/design/theme.css'), before = fs.readFileSync(file, 'utf8'); fs.writeFileSync(file, 'partial'); fs.writeFileSync(path.join(r, '.easymint/design/.transaction.json'), JSON.stringify([{ relative: '.easymint/design/theme.css', before, after: 'partial' }])); recoverProjectDesign(r); expect(fs.readFileSync(file, 'utf8')).toBe(before); const outside = root(); fs.unlinkSync(file); fs.symlinkSync(path.join(outside, 'escape'), file); expect(() => saveProjectDesign(r, { styleId: 'glass' }, '', resources)).toThrow(); expect(fs.existsSync(path.join(outside, 'escape'))).toBe(false); });
+    it('refuses to overwrite any user-edited managed file, without partially changing the spec', () => { const r = root(); saveProjectDesign(r, { styleId: 'flat' }, '', resources); const before = readProjectDesign(r); fs.appendFileSync(path.join(r, '.momentum/design/components.css'), '\n/* user */'); expect(() => saveProjectDesign(r, { styleId: 'glass' }, '', resources)).toThrow('user changes'); expect(readProjectDesign(r)).toEqual(before); });
+    it('recovers an interrupted update and never follows a managed symlink outside the project', () => { const r = root(); saveProjectDesign(r, { styleId: 'flat' }, '', resources); const file = path.join(r, '.momentum/design/theme.css'), before = fs.readFileSync(file, 'utf8'); fs.writeFileSync(file, 'partial'); fs.writeFileSync(path.join(r, '.momentum/design/.transaction.json'), JSON.stringify([{ relative: '.momentum/design/theme.css', before, after: 'partial' }])); recoverProjectDesign(r); expect(fs.readFileSync(file, 'utf8')).toBe(before); const outside = root(); fs.unlinkSync(file); fs.symlinkSync(path.join(outside, 'escape'), file); expect(() => saveProjectDesign(r, { styleId: 'glass' }, '', resources)).toThrow(); expect(fs.existsSync(path.join(outside, 'escape'))).toBe(false); });
     it('rolls back every file after a write failure and permits retry', () => { const r = root(); saveProjectDesign(r, { styleId: 'flat' }, 'tech', resources); const before = readProjectDesign(r); const rename = fs.renameSync; let failed = false; vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (!failed && path.basename(String(to)) === 'theme.css') {
         failed = true;
         throw Error('disk error');

@@ -1,5 +1,5 @@
 /**
- * 装配审计日志（`~/.easymint/logs/provisioning.log`）。
+ * 装配审计日志（`~/.momentum/logs/provisioning.log`）。
  *
  * 单独成模块，是因为**两个入口都要写**：用户点的安装（provisioning/run.ts）和
  * 启动时的静默准备（services/windows-runtime.ts）。此前后者只 `console.warn`——打包版没有

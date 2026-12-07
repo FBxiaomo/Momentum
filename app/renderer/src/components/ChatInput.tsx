@@ -357,7 +357,7 @@ export const ChatInput = memo(function ChatInput({
 
 
   // 输入历史导航
-  const HISTORY_KEY = "easymint_input_history";
+  const HISTORY_KEY = "momentum_input_history";
   const inputHistoryRef = useRef<string[]>(
     (() => { try { const v = localStorage.getItem(HISTORY_KEY); return v ? JSON.parse(v) : []; } catch { return []; } })()
   );
@@ -504,7 +504,7 @@ export const ChatInput = memo(function ChatInput({
             </ComposerPopover>
           )}
         </div>
-        {/* 用户待办：想法与计划清单（.easymint/todos.json）——与 Mint 执行追踪(session-todos)是两套 */}
+        {/* 用户待办：想法与计划清单（.momentum/todos.json）——与 Mint 执行追踪(session-todos)是两套 */}
         <TodoButton projectPath={projectPath} active={active} />
         {/* 后台指示器胶囊:agent/shell 按出现顺序排列,谁先出现谁靠左;按会话过滤(委派是主会话发起的) */}
         {/* ml-[7px]:补偿左侧 TodoButton 角标 badge 的向右溢出(5px+ring 2px)——胶囊与角标视觉间距对齐其他按钮的 8px */}

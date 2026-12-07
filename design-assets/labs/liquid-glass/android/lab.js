@@ -216,11 +216,11 @@ $('#reset').addEventListener('click', () => {
   status('已恢复 App 基线参数');
 });
 $('#export').addEventListener('click', () => {
-  const state = { version: 1, source: 'EasyMint Mobile MintLens', parameters, theme: $('#theme').value, background: $('#background').value, positions, scroll: currentScroll };
+  const state = { version: 1, source: 'Momentum Mobile MintLens', parameters, theme: $('#theme').value, background: $('#background').value, positions, scroll: currentScroll };
   const url = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'easymint-liquid-glass.json';
+  link.download = 'momentum-liquid-glass.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   status('参数已导出，可用“导入参数”恢复');

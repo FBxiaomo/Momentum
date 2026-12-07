@@ -56,15 +56,15 @@ if apparmor_status --enabled > /dev/null 2>&1; then
   fi
 fi
 
-# >>> EasyMint bwrap-userns-profile (begin)
+# >>> Momentum bwrap-userns-profile (begin)
 # ⚠️ 本文件是 electron-builder 内置模板 templates/linux/after-install.tpl 的**整份接管**：
-#    前段（begin 标记以上）与模板逐字一致，本段以下才是 EasyMint 的追加。
+#    前段（begin 标记以上）与模板逐字一致，本段以下才是 Momentum 的追加。
 #
 #    为什么要整份接管：FpmTarget 的 getResource() 语义是
 #      if (value == null) return path.join(defaultTemplatesDir, defaultFile);
 #      return path.resolve(packager.projectDir, value);
 #    ——设了 deb.afterInstall 就是**替换**而非追加。只写自己那一段会静默丢掉：
-#    /usr/bin/easymint 的 alternatives 软链、chrome-sandbox 的 SUID 判定、
+#    /usr/bin/momentum 的 alternatives 软链、chrome-sandbox 的 SUID 判定、
 #    mime/desktop 数据库刷新，以及**应用自身那份 AppArmor profile（Ubuntu 24.04 上
 #    让 Electron 能创建 userns 的关键）**。
 #
@@ -77,7 +77,7 @@ fi
 #
 # 背景：Ubuntu 24.04 起 AppArmor 默认禁止非特权进程创建 user namespace
 #   （kernel.apparmor_restrict_unprivileged_userns=1），bubblewrap 因此无法工作，
-#   EasyMint 的系统保护初始化会失败。Ubuntu 官方给出的做法是加载 bwrap-userns-restrict
+#   Momentum 的系统保护初始化会失败。Ubuntu 官方给出的做法是加载 bwrap-userns-restrict
 #   这份 profile，**只给 /usr/bin/bwrap 放行 userns**，而不是把限制全局关掉
 #   （sysctl kernel.apparmor_restrict_unprivileged_userns=0）——同类产品（如 OpenAI Codex）
 #   的官方指引也是同一条路。Ubuntu 25.04 起该 profile 已随 apparmor 包默认提供。
@@ -85,7 +85,7 @@ fi
 #
 # 本段是"锦上添花"：deb 装包时应用自身那份 profile 通常已经够用，这一段是为
 #   ① 应用 profile 安装被跳过（内核 abi 不支持 / apparmor_status 不可用）时兜底
-#   ② 用户从非 /opt/EasyMint/easymint 路径启动（如自建软链、解包运行）时兜底
+#   ② 用户从非 /opt/Momentum/momentum 路径启动（如自建软链、解包运行）时兜底
 #   AppImage / tar.gz 用户没有 postinst，拿不到这段，仍需应用内指引。
 #
 # 硬约束（破坏任何一条都会把"安装"这件好事变成坏事）：
@@ -104,12 +104,12 @@ EM_APPARMOR_SRC='/usr/share/apparmor/extra-profiles/bwrap-userns-restrict'
 EM_APPARMOR_SRC_ALT='/usr/share/doc/apparmor-profiles/extras/bwrap-userns-restrict'
 EM_APPARMOR_ENABLED='/sys/module/apparmor/parameters/enabled'
 EM_APPARMOR_SYSCTL='/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
-EM_APPARMOR_LOG='/var/log/easymint-apparmor.log'
+EM_APPARMOR_LOG='/var/log/momentum-apparmor.log'
 EM_APPARMOR_PARSER=''
 
 em_note() {
-  printf '%s easymint: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >>"$EM_APPARMOR_LOG" 2>/dev/null || true
-  printf 'EasyMint: %s\n' "$1" >&2 || true
+  printf '%s momentum: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >>"$EM_APPARMOR_LOG" 2>/dev/null || true
+  printf 'Momentum: %s\n' "$1" >&2 || true
 }
 
 # dpkg 在失败回滚阶段调用本脚本时什么都不做
@@ -129,14 +129,14 @@ if [ -f "$EM_APPARMOR_SRC" ]; then EM_APPARMOR_FROM="$EM_APPARMOR_SRC"
 elif [ -f "$EM_APPARMOR_SRC_ALT" ]; then EM_APPARMOR_FROM="$EM_APPARMOR_SRC_ALT"; fi
 
 if [ -z "$EM_APPARMOR_FROM" ]; then
-  em_note "未找到 bwrap-userns-restrict 模板（apparmor-profiles 未安装？）——已跳过，可在 EasyMint「设置 → 环境检测」看手动指引"
+  em_note "未找到 bwrap-userns-restrict 模板（apparmor-profiles 未安装？）——已跳过，可在 Momentum「设置 → 环境检测」看手动指引"
   exit 0
 fi
 
 if ! install -m 0644 "$EM_APPARMOR_FROM" "$EM_APPARMOR_DEST" 2>/dev/null; then
   # 半成品 profile 比没有更糟（可能在下次启动时被加载并报语法错），失败就删干净
   rm -f "$EM_APPARMOR_DEST" 2>/dev/null || true
-  em_note "写入 $EM_APPARMOR_DEST 失败——已跳过，可在 EasyMint「设置 → 环境检测」看手动指引"
+  em_note "写入 $EM_APPARMOR_DEST 失败——已跳过，可在 Momentum「设置 → 环境检测」看手动指引"
   exit 0
 fi
 
@@ -157,4 +157,4 @@ else
 fi
 
 exit 0
-# <<< EasyMint bwrap-userns-profile (end)
+# <<< Momentum bwrap-userns-profile (end)

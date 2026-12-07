@@ -3,11 +3,11 @@
  *
  * Skills are stored as folders with SKILL.md inside (four sources):
  *   Builtin:  resources/skills/                (EM 打包内置)
- *   Authored: ~/.easymint/skills/、<project>/.easymint/skills/  (用户手写/导入)
- *   Managed:  ~/.easymint/managed-skills/      (AI 产物，manage_skill/learn 写入)
+ *   Authored: ~/.momentum/skills/、<project>/.momentum/skills/  (用户手写/导入)
+ *   Managed:  ~/.momentum/managed-skills/      (AI 产物，manage_skill/learn 写入)
  *
  * 与 Claude Code 解耦:EM 用独立目录,不再读写 ~/.claude/skills/。
- * EasyMint maintains its own disabled-skills list in em-settings.json (`skills.hidden`).
+ * Momentum maintains its own disabled-skills list in em-settings.json (`skills.hidden`).
  */
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, cpSync, lstatSync, rmSync, unlinkSync, renameSync, realpathSync } from "node:fs";
@@ -60,7 +60,7 @@ const GLOBAL_SKILLS_DIR = path.join(emHome(), "skills");
 const MANAGED_SKILLS_DIR = path.join(emHome(), "managed-skills");
 
 function projectSkillsDir(projectPath: string): string {
-  return path.join(projectPath, ".easymint", "skills");
+  return path.join(projectPath, ".momentum", "skills");
 }
 
 // ── Disabled skills list ───────────────────────────
@@ -108,12 +108,12 @@ interface ExternalSkillSource {
 const EXTERNAL_SOURCES: ExternalSkillSource[] = [
   { resolve: () => path.join(os.homedir(), ".claude", "skills"), level: "global", platform: "claude" },
   { resolve: () => path.join(os.homedir(), ".codex", "skills"), level: "global", platform: "codex" },
-  // Pi 全局 skills 目录（agentDir/skills）；EM 的 agentDir 被重定向到 ~/.easymint/agent，
+  // Pi 全局 skills 目录（agentDir/skills）；EM 的 agentDir 被重定向到 ~/.momentum/agent，
   // 故这里读的是原生 pi 自己的位置——只读，不写
   { resolve: () => path.join(os.homedir(), ".pi", "agent", "skills"), level: "global", platform: "pi" },
   { resolve: (p) => path.join(p, ".claude", "skills"), level: "project", platform: "claude" },
   { resolve: (p) => path.join(p, ".codex", "skills"), level: "project", platform: "codex" },
-  // 项目级 .pi/ 是原生 pi 的配置目录（EM 的项目级目录是 .easymint/，两边隔离）
+  // 项目级 .pi/ 是原生 pi 的配置目录（EM 的项目级目录是 .momentum/，两边隔离）
   { resolve: (p) => path.join(p, ".pi", "skills"), level: "project", platform: "pi" },
   { resolve: (p) => path.join(p, ".github", "skills"), level: "project", platform: "github" },
 ];
@@ -617,7 +617,7 @@ function getBuiltinSkillsDir(): string {
   return path.join(getResourcesDir(), "skills");
 }
 
-/** Seed bundled skills to ~/.easymint/skills/ on first launch if missing.
+/** Seed bundled skills to ~/.momentum/skills/ on first launch if missing.
  *  Unlike the old seedDefaultSkills, this only installs BUNDLED_SKILLS
  *  (third-party, EM 独立目录), not EM_SKILLS. Skips if already installed. */
 export function seedBundledSkills(): void {
@@ -639,7 +639,7 @@ export function seedBundledSkills(): void {
 
 /** Skills owned by EM — only injected as builtin, never installed to global. CC cannot see them.
  *  导出供测试断言（含各名字必须有对应资源目录）。 */
-export const EM_SKILLS = ["easymint-guide", "ui-sync", "creation-guide", "creation-flow-intent", "creation-flow-features", "creation-flow-cost", "creation-flow-prototype", "creation-flow-techspec", "project-run", "dev-docs", "ui-aesthetic", "ui-ux-pro-max", "untrusted-source-check", "brand-tokens"];
+export const EM_SKILLS = ["momentum-guide", "ui-sync", "creation-guide", "creation-flow-intent", "creation-flow-features", "creation-flow-cost", "creation-flow-prototype", "creation-flow-techspec", "project-run", "dev-docs", "ui-aesthetic", "ui-ux-pro-max", "untrusted-source-check", "brand-tokens"];
 
 /** Skills bundled with EM for convenience — auto-seeded to global on first launch if missing.
  *  Global copy takes priority (user can customize), builtin acts as fallback. CC can use them. */
@@ -663,7 +663,7 @@ export function toPiSkill(s: SkillManifest) {
     baseDir: s.path,
     sourceInfo: {
       path: filePath,
-      source: s.source === "managed" ? "easymint-managed" : "easymint",
+      source: s.source === "managed" ? "momentum-managed" : "momentum",
       scope: s.level === "project" ? ("project" as const) : ("user" as const),
       origin: "top-level" as const,
     },
@@ -695,7 +695,7 @@ export interface SkillImportResult {
   path?: string;
 }
 
-/** 从本地目录导入：校验 SKILL.md → 拷入 ~/.easymint/skills/<name>/（一层目录规范） */
+/** 从本地目录导入：校验 SKILL.md → 拷入 ~/.momentum/skills/<name>/（一层目录规范） */
 export function importSkillFromDir(sourceDir: string, opts?: { name?: string; overwrite?: boolean }): SkillImportResult {
   const src = path.resolve(sourceDir.replace(/^~/, os.homedir()));
   const skillFile = path.join(src, "SKILL.md");

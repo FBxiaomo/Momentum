@@ -112,7 +112,7 @@ export function GeneralTab({ environmentTarget }: { environmentTarget?: string }
         <div className="bg-surface-alt rounded-[var(--radius-lg)] px-4 py-3">
           <input
             className="em-input w-full px-3 py-2 text-text-primary text-sm"
-            placeholder="~/EasyMintProject"
+            placeholder="~/MomentumProject"
             value={defaultProjectDir}
             onChange={(e) => setDefaultProjectDir(e.target.value)}
           />

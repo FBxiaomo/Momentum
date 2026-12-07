@@ -1,7 +1,7 @@
 /**
  * MCP Service — EM 独立 MCP 配置(与 Claude Code 解耦)。
  *
- * 配置存 ~/.easymint/mcp.json,不再读写 ~/.claude/.claude.json。
+ * 配置存 ~/.momentum/mcp.json,不再读写 ~/.claude/.claude.json。
  * 首次启动时一次性迁移旧共享配置;Enable/disable 由 em-settings.json 管理。
  */
 
@@ -126,7 +126,7 @@ export interface McpServerManifest {
 /**
  * EM 独立 MCP 配置(与Claude Code 解耦,不再读写 ~/.claude/.claude.json)。
  *
- * 落在 `emAgentDir()`（`~/.easymint/agent/`）下，与 Pi 自身摆放mcp.json / mcp-auth.json /
+ * 落在 `emAgentDir()`（`~/.momentum/agent/`）下，与 Pi 自身摆放mcp.json / mcp-auth.json /
  * mcp.log 的那一层一致：1.0.4 起 Pi 内置 MCP 会从 `getAgentDir()` 读配置，EM 的配置若留在
  * `emHome()` 根下就会与 SDK 读到的文件分裂成两份。层级严格对应 Pi 默认的 `~/.pi/agent`。
  */
@@ -174,11 +174,11 @@ function readMcpServersFrom(filePath: string): Record<string, McpServerConfig> {
  *   （旧文件里原有的 + 新文件里刚改的），下一次读新位置非空就不再回落，其余 server 看起来"消失"。
  * - 路径切换由用户/历史文件决定：新位置存在就用新位置；只有新位置缺失或损坏才回落旧位置。
  *
- * 归位迁移（`~/.easymint/mcp.json` → `~/.easymint/agent/mcp.json`）已移除，
+ * 归位迁移（`~/.momentum/mcp.json` → `~/.momentum/agent/mcp.json`）已移除，
  * 但历史文件可能还在，所以回落分支仍需保留。
  */
 function userMcpPath(dataDir?: string): string {
-  // 只剩一个位置：旧位置（~/.easymint/mcp.json）与归位迁移都已移除，不再回落。
+  // 只剩一个位置：旧位置（~/.momentum/mcp.json）与归位迁移都已移除，不再回落。
   return dataDir ? path.join(dataDir, "agent", "mcp.json") : emMcpPath();
 }
 
@@ -189,7 +189,7 @@ function readUserMcpServers(): Record<string, McpServerConfig> {
 
 /** 项目级目录：EM 项目配置（可写） */
 function projectMcpPath(projectPath: string): string {
-  return path.join(projectPath, ".easymint", "mcp.json");
+  return path.join(projectPath, ".momentum", "mcp.json");
 }
 
 /** 项目根 .mcp.json（CC/OMP 生态标准）——只读，不写回、不迁移 */
@@ -367,10 +367,10 @@ export function getMcpRequiredKeys(): Record<string, Record<string, string>> {
 
   // Built-in MCP servers
   if (apiKeys.VISION_API_KEY) {
-    result["easymint-vision"] = { VISION_API_KEY: "已配置" };
+    result["momentum-vision"] = { VISION_API_KEY: "已配置" };
   }
   if (apiKeys.TAVILY_API_KEY) {
-    result["easymint-web-fetch"] = { TAVILY_API_KEY: "已配置" };
+    result["momentum-web-fetch"] = { TAVILY_API_KEY: "已配置" };
   }
 
   return result;
@@ -407,7 +407,7 @@ export function validateMcpServer(name: string, cfg: McpServerConfig): McpValida
   const exposures = ["codemode", "deferred", "direct", "hidden"];
   if (cfg.exposure !== undefined && !exposures.includes(cfg.exposure)) return { ok: false, error: "不支持的 exposure" };
   if (cfg.toolExposure && Object.values(cfg.toolExposure).some(value => !exposures.includes(value))) return { ok: false, error: "不支持的 toolExposure" };
-  if (cfg.oauth !== undefined && typeof cfg.oauth !== "boolean") return { ok: false, error: "EasyMint 的 oauth 字段必须是布尔值" };
+  if (cfg.oauth !== undefined && typeof cfg.oauth !== "boolean") return { ok: false, error: "Momentum 的 oauth 字段必须是布尔值" };
   if (cfg.type === "stdio") {
     if (!cfg.command?.trim()) return { ok: false, error: "stdio 类型必须填写启动命令（如 npx）" };
     if (cfg.url) return { ok: false, error: "stdio 类型不能同时填写 URL" };
@@ -423,7 +423,7 @@ export function validateMcpServer(name: string, cfg: McpServerConfig): McpValida
   return { ok: true };
 }
 
-/** 新增/更新一个 MCP 服务器。scope=project 写入项目 .easymint/mcp.json；
+/** 新增/更新一个 MCP 服务器。scope=project 写入项目 .momentum/mcp.json；
  *  project-compat（项目根 .mcp.json）为只读来源，拒绝写入。同名覆盖需调用方先确认。 */
 export function saveMcpServer(
   name: string,
@@ -566,7 +566,7 @@ const DEFAULT_MCP_SERVERS: Record<string, McpServerConfig> = {
 
 /** Write default MCP server configs on first launch. Merges into existing
  *  config and updates the exact legacy Playwright preset.
- *  与 Claude Code 解耦:EM 配置独立存 ~/.easymint/agent/mcp.json（与 Pi 的 agentDir 同层）。
+ *  与 Claude Code 解耦:EM 配置独立存 ~/.momentum/agent/mcp.json（与 Pi 的 agentDir 同层）。
  *  首次启动时若旧共享配置(~/.claude/.claude.json)存在 → 一次性迁移导入,此后不再读写 CC 配置。 */
 export function seedDefaultMcp(): void {
   // 走生效路径：迁移未完成时旧位置才是正在被读的那份，往新位置播种会把配置劈成两份
@@ -636,7 +636,7 @@ export function seedDefaultMcp(): void {
 
 // ── Plugin marketplace seed ────────────────────────
 // Removed seedDefaultPlugins — plugin marketplace mechanism was redundant.
-// Skills are seeded by seedBundledSkills to ~/.easymint/skills/.
+// Skills are seeded by seedBundledSkills to ~/.momentum/skills/.
 
 // ── 粘贴导入解析（对齐 claude mcp add-json / 用户粘贴 README 片段的习惯） ────
 

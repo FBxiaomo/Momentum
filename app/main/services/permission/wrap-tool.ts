@@ -10,9 +10,9 @@ import { permissionErrorText } from "../../../shared/tool-presentation";
 import type { PermissionResult } from "./agent-permission-service";
 
 /** 宿主内部执行策略。Symbol 不会出现在工具 schema，也不能由模型参数伪造。 */
-export const EXECUTION_POLICY = Symbol("easymint.executionPolicy");
+export const EXECUTION_POLICY = Symbol("momentum.executionPolicy");
 // Keep the live guard in the host. ExecutionContext itself crosses the Windows IPC boundary.
-export const EXECUTION_START_CHECK = Symbol("easymint.executionStartCheck");
+export const EXECUTION_START_CHECK = Symbol("momentum.executionStartCheck");
 
 export interface ToolWrapOptions {
   canUseTool?: (

@@ -61,10 +61,10 @@ function installReloadGate(): { entered: Promise<void>; release: () => void } {
 }
 
 const roots: string[] = [];
-const originalEmHome = process.env.EASYMINT_HOME;
+const originalEmHome = process.env.MOMENTUM_HOME;
 const originalPiDir = process.env.PI_CODING_AGENT_DIR;
 afterEach(() => {
-  if (originalEmHome === undefined) delete process.env.EASYMINT_HOME; else process.env.EASYMINT_HOME = originalEmHome;
+  if (originalEmHome === undefined) delete process.env.MOMENTUM_HOME; else process.env.MOMENTUM_HOME = originalEmHome;
   if (originalPiDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = originalPiDir;
   vi.restoreAllMocks();
   reloadGateState.gate = null;
@@ -75,10 +75,10 @@ async function setupApprovedExtension() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "em-pi-gate-"));
   roots.push(root);
   vi.spyOn(os, "homedir").mockReturnValue(root);
-  const emDir = path.join(root, ".easymint");
+  const emDir = path.join(root, ".momentum");
   const agentDir = path.join(emDir, "agent");
   const cwd = path.join(root, "project");
-  process.env.EASYMINT_HOME = emDir;
+  process.env.MOMENTUM_HOME = emDir;
   process.env.PI_CODING_AGENT_DIR = agentDir;
   fs.mkdirSync(cwd, { recursive: true });
   const nativeExt = path.join(root, ".pi", "agent", "extensions", "native.ts");

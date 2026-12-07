@@ -1,9 +1,9 @@
 /**
- * Pi SDK 品牌定制：项目级配置目录 .pi → .easymint。
+ * Pi SDK 品牌定制：项目级配置目录 .pi → .momentum。
  *
  * 上游读取点固定为 `dist/config.js` 里的 `pkg.piConfig?.configDir || ".pi"`。
  * 这个补丁原来只用一个 try/catch 吞错，字段被改名或读取点被移除时会**静默失效**：
- * 配置目录回落到 .pi，用户已有项目里的 .easymint/settings.json 读不到，表现为"设置凭空丢失"。
+ * 配置目录回落到 .pi，用户已有项目里的 .momentum/settings.json 读不到，表现为"设置凭空丢失"。
  * 所以这里做两层 fail-closed 校验，且用文本特征而非版本号：
  * 上游升版本只要读取点还在就继续可用，改掉就构建期直接失败，不会带病出包。
  */
@@ -21,19 +21,19 @@ if (!fs.existsSync(target) || !fs.existsSync(configJs)) {
 if (!/piConfig\?\.configDir/.test(fs.readFileSync(configJs, "utf8"))) {
   throw new Error(
     "[patch-pi-config] 上游 dist/config.js 已不读 piConfig.configDir。" +
-      "继续构建会让项目级配置目录回落到 .pi，用户已有项目的 .easymint/ 设置将读不到。" +
+      "继续构建会让项目级配置目录回落到 .pi，用户已有项目的 .momentum/ 设置将读不到。" +
       "请更新 scripts/patch-pi-config.cjs 的定制点，并检查上游是否换了品牌化机制。",
   );
 }
 
 const pkg = JSON.parse(fs.readFileSync(target, "utf-8"));
-if (pkg.piConfig?.configDir !== ".easymint") {
-  pkg.piConfig = { ...pkg.piConfig, configDir: ".easymint" };
+if (pkg.piConfig?.configDir !== ".momentum") {
+  pkg.piConfig = { ...pkg.piConfig, configDir: ".momentum" };
   fs.writeFileSync(target, JSON.stringify(pkg, null, 2) + "\n");
-  console.log("[patch-pi-config] 已将 piConfig.configDir 设置为 .easymint:", target);
+  console.log("[patch-pi-config] 已将 piConfig.configDir 设置为 .momentum:", target);
 }
 
 const applied = JSON.parse(fs.readFileSync(target, "utf-8")).piConfig?.configDir;
-if (applied !== ".easymint") {
+if (applied !== ".momentum") {
   throw new Error(`[patch-pi-config] 写入后校验失败（当前值 ${String(applied)}），拒绝带病构建`);
 }

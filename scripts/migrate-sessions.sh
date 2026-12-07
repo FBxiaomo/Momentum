@@ -1,13 +1,13 @@
 #!/bin/bash
 # ============================================================================
-# EasyMint 会话迁移：Claude SDK JSONL → Pi SDK SessionEntry
+# Momentum 会话迁移：Claude SDK JSONL → Pi SDK SessionEntry
 #
 # 用法：
 #   bash scripts/migrate-sessions.sh
 #
 # 说明：
-#   旧会话位置: ~/.easymint/projects/<编码路径>/<sessionId>.jsonl
-#   新会话位置: ~/.easymint/sessions/<编码路径>/<sessionId>.jsonl
+#   旧会话位置: ~/.momentum/projects/<编码路径>/<sessionId>.jsonl
+#   新会话位置: ~/.momentum/sessions/<编码路径>/<sessionId>.jsonl
 #
 #   每个旧 JSONL 行是 Claude SDK 消息，新 JSONL 行是 Pi SessionEntry。
 #   本脚本：
@@ -19,14 +19,14 @@
 
 set -e
 
-OLD_DIR="$HOME/.easymint/projects"
-NEW_DIR="$HOME/.easymint/sessions"
-SESSION_TYPES="$HOME/.easymint/session-types.json"
+OLD_DIR="$HOME/.momentum/projects"
+NEW_DIR="$HOME/.momentum/sessions"
+SESSION_TYPES="$HOME/.momentum/session-types.json"
 
 MIGRATED=0
 SKIPPED=0
 
-echo "=== EasyMint 会话迁移 ==="
+echo "=== Momentum 会话迁移 ==="
 echo "旧目录: $OLD_DIR"
 echo "新目录: $NEW_DIR"
 echo ""
@@ -143,8 +143,8 @@ done
 echo "=== 迁移元数据 ==="
 
 # session-titles
-OLD_TITLES="$HOME/.easymint/session-titles.json"
-NEW_TITLES="$HOME/.easymint/session-titles.json"
+OLD_TITLES="$HOME/.momentum/session-titles.json"
+NEW_TITLES="$HOME/.momentum/session-titles.json"
 if [ -f "$OLD_TITLES" ] && [ ! -f "$NEW_TITLES" ]; then
   cp "$OLD_TITLES" "$NEW_TITLES"
   echo "✅ session-titles.json"
@@ -153,8 +153,8 @@ else
 fi
 
 # pinned-sessions
-OLD_PINNED="$HOME/.easymint/pinned-sessions.json"
-NEW_PINNED="$HOME/.easymint/pinned-sessions.json"
+OLD_PINNED="$HOME/.momentum/pinned-sessions.json"
+NEW_PINNED="$HOME/.momentum/pinned-sessions.json"
 if [ -f "$OLD_PINNED" ] && [ ! -f "$NEW_PINNED" ]; then
   cp "$OLD_PINNED" "$NEW_PINNED"
   echo "✅ pinned-sessions.json"
@@ -163,8 +163,8 @@ else
 fi
 
 # archived-sessions
-OLD_ARCHIVED="$HOME/.easymint/archived-sessions.json"
-NEW_ARCHIVED="$HOME/.easymint/archived-sessions.json"
+OLD_ARCHIVED="$HOME/.momentum/archived-sessions.json"
+NEW_ARCHIVED="$HOME/.momentum/archived-sessions.json"
 if [ -f "$OLD_ARCHIVED" ] && [ ! -f "$NEW_ARCHIVED" ]; then
   cp "$OLD_ARCHIVED" "$NEW_ARCHIVED"
   echo "✅ archived-sessions.json"

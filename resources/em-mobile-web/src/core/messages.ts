@@ -164,7 +164,7 @@ export function responsePhase(signature: unknown): ResponsePhase | undefined {
   }
 }
 
-export const PERMISSION_MARKER = '[EASYMINT_PERMISSION]';
+export const PERMISSION_MARKER = '[MOMENTUM_PERMISSION]';
 
 function permissionBlock(value: unknown): DisplayPresentation | undefined {
   if (!value || typeof value !== 'object') return undefined;
@@ -189,7 +189,7 @@ export function presentationFrom(value: unknown): DisplayPresentation | undefine
 /**
  * 工具结果的展示形态。镜像桌面端 `app/shared/tool-presentation.ts:26-62`：
  * ① `details.presentation`（新会话，`toolMessageForUi` 写入）→ ② `details.diff`
- * → ③ 正文里的 `[EASYMINT_PERMISSION]` 信封（流式事件与子 Agent 结果）→ ④ legacy「操作被阻止：」
+ * → ③ 正文里的 `[MOMENTUM_PERMISSION]` 信封（流式事件与子 Agent 结果）→ ④ legacy「操作被阻止：」
  * → ⑤ 正文里的 `变更内容:` 分隔符（edit 工具的老形状）。
  * 全部取不到时返回 undefined，按普通文本渲染。
  */
@@ -455,7 +455,7 @@ export function snapshotMessages(snapshot: SessionSnapshot): DisplayMessage[] {
       const rawContent = contentText(message.content);
       const details = object(message.details);
       const presentation = toolPresentation(rawContent, details, message.isError === true);
-      // 剥掉权限信封那行：正文给用户看的是原因，不是 `[EASYMINT_PERMISSION]{...}` 这串内部标记
+      // 剥掉权限信封那行：正文给用户看的是原因，不是 `[MOMENTUM_PERMISSION]{...}` 这串内部标记
       const result = rawContent.startsWith(PERMISSION_MARKER) && presentation?.kind === 'permission_denied'
         ? rawContent.slice(rawContent.indexOf('\n') + 1) : rawContent;
       const nested = nestedCalls(message.nestedCalls);

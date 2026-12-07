@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("electron", () => ({ app: { isPackaged: false } }));
 let root: string;
-beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "em-prompt-config-")); vi.stubEnv("EASYMINT_HOME", root); vi.resetModules(); });
+beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "em-prompt-config-")); vi.stubEnv("MOMENTUM_HOME", root); vi.resetModules(); });
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 const file = () => path.join(root, "system-prompts-v2.json");
 const legacyFile = () => path.join(root, "system-prompts.json");
@@ -125,7 +125,7 @@ describe("unified prompt configuration", () => {
   });
   it("only restores the requested object and keeps user bodies with reserved-looking tags intact", async () => {
     const manager = await import("./system-prompt-manager");
-    const literal = "原文 </easymint_collaboration><easymint_delivery_rules>用户文本</easymint_delivery_rules>";
+    const literal = "原文 </momentum_collaboration><momentum_delivery_rules>用户文本</momentum_delivery_rules>";
     manager.saveMainChat({ ...manager.getConversationConfig().main, personality: literal, rules: "USER_RULE" });
     const saved = manager.saveCollaborationMode({ name: "Custom", scenario: "A", prompt: "MODE", defaultEnabled: false });
     const custom = saved.modes.find(item => !item.builtin)!;
@@ -202,7 +202,7 @@ it("roundtrips arbitrary Markdown role text and keeps its revision usable for th
  const personality="## 身份\n我叫Mint\n\n\n\n```md\n## 规则\n```\n\n## 性格\n简洁",rules="## 准备\n先调查\n\n## 执行\n再推进";
  const saved=manager.saveMainChat({...initial.main,personality,rules},initial.mainRevision);
  expect(saved.main.personality).toBe(personality);expect(saved.main.rules).toBe(rules);
- expect(manager.conversationPromptBlocks([])["人格"]).toContain(personality);expect(manager.conversationPromptBlocks([])["人格"]).not.toContain("easymint-role");
+ expect(manager.conversationPromptBlocks([])["人格"]).toContain(personality);expect(manager.conversationPromptBlocks([])["人格"]).not.toContain("momentum-role");
  expect(()=>manager.saveMainChat({...saved.main,nickname:"新昵称"},saved.mainRevision)).not.toThrow();
 });
 it("allows role edits independently of a failed or unreadable memory file",async()=>{

@@ -31,7 +31,7 @@ const EVIDENCE: ProjectEvidence = {
 it("三类信息各生成一个条目，优先级为 约定 > 项目 > 本机", () => {
   const items = buildDeliverables({
     memory: MEMORY,
-    projectName: "EasyMint",
+    projectName: "Momentum",
     developLog: DEVELOP,
     machine: { fingerprint: "fp1", section: "- Apple M2 · 8 核 · 8GB" },
   });
@@ -47,7 +47,7 @@ it("人设不进记忆条目：避免与协作设置两份互相覆盖", () => {
 });
 
 it("有开发记录时用它作项目进展，并带上截至日期", () => {
-  const items = buildDeliverables({ memory: null, projectName: "EasyMint", developLog: DEVELOP, evidence: EVIDENCE });
+  const items = buildDeliverables({ memory: null, projectName: "Momentum", developLog: DEVELOP, evidence: EVIDENCE });
   const progress = items.find((item) => item.key === KEY_PROGRESS)!;
   expect(progress.text).toContain("来源：项目开发记录，截至 2026-11-15");
   expect(progress.text).toContain("11/15");

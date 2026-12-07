@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {createOtherSessionsTool} from "./other-sessions-tool";
-const fixture=vi.hoisted(()=>({hits:[] as Array<{tool:"easymint"|"claude"|"codex";file:string;mtime:number}>}));
+const fixture=vi.hoisted(()=>({hits:[] as Array<{tool:"momentum"|"claude"|"codex";file:string;mtime:number}>}));
 vi.mock("../pi-sdk",()=>({getDefineToolFn:async()=>(definition:unknown)=>definition}));
 vi.mock("../../utils/paths",()=>({emAgentDir:()=>"/synthetic-agent",emHome:()=>"/synthetic-em",getResourcesDir:()=>"/synthetic-resources"}));
 vi.mock("../memory/tool-sessions",async importOriginal=>({...await importOriginal<typeof import("../memory/tool-sessions")>(),discoverSessions:()=>fixture.hits}));
@@ -11,7 +11,7 @@ let root:string;
 beforeEach(()=>{root=fs.mkdtempSync(path.join(os.tmpdir(),"em-other-session-test-"));fixture.hits=[];});
 afterEach(()=>fs.rmSync(root,{recursive:true,force:true}));
 const row=(text:string)=>JSON.stringify({type:"message",message:{role:"assistant",content:[{type:"text",text}],stopReason:"stop"}});
-function source(texts:string[]){const file=path.join(root,"session.jsonl");fs.writeFileSync(file,JSON.stringify({type:"session",version:3,cwd:root})+"\n"+texts.map(row).join("\n")+"\n");fixture.hits=[{tool:"easymint",file,mtime:Date.now()}];return file;}
+function source(texts:string[]){const file=path.join(root,"session.jsonl");fs.writeFileSync(file,JSON.stringify({type:"session",version:3,cwd:root})+"\n"+texts.map(row).join("\n")+"\n");fixture.hits=[{tool:"momentum",file,mtime:Date.now()}];return file;}
 async function toolWithRef(){const tool=await createOtherSessionsTool(root),execute=async(params:Record<string,unknown>)=>{const result=await tool.execute("test",params,new AbortController().signal,undefined,{} as never);const text=result.content[0];if(text.type!=="text")throw new Error("Expected text");return JSON.parse(text.text);};const listed=await execute({action:"list"});return {execute,ref:listed.sessions[0].sessionRef};}
 it("walks every assistant record from newest to oldest, including several inside one byte window",async()=>{
  source(["FIRST", "SECOND", "THIRD"]);const {execute,ref}=await toolWithRef();let before:unknown=undefined;const seen:string[]=[];

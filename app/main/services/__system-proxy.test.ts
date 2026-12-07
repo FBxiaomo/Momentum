@@ -169,7 +169,7 @@ describe("代理检测", () => {
     expect(parseWindowsProxyOverride(winOut.replace("0x1", "0x0"))).toEqual([]);
   });
 
-  it("局域网直连可被 EASYMINT_PROXY_LAN=1 关掉，但环回永远直连", () => {
+  it("局域网直连可被 MOMENTUM_PROXY_LAN=1 关掉，但环回永远直连", () => {
     const off = { bypassLocalNetwork: false };
     expect(shouldBypassProxy("192.168.5.2", "", off)).toBe(false);
     expect(shouldBypassProxy("nas", "", off)).toBe(false);
@@ -240,10 +240,10 @@ describe("接管 fetch", () => {
     expect(calls[3].init?.dispatcher).toBe(agent);
   });
 
-  it("EASYMINT_PROXY_LAN=1：连局域网也走代理（少数环境的显式选择）", async () => {
+  it("MOMENTUM_PROXY_LAN=1：连局域网也走代理（少数环境的显式选择）", async () => {
     const { target, calls } = makeTarget();
     const agent = { name: "agent" };
-    const env: NodeJS.ProcessEnv = { EASYMINT_PROXY_LAN: "1" };
+    const env: NodeJS.ProcessEnv = { MOMENTUM_PROXY_LAN: "1" };
     installSystemProxyFetch({
       platform: "darwin", env, run: () => SCUTIL_HTTPS, createAgent: async () => agent, target,
     });
@@ -302,9 +302,9 @@ describe("接管 fetch", () => {
     expect(env.https_proxy).toBeUndefined();
   });
 
-  it("逃生阀：EASYMINT_NO_SYSTEM_PROXY=1 时不接管（即使有代理）", async () => {
+  it("逃生阀：MOMENTUM_NO_SYSTEM_PROXY=1 时不接管（即使有代理）", async () => {
     const { target, calls } = makeTarget();
-    const env: NodeJS.ProcessEnv = { EASYMINT_NO_SYSTEM_PROXY: "1" };
+    const env: NodeJS.ProcessEnv = { MOMENTUM_NO_SYSTEM_PROXY: "1" };
     const r = installSystemProxyFetch({ platform: "darwin", env, run: () => SCUTIL_HTTPS, createAgent: vi.fn(), target });
     expect(r.installed).toBe(false);
     await target.fetch("https://auth.openai.com/oauth/token");

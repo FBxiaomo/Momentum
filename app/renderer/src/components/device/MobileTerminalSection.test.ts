@@ -50,7 +50,7 @@ function stubElectron(): void {
       getStatus: async () => appStatus(),
       setEnabled: async (next: boolean) => { appEnabled = next; return appStatus(); },
       setPort: async () => appStatus(),
-      createOffer: async () => ({ uri: "easymint://pair?h=192.168.1.8&p=47778&c=ABCDEF", expiresAt: Date.now() + 90_000 }),
+      createOffer: async () => ({ uri: "momentum://pair?h=192.168.1.8&p=47778&c=ABCDEF", expiresAt: Date.now() + 90_000 }),
       listDevices: async () => [],
       revoke: async () => true,
       onChanged: () => unsubscribe,

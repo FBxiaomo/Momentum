@@ -148,8 +148,8 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
   useEffect(() => {
     const root = document.documentElement;
     const rebuild = () => {
-      monaco.editor.defineTheme("easymint", buildMonacoTheme());
-      monaco.editor.setTheme("easymint");
+      monaco.editor.defineTheme("momentum", buildMonacoTheme());
+      monaco.editor.setTheme("momentum");
     };
     const observer = new MutationObserver(rebuild);
     observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
@@ -295,11 +295,11 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
                 // 使用本地修正版 markdown 定义（标题 token = markup.heading）
                 monaco.languages.setMonarchTokensProvider("markdown", mdLanguage);
                 monaco.languages.setLanguageConfiguration("markdown", mdConf);
-                monaco.editor.defineTheme("easymint", buildMonacoTheme());
+                monaco.editor.defineTheme("momentum", buildMonacoTheme());
               }}
               onMount={handleMount}
               onChange={handleChange}
-              theme="easymint"
+              theme="momentum"
               options={{
                 fontSize: readPx("--text-detail", 13), // 阅读档(13px 基准,与旧 --text-sm 等值,默认 100% 视觉不变)
                 fontFamily: "'SF Mono', 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace",

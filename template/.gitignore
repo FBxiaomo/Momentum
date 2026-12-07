@@ -1,7 +1,7 @@
 node_modules/
 .env
 .env.local
-.easymint/
+.momentum/
 temp/
 .playwright-mcp/
 .vite/

@@ -4,7 +4,7 @@ export interface NativeAiSettings {
   autoRouting?: { planning: ModelReference; execution: ModelReference };
 }
 
-export const AUTO_MODEL_ID = "easymint-auto";
+export const AUTO_MODEL_ID = "momentum-auto";
 
 export function parseNativeAiSettings(value: unknown): NativeAiSettings {
   if (value === undefined) return {};

@@ -138,14 +138,14 @@ describe("native Pi extension discovery", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "em-pi-config-dir-"));
     roots.push(root);
     const projectPath = path.join(root, "project");
-    const pkg = path.join(projectPath, ".easymint", "npm", "node_modules", "config-dir-fixture");
+    const pkg = path.join(projectPath, ".momentum", "npm", "node_modules", "config-dir-fixture");
     const settingsDir = path.join(root, "em");
     fs.mkdirSync(path.join(pkg, "extensions"), { recursive: true });
     fs.mkdirSync(settingsDir, { recursive: true });
     fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "config-dir-fixture", version: "1.0.0", pi: { extensions: ["extensions/entry.ts"] } }));
     fs.writeFileSync(path.join(pkg, "extensions", "entry.ts"), "export default () => {};");
-    fs.writeFileSync(path.join(projectPath, ".easymint", "settings.json"), JSON.stringify({ packages: ["npm:config-dir-fixture@1.0.0"] }));
-    const items = await discoverPiExtensions({ projectPath, nativeAgentDir: path.join(root, "pi", "agent"), settingsDir, projectConfigDir: ".easymint" });
+    fs.writeFileSync(path.join(projectPath, ".momentum", "settings.json"), JSON.stringify({ packages: ["npm:config-dir-fixture@1.0.0"] }));
+    const items = await discoverPiExtensions({ projectPath, nativeAgentDir: path.join(root, "pi", "agent"), settingsDir, projectConfigDir: ".momentum" });
     expect(items.find((item) => item.name === "entry")?.status).toBe("pending");
   });
 
@@ -267,12 +267,12 @@ describe("native Pi extension discovery", () => {
     const items = await discoverPiExtensions({ projectPath, nativeAgentDir, settingsDir });
     expect(items.find((item) => item.name === "active")?.enabledInPi).toBe(true);
     expect(items.find((item) => item.name === "blocked")?.enabledInPi).toBe(false);
-    const emDir = path.join(projectPath, ".easymint");
+    const emDir = path.join(projectPath, ".momentum");
     fs.mkdirSync(path.join(emDir, "extensions"), { recursive: true });
     fs.writeFileSync(path.join(emDir, "extensions", "em-active.ts"), "export default () => {};");
     fs.writeFileSync(path.join(emDir, "extensions", "em-blocked.ts"), "export default () => {};");
     fs.writeFileSync(path.join(emDir, "settings.json"), JSON.stringify({ extensions: ["!extensions/em-blocked.ts"] }));
-    const mismatched = await discoverPiExtensions({ projectPath, nativeAgentDir, settingsDir, projectConfigDir: ".easymint" });
+    const mismatched = await discoverPiExtensions({ projectPath, nativeAgentDir, settingsDir, projectConfigDir: ".momentum" });
     expect(mismatched.find((item) => item.name === "em-active")?.enabledInPi).toBe(true);
     expect(mismatched.find((item) => item.name === "em-blocked")?.enabledInPi).toBe(false);
   });

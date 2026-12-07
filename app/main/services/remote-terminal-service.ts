@@ -306,7 +306,7 @@ export class RemoteTerminalService extends EventEmitter {
       throw new Error("电脑没有可用的局域网地址");
     }
     const code = this.registerCompactOffer(host, offer.token);
-    offer.uri = `easymint://pair?h=${encodeURIComponent(host)}&p=${offer.port}&c=${code}`;
+    offer.uri = `momentum://pair?h=${encodeURIComponent(host)}&p=${offer.port}&c=${code}`;
     return this.publicOffer(offer);
   }
 
@@ -625,7 +625,7 @@ export class RemoteTerminalService extends EventEmitter {
   }
 
   /**
-   * App 二维码的短码查表：手机扫到 `easymint://pair?h=&p=&c=` 后，连上 ws 发一条
+   * App 二维码的短码查表：手机扫到 `momentum://pair?h=&p=&c=` 后，连上 ws 发一条
    * `mobile-pair-lookup`，这里把完整载荷回给它。载荷里仍是**一次性 token**，
    * 手机拿到后再发 `mobile-pair-init`（同一连接），配对语义与长码完全一致。
    * 只回载荷、不消耗短码：手机可能因为没收到响应而重试，消费放在 init 那一步。

@@ -1,4 +1,4 @@
-// EasyMint shared liquid material. Values supplied by the platform preset.
+// Momentum shared liquid material. Values supplied by the platform preset.
 uniform float u_heightRatio;
 uniform float u_normalStep;
 uniform float u_sideWidth;

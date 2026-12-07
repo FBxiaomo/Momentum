@@ -13,9 +13,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => os.tmpdir() } }));
 
-// EASYMINT_HOME 必须在加载被测模块**之前**设好：EM_SETTINGS 是模块级常量（加载时求值）
+// MOMENTUM_HOME 必须在加载被测模块**之前**设好：EM_SETTINGS 是模块级常量（加载时求值）
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "em-mcp-approval-home-"));
-process.env.EASYMINT_HOME = home;
+process.env.MOMENTUM_HOME = home;
 const SETTINGS = path.join(home, "em-settings.json");
 
 let mcp: typeof import("./mcp-service");
@@ -27,15 +27,15 @@ afterAll(() => {
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-/** 建一个临时项目目录并写入 MCP 配置；relFile 决定作用域（.easymint/mcp.json = 项目级 / .mcp.json = 兼容来源） */
-function projectWith(servers: Record<string, unknown>, relFile = path.join(".easymint", "mcp.json")): string {
+/** 建一个临时项目目录并写入 MCP 配置；relFile 决定作用域（.momentum/mcp.json = 项目级 / .mcp.json = 兼容来源） */
+function projectWith(servers: Record<string, unknown>, relFile = path.join(".momentum", "mcp.json")): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mcp-proj-"));
   dirs.push(dir);
   writeServers(dir, servers, relFile);
   return dir;
 }
 
-function writeServers(dir: string, servers: Record<string, unknown>, relFile = path.join(".easymint", "mcp.json")): void {
+function writeServers(dir: string, servers: Record<string, unknown>, relFile = path.join(".momentum", "mcp.json")): void {
   const file = path.join(dir, relFile);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ mcpServers: servers }, null, 2));
@@ -60,7 +60,7 @@ const STDIO = (args: string[]) => ({ type: "stdio", command: "npx", args });
 describe("项目级 MCP 审批身份", () => {
   it("首次使用待确认，确认后不再待确认（项目级与项目根 .mcp.json 两种来源）", () => {
     writeApproved([]);
-    for (const rel of [path.join(".easymint", "mcp.json"), ".mcp.json"]) {
+    for (const rel of [path.join(".momentum", "mcp.json"), ".mcp.json"]) {
       const dir = projectWith({ srv: STDIO(["a"]) }, rel);
       expect(pending(dir, "srv"), rel).toBe(true);
       mcp.approveMcpServer(dir, "srv");

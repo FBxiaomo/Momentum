@@ -22,7 +22,7 @@ function compileIsWithinAllowedWrite(allowedWritePaths: string[]): (candidate: s
 describe("sandbox-runtime 补丁", () => {
   it("上游根路径 allowWrite 覆盖绝对路径", () => {
     const within = compileIsWithinAllowedWrite(["/"]);
-    expect(within("/home/u/.easymint/mcp.json")).toBe(true);
+    expect(within("/home/u/.momentum/mcp.json")).toBe(true);
     expect(within("/etc/passwd")).toBe(true);
     expect(within("/")).toBe(true);
   });
@@ -41,7 +41,7 @@ describe("sandbox-runtime 补丁", () => {
     const linux = fs.readFileSync(LINUX_FILE, "utf-8");
     const mac = fs.readFileSync(MAC_FILE, "utf-8");
     for (const source of [linux, mac]) {
-      expect(source).toContain("// EasyMint: retain executable configuration protections.");
+      expect(source).toContain("// Momentum: retain executable configuration protections.");
     }
     for (const name of [".mcp.json", ".gitconfig", ".bashrc", ".ripgreprc"]) {
       expect(fs.readFileSync(path.join(SRT_SANDBOX_DIR, "sandbox-utils.js"), "utf-8")).toContain(name);

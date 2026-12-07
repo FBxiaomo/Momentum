@@ -99,7 +99,7 @@ export const DEFAULT_DATA: ProjectFormData = {
   description: "",
   scene: "unknown",
   targets: ["web"],
-  dir: useSettingsStore.getState().defaultProjectDir || "~/EasyMintProject",
+  dir: useSettingsStore.getState().defaultProjectDir || "~/MomentumProject",
   completeness: "mvp",
   features: [],
   uiStyle: "minimalism",

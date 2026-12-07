@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
-const KEY = 'easymint.appearance'; // 仅外观偏好，允许持久化（契约 C6）
+const KEY = 'momentum.appearance'; // 仅外观偏好，允许持久化（契约 C6）
 
 function readMode(): ThemeMode {
   try {

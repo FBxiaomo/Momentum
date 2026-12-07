@@ -12,7 +12,7 @@ describe("项目开发运行区", () => {
   });
 
   function fixture(): { workspace: string; runtimes: string } {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "easymint-runtime-test-"));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "momentum-runtime-test-"));
     tempRoots.push(root);
     const workspace = path.join(root, "workspace");
     const runtimes = path.join(root, "private", "runtimes");

@@ -243,11 +243,11 @@ $('#reset').addEventListener('click', () => {
   status('已恢复光谱实验默认参数');
 });
 $('#export').addEventListener('click', () => {
-  const state = { version: 2, source: 'EasyMint Web spectral experiment', parameters: { ...effectiveParameters() }, theme: $('#theme').value, background: $('#background').value, positions, scroll: currentScroll };
+  const state = { version: 2, source: 'Momentum Web spectral experiment', parameters: { ...effectiveParameters() }, theme: $('#theme').value, background: $('#background').value, positions, scroll: currentScroll };
   const url = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'easymint-liquid-spectral.json';
+  link.download = 'momentum-liquid-spectral.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   status('参数已导出，可用“导入参数”恢复');

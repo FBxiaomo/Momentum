@@ -60,7 +60,7 @@ export function protectedCredentialPaths(platform: NodeJS.Platform = process.pla
     ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".curlrc", ".wgetrc",
     ".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".profile",
   ].map((p) => path.join(home, p));
-  // EM 自己的全局配置**单独列出**：它们的根目录可被 EASYMINT_HOME 覆盖，不能假设在 home 下——
+  // EM 自己的全局配置**单独列出**：它们的根目录可被 MOMENTUM_HOME 覆盖，不能假设在 home 下——
   // 否则换了数据目录之后，这些含凭据的文件会整批掉出保护名单（`path.join` 也不接受绝对路径拼接）。
   common.push(
     path.join(emHome(), "em-settings.json"),
@@ -94,7 +94,7 @@ export function protectedCredentialPaths(platform: NodeJS.Platform = process.pla
 
 /**
  * 能在**后续会话或开机**时执行任意代码、或**持久化影响模型行为**的载体：MCP 配置（决定下次会话
- * 启动哪些本地进程）、EasyMint 的模型/供应商设置（能把请求转发到别的端点）、自启目录（开机即执行）。
+ * 启动哪些本地进程）、Momentum 的模型/供应商设置（能把请求转发到别的端点）、自启目录（开机即执行）。
  *
  * 它们不是"系统核心"，但改一次就等于把整个判定层绕过去——所以归到"危险操作"一侧，
  * **完全访问也保留保护**（2026-09-16 用户口径：除系统核心与危险操作外全放开）。
@@ -133,16 +133,16 @@ export function protectedPersistencePaths(cwd: string, platform: NodeJS.Platform
     path.join(home, ".pam_environment"),
     path.join(home, "Library", "LaunchAgents"),
     path.join(home, "Library", "LaunchDaemons"),
-    path.join(cwd, ".easymint", "mcp.json"),
+    path.join(cwd, ".momentum", "mcp.json"),
     // 网络白名单（项目级）：改它 = 给后续所有沙盒命令放行新的出口域名。
     // 它与 MCP 配置同属"**后续执行能力**的载体"——而标准档的沙盒进程自己能写工作区，
     // 所以不保护它 = 沙盒里的进程可以自己把出口放宽（自审时发现的缺口，2026-09-17）。
-    path.join(cwd, ".easymint", "sandbox.json"),
-    // 兼容 Claude/OMP 的项目级 MCP 配置。EasyMint 只读它，但它会决定下次会话
+    path.join(cwd, ".momentum", "sandbox.json"),
+    // 兼容 Claude/OMP 的项目级 MCP 配置。Momentum 只读它，但它会决定下次会话
     // 可以启动哪些本地进程，因此不能由 Agent 通过普通文件工具持久化修改。
     path.join(cwd, ".mcp.json"),
     // 项目经验库与全局经验库同口径保护。
-    path.join(cwd, ".easymint", "experiences"),
+    path.join(cwd, ".momentum", "experiences"),
   ];
   if (platform === "win32") {
     const appData = process.env.APPDATA || path.win32.join(home, "AppData", "Roaming");
@@ -159,7 +159,7 @@ export function protectedStatePaths(): string[] {
 }
 
 /**
- * EasyMint 与 shell 的持久控制面（两者合并，标准模式用）。
+ * Momentum 与 shell 的持久控制面（两者合并，标准模式用）。
  * 它们不一定含凭据，所以仍可由只读工具检查，但普通文件工具和沙盒进程不能改写；
  * 修改应走宿主提供的专用、结构化能力。
  */
@@ -171,7 +171,7 @@ export function protectedControlPaths(cwd: string, platform: NodeJS.Platform = p
  * 该模式下"仍受保护"的目标集合（2026-09-16 用户口径：除系统核心与危险操作外全放开）。
  *
  * - 三档都保护：系统核心（`protectedWriteRoots`）+ 原始设备 + 持久化执行载体
- * - 标准与只读档额外：高敏凭据 + EasyMint 会话状态
+ * - 标准与只读档额外：高敏凭据 + Momentum 会话状态
  * - 完全访问**不再保护凭据**——用户明确要求"其他都放开"，读凭据属于他要打通的能力
  *   （`gh`/`git push`/本地 keychain 工具因此可用）；代价是提示注入也能读到，见文档说明
  */
@@ -246,7 +246,7 @@ export function buildExecutionPolicy(context: Pick<ExecutionContext, "mode" | "w
       allowUnixSockets: mode === "full" ? [] : sshAgentSockets(),
     },
     filesystem: {
-      // EasyMint 自己按绝对资源保护安全边界；工作区内 .git/config 等开发文件需要正常可写。
+      // Momentum 自己按绝对资源保护安全边界；工作区内 .git/config 等开发文件需要正常可写。
       allowGitConfig: true,
       denyRead: mode === "full" ? credentials : [...credentials, runtimesRoot],
       allowRead: mode === "full" ? [] : [runtimeRoot, ...(context.bundledRuntimeRoot ? [context.bundledRuntimeRoot] : [])],

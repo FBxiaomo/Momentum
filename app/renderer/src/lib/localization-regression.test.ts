@@ -83,7 +83,7 @@ describe("localization regression", () => {
     const summary = uiText("ui.PiImport.providersMcpServersSessionsProjectRecords", { v0: 1, v1: 0, v2: 1, v3: 2 });
     expect(summary).toBe("Providers: 1 · MCP servers: 0 · Sessions: 1 · Project records: 2");
     expect(uiText("ui.PiImport.duplicateSessions", { v0: 1 })).toBe("Duplicate sessions: 1");
-    expect(uiText("ui.PluginsTab.configurationIsStoredInEasymintMcpJson")).toContain("~/.easymint/agent/mcp.json");
+    expect(uiText("ui.PluginsTab.configurationIsStoredInMomentumMcpJson")).toContain("~/.momentum/agent/mcp.json");
     expect(uiText("ui.ProvidersTab.initialThinkingLevelForNewChatsAnd")).toContain("preferring a lower level");
   });
 
@@ -93,7 +93,7 @@ describe("localization regression", () => {
     expect(text).toContain("Mode: Standard");
     expect(text).toContain("Writing outside the workspace");
     expect(text).toContain("/用户/代码.ts");
-    expect(text).not.toContain("EASYMINT_PERMISSION");
+    expect(text).not.toContain("MOMENTUM_PERMISSION");
     expect(toolResultText("用户文件内容：原样保留")).toBe("用户文件内容：原样保留");
   });
 

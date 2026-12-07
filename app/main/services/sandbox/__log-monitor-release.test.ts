@@ -10,7 +10,7 @@ import { ensureSandbox, releaseSandbox } from "./manager";
  * 背景（2026-09-24 实测）：srt initialize 时会 spawn 一个常驻 `log stream` 收集沙盒违规事件
  * （EM 传 enableLogMonitor=true，见 manager 的 ensureSandbox），而**它的停止闭包只在
  * SandboxManager.reset() 里被调用**。EM 的退出清场此前不碰沙盒 → 该进程失去父进程（PPID=1）
- * 常驻：LaunchServices 据此把 EasyMint 记为 exited-with-subordinates，macOS 26+ 会在 Dock 上
+ * 常驻：LaunchServices 据此把 Momentum 记为 exited-with-subordinates，macOS 26+ 会在 Dock 上
  * 持续提示「仍在后台运行」。实测进程命令行形如：
  *   log stream --predicate (eventMessage ENDSWITH "<rand>_SBX") --style compact
  *

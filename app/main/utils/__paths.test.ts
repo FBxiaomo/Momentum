@@ -25,7 +25,7 @@ describe("nearestExistingDir（dialog.defaultPath 用）", () => {
   });
 
   it("多级不存在 → 上溯到最近存在的祖先（用户还没建过项目目录时的典型情形）", () => {
-    expect(nearestExistingDir(path.join(dir, "EasyMintProject"))).toBe(dir);
+    expect(nearestExistingDir(path.join(dir, "MomentumProject"))).toBe(dir);
     expect(nearestExistingDir(path.join(dir, "no1", "no2", "no3"))).toBe(dir);
   });
 

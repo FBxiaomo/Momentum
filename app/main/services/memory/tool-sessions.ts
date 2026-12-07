@@ -12,7 +12,7 @@ import path from "node:path";
 import fs from "node:fs";
 import {pathHitsAny,protectedCredentialPaths} from "../permission/access-policy";
 
-export type ToolName = "codex" | "claude" | "easymint";
+export type ToolName = "codex" | "claude" | "momentum";
 
 export interface ToolSessionHit {
   tool: ToolName;
@@ -90,7 +90,7 @@ export function listToolSessions(options: ToolScanOptions, deps: ToolScanDeps): 
     // the SDK public directory helper creates folders, which discovery must not do.
     const safe=`--${path.resolve(options.projectPath).replace(/^[/\\]/u,"").replace(/[/\\:]/gu,"-")}--`;
     const dir=path.join(options.agentDir,"sessions",safe);
-    for(const entry of deps.listDir(dir) ?? []){if(entry.isDir || !entry.name.endsWith(".jsonl"))continue;const file=path.join(dir,entry.name),mtime=deps.mtime(file);if(mtime!==null && mtime>=now-days*86400000 && mtime<=now && deps.projectOf && sameProject(deps.projectOf(file),options.projectPath))hits.push({tool:"easymint",file,mtime});}
+    for(const entry of deps.listDir(dir) ?? []){if(entry.isDir || !entry.name.endsWith(".jsonl"))continue;const file=path.join(dir,entry.name),mtime=deps.mtime(file);if(mtime!==null && mtime>=now-days*86400000 && mtime<=now && deps.projectOf && sameProject(deps.projectOf(file),options.projectPath))hits.push({tool:"momentum",file,mtime});}
   }
   return hits.sort((a,b)=>b.mtime-a.mtime);
 }

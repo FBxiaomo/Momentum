@@ -6,7 +6,7 @@
  * 本文件不写死版本号，升级 SDK 不需要改这里。
  *  - 闸门：已安装版本（node_modules 下该包 package.json 的 version）必须等于声明版本。
  *    两者不等（装了一半、声明写了 ^ 范围）即失败，所以 package.json 里必须写精确版本。
- *  - 缓存：node_modules/.cache/easymint-pi-mcp-<声明版本>.json，存补丁前的原始源码，供幂等重跑。
+ *  - 缓存：node_modules/.cache/momentum-pi-mcp-<声明版本>.json，存补丁前的原始源码，供幂等重跑。
  *    app/main/services/pi-mcp-patch.test.ts 按**同一命名**读它做夹具，并复制本脚本到临时目录运行；
  *    改命名、改 package.json 的读取路径，都要同步改那个测试（它会在临时目录里伪造 package.json）。
  *  - 复核闸门是下方 expected 的哈希表与文本锚点，不是版本号：上游动过这六个文件就失败，
@@ -44,7 +44,7 @@ const hash = source => createHash("sha256").update(source).digest("hex");
 // Generate from pristine source, not from the previously patched result. Layered patches otherwise
 // cease being idempotent as soon as a later edit changes an earlier replacement's text.
 // 文件名含版本：升级后不会误用上一版的原始源码。命名与 pi-mcp-patch.test.ts 共用，见文件头。
-const cacheFile = path.join(__dirname, `../node_modules/.cache/easymint-pi-mcp-${PI_VERSION}.json`);
+const cacheFile = path.join(__dirname, `../node_modules/.cache/momentum-pi-mcp-${PI_VERSION}.json`);
 const cached = fs.existsSync(cacheFile) ? JSON.parse(fs.readFileSync(cacheFile, "utf8")) : {};
 const originals = {}, sources = {}, current = {};
 for (const [file, checksum] of Object.entries(expected)) {

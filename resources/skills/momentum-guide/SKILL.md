@@ -1,12 +1,12 @@
 ---
-name: easymint-guide
+name: momentum-guide
 description: >-
-  EasyMint 自身的运行环境与功能讲解。用户问"它是怎么跑的""数据存在哪""权限怎么算"
+  Momentum 自身的运行环境与功能讲解。用户问"它是怎么跑的""数据存在哪""权限怎么算"
   "记忆是怎么回事""这个功能是什么/在哪"时使用；也用于需要在产品内部解释机制
   （而不是写代码）的场合。
 ---
 
-# EasyMint 运行环境与功能讲解
+# Momentum 运行环境与功能讲解
 
 用来回答"它是怎么工作的"这类问题。**讲机制讲准确，讲界面位置以当前版本为准** ——
 界面会改，机制不会天天改。用户问什么答什么，别铺开讲整套架构。
@@ -18,9 +18,9 @@ description: >-
 | 形态 | Electron 桌面应用（Windows / macOS / Linux），不是网页服务 |
 | 会话引擎 | 内置 Pi coding agent（`@earendil-works/pi-coding-agent`），主进程直接跑 AgentSession，不经外部 AI CLI |
 | 进程 | 主进程（窗口、服务、会话编排）· 渲染进程（界面）· preload（IPC 桥）· 记忆库独立 worker 线程 |
-| 会话文件 | `~/.easymint/agent/sessions/<编码后的项目路径>/<会话ID>.jsonl` |
-| 数据目录 | `~/.easymint/`：`agent/`（会话、技能）· `memory/`（MEMORY.md、来源/检索索引、事务恢复文件）· `experiences/`（经验库）· `managed-skills/` · `mcp.json` · `em-settings.json` |
-| 联网 | 模型与搜索都需要网络；主进程 HTTP **不自动跟随系统代理**，应用启动时自己接管系统代理设置（可用 `EASYMINT_NO_SYSTEM_PROXY=1` 关闭） |
+| 会话文件 | `~/.momentum/agent/sessions/<编码后的项目路径>/<会话ID>.jsonl` |
+| 数据目录 | `~/.momentum/`：`agent/`（会话、技能）· `memory/`（MEMORY.md、来源/检索索引、事务恢复文件）· `experiences/`（经验库）· `managed-skills/` · `mcp.json` · `em-settings.json` |
+| 联网 | 模型与搜索都需要网络；主进程 HTTP **不自动跟随系统代理**，应用启动时自己接管系统代理设置（可用 `MOMENTUM_NO_SYSTEM_PROXY=1` 关闭） |
 | 单实例 | 同一台机器只跑一个实例；关窗口默认最小化到托盘，后台任务继续 |
 
 ## 二、会话与上下文
@@ -52,7 +52,7 @@ description: >-
 | 概念 | 是什么 |
 | --- | --- |
 | 项目 | 一个真实目录。EM 记录路径与最近打开时间，不接管你的文件 |
-| 待办（用户） | 跨会话的想法清单，`.easymint/todos.json`，界面"待办"面板可改 |
+| 待办（用户） | 跨会话的想法清单，`.momentum/todos.json`，界面"待办"面板可改 |
 | 会话 todo | 当前这一轮的执行阶段，不逐条工具回填 |
 | 正式任务 | `task.json`：交付项、依赖、验收状态。普通"改一下"不自动建 |
 | 开发记录 | 项目内的进度真相源（导航 + 按日期明细）。**由 AI 在阶段收尾时直接写**，应用不生成 |

@@ -27,7 +27,7 @@ import { emHome } from "../utils/paths";
 const HEARTBEAT_INTERVAL = 30 * 1000; // 已连接心跳 30s(完全手动连接——仅保活,无自动重连)
 const WS_PORT = 47777; // 局域网 WS 监听端口（固定，防火墙放行一次）
 const DISCOVERABLE_TIMEOUT = 60 * 1000; // 可被发现持续 1 分钟自动停止(用户定稿)
-const SERVICE_TYPE = "easymint"; // mDNS 服务类型
+const SERVICE_TYPE = "momentum"; // mDNS 服务类型
 const PAIRED_FILE = path.join(emHome(), "paired-devices.json");
 const DEVICE_ID_FILE = path.join(emHome(), "device-id.json");
 

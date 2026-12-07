@@ -282,7 +282,7 @@ export function windowsInstallCommand(version?: string): string {
  * 继续退给 distroHint 的包名提示）。已核（2026-09-15 实查）：nixpkgs 的 `bubblewrap` / `socat` /
  * `ripgrep` 三个 by-name 位置都在（`pkgs/by-name/{bu,so,ri}/…`）。
  * 刻意**不列 Alpine（apk）**：那三个包 Alpine 确实都有，但 Electron 本身是 glibc 程序，
- * 原版 Alpine（musl）上根本跑不起来 EasyMint，列出来是误导。
+ * 原版 Alpine（musl）上根本跑不起来 Momentum，列出来是误导。
  */
 const DISTRO_MANUAL_COMMAND: Record<string, (packages: readonly string[]) => string> = {
   nixos: (packages) => `nix profile install ${packages.map((p) => `nixpkgs#${p}`).join(" ")}`,

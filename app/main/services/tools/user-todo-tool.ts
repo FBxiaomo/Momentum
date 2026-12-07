@@ -1,5 +1,5 @@
 /**
- * todo_user 工具 — 用户待办（.easymint/todos.json）增量管理。
+ * todo_user 工具 — 用户待办（.momentum/todos.json）增量管理。
  * 与 todo_write（会话执行追踪）相对：本工具管「用户的跨会话想法/计划清单」——
  * 清单属用户（UI「待办」面板同源共编辑），只允许单条增量操作（add/toggle/update/remove），
  * 禁止全量替换（会抹掉用户手动编辑的内容）。
@@ -29,7 +29,7 @@ export async function createUserTodoTool(projectPath: string): Promise<ToolDefin
     name: "todo_user",
     label: "管理用户待办",
     description:
-      "操作项目的用户待办清单（.easymint/todos.json——UI「待办」面板同源，用户跨会话的想法/计划）。"
+      "操作项目的用户待办清单（.momentum/todos.json——UI「待办」面板同源，用户跨会话的想法/计划）。"
       + "动作：list（查看）/ add（记录新想法或计划，title 必填、note 补详情）/ toggle（按 id 勾选完成或取消）"
       + "/ remove（按 id 删除）/ update（按 id 改 title/note）。"
       + "一次调用一个动作，单条增量修改——这是用户的清单，禁止全量替换或批量删除。"

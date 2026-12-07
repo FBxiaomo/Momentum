@@ -8,10 +8,10 @@ import { getResourcesDir } from "../utils/paths";
 import { createVisualSpec, parseVisualSpec, resolvedComponents, visualSpecPrompt, VISUAL_LAYOUTS, VISUAL_SPEC_VERSION, STYLE_PACK_VERSION, type VisualSelection, type VisualSpec } from "../../shared/visual-design/spec";
 import { deriveThemeCss, renderVisualDocument, VISUAL_STYLE_FILES, type VisualAssets } from "../../shared/visual-design/document";
 import { updatePrototypeHtml } from "./project-design-html";
-const DIR = '.easymint/design';
+const DIR = '.momentum/design';
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const read = (file: string) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
-const allowed = (relative: string) => relative === 'prototype/index.html' || relative === '.easymint/project-profile.json' || /^\.easymint\/design\/(?:visual-spec\.json|theme\.css|components\.css|runtime\.js|native-tokens\.json|LIQUID-(?:GLASS|USAGE)\.md|liquid-material\.agsl|liquid-material-source\.ts|liquid-webgl\.ts|liquid-android-reference\.kt|liquid-(?:app|template)-preset\.json|PORTING\.md|gallery\.html|showcase(?:-mobile)?\.html|scene-source\.html|scene-contract\.json|DESIGN\.md|motion\.html|manifest\.json|templates\/template-(?:landing|dashboard|form|detail)\.html)$/.test(relative);
+const allowed = (relative: string) => relative === 'prototype/index.html' || relative === '.momentum/project-profile.json' || /^\.momentum\/design\/(?:visual-spec\.json|theme\.css|components\.css|runtime\.js|native-tokens\.json|LIQUID-(?:GLASS|USAGE)\.md|liquid-material\.agsl|liquid-material-source\.ts|liquid-webgl\.ts|liquid-android-reference\.kt|liquid-(?:app|template)-preset\.json|PORTING\.md|gallery\.html|showcase(?:-mobile)?\.html|scene-source\.html|scene-contract\.json|DESIGN\.md|motion\.html|manifest\.json|templates\/template-(?:landing|dashboard|form|detail)\.html)$/.test(relative);
 function target(root: string, relative: string): string {
     if (!allowed(relative))
         throw new Error('Invalid managed design path');
@@ -81,7 +81,7 @@ export function loadVisualAssets(resources = getResourcesDir()): VisualAssets {
 export function readProjectDesign(root: string): VisualSpec | null {
     recoverProjectDesign(root);
     const readProfile = () => {
-        const profileText = read(target(root, '.easymint/project-profile.json'));
+        const profileText = read(target(root, '.momentum/project-profile.json'));
         return profileText === null ? undefined : JSON.parse(profileText);
     };
     // Only an explicit opt-out overrides an existing, independently usable spec.
@@ -99,7 +99,7 @@ export function projectDesignSection(root: string): string {
     const spec = readProjectDesign(root);
     if (spec)
         ensureProjectDesign(root);
-    return spec ? `\n<easymint_project_visual>\n## Project visual system\n${visualSpecPrompt(spec)}\nThe code and files in this project are authoritative. Preserve user-edited files. Never switch to the legacy blue seed templates when this contract exists.\n</easymint_project_visual>\n` : '';
+    return spec ? `\n<momentum_project_visual>\n## Project visual system\n${visualSpecPrompt(spec)}\nThe code and files in this project are authoritative. Preserve user-edited files. Never switch to the legacy blue seed templates when this contract exists.\n</momentum_project_visual>\n` : '';
 }
 /** 视觉资源不可用时保留对话，并向模型明确说明约束缺失；不把文件内容或异常原文注入提示词。 */
 export function safeProjectDesignSection(root: string): string {
@@ -108,7 +108,7 @@ export function safeProjectDesignSection(root: string): string {
         console.warn('[project-design] 视觉资源不可用：', error instanceof Error ? error.message : String(error));
         const conflict = error instanceof Error && error.message === 'Design recovery conflicts with a changed file; original files and transaction retained';
         const reason = conflict ? '视觉资源恢复与现有文件发生冲突，原文件和事务记录已保留。' : '视觉配置或资源缺失、损坏或无法读取。';
-        return `\n<easymint_project_visual>\n项目视觉约束暂不可用：${reason} 对普通对话继续处理；如果任务涉及设计或界面，先告知用户视觉约束未生效，检查现有项目文件并保留用户改动，不要假定默认视觉方案或擅自覆盖、删除设计资源。\n</easymint_project_visual>\n`;
+        return `\n<momentum_project_visual>\n项目视觉约束暂不可用：${reason} 对普通对话继续处理；如果任务涉及设计或界面，先告知用户视觉约束未生效，检查现有项目文件并保留用户改动，不要假定默认视觉方案或擅自覆盖、删除设计资源。\n</momentum_project_visual>\n`;
     }
 }
 export function saveProjectDesign(root: string, selection: VisualSelection, platformSpec?: string, resources = getResourcesDir(), retainRollback?: (rollback: () => void) => void): VisualSpec {
@@ -129,7 +129,7 @@ export function saveProjectDesign(root: string, selection: VisualSelection, plat
     files.set(`${DIR}/components.css`, assets.css);
     files.set(`${DIR}/runtime.js`, assets.runtime);
     files.set(`${DIR}/native-tokens.json`, JSON.stringify({ schemaVersion: 1, source: 'visual-spec.json', platforms: spec.selection.targets, primitive: spec.primitive, semantic: spec.semantic, components: resolvedComponents(spec), states: spec.states, material: { ...spec.material, ...(spec.selection.styleId === 'liquid-glass' ? { liquidGlass: LIQUID_PRESETS.app.parameters } : {}) } }, null, 2) + '\n');
-    files.set(`${DIR}/PORTING.md`, '# Visual implementation contract\n\nWeb/Electron: reuse theme.css, components.css and runtime.js. Read DESIGN.md and scene-contract.json first. Read scene-source.html for the matching markup and use showcase.html and showcase-mobile.html to preview both sizes. In preset mode they are the selected complete product scene: reuse its defining layout, useful controls and material layers. In brief mode they are an optional neutral base; the user brief determines composition, materials and motion, including whether animation is needed. Templates and gallery are legacy compatibility starters, not the selected direction. There is no per-style motion destination. Link the project-relative files from a prototype, or use the standalone showcase files when a single HTML file is needed. Preserve the CSS classes, component states and material layers.\n\nNative Flutter/SwiftUI/Compose/React Native: the HTML showcase is a visual and interaction reference, not an implementation to copy. Use native-tokens.json as the decision source. Translate semantic colors, typography, spacing, radii, shadows and component states into the target toolkit; prefer platform navigation, controls and motion over reproducing DOM structure. Do not copy CSS strings into native properties. Declare unsupported effects instead of silently switching styles; provide the actual target preview before claiming parity.\n\n| Web effect | Native treatment |\n| --- | --- |\n| glass / liquid-glass blur and refraction | system material or blur+tint, with a declared fallback; refraction only when the target can draw it |\n| claymorphism / skeuomorphism layered shadows and texture | native elevation/shadow layers and asset textures |\n| retro print grain / halftone | static texture asset, not a runtime CSS filter |\n| tech canvas / 3D scan | simplified static or native-rendered equivalent; declare unsupported motion |\n\nTo change an existing prototype layout, merge its content into the matching generated template first, keeping data-easymint-root and data-layout, then call set_project_design with that layout. This adoption is checked before saving.\n\nUpdate appearance through set_project_design. It preserves edited managed files by reporting a conflict. User overrides belong in a separate project stylesheet, not in the generated theme. Brand references are inspirations; use the same available font stack in preview and implementation.\n');
+    files.set(`${DIR}/PORTING.md`, '# Visual implementation contract\n\nWeb/Electron: reuse theme.css, components.css and runtime.js. Read DESIGN.md and scene-contract.json first. Read scene-source.html for the matching markup and use showcase.html and showcase-mobile.html to preview both sizes. In preset mode they are the selected complete product scene: reuse its defining layout, useful controls and material layers. In brief mode they are an optional neutral base; the user brief determines composition, materials and motion, including whether animation is needed. Templates and gallery are legacy compatibility starters, not the selected direction. There is no per-style motion destination. Link the project-relative files from a prototype, or use the standalone showcase files when a single HTML file is needed. Preserve the CSS classes, component states and material layers.\n\nNative Flutter/SwiftUI/Compose/React Native: the HTML showcase is a visual and interaction reference, not an implementation to copy. Use native-tokens.json as the decision source. Translate semantic colors, typography, spacing, radii, shadows and component states into the target toolkit; prefer platform navigation, controls and motion over reproducing DOM structure. Do not copy CSS strings into native properties. Declare unsupported effects instead of silently switching styles; provide the actual target preview before claiming parity.\n\n| Web effect | Native treatment |\n| --- | --- |\n| glass / liquid-glass blur and refraction | system material or blur+tint, with a declared fallback; refraction only when the target can draw it |\n| claymorphism / skeuomorphism layered shadows and texture | native elevation/shadow layers and asset textures |\n| retro print grain / halftone | static texture asset, not a runtime CSS filter |\n| tech canvas / 3D scan | simplified static or native-rendered equivalent; declare unsupported motion |\n\nTo change an existing prototype layout, merge its content into the matching generated template first, keeping data-momentum-root and data-layout, then call set_project_design with that layout. This adoption is checked before saving.\n\nUpdate appearance through set_project_design. It preserves edited managed files by reporting a conflict. User overrides belong in a separate project stylesheet, not in the generated theme. Brand references are inspirations; use the same available font stack in preview and implementation.\n');
     const title = spec.selection.projectName || path.basename(root);
     files.set(`${DIR}/showcase.html`, renderVisualDocument(spec, assets, { layout: 'showcase', title }));
     files.set(`${DIR}/scene-source.html`, renderVisualDocument(spec, assets, { layout: 'showcase', title, linkProjectAssets: true }));
@@ -152,7 +152,7 @@ export function saveProjectDesign(root: string, selection: VisualSelection, plat
     files.set(`${DIR}/gallery.html`, renderVisualDocument(spec, assets, { layout: 'gallery', title }));
     for (const layout of VISUAL_LAYOUTS)
         files.set(`${DIR}/templates/template-${layout}.html`, renderVisualDocument(spec, assets, { layout, title }));
-    const profileFile = '.easymint/project-profile.json';
+    const profileFile = '.momentum/project-profile.json';
     const oldProfile = before(profileFile);
     const profile = oldProfile ? JSON.parse(oldProfile) : {};
     if (platformSpec !== undefined)
@@ -215,14 +215,14 @@ export function saveCreationProjectAssets(root: string, platformSpec: string, se
         return rollback;
     }
     recoverProjectDesign(root);
-    const file = target(root, '.easymint/project-profile.json');
+    const file = target(root, '.momentum/project-profile.json');
     const entry = fs.lstatSync(file, { throwIfNoEntry: false });
     if (entry && !entry.isFile()) throw new Error('项目配置不是普通文件，已保留原件；未应用新配置');
     const previous = read(file);
     const content = JSON.stringify({ ...(previous === null ? {} : JSON.parse(previous)), platformSpec, visualSpec: null, savedAt: Date.now() }, null, 2);
     atomic(file, content);
     return () => {
-        const current = target(root, '.easymint/project-profile.json');
+        const current = target(root, '.momentum/project-profile.json');
         if (read(current) !== content) throw new Error('项目配置已被其他程序修改，保留当前内容');
         if (previous === null) fs.unlinkSync(current);
         else atomic(current, previous);

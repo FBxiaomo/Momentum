@@ -27,7 +27,7 @@ function publicPath(root: string, target: string): boolean {
   const parts = path.relative(root, target).split(path.sep);
   // The generated design gallery is a preview asset; other hidden configuration stays private.
   return parts.every((part, index) => !part.startsWith(".") ||
-    (index === 0 && part === ".easymint" && parts[1] === "design"));
+    (index === 0 && part === ".momentum" && parts[1] === "design"));
 }
 
 async function previewFile(root: string, file: string): Promise<string> {

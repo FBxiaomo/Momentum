@@ -173,9 +173,9 @@ export const DEVELOPMENT_ALLOWED_DOMAINS: readonly string[] = [
  * 否则一次真实误伤就会把用户推回"关掉沙盒"。
  *
  * 读取位置（任一存在即合并，去重）：
- * - `$EASYMINT_HOME/em-settings.json`（默认 `~/.easymint/em-settings.json`）的
+ * - `$MOMENTUM_HOME/em-settings.json`（默认 `~/.momentum/em-settings.json`）的
  *   `sandbox.extraDomains: string[]`（全局）
- * - `<工作区>/.easymint/sandbox.json` 的 `allowedDomains: string[]`（项目级，随项目走）
+ * - `<工作区>/.momentum/sandbox.json` 的 `allowedDomains: string[]`（项目级，随项目走）
  *
  * 校验与 srt 的 schema 对齐：拒绝 `*` 与 `*.com` 这类过宽模式（srt 原话：
  * "Overly broad patterns like `*.com` or `*` are not allowed for security reasons"）。
@@ -185,7 +185,7 @@ export function extraAllowedDomains(workspaceRealPath?: string): string[] {
   const collected: string[] = [];
   const candidates = [
     path.join(emHome(), "em-settings.json"),
-    workspaceRealPath ? path.join(workspaceRealPath, ".easymint", "sandbox.json") : "",
+    workspaceRealPath ? path.join(workspaceRealPath, ".momentum", "sandbox.json") : "",
   ].filter(Boolean);
   for (const file of candidates) {
     try {

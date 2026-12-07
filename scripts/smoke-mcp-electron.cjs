@@ -6,7 +6,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 app.disableHardwareAcceleration();
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "em-mcp-electron-smoke-"));
-process.env.EASYMINT_HOME = root;
+process.env.MOMENTUM_HOME = root;
 process.env.PI_CODING_AGENT_DIR = root;
 let session;
 const timeout = setTimeout(() => { console.error("[mcp-smoke] timed out"); app.exit(1); }, 20000);

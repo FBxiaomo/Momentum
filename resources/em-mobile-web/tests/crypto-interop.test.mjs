@@ -23,7 +23,7 @@ async function loadWebProtocol() {
   return import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 }
 
-const SALT = Buffer.from('easymint-remote-terminal-v1', 'utf8');
+const SALT = Buffer.from('momentum-remote-terminal-v1', 'utf8');
 function pcKeys(sharedSecret) {
   const derive = (info) => Buffer.from(crypto.hkdfSync('sha256', sharedSecret, SALT, Buffer.from(info, 'utf8'), 32));
   return { auth: derive('authentication'), c2s: derive('client-to-server'), s2c: derive('server-to-client') };
@@ -31,7 +31,7 @@ function pcKeys(sharedSecret) {
 
 test('加密参数常量与桌面端逐字一致（SALT / info / AAD）', () => {
   const source = readFileSync(path.join(root, 'src/protocol/crypto.ts'), 'utf8');
-  assert.match(source, /easymint-remote-terminal-v1/);
+  assert.match(source, /momentum-remote-terminal-v1/);
   for (const info of ['authentication', 'client-to-server', 'server-to-client']) assert.ok(source.includes(`'${info}'`), `缺 info ${info}`);
   assert.match(source, /1:\$\{direction\}:\$\{connectionId\}:\$\{sequence\}/, 'AAD 模板必须与 remote-crypto.ts 一致');
   assert.match(source, /pair:\$\{token\}/, '配对码 HMAC 输入必须一致');

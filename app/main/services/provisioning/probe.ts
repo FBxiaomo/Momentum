@@ -266,7 +266,7 @@ export async function probeEnvironment(
         const args = linuxSandboxProbeArgs();
         out = probe({ id: "userns", label: "", impact: USERNS_IMPACT, args, candidates: ["bwrap", "/usr/bin/bwrap"] });
       } catch (error) {
-        helperFailure = `应用内置隔离组件不可用，请重新安装 EasyMint：${error instanceof Error ? error.message : String(error)}`;
+        helperFailure = `应用内置隔离组件不可用，请重新安装 Momentum：${error instanceof Error ? error.message : String(error)}`;
         out = { status: "unknown" };
       }
       const ok = out.status === "ok";

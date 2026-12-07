@@ -41,7 +41,7 @@ export function sectionText(content: string, title: string): string | null {
   if (!range) return null;
   const body = content.split("\n").slice(range.start, range.end).join("\n").trim();
   if((ROLE_SECTIONS as readonly string[]).includes(title)){
-    const lines=body.split("\n"),first=/^(`{3,})easymint-role$/u.exec(lines[0] ?? "");
+    const lines=body.split("\n"),first=/^(`{3,})momentum-role$/u.exec(lines[0] ?? "");
     if(first && lines.at(-1)===first[1])return lines.slice(1,-1).join("\n").trim() || null;
   }
   return body || null;
@@ -51,7 +51,7 @@ export function sectionText(content: string, title: string): string | null {
 export function encodeRoleBody(body:string):string {
  const text=body.trim();if(!text)return "";
  const longest=Math.max(2,...(text.match(/`+/gu) ?? []).map(run=>run.length));const fence="`".repeat(longest+1);
- return `${fence}easymint-role\n${text}\n${fence}`;
+ return `${fence}momentum-role\n${text}\n${fence}`;
 }
 
 /** 写入/替换某节正文；节不存在时追加到文件末尾。 */

@@ -24,7 +24,7 @@ vi.mock("./pi-extension-ui", () => ({ createPiExtensionUi: () => ({
   }),
 }) }));
 
-const priorHome = process.env.EASYMINT_HOME;
+const priorHome = process.env.MOMENTUM_HOME;
 const priorPi = process.env.PI_CODING_AGENT_DIR;
 let root: string | undefined;
 let server: http.Server | undefined;
@@ -35,7 +35,7 @@ afterEach(async () => {
   server?.closeAllConnections();
   await new Promise<void>(resolve => server ? server.close(() => resolve()) : resolve()); server = undefined;
   if (root) fs.rmSync(root, { recursive: true, force: true });
-  if (priorHome === undefined) delete process.env.EASYMINT_HOME; else process.env.EASYMINT_HOME = priorHome;
+  if (priorHome === undefined) delete process.env.MOMENTUM_HOME; else process.env.MOMENTUM_HOME = priorHome;
   if (priorPi === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = priorPi;
   ui.opened.mockClear(); ui.inputAborted.mockClear(); ui.pauseBrowser = false;
 });
@@ -91,9 +91,9 @@ async function startFixture(phase?: "metadata" | "registration" | "token" | "rec
   base = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
   root = fs.mkdtempSync(path.join(os.tmpdir(), "em-mcp-oauth-"));
   const cwd = path.join(root, "project"), agentDir = path.join(root, "agent");
-  process.env.EASYMINT_HOME = root; process.env.PI_CODING_AGENT_DIR = agentDir;
-  fs.mkdirSync(path.join(cwd, ".easymint"), { recursive: true });
-  fs.writeFileSync(path.join(cwd, ".easymint/mcp.json"), JSON.stringify({ mcpServers: { oauth: { type: "http", url: base + "/mcp", oauth: true, callbackPort: await freePort(), timeout: 1500 } } }));
+  process.env.MOMENTUM_HOME = root; process.env.PI_CODING_AGENT_DIR = agentDir;
+  fs.mkdirSync(path.join(cwd, ".momentum"), { recursive: true });
+  fs.writeFileSync(path.join(cwd, ".momentum/mcp.json"), JSON.stringify({ mcpServers: { oauth: { type: "http", url: base + "/mcp", oauth: true, callbackPort: await freePort(), timeout: 1500 } } }));
   approveMcpServer(cwd, "oauth");
   return { cwd, agentDir, base, grants, blocking };
 }
@@ -163,7 +163,7 @@ describe("native MCP OAuth GUI bridge", () => {
 
   it("logout does not wait for an unrelated server startup", async () => {
     const { cwd, agentDir } = await startFixture();
-    const file = path.join(cwd, ".easymint/mcp.json");
+    const file = path.join(cwd, ".momentum/mcp.json");
     const config = JSON.parse(fs.readFileSync(file, "utf8"));
     const marker = path.join(root!, "slow.pid");
     config.mcpServers.slow = { type: "stdio", command: process.execPath,
@@ -180,7 +180,7 @@ describe("native MCP OAuth GUI bridge", () => {
 
   it("logout cancels post-authorization MCP initialize and allows signing in again", async () => {
     const { cwd, agentDir, base, blocking } = await startFixture("reconnect");
-    const file = path.join(cwd, ".easymint/mcp.json");
+    const file = path.join(cwd, ".momentum/mcp.json");
     const config = JSON.parse(fs.readFileSync(file, "utf8"));
     config.mcpServers.oauth.timeout = 30000; config.mcpServers.oauth.requestTimeoutSeconds = 30;
     fs.writeFileSync(file, JSON.stringify(config)); approveMcpServer(cwd, "oauth");

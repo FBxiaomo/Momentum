@@ -31,7 +31,7 @@ interface DiscoveryOptions {
   projectPath?: string;
   nativeAgentDir?: string;
   settingsDir?: string;
-  projectConfigDir?: ".pi" | ".easymint";
+  projectConfigDir?: ".pi" | ".momentum";
 }
 
 const runtimeErrors = new Map<string, string>();
@@ -158,8 +158,8 @@ function fingerprint(file: string): string {
   for (let i = 0; !directoryEntry && i < 5; i++) {
     const manifest = path.join(dir, "package.json");
     if (fs.existsSync(manifest)) { root = dir; packageRoot = true; break; }
-    if (path.basename(dir) === "extensions" && ["agent", ".pi", ".easymint"].includes(path.basename(path.dirname(dir)))) break;
-    if ([".pi", ".easymint"].includes(path.basename(dir))) break;
+    if (path.basename(dir) === "extensions" && ["agent", ".pi", ".momentum"].includes(path.basename(path.dirname(dir)))) break;
+    if ([".pi", ".momentum"].includes(path.basename(dir))) break;
     const parent = path.dirname(dir);
     if (parent === dir) break;
     dir = parent;
@@ -284,7 +284,7 @@ function fingerprint(file: string): string {
   return hash.digest("hex");
 }
 
-function projectSettingsForPi(projectPath: string, configDir: ".pi" | ".easymint", installedPath: (source: string) => string | undefined, userInstalledPath: (source: string) => string | undefined, userPackages: unknown[]): string {
+function projectSettingsForPi(projectPath: string, configDir: ".pi" | ".momentum", installedPath: (source: string) => string | undefined, userInstalledPath: (source: string) => string | undefined, userPackages: unknown[]): string {
   const piDir = path.join(projectPath, configDir);
   const raw = readSettings(path.join(piDir, "settings.json"));
   const localize = (source: string): string => {
@@ -366,7 +366,7 @@ export async function discoverPiExtensions(options: DiscoveryOptions = {}): Prom
   const manager = new sdk.DefaultPackageManager({ cwd: projectPath ?? os.homedir(), agentDir: nativeAgentDir, settingsManager: settings });
   const unavailable = new Set<string>();
   const resolved = await manager.resolve(async (source) => { unavailable.add(source); return "skip"; });
-  const wrongProjectDir = projectConfigDir === ".pi" ? ".easymint" : ".pi";
+  const wrongProjectDir = projectConfigDir === ".pi" ? ".momentum" : ".pi";
   const resources: ResolvedResource[] = resolved.extensions.filter((item) => !projectPath || !item.path.startsWith(path.join(projectPath, wrongProjectDir) + path.sep));
   const approved = readApprovals(settingsDir);
   const seen = new Set<string>();
@@ -440,11 +440,11 @@ export async function discoverAvailableExtensions(options: DiscoveryOptions = {}
   const emOptions = {
     ...options,
     nativeAgentDir: path.join(options.settingsDir ?? emHome(), "agent"),
-    projectConfigDir: ".easymint" as const,
+    projectConfigDir: ".momentum" as const,
   };
   const scans = await Promise.allSettled([discoverPiExtensions(options), discoverPiExtensions(emOptions)]);
   const errorRow = (origin: "pi" | "em", error: unknown): PiExtensionInfo => ({
-    id: `${origin}:settings-error`, name: `${origin === "pi" ? "原生 Pi" : "EasyMint"} 扩展配置`,
+    id: `${origin}:settings-error`, name: `${origin === "pi" ? "原生 Pi" : "Momentum"} 扩展配置`,
     path: origin === "pi" ? path.join(options.nativeAgentDir ?? path.join(os.homedir(), ".pi", "agent"), "settings.json") : path.join(emOptions.nativeAgentDir, "settings.json"),
     scope: "user", source: "settings", origin, enabledInPi: false, approved: false,
     fingerprint: "", status: "error", error: error instanceof Error ? error.message : String(error),

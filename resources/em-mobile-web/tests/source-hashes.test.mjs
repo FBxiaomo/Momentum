@@ -16,7 +16,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const mobileSrc = process.env.EASYMINT_MOBILE_SRC || path.resolve(root, '../../../EasyMintMobile/src');
+const mobileSrc = process.env.MOMENTUM_MOBILE_SRC || path.resolve(root, '../../../MomentumMobile/src');
 const manifest = JSON.parse(readFileSync(path.join(root, 'src/core/SOURCE_HASHES.json'), 'utf8'));
 
 const sha256Of = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');

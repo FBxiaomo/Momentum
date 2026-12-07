@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.join(__dirname, "..", "node_modules", "@anthropic-ai", "sandbox-runtime", "dist", "sandbox");
-const marker = "// EasyMint: retain executable configuration protections.";
+const marker = "// Momentum: retain executable configuration protections.";
 const patches = [
   {
     file: "macos-sandbox-utils.js",

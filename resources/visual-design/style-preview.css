@@ -1,4 +1,4 @@
-/* Independent product samples; the EasyMint workbench keeps its own semantic tokens. */
+/* Independent product samples; the Momentum workbench keeps its own semantic tokens. */
 .style-preview { position: relative; height: 226px; overflow: hidden; background: var(--color-surface-alt); user-select: none; }
 .style-preview-artboard { position: absolute; top: 50%; left: 50%; transform-origin: center; }
 .style-preview.is-interactive { height: min(610px, calc(100dvh - 250px)); min-height: 280px; border-radius: var(--radius-lg); }

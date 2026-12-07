@@ -92,7 +92,7 @@ describe("自动更新失败的阶段归因", () => {
       autoUpdaterInternals.setupListeners();
       mocks.emitter.emit("update-downloaded", { version: "9.9.9" });
       installUpdate();
-      expect(mocks.openExternal).toHaveBeenCalledWith("https://github.com/tianemon/EasyMint/releases/latest");
+      expect(mocks.openExternal).toHaveBeenCalledWith("https://github.com/tianemon/Momentum/releases/latest");
       expect(mocks.emitter.quitAndInstall).not.toHaveBeenCalled();
       await vi.waitFor(() => expect(mocks.sent.at(-1)).toMatchObject({ status: "idle" }));
     } finally {

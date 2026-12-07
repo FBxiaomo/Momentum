@@ -143,13 +143,13 @@ export function ProjectPage(): JSX.Element {
           if (!p.exists) {
             setProjectPath("");
             setProjectName(p.name);
-            document.title = uiText("ui.ProjectPage.projectDeletedEasymint");
+            document.title = uiText("ui.ProjectPage.projectDeletedMomentum");
             return;
           }
           setDeferSandboxPrewarm(p.creationKind === "blank");
           setProjectPath(p.path);
           setProjectName(p.name);
-          document.title = `${p.name} — EasyMint`;
+          document.title = `${p.name} — Momentum`;
           if (shouldRememberProject(location.search)) window.electronAPI.settings.setLastProject(projectId);
           // 加载项目开发状态 + 同步任务（集中式 refreshAll）
           refreshAll(p.path);
@@ -166,13 +166,13 @@ export function ProjectPage(): JSX.Element {
         }
       });
     } else {
-      document.title = "EasyMint";
+      document.title = "Momentum";
     }
     return () => { current = false; };
   }, [projectId, projectReload]);
 
   useEffect(() => {
-    if (projectId && !projectExists && projectName) document.title = uiText("ui.ProjectPage.projectDeletedEasymint");
+    if (projectId && !projectExists && projectName) document.title = uiText("ui.ProjectPage.projectDeletedMomentum");
   }, [projectId, projectExists, projectName, locale]);
 
   // tab 切换 → 会话列表选中态跟随:当前 tab 是哪个会话,列表选中哪个;
@@ -375,7 +375,7 @@ export function ProjectPage(): JSX.Element {
     }
     // 二次确认：提醒用户 EM 将关闭
     const ok = await confirmDialog({
-      title: uiText("ui.ProjectPage.renamingWillCloseEasymintContinue"),
+      title: uiText("ui.ProjectPage.renamingWillCloseMomentumContinue"),
       message: uiText("ui.ProjectPage.newNameNewPathSaveYourWork", { v0: trimmed, v1: projectPath.replace(/[^/]+$/, trimmed) }),
       confirmText: uiText("ui.SessionHistory.rename"),
       danger: true,
@@ -537,7 +537,7 @@ export function ProjectPage(): JSX.Element {
             {renamePhase === "input" ? (
               <>
                 <p className="px-5 pb-3 text-xs text-text-secondary">
-                  {uiText("ui.ProjectPage.easymintWillCloseCopyTheProjectTo")}</p>
+                  {uiText("ui.ProjectPage.momentumWillCloseCopyTheProjectTo")}</p>
                 <div className="px-5 pb-4">
                   <label className="block text-xs text-text-secondary mb-1.5">{uiText("ui.ProjectPage.newName")}</label>
                   <input
@@ -575,7 +575,7 @@ export function ProjectPage(): JSX.Element {
                   {renamePhase === "copying" ? uiText("ui.ProjectPage.copyingProjectFiles") : uiText("ui.ProjectPage.finishing")}
                 </p>
                 <p className="text-xs text-text-secondary">
-                  {renamePhase === "copying" ? uiText("ui.ProjectPage.largeProjectsMayTakeAWhile") : uiText("ui.ProjectPage.easymintWillRestartShortly")}
+                  {renamePhase === "copying" ? uiText("ui.ProjectPage.largeProjectsMayTakeAWhile") : uiText("ui.ProjectPage.momentumWillRestartShortly")}
                 </p>
                 <div className="mt-4 w-full bg-surface-alt rounded-full h-1.5 overflow-hidden">
                   <div className="h-full bg-accent rounded-full animate-progress-indeterminate" style={{ width: "40%" }} />

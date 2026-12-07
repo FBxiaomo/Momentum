@@ -9,9 +9,9 @@ import type { BrowserWindow } from "electron";
  * 窗口尺寸在重启后被重置。现在：有记录 → 恢复用户最后一次的状态；无记录（首次启动）→ 调用方
  * 保持既有默认行为（macOS 仍「启动即铺满」）。
  *
- * 落盘位置 `userData/window-state.json`：userData 已被重定向到 `~/.easymint/electron`
+ * 落盘位置 `userData/window-state.json`：userData 已被重定向到 `~/.momentum/electron`
  * （见 index.ts 的 `app.setPath("userData", …)`），与 `update-downloaded.json` 同一处——属应用
- * 自身的 UI 状态，不是需要登记与保护的 `~/.easymint` 业务数据，故 check:em-home 无需登记。
+ * 自身的 UI 状态，不是需要登记与保护的 `~/.momentum` 业务数据，故 check:em-home 无需登记。
  *
  * 只服务主窗口：多窗口共存时同一份记录会被互相覆盖，且恢复旧几何会让新窗口叠在主窗口上。
  */

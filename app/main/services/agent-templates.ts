@@ -56,7 +56,7 @@ export function seedDefaults(): string | undefined { return initializePromptConf
 // ═══════════════════════════════════════════════════════════════════════════════
 
 /**
- * Escalation file format (.easymint/escalation.json).
+ * Escalation file format (.momentum/escalation.json).
  * Builder/Evaluator write this when blocked. Mint reads it and reports to user.
  */
 export interface Escalation {
@@ -70,7 +70,7 @@ export interface Escalation {
 }
 
 /**
- * Decision file format (.easymint/decision.json).
+ * Decision file format (.momentum/decision.json).
  * Mint writes this after user makes a decision, then Mint continues task execution.
  */
 export interface Decision {

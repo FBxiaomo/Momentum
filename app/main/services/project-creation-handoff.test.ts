@@ -14,7 +14,7 @@ vi.mock("./pi-session",()=>({createPiSession:(...args:unknown[])=>state.created(
 const fixtures:Array<{root:string;service:AgentService}>=[];
 afterEach(async()=>{for(const fixture of fixtures.splice(0)){await fixture.service.shutdown();fs.rmSync(fixture.root,{recursive:true,force:true});}vi.unstubAllEnvs();vi.restoreAllMocks();state.cache.clear();state.created.mockReset();state.disposed.mockReset();state.broadcast.mockReset();state.modes=[];});
 async function setup(){
- const root=fs.mkdtempSync(path.join(os.tmpdir(),"em-creation-handoff-"));vi.stubEnv("EASYMINT_HOME",root);
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"em-creation-handoff-"));vi.stubEnv("MOMENTUM_HOME",root);
  const {AgentService}=await import("./agent-service");const store={getDataDir:()=>root,getSettings:()=>({memory:{enabled:false,background:false}}),getProjects:()=>[]} as unknown as Store;
  let projects:unknown[]=[];store.getProjects=()=>structuredClone(projects) as ReturnType<Store["getProjects"]>;store.saveProjects=value=>{projects=structuredClone(value);};
  const service=new AgentService(store),internals=service as unknown as {getModel:()=>Promise<unknown>;buildExtraTools:()=>Promise<unknown>;buildSystemPrompt:()=>string;launchPrompt:(...args:unknown[])=>void;activeChats:Map<string,unknown>};

@@ -8,7 +8,7 @@ import { rollbackImageContextBranch } from "./image-context-rollback";
 
 describe("SDK 图片上下文编辑", () => {
   it("保留原始聊天记录，重开后仍只把文字发给模型", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "easymint-image-context-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "momentum-image-context-"));
     try {
       const manager = SessionManager.create(dir, dir);
       const original = [
@@ -32,7 +32,7 @@ describe("SDK 图片上下文编辑", () => {
   });
 
   it("失败回合撤回后先整理历史图再重发，重开不会留下两条提问", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "easymint-image-retry-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "momentum-image-retry-"));
     try {
       const manager = SessionManager.create(dir, dir);
       const imageContent = [{ type: "text" as const, text: "[Image #1: /tmp/diagram.png]" }, { type: "image" as const, data: "AAAA", mimeType: "image/png" }];
@@ -67,7 +67,7 @@ describe("SDK 图片上下文编辑", () => {
   });
 
   it("图片编辑中断后把原分支写回磁盘，重开仍能看到原图", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "easymint-image-rollback-"));
+    const dir = mkdtempSync(path.join(tmpdir(), "momentum-image-rollback-"));
     try {
       const manager = SessionManager.create(dir, dir);
       const original = [{ type: "text" as const, text: "图" }, { type: "image" as const, data: "AAAA", mimeType: "image/png" }];

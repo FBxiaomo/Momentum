@@ -2,20 +2,20 @@ import { describe, expect, it, vi } from "vitest";
 import { PROJECT_CREATION_GUIDE_KEY, PROJECT_CREATION_GUIDE_REPLAY_KEY, projectCreationGuideMode, resetOnboardingProgress } from "./onboarding-progress";
 
 function progress() {
-  const values = new Map([["easymint_setup_complete", "true"], [PROJECT_CREATION_GUIDE_KEY, "dismissed"], ["easymint_project_draft_v1", "draft"], ["unrelated", "keep"]]);
+  const values = new Map([["momentum_setup_complete", "true"], [PROJECT_CREATION_GUIDE_KEY, "dismissed"], ["momentum_project_draft_v1", "draft"], ["unrelated", "keep"]]);
   return { values, storage: { setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); } } };
 }
 describe("onboarding rerun", () => {
   it("replays the project guide without removing unrelated progress or draft data", async () => {
     const { values, storage } = progress();
-    const set = vi.fn(async (complete: boolean) => { expect(complete).toBe(false); expect(values.get("easymint_setup_complete")).toBe("true"); });
+    const set = vi.fn(async (complete: boolean) => { expect(complete).toBe(false); expect(values.get("momentum_setup_complete")).toBe("true"); });
     const session = new Map<string, string>();
     await resetOnboardingProgress(set, storage, { setItem: (key, value) => { session.set(key, value); } });
     expect(set).toHaveBeenCalledOnce();
-    expect(values.has("easymint_setup_complete")).toBe(false);
+    expect(values.has("momentum_setup_complete")).toBe(false);
     expect(values.get(PROJECT_CREATION_GUIDE_KEY)).toBe("dismissed");
     expect(session.get(PROJECT_CREATION_GUIDE_REPLAY_KEY)).toBe("true");
-    expect(values.get("easymint_project_draft_v1")).toBe("draft");
+    expect(values.get("momentum_project_draft_v1")).toBe("draft");
     expect(values.get("unrelated")).toBe("keep");
   });
   it("leaves local progress intact if the main setting cannot be reset", async () => {

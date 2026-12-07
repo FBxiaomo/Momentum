@@ -27,7 +27,7 @@ export interface ConversationConfig {
 export const CONVERSATION_CONFIG_FILE = "system-prompts-v2.json";
 export const UI_DESIGN_MODE_ID = "ui-design";
 export const DOMAIN_GUIDANCE_MODE_ID = "domain-guidance";
-export const CONVERSATION_SETTINGS_MESSAGE_TYPE = "easymint_conversation_settings";
+export const CONVERSATION_SETTINGS_MESSAGE_TYPE = "momentum_conversation_settings";
 
 export const BUILTIN_MODE_KEYS: Record<string, { name: string; scenario: string }> = {
   [UI_DESIGN_MODE_ID]: { name: "collaboration.uiDesign", scenario: "collaboration.uiDesignScenario" },

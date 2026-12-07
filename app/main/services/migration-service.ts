@@ -165,14 +165,14 @@ Pods
 DerivedData
 *.ipa
 
-# ── EasyMint 运行时数据（本机特有/可重建，不随项目迁移；run.json/issues.json/escalation.json 等项目资产保留） ──
-.easymint/shell-logs
-.easymint/templates
-.easymint/brand-tokens
+# ── Momentum 运行时数据（本机特有/可重建，不随项目迁移；run.json/issues.json/escalation.json 等项目资产保留） ──
+.momentum/shell-logs
+.momentum/templates
+.momentum/brand-tokens
 group-sessions
 group-sessions.json
 
-# ── EasyMint 项目本身（Electron 构建产物与临时文件，均可重建） ──
+# ── Momentum 项目本身（Electron 构建产物与临时文件，均可重建） ──
 dist-electron
 temp
 `;
@@ -186,7 +186,7 @@ function matchRule(rel: string, rule: string): boolean {
     return re.test(rel);
   }
   if (rule.includes("/")) {
-    // 多段路径:目录前缀匹配(如 .easymint/shell-logs 匹配其内部全部)
+    // 多段路径:目录前缀匹配(如 .momentum/shell-logs 匹配其内部全部)
     return rel.startsWith(rule + "/") || rel.endsWith(rule);
   }
   // 单段:任意层级的同名目录或文件(如 dist、node_modules 出现在子目录也排除)
@@ -392,7 +392,7 @@ class MigrationService extends EventEmitter {
       : scan.sessions;
     if (selectedFiles.length === 0) return { ok: false, error: "未选择可迁移文件——请确认勾选内容" };
 
-    // 2. 打包 zip(仅选中文件 + 选中会话,前缀 .easymint-session/ 区分,接收端识别)
+    // 2. 打包 zip(仅选中文件 + 选中会话,前缀 .momentum-session/ 区分,接收端识别)
     const transferId = `t${Date.now()}-${this.nextId++}`;
     const projectName = path.basename(path.resolve(projectPath));
     // win 文件系统不允许 \/:*?"<>| —— zip 文件名需 sanitize(与接收端 safeName 同一规则)
@@ -496,7 +496,7 @@ class MigrationService extends EventEmitter {
     return { ok: true, transferId };
   }
 
-  /** 打包 zip:选中的项目文件(相对项目根) + 选中的会话文件(前缀 .easymint-session/) */
+  /** 打包 zip:选中的项目文件(相对项目根) + 选中的会话文件(前缀 .momentum-session/) */
   private buildZip(files: ScanFileItem[], sessionFiles: string[], zipPath: string, sessionDir: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const output = fs.createWriteStream(zipPath);
@@ -508,14 +508,14 @@ class MigrationService extends EventEmitter {
       for (const f of files) {
         archive.file(f.absPath, { name: f.relPath });
       }
-      // 会话文件:.easymint-session/ 前缀(接收端识别并恢复)
+      // 会话文件:.momentum-session/ 前缀(接收端识别并恢复)
       // sessionDir 由调用方（prepareAndTransfer）在等待就绪门后取好传入——本函数在 Promise
       // executor（同步回调）里跑，自己取不了目录；编码必须是真实项目路径算出的那份，
       // 用 projectName 会解析成当前工作目录、文件找不到（实测踩坑）
       for (const name of sessionFiles) {
         const sessionAbs = path.join(sessionDir, name);
         if (fs.existsSync(sessionAbs)) {
-          archive.file(sessionAbs, { name: `.easymint-session/${name}` });
+          archive.file(sessionAbs, { name: `.momentum-session/${name}` });
         }
       }
       void archive.finalize();
@@ -698,7 +698,7 @@ class MigrationService extends EventEmitter {
       extractFailures.push(`项目文件数不匹配: 预期 ${t.manifest.fileCount} 个,实际解压 ${extractedCount} 个`);
     }
 
-    // 4. 会话恢复:从 zip 的 .easymint-session/ 里恢复(若 zip 内有)
+    // 4. 会话恢复:从 zip 的 .momentum-session/ 里恢复(若 zip 内有)
     broadcast("migration:stage", { transferId, stage: "session" });
     let sessionRestoredCount = 0;
     try {
@@ -750,8 +750,8 @@ class MigrationService extends EventEmitter {
         .pipe(unzipper.Parse())
         .on("entry", (entry: ZipEntry) => {
           const rel = entry.path.replace(/\\/g, "/");
-          // 跳过 .easymint-session/(会话单独恢复)与非法路径
-          if (rel.startsWith(".easymint-session/")) {
+          // 跳过 .momentum-session/(会话单独恢复)与非法路径
+          if (rel.startsWith(".momentum-session/")) {
             entry.autodrain();
             return;
           }
@@ -776,7 +776,7 @@ class MigrationService extends EventEmitter {
     return fileCount;
   }
 
-  /** 从 zip 恢复全部会话:读取 .easymint-session/*.jsonl → 改写 cwd → 放入全局 sessions 目录。返回恢复成功数量 */
+  /** 从 zip 恢复全部会话:读取 .momentum-session/*.jsonl → 改写 cwd → 放入全局 sessions 目录。返回恢复成功数量 */
   private async restoreSessionsFromZip(zipPath: string, projectPath: string): Promise<number> {
     let restoredCount = 0;
     // 会话目录：本方法 async，先 await 就绪门再取（消息回调是同步上下文，取不了目录）。
@@ -796,7 +796,7 @@ class MigrationService extends EventEmitter {
         .pipe(unzipper.Parse())
         .on("entry", (entry: ZipEntry) => {
           const rel = entry.path.replace(/\\/g, "/");
-          if (rel.startsWith(".easymint-session/") && rel.endsWith(".jsonl")) {
+          if (rel.startsWith(".momentum-session/") && rel.endsWith(".jsonl")) {
             const chunks: Buffer[] = [];
             entry.on("data", (d: Buffer) => chunks.push(d));
             entry.on("end", () => {

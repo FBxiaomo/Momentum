@@ -23,7 +23,7 @@ describe("统一资源策略", () => {
   const context = (mode: "standard" | "full"): ExecutionContext => ({
     mode,
     workspaceRealPath: path.resolve(cwd),
-    runtimeRoot: path.join(os.homedir(), ".easymint", "runtimes", "test-runtime"),
+    runtimeRoot: path.join(os.homedir(), ".momentum", "runtimes", "test-runtime"),
     environment: {},
     policyVersion: "2",
   });
@@ -67,7 +67,7 @@ describe("统一资源策略", () => {
 
   it("技能路径不会作为特殊禁止写入项传给沙盒", () => {
     const denied = buildExecutionPolicy(context("standard")).filesystem!.denyWrite!;
-    for (const source of [".easymint", ".claude", ".codex", ".pi", ".github", ".agents"]) {
+    for (const source of [".momentum", ".claude", ".codex", ".pi", ".github", ".agents"]) {
       expect(denied).not.toContain(path.join(cwd, source, "skills"));
     }
     expect(denied).not.toContain(path.join(os.homedir(), ".agents", "skills"));
@@ -122,19 +122,19 @@ describe("统一资源策略", () => {
     expect(credentials).toContain(path.join(emHome(), "mcp-oauth.json"));
   });
 
-  it("EasyMint 权限状态与可执行配置属于写保护控制面", () => {
+  it("Momentum 权限状态与可执行配置属于写保护控制面", () => {
     const controls = protectedControlPaths(cwd);
-    expect(controls).toContain(path.join(os.homedir(), ".easymint", "session-cache"));
-    expect(controls).toContain(path.join(cwd, ".easymint", "mcp.json"));
+    expect(controls).toContain(path.join(os.homedir(), ".momentum", "session-cache"));
+    expect(controls).toContain(path.join(cwd, ".momentum", "mcp.json"));
     expect(controls).toContain(path.join(cwd, ".mcp.json"));
     // MCP server 自述缓存：其内容会进工具说明与搜索结果，必须和 mcp.json 同级保护——
     // 否则完全访问档下可被改写，变成绕开审批门的持久化提示词注入。
     // 位置跟随 mcp.json（已归位到 agent/），两个目录都要在保护名单里。
     expect(controls).toContain(path.join(emHome(), "agent", "mcp-instructions.json"));
     expect(controls).toContain(path.join(emHome(), "mcp-instructions.json"));
-    expect(controls).toContain(path.join(os.homedir(), ".easymint", "experiences"));
-    expect(controls).toContain(path.join(os.homedir(), ".easymint", "agent-templates.json"));
-    expect(controls).toContain(path.join(os.homedir(), ".easymint", "agent", "models-store.json"));
+    expect(controls).toContain(path.join(os.homedir(), ".momentum", "experiences"));
+    expect(controls).toContain(path.join(os.homedir(), ".momentum", "agent-templates.json"));
+    expect(controls).toContain(path.join(os.homedir(), ".momentum", "agent", "models-store.json"));
 
     // 用户级 MCP 配置：已归位到 agent/（与 Pi 的 agentDir 同层）；旧位置在迁移未完成的窗口内
     // 仍会被 readUserMcpServers 回落读取，故也必须在保护名单内——漏掉等于该窗口内配置可被改写。
@@ -144,16 +144,16 @@ describe("统一资源策略", () => {
     expect(protectedPersistencePaths(cwd)).toContain(path.join(emHome(), "system-prompts-v2.json"));
     expect(protectedPersistencePaths(cwd)).toContain(path.join(emHome(), "paired-devices.json"));
     expect(protectedPersistencePaths(cwd)).toContain(path.join(emHome(), "paired-mobile-devices.json"));
-    for (const source of [".easymint", ".claude", ".codex", ".pi", ".github", ".agents"]) {
+    for (const source of [".momentum", ".claude", ".codex", ".pi", ".github", ".agents"]) {
       expect(controls).not.toContain(path.join(cwd, source, "skills"));
     }
     for (const target of [path.join(emHome(), "skills"), path.join(emHome(), "agent", "skills"), path.join(emHome(), "managed-skills"), path.join(os.homedir(), ".agents", "skills")]) {
       expect(controls).not.toContain(target);
     }
-    expect(controls).toContain(path.join(cwd, ".easymint", "experiences"));
-    // 保留原断言的另一半意思：保护面是**逐条精确列举**的，不是把 ~/.easymint 一网打尽
+    expect(controls).toContain(path.join(cwd, ".momentum", "experiences"));
+    // 保留原断言的另一半意思：保护面是**逐条精确列举**的，不是把 ~/.momentum 一网打尽
     // （uploads 是用户内容目录，明确不在控制面内）
-    expect(controls).not.toContain(path.join(os.homedir(), ".easymint", "uploads"));
+    expect(controls).not.toContain(path.join(os.homedir(), ".momentum", "uploads"));
     expect(protectedControlPaths(cwd, "win32")).toContain(path.win32.join(
       process.env.APPDATA || path.win32.join(os.homedir(), "AppData", "Roaming"),
       "Microsoft", "Windows", "Start Menu", "Programs", "Startup",

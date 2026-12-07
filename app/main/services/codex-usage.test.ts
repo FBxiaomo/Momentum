@@ -124,14 +124,14 @@ function writeAuth(entry: Record<string, unknown> | null): void {
 }
 
 beforeEach(() => {
-  process.env.EASYMINT_HOME = HOME;
+  process.env.MOMENTUM_HOME = HOME;
   clearCodexQuotaCache();
   writeAuth({ type: "oauth", access: "access-token", accountId: "acct-1", expires: Date.now() + 86400000 });
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  delete process.env.EASYMINT_HOME;
+  delete process.env.MOMENTUM_HOME;
   clearCodexQuotaCache();
 });
 

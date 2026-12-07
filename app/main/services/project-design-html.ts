@@ -38,13 +38,13 @@ function canonical(node: Html.Node): unknown {
   return node.nodeName;
 }
 function isArtwork(node: Element): boolean {
-  return attribute(node, "data-easymint-artwork") !== undefined ||
+  return attribute(node, "data-momentum-artwork") !== undefined ||
     (attribute(node, "aria-hidden") === "true" && attribute(node, "class")?.split(/\s+/).includes("sample-artwork") === true);
 }
 
 export function updatePrototypeHtml(html: string, update: PrototypeUpdate): string {
   const nodes = elements(html), patches: Patch[] = [];
-  const roots = nodes.filter(node => attribute(node, "data-easymint-root") !== undefined);
+  const roots = nodes.filter(node => attribute(node, "data-momentum-root") !== undefined);
   if (roots.length !== 1) throw new Error("Prototype root is not linked or has user changes; reconcile its visual style before updating.");
   const root = roots[0]!;
   const documentUrl = pathToFileURL(path.join(update.root, "prototype/index.html"));
@@ -57,7 +57,7 @@ export function updatePrototypeHtml(html: string, update: PrototypeUpdate): stri
   if (rootStyle !== update.previous.selection.styleId && rootStyle !== update.next.selection.styleId)
     throw new Error("Prototype root has user changes; reconcile its visual style before updating.");
   if (update.previous.selection.layout !== update.next.selection.layout && attribute(root, "data-layout") !== update.next.selection.layout)
-    throw new Error("Existing prototype layout requires a content merge: copy the chosen layout from .easymint/design/templates into prototype/index.html, retain user content and its data-layout attribute, then call set_project_design again.");
+    throw new Error("Existing prototype layout requires a content merge: copy the chosen layout from .momentum/design/templates into prototype/index.html, retain user content and its data-layout attribute, then call set_project_design again.");
 
   const scenes=nodes.filter(node=>attribute(node,"class")?.split(/\s+/).includes("sc-page"));
   for(const scene of scenes){
@@ -75,7 +75,7 @@ export function updatePrototypeHtml(html: string, update: PrototypeUpdate): stri
   }
 
   for (const resource of update.resources) {
-    const managed = nodes.filter(node => attribute(node, `data-easymint-${resource.marker}`) !== undefined);
+    const managed = nodes.filter(node => attribute(node, `data-momentum-${resource.marker}`) !== undefined);
     if (managed.length > 1 || managed.some(node => node.tagName !== resource.tag))
       throw new Error("Prototype theme has duplicate or invalid managed blocks. Nothing was overwritten.");
     if (managed.length) {
@@ -93,7 +93,7 @@ export function updatePrototypeHtml(html: string, update: PrototypeUpdate): stri
           (expectedTag === "link" && !attribute(node, "rel")?.toLowerCase().split(/\s+/).includes("stylesheet"))) return false;
         try {
           const url = new URL(reference, referenceBase);
-          return url.protocol === "file:" && fileURLToPath(url) === path.resolve(update.root, ".easymint/design", resource.file);
+          return url.protocol === "file:" && fileURLToPath(url) === path.resolve(update.root, ".momentum/design", resource.file);
         } catch { return false; }
       });
       if (!linked) throw new Error("Prototype theme is not linked or has user changes. Reconcile the managed style blocks before changing the design. Nothing was overwritten.");

@@ -114,7 +114,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
           value={draft}
           rows={1}
           enterKeyHint="enter"
-          placeholder={compacting ? '正在整理上下文，请稍候' : running ? '输入以引导当前任务…' : '给 EasyMint 发送消息…'}
+          placeholder={compacting ? '正在整理上下文，请稍候' : running ? '输入以引导当前任务…' : '给 Momentum 发送消息…'}
           disabled={compacting}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={(event) => {

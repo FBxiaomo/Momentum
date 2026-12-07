@@ -1,15 +1,15 @@
-# EasyMint
+# Momentum
 
 ## 新会话启动指引
 
-你是 EasyMint 项目的开发会话。开始工作前，按需阅读：
+你是 Momentum 项目的开发会话。开始工作前，按需阅读：
 
 | 场景 | 文档 |
 |------|------|
 | 了解整体架构与运行环境 | `private_docs/技术架构.md`（含运行环境、上下文组装、记忆机制） |
 | 了解功能规格 | `private_docs/需求文档.md` |
 | 了解当前进度 | `private_docs/开发记录.md` + `private_docs/开发记录/` |
-| 了解待办 | `.easymint/todos.json`（UI「待办」面板） |
+| 了解待办 | `.momentum/todos.json`（UI「待办」面板） |
 | 发版流程（版本号判定/发版必检/两处提交） | `private_docs/发版流程.md` |
 | 本机环境（查源码目录/CC 源码/局域网 git） | `private_docs/本机环境.md`（仅本机存在） |
 | 维护/排查记忆模块（数据在哪、注入规则、失败自愈） | `private_docs/记忆模块维护流程.md` |
@@ -47,7 +47,7 @@
 - **AI 引擎**：`pi-coding-agent`，`createAgentSession()` 长生命周期 + subscribe 事件流，非 CLI spawn
 - **主进程服务**：agent-service / project-service / file-service / skill-service / mcp-service / upload-cache / agent-templates / system-prompt-manager
 - **前端 stores**：project-status / task / tab / settings / workspace / chat-actions
-- **数据存储**：`~/.easymint/` 全局 + `<project>/.easymint/` 项目级
+- **数据存储**：`~/.momentum/` 全局 + `<project>/.momentum/` 项目级
 
 ---
 
@@ -201,7 +201,7 @@
 - **文档分级**：面向用户/公开的文档（README、对外说明）只写客观内容；内部文档（开发记录、设计）可写决策与背景；用户私有信息不写入会公开的文档
 - **落盘内容必须经模型整理**：面向人阅读的文档与正文（开发记录、笔记、报告、MEMORY.md、经验、skill、项目文档）的**语义内容只能来自模型输出**；程序只允许做三件事——包装结构（版式/模板外壳）、附加元数据（key/时间/hash）、保真复制（备份/迁移包/归档）。新增"应用自动生成文档"前先问：正文语义来自模型吗？不是就属于违规
 - **例外仅四类**：运行时状态（会话 jsonl、数据库、日志、缓存）、保真复制（备份/迁移包/`.corrupt-*`）、用户直接意图（设置、`mcp.json`、供应商配置、设备配对）、状态机字段（`task.json` 状态、任务队列、lease）与二进制产物
-- **用户待办唯一清单源**：未实施/缓做的想法与计划记录在 `.easymint/todos.json`（title/note/status），由 UI「待办」面板或 todo_user 工具维护，不裸写文件；实施完成时勾选。任务型子 Agent 无该工具时将待记录事项交回 Mint
+- **用户待办唯一清单源**：未实施/缓做的想法与计划记录在 `.momentum/todos.json`（title/note/status），由 UI「待办」面板或 todo_user 工具维护，不裸写文件；实施完成时勾选。任务型子 Agent 无该工具时将待记录事项交回 Mint
 
 ## 2.5 排查与修复
 
@@ -260,7 +260,7 @@ CodeGraph 用于**结构性**问题——谁调了谁、改动会影响什么、
 
 ## 4.1 项目概述
 
-- **项目名称**: EasyMint
+- **项目名称**: Momentum
 - **一句话描述**: Electron 桌面应用，让不懂技术的用户通过图形界面创建项目、采集需求，与 AI 对话驱动开发。
 - **核心功能**: 项目管理、需求采集、AI 对话驱动开发（基于 pi-coding-agent）、Builder/Evaluator 多 Agent 协作
 
@@ -300,7 +300,7 @@ npm run lint             # ESLint + TypeScript 类型检查
 
 ### EM 发版与独立审查
 
-- **版本号跟随 Pi**：EasyMint 的主版本号与次版本号对齐项目当前锁定的 `@earendil-works/pi-coding-agent`；Pi 主／次版本不变时，后续正常发版只递增 EasyMint 补丁号。切换到更高的 Pi 主／次版本后，首次正常发版从对应版本线的 `.0` 开始；若已发布，则使用该版本线现有最高已发布版本的下一个补丁号。用户明确指定版本时按其本次指令执行；不得自动降级或覆盖已有标签，同号重发按发版流程执行。
+- **版本号跟随 Pi**：Momentum 的主版本号与次版本号对齐项目当前锁定的 `@earendil-works/pi-coding-agent`；Pi 主／次版本不变时，后续正常发版只递增 Momentum 补丁号。切换到更高的 Pi 主／次版本后，首次正常发版从对应版本线的 `.0` 开始；若已发布，则使用该版本线现有最高已发布版本的下一个补丁号。用户明确指定版本时按其本次指令执行；不得自动降级或覆盖已有标签，同号重发按发版流程执行。
 - **发版即收口（用户明确要求，2026-10-29）**：`git push` 发布 tag 后**立刻**核对 `git status --porcelain -uall` 为空才算发版结束；发版后出现的任何改动（文案、配置、文档、脚本）都归下一版，**必须当场提交**并走同号重发或下一版本，不允许带着未提交改动离开。发版前允许存在已声明归属的在制改动，发版后不允许。教训：v1.4.4 推完才发现按钮文案还躺在工作区，被迫当晚同号重发一次。
 
 **自查 ≠ 独立审查**：什么时候另开一次按 skill `code-review` 的审查，由规模自己判断，不等提醒（2026-10-30 用户定稿；跨模块或需要重读多处上下文时交子 Agent 跑，避免被本会话既有结论带偏）——
@@ -380,7 +380,7 @@ npm run lint             # ESLint + TypeScript 类型检查
 - **严格禁止运行 `rm -rf /`、`chmod 777`、`curl | bash` 等危险命令**
 - **禁止修改 `.git/config`、系统配置、环境变量文件（除 `.env` 外）**
 - 用户可能开启了 bypass 模式跳过权限确认，你必须自行遵守以上约束
-- **不要操作 `~/.easymint/` 下的用户数据文件**
+- **不要操作 `~/.momentum/` 下的用户数据文件**
 
 ### 文档阅读时机
 
@@ -406,16 +406,16 @@ npm run lint             # ESLint + TypeScript 类型检查
 
 通用原则见本文 §2.3「影响面自查」。以下是本仓库**具体的清单与守卫**，改对应处时照这张表核对：
 
-- **落盘到 `~/.easymint`**：跑 `npm run check:em-home`（漏登记即红）——它把源码里的落盘条目与 `access-policy.ts` 三个 `protected*` 清单交叉核对，新条目须同时进 `scripts/check-em-home-paths.mjs` 的 `DECLARED` 表。判定：内容会进模型上下文或决定后续执行能力 → `persistence`；含凭据 → `credential`；只影响本机 UI → `none`（`none` 也要写理由）
+- **落盘到 `~/.momentum`**：跑 `npm run check:em-home`（漏登记即红）——它把源码里的落盘条目与 `access-policy.ts` 三个 `protected*` 清单交叉核对，新条目须同时进 `scripts/check-em-home-paths.mjs` 的 `DECLARED` 表。判定：内容会进模型上下文或决定后续执行能力 → `persistence`；含凭据 → `credential`；只影响本机 UI → `none`（`none` 也要写理由）
 - **新增工具**：只读档白名单 `agent-permission-service.ts` 的 `readonlyDenyReason` 是 **fail-closed**（新工具默认被拒——要显式声明能力，别靠兜底规则恰好拦住）；前端 `ChatBlocks.tsx` 的 `TOOL_LABELS` / `toolIconPaths` / `toolDetailLabel` / `isMcp` 与 `chat-utils.ts` 的 `displayToolAction` 都要跟上
 - **新增 MCP 字段**：`mcp-service.ts` 的 `McpServerConfig` ↔ `vite-env.d.ts` 的 `McpServerCfg` ↔ `PluginsTab.tsx` 表单三处；**纳入 `definitionFingerprint` 意味着外部改动需重新确认**，且既有 `mcpApproved` 记录会当场失配 → 必须在 CHANGELOG 交代
-- **升级/替换 Pi SDK**：`postinstall` 的三类补丁必须实际执行（用 `--ignore-scripts` 安装时手动跑 `scripts/patch-pi-config.cjs`、`patch-sandbox-runtime.cjs`、`patch-pi-mcp.cjs`）；装完确认 `node_modules/@earendil-works/pi-coding-agent/package.json` 的 `piConfig.configDir` 为 `.easymint`、`PI_CODING_AGENT_DIR` 指向 `~/.easymint/agent`——任一失效会静默退回 Pi 原生 `.pi` / `~/.pi/agent`，用户已有配置将读不到；两个配置补丁脚本都是 fail-closed，上游改读取点会直接报错。细节见 `private_docs/design/CONFIG_PATHS.md`
+- **升级/替换 Pi SDK**：`postinstall` 的三类补丁必须实际执行（用 `--ignore-scripts` 安装时手动跑 `scripts/patch-pi-config.cjs`、`patch-sandbox-runtime.cjs`、`patch-pi-mcp.cjs`）；装完确认 `node_modules/@earendil-works/pi-coding-agent/package.json` 的 `piConfig.configDir` 为 `.momentum`、`PI_CODING_AGENT_DIR` 指向 `~/.momentum/agent`——任一失效会静默退回 Pi 原生 `.pi` / `~/.pi/agent`，用户已有配置将读不到；两个配置补丁脚本都是 fail-closed，上游改读取点会直接报错。细节见 `private_docs/design/CONFIG_PATHS.md`
 - **通用规则同步维护**：先改本文件，复核范围、反例和条款一致性后，同步到 `template/AGENTS.md`。项目专属路径、实现、发布与本机约定保留在本文件。涉及系统提示词时另查 `app/shared/prompts.ts` 的实际注入路径。
 - **检查规则的实际生效路径**：区分仓库维护规则、项目模板和目标会话最终收到的指令。改动时核对来源与加载时机，分别验证涉及的新建项目或已有项目路径。
 - **桌面与手机远程协议**：改命令或事件字段时同时核对发送端、桌面转发条件和接收端。会话事件按自身会话 ID 写入，丢弃过期快照，用 A 会话持续输出时切到 B 的场景验证隔离。
 - **记录项目易错点**：保留触发条件、可见现象、正确做法与验证入口，模块细节放在对应文档。
 - **给模型看的文案**：工具描述 / `promptSnippet` / 提示词里点名的工具名与"完整 / 全部"类承诺，改实现时逐句回代码核对（按需加载后 `mcp__*` 不在首轮工具列表里，文案照旧指名会引导模型去找一个不存在的名字，多一次往返还促成重复调用）
-- 完整流程、跨版本检查与易漂移热点对见 skill `easymint-change-impact`
+- 完整流程、跨版本检查与易漂移热点对见 skill `momentum-change-impact`
 
 ## 4.5 关联文档
 
@@ -428,7 +428,7 @@ npm run lint             # ESLint + TypeScript 类型检查
 | 开发记录 | `private_docs/开发记录.md` | 头部快照 + 开发记录索引（日期→文件）；当天日志写 `private_docs/开发记录/日期.md` |
 | 方案文档 | `private_docs/design/` | 多步骤方案：按需保存、一份现行、实现后回收（见 §1.1 第 18–20 条） |
 | 发版流程 | `private_docs/发版流程.md` | 版本号判定（SemVer）、发版必检（awk notes）、两处提交、常见坑 |
-| 用户待办 | `.easymint/todos.json` | 想法/计划清单，唯一清单源（UI「待办」面板或 todo_user 工具） |
+| 用户待办 | `.momentum/todos.json` | 想法/计划清单，唯一清单源（UI「待办」面板或 todo_user 工具） |
 | 本机环境 | `private_docs/本机环境.md` | 查源码目录、CC 源码位置、局域网 git（仅本机，不进 GitHub） |
 
 ---
@@ -478,7 +478,7 @@ npm run lint             # ESLint + TypeScript 类型检查
 
 ## 5.6 发现的问题落在待办里，不留在对话里
 
-排查/开发中发现的、**不在当前任务范围**的问题与优化点（隐患、口径不一致、体验缺陷、可简化处），用 `todo_user` 记入项目待办（`.easymint/todos.json`，与 UI「待办」面板同源）：标题一句话说清，备注写现象/根因/影响/建议做法。只在回复里提一句的问题会随会话蒸发，下次没人记得。
+排查/开发中发现的、**不在当前任务范围**的问题与优化点（隐患、口径不一致、体验缺陷、可简化处），用 `todo_user` 记入项目待办（`.momentum/todos.json`，与 UI「待办」面板同源）：标题一句话说清，备注写现象/根因/影响/建议做法。只在回复里提一句的问题会随会话蒸发，下次没人记得。
 
 判据：删掉这条，将来会不会有人重新踩、重新提——会则记；顺手就能修且属纯正面收益的按 §1.1 第 8 条直接修掉，不记。
 

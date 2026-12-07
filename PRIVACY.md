@@ -6,8 +6,8 @@
 
 ## English
 
-EasyMint is a local-first desktop application. It has no account system, no telemetry, and no cloud
-service operated by the project. However, EasyMint is an AI coding agent: to answer your request it
+Momentum is a local-first desktop application. It has no account system, no telemetry, and no cloud
+service operated by the project. However, Momentum is an AI coding agent: to answer your request it
 must send content to an AI provider **that you configure yourself**. This document states exactly
 what leaves your machine, what stays local, what the agent is allowed to do, and how credentials are
 stored.
@@ -16,8 +16,8 @@ stored.
 
 | Location | Contents |
 | --- | --- |
-| `~/.easymint/` | App settings, project list, provider/model configuration, sessions, skills, logs, per-project runtimes |
-| `<project>/.easymint/` | Project configuration, rule files, accumulated experience notes, task list |
+| `~/.momentum/` | App settings, project list, provider/model configuration, sessions, skills, logs, per-project runtimes |
+| `<project>/.momentum/` | Project configuration, rule files, accumulated experience notes, task list |
 | `<project>/` (your own files) | All project source code and assets |
 
 There is no server-side storage, no cloud sync, and no account. Sessions and project data are never
@@ -87,7 +87,7 @@ Commands run in the sandbox use your real toolchain (npm, pip, cargo, git, …) 
 whatever package registries your project needs. Outbound network access is restricted by a
 domain allow-list in the standard permission mode.
 
-### 3. What EasyMint does NOT do
+### 3. What Momentum does NOT do
 
 - No telemetry, analytics or crash reporting is sent anywhere.
 - No account, no sign-in to the project, no cloud sync of projects or sessions.
@@ -112,16 +112,16 @@ one-time risk confirmation. See the "Permissions & security" section of the READ
 
 ### 5. Credential storage
 
-- **AI provider API keys and account (OAuth) tokens** — stored in plain text under `~/.easymint/`
+- **AI provider API keys and account (OAuth) tokens** — stored in plain text under `~/.momentum/`
   (`em-settings.json`, `agent/auth.json`). This is a deliberate choice, consistent with most
   comparable developer tools (`.npmrc`, `git-credentials`, `~/.aws/credentials`,
   VS Code `settings.json`): OS keychain encryption primarily protects a file that has *left* the
   machine, while any local process running as your user can decrypt it anyway.
 - **MCP OAuth credentials** — encrypted with Electron `safeStorage` (Windows DPAPI / macOS Keychain /
-  Linux libsecret) in `~/.easymint/mcp-oauth.json`. On the rare Linux setups without an available
+  Linux libsecret) in `~/.momentum/mcp-oauth.json`. On the rare Linux setups without an available
   keyring, storage falls back to plain text and a warning is logged.
 
-Practical implication: **keep `~/.easymint/` private.** Anyone who can read that directory can read
+Practical implication: **keep `~/.momentum/` private.** Anyone who can read that directory can read
 your provider credentials, and agent-read credentials end up in the model context — which is why the
 read-only and standard modes refuse to read well-known credential files at all.
 
@@ -131,19 +131,19 @@ read-only and standard modes refuse to read well-known credential files at all.
   that no data leaves your machine.
 - Clear an API key to disable the corresponding ability (web search, vision) entirely.
 - Switch to read-only mode to keep the agent from writing, executing or reaching the network.
-- Delete `~/.easymint/` and `<project>/.easymint/` to remove all local application data.
-- EasyMint is MIT-licensed — the network behaviour described here can be verified in the source.
+- Delete `~/.momentum/` and `<project>/.momentum/` to remove all local application data.
+- Momentum is MIT-licensed — the network behaviour described here can be verified in the source.
 
 ### 7. Contact
 
 Questions or corrections: open an issue at
-<https://github.com/tianemon/EasyMint/issues>.
+<https://github.com/tianemon/Momentum/issues>.
 
 ---
 
 ## 简体中文
 
-EasyMint 是**本地优先**的桌面应用：没有账号体系、没有遥测、没有项目方运营的云服务。但它是一个 AI
+Momentum 是**本地优先**的桌面应用：没有账号体系、没有遥测、没有项目方运营的云服务。但它是一个 AI
 编程 Agent——为了回答你的请求，**它必须把你配置的 AI 供应商能读懂的内容发给那家供应商**。本文说明
 哪些数据会离开本机、哪些留在本机、Agent 被允许做什么，以及凭据是怎么存的。
 
@@ -151,8 +151,8 @@ EasyMint 是**本地优先**的桌面应用：没有账号体系、没有遥测�
 
 | 位置 | 内容 |
 | --- | --- |
-| `~/.easymint/` | 应用设置、项目列表、供应商与模型配置、会话、skill、日志、项目专属运行区 |
-| `<项目>/.easymint/` | 项目配置、规则文件、经验沉淀、任务清单 |
+| `~/.momentum/` | 应用设置、项目列表、供应商与模型配置、会话、skill、日志、项目专属运行区 |
+| `<项目>/.momentum/` | 项目配置、规则文件、经验沉淀、任务清单 |
 | `<项目>/`（你自己的文件） | 全部项目源码与资源 |
 
 没有服务端存储、没有云同步、没有账号；会话与项目数据不会上传到项目方的任何设施——项目方没有这类设施。
@@ -210,7 +210,7 @@ AES-256-GCM 加密，电脑不会把项目绝对路径或 API 密钥发给手机
 沙盒里的命令用的是你真实的工具链（npm、pip、cargo、git……），因而会访问项目所需的软件源；
 标准模式下的出网按**域名白名单**放行。
 
-### 3. EasyMint 不做的事
+### 3. Momentum 不做的事
 
 - 不上报遥测、统计或崩溃信息；
 - 没有账号、不需要登录项目方、不做项目与会话的云同步；
@@ -232,14 +232,14 @@ Agent 能**读写你项目里的文件**、能**执行 shell 命令**——这�
 
 ### 5. 凭据存储
 
-- **AI 供应商的 API Key 与账号（OAuth）凭据**——以**明文**存放在 `~/.easymint/`
+- **AI 供应商的 API Key 与账号（OAuth）凭据**——以**明文**存放在 `~/.momentum/`
   （`em-settings.json`、`agent/auth.json`）。这是有意选择，与多数同类开发工具一致
   （`.npmrc`、`git-credentials`、`~/.aws/credentials`、VS Code `settings.json`）：系统钥匙串加密
   主要防的是「文件离开本机」，而本机同用户下的进程本来就能解密它。
 - **MCP 的 OAuth 凭据**——用 Electron `safeStorage`（Windows DPAPI / macOS 钥匙串 / Linux libsecret）
-  加密后存于 `~/.easymint/mcp-oauth.json`；极少数没有可用钥匙串的 Linux 环境会降级为明文并打印告警。
+  加密后存于 `~/.momentum/mcp-oauth.json`；极少数没有可用钥匙串的 Linux 环境会降级为明文并打印告警。
 
-实际含义：**请把 `~/.easymint/` 当成私密目录。** 能读该目录的人就能读走你的供应商凭据；而 Agent 读到的
+实际含义：**请把 `~/.momentum/` 当成私密目录。** 能读该目录的人就能读走你的供应商凭据；而 Agent 读到的
 凭据会进入模型上下文——这正是只读与标准模式**直接拒绝读取**已知凭据文件的原因。
 
 ### 6. 你可以怎么控制
@@ -247,9 +247,9 @@ Agent 能**读写你项目里的文件**、能**执行 shell 命令**——这�
 - 自选供应商、端点与模型；也可以填本地 / 自建 OpenAI 兼容端点，让数据不出本机。
 - 清空某个 Key 即彻底停用对应能力（联网搜索、视觉识图）。
 - 切到只读模式，Agent 就无法写文件、执行命令或联网。
-- 删除 `~/.easymint/` 与 `<项目>/.easymint/` 即清除全部本地应用数据。
+- 删除 `~/.momentum/` 与 `<项目>/.momentum/` 即清除全部本地应用数据。
 - 本项目以 MIT 开源——上面描述的联网行为都可以在源码里核对。
 
 ### 7. 联系方式
 
-问题或更正：到 <https://github.com/tianemon/EasyMint/issues> 提 issue。
+问题或更正：到 <https://github.com/tianemon/Momentum/issues> 提 issue。

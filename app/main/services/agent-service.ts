@@ -847,7 +847,7 @@ export class AgentService {
   private buildSystemPrompt(projectPath: string, _isDesigner?: boolean, _opts?: { worker?: boolean; memoryInstalled?: boolean; collaborationModeIds?: string[] }): string {
     const parts: string[] = [];
 
-    parts.push("你运行在 EasyMint 桌面应用中。当前身份由主对话配置或任务调度提供；实际工具、权限与宿主事件以运行时为准。");
+    parts.push("你运行在 Momentum 桌面应用中。当前身份由主对话配置或任务调度提供；实际工具、权限与宿主事件以运行时为准。");
 
     // skill 注入已收敛到 Pi 原生 <available_skills>（pi-session skillsOverride 并入四来源），
     // EM 自拼 skills 段（buildSkillsPrompt）退役——避免双重注入

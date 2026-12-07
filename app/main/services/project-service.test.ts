@@ -2,7 +2,7 @@
  * project-service 单测 —— 打开项目弹窗的「最近打开」排序。
  *
  * 隔离方式：Store 传入临时目录作 baseDir（projects.json / em-settings.json 都落在那里），
- * 不碰用户真实的 ~/.easymint。electron 只用到 shell（delete 路径），本文件用不到但需存在。
+ * 不碰用户真实的 ~/.momentum。electron 只用到 shell（delete 路径），本文件用不到但需存在。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
@@ -89,7 +89,7 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
   let prevAgentDir: string | undefined;
 
   beforeEach(() => {
-    // 隔离 agent 目录：会话目录由 PI_CODING_AGENT_DIR 决定，不能碰用户真实 ~/.easymint/agent
+    // 隔离 agent 目录：会话目录由 PI_CODING_AGENT_DIR 决定，不能碰用户真实 ~/.momentum/agent
     agentDir = path.join(tmpDir, "agent");
     prevAgentDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -98,7 +98,7 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
   afterEach(async () => {
     // 兜底等待：本组有「未就绪」用例会调 update() → 搬迁被 deferSessionDirRename 挂到预热完成之后
     // （fire-and-forget 的 async IIFE）。若不等它，补偿会在下面 env 还原**之后**才跑 → 用真实
-    // agentDir 算路径 → 往用户真实的 ~/.easymint/agent/sessions 里 mkdir 空壳
+    // agentDir 算路径 → 往用户真实的 ~/.momentum/agent/sessions 里 mkdir 空壳
     // （实测：每跑一次套件多 1~2 个 `--var-folders-...-T-em-project-svc-*--` 目录）。
     // 等待本身也让「延后补偿确实补做」这件事在本组内被真正跑到。
     try {

@@ -92,7 +92,7 @@ test('安装到桌面契约：manifest / apple meta / icon 齐全且产物含新
     ['mobile-web-app-capable', 'yes'],
     // 主屏内容要延伸到状态栏下方（再用 safe-area 留白）；default 会在顶部切一条硬底色带
     ['apple-mobile-web-app-status-bar-style', 'black-translucent'],
-    ['apple-mobile-web-app-title', 'EasyMint'],
+    ['apple-mobile-web-app-title', 'Momentum'],
   ];
   for (const [name, content] of metas) {
     assert.match(html, new RegExp(`<meta name="${name}" content="${content}"`), `缺 meta ${name}`);
@@ -101,8 +101,8 @@ test('安装到桌面契约：manifest / apple meta / icon 齐全且产物含新
   assert.doesNotMatch(html, /https?:\/\//, 'HTML 不得出现外部绝对 URL');
   // manifest 关键字段合法，icons 指向真实存在的相对 PNG。
   const manifest = JSON.parse(readFileSync(path.join(dist, 'manifest.webmanifest'), 'utf8'));
-  assert.equal(manifest.name, 'EasyMint', 'manifest.name');
-  assert.equal(manifest.short_name, 'EasyMint', 'manifest.short_name');
+  assert.equal(manifest.name, 'Momentum', 'manifest.name');
+  assert.equal(manifest.short_name, 'Momentum', 'manifest.short_name');
   assert.equal(manifest.display, 'standalone', 'manifest.display 必须 standalone');
   // 不写 start_url：iOS 主屏启动会用它覆盖当前 URL，把 #p= 短码丢掉
   assert.ok(!('start_url' in manifest), 'manifest 不应包含 start_url');

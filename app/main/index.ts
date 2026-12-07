@@ -23,15 +23,15 @@ import {
 } from "./services/auto-updater";
 import { readWindowState, trackWindowState, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH } from "./services/window-state";
 
-// 统一配置目录：所有 Pi SDK 和 EM 数据都在 ~/.easymint/ 下
-// agentDir 用 ~/.easymint/agent（严格对应 Pi 默认的 ~/.pi/agent 层级，不再有 pi/pi-agent 子目录）
+// 统一配置目录：所有 Pi SDK 和 EM 数据都在 ~/.momentum/ 下
+// agentDir 用 ~/.momentum/agent（严格对应 Pi 默认的 ~/.pi/agent 层级，不再有 pi/pi-agent 子目录）
 const EM_HOME = emHome();
 // The launcher must restore hidden windows instead of starting another background instance.
 // Set the data path first so dev:isolated retains its independent instance lock.
 app.setPath("userData", path.join(EM_HOME, "electron"));
 if(!app.requestSingleInstanceLock())app.exit(0);
 process.env.PI_CODING_AGENT_DIR = path.join(EM_HOME, "agent");
-// Pi SDK 品牌定制：项目级配置目录 .pi → .easymint（官方定制点 piConfig.configDir）。
+// Pi SDK 品牌定制：项目级配置目录 .pi → .momentum（官方定制点 piConfig.configDir）。
 // 改由 scripts/patch-pi-config.cjs 在 postinstall 阶段写入，打包产物自带该值。
 // 这里只读不写：app 包已做 ad-hoc 签名（mac.identity: "-"），运行时改包内任何文件
 // 都会失效 _CodeSignature/CodeResources，下次启动被 Gatekeeper 判为"已损坏"。
@@ -44,9 +44,9 @@ try {
     .find((candidate) => fs.existsSync(candidate));
   if (sdkPkgPath) {
     const sdkPkg = JSON.parse(fs.readFileSync(sdkPkgPath, "utf-8")) as { piConfig?: { configDir?: string } };
-    if (sdkPkg.piConfig?.configDir !== ".easymint") {
+    if (sdkPkg.piConfig?.configDir !== ".momentum") {
       console.warn(
-        "[pi] SDK 项目级配置目录未定制为 .easymint，后续建项目会落在 .pi/；重新执行 npm install 以应用 scripts/patch-pi-config.cjs：",
+        "[pi] SDK 项目级配置目录未定制为 .momentum，后续建项目会落在 .pi/；重新执行 npm install 以应用 scripts/patch-pi-config.cjs：",
         sdkPkgPath,
       );
     }
@@ -230,10 +230,10 @@ export async function createWindow(hash?: string, isMain = false): Promise<Brows
     } else {
       remoteTerminalService.setAccessPolicy(readPolicy(store.getSettings()));
     }
-    // Seed bundled skills (~/.easymint/skills/) — only if not already installed
+    // Seed bundled skills (~/.momentum/skills/) — only if not already installed
     const { seedBundledSkills } = require("./services/skill-service");
     seedBundledSkills();
-    // Seed default MCP configs (~/.easymint/mcp.json, EM 独立配置)
+    // Seed default MCP configs (~/.momentum/mcp.json, EM 独立配置)
     const { seedDefaultMcp } = require("./services/mcp-service");
     seedDefaultMcp();
     // 冷启动预热(后台,首屏之后):预加载 Pi SDK/model runtime,让首条消息发送不现场初始化
@@ -435,7 +435,7 @@ app.whenReady().then(async () => {
     if (process.platform === "darwin") {
       const template: Electron.MenuItemConstructorOptions[] = [
         {
-          label: "EasyMint",
+          label: "Momentum",
           submenu: [
             { role: "about" as const },
             { type: "separator" as const },
@@ -475,7 +475,7 @@ app.on("window-all-closed", () => { app.quit(); });
 // ③ 前台命令通道（bash / install_dependency / shell:exec）④ stdio MCP server（codegraph 等）
 // ⑤ **沙盒的 macOS 日志监控**——srt 内部 spawn 的常驻 log stream。前四类由本函数直接杀；
 //    第五类只能经 srt 的 reset 释放（见 sandbox/manager 的 releaseSandbox）。漏掉它时主进程照样
-//    干净退出，但监控进程会变孤儿（PPID=1）→ LaunchServices 把 EasyMint 记为
+//    干净退出，但监控进程会变孤儿（PPID=1）→ LaunchServices 把 Momentum 记为
 //    exited-with-subordinates，macOS 26+ 据此在 Dock 上持续提示「仍在后台运行」（2026-09-24 实测）。
 // 不收尾的后果：进程成孤儿——占着端口/内存而 EM 再也管不到（下次启动面板显示「未运行」、
 // 端口却仍被占），macOS 26+ 还会把「App 退出后仍活跃的后台任务」显性提示给用户。
@@ -569,7 +569,7 @@ const GLOBAL_ERR_LOG = path.join(EM_HOME, "logs", "error.log");
 function logGlobalError(kind: "uncaughtException" | "unhandledRejection", detail: unknown): void {
   const stack = detail instanceof Error ? `${detail.name}: ${detail.message}\n${detail.stack ?? ""}` : String(detail);
   console.error(`[process] ${kind}:\n${stack}`);
-  // 落盘 ~/.easymint/logs/error.log 供事后诊断;超 5MB 滚动为 .old(保留最近一份),防无限增长
+  // 落盘 ~/.momentum/logs/error.log 供事后诊断;超 5MB 滚动为 .old(保留最近一份),防无限增长
   try {
     fs.mkdirSync(path.dirname(GLOBAL_ERR_LOG), { recursive: true });
     if (fs.existsSync(GLOBAL_ERR_LOG) && fs.statSync(GLOBAL_ERR_LOG).size > 5 * 1024 * 1024) {

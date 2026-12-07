@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const file = path.join(process.env.EASY_MINT_HOME || path.join(os.homedir(), ".easymint"), "experiences", "decisions.jsonl");
+const file = path.join(process.env.MOMENTUM_HOME || path.join(os.homedir(), ".momentum"), "experiences", "decisions.jsonl");
 if (!fs.existsSync(file)) {
   console.log("尚无判定记录（后台还没产出过经验候选）：", file);
   process.exit(0);

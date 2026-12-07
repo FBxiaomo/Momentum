@@ -111,13 +111,13 @@ describe("native AI full SDK pipeline", () => {
     const { runtime, faux, create } = await setup();
     configureAutoModelRouting(runtime, { autoRouting: { planning: { provider: "fixture", model: "strong" }, execution: { provider: "fixture", model: "fast" } } });
     faux.setResponses([fauxAssistantMessage(fauxToolCall("write", {}), { stopReason: "toolUse" }), fauxAssistantMessage("done"), fauxAssistantMessage("new turn")]);
-    const session = await create("easymint-auto", { name: "write", label: "Write", description: "Fixture", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [{ type: "text", text: "edited" }], details: undefined }) });
+    const session = await create("momentum-auto", { name: "write", label: "Write", description: "Fixture", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [{ type: "text", text: "edited" }], details: undefined }) });
     await session.prompt("build");
     expect(session.messages.filter(message => message.role === "assistant").map(message => message.model)).toEqual(["strong", "fast"]);
     expect(session.sessionManager.getBranch().some(entry => entry.type === "custom" && entry.customType === "pi.virtual-model-state")).toBe(true);
     await session.prompt("next task");
     expect(session.messages.filter(message => message.role === "assistant").at(-1)?.model).toBe("strong");
-    expect(session.model?.id).toBe("easymint-auto");
+    expect(session.model?.id).toBe("momentum-auto");
   });
   it("persists image-tool usage once and includes it in native session cost", async () => {
     const { root, faux, create } = await setup();

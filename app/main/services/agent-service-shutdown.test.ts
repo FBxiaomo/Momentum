@@ -24,7 +24,7 @@ function deferred<T>(fallback:T){
  let resolve!:(value:T)=>void;const promise=new Promise<T>(done=>{resolve=done;});releaseAll.push(()=>resolve(fallback));return {promise,resolve};
 }
 function setup(){
- const root=fs.mkdtempSync(path.join(os.tmpdir(),"em-shutdown-mock-"));vi.stubEnv("EASYMINT_HOME",root);
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"em-shutdown-mock-"));vi.stubEnv("MOMENTUM_HOME",root);
  const service=new AgentService({getDataDir:()=>root,getSettings:()=>({memory:{enabled:false,background:false}}),getProjects:()=>[]} as unknown as Store),internals=service as any;
  fixtures.push({root,service});
  const model={id:"fixture",provider:"fixture",contextWindow:10000};

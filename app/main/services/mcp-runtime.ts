@@ -47,12 +47,12 @@ export function toPiMcpEntry(name: string, raw: McpServerConfig, source: string)
     config: cfg.type === "stdio"
       ? { ...common, type: "stdio", command: cfg.command!, args: cfg.args, env: cfg.env, cwd: cfg.cwd }
       : { ...common, type: "http", url: cfg.url!, headers: cfg.headers,
-          ...(cfg.oauth ? { oauth: { callbackPort: cfg.callbackPort ?? 31173, clientName: "EasyMint" } } : {}) },
+          ...(cfg.oauth ? { oauth: { callbackPort: cfg.callbackPort ?? 31173, clientName: "Momentum" } } : {}) },
   };
 }
 
 function configSource(scope: string, project: string): string {
-  return scope === "user" ? getMcpConfigPath() : path.join(project, scope === "project" ? ".easymint/mcp.json" : ".mcp.json");
+  return scope === "user" ? getMcpConfigPath() : path.join(project, scope === "project" ? ".momentum/mcp.json" : ".mcp.json");
 }
 
 export async function createMcpSessionExtensions(options: {
@@ -180,7 +180,7 @@ export async function createMcpSessionExtensions(options: {
       record.statuses = next;
     },
     onController: controller => { record.controller = controller; },
-    updateConfig: () => { throw new Error("请通过 EasyMint 设置页修改 MCP 配置"); },
+    updateConfig: () => { throw new Error("请通过 Momentum 设置页修改 MCP 配置"); },
   });
   // Track names registered by the trusted factories, rather than trusting arbitrary mcp__ names.
   const wrapFactory = (factory: (pi: ExtensionAPI) => void, describeSearch = false) => (pi: ExtensionAPI) => {
@@ -209,7 +209,7 @@ export async function createMcpSessionExtensions(options: {
     factory(facade);
   };
   return [
-    { name: "easymint-mcp", hidden: true, factory: pi => {
+    { name: "momentum-mcp", hidden: true, factory: pi => {
       sessions.add(record);
       /** 后台自愈冷却：工具是可选能力，不能因为一条消息就 await 一次 30s 的连接超时。 */
       const retryCooldownMs = 60_000;
@@ -237,9 +237,9 @@ export async function createMcpSessionExtensions(options: {
       wrapFactory(mcpFactory)(pi);
       pi.on("session_shutdown", () => { record.disposed = true; sessions.delete(record); });
     } },
-    { name: "easymint-codemode", hidden: true, factory: wrapFactory(sdk.createCodemodeExtension({ models: false })) },
-    { name: "easymint-tool-search", hidden: true, factory: wrapFactory(sdk.createToolSearchExtension(), true) },
-    { name: "easymint-mcp-identity", hidden: true, factory: pi => {
+    { name: "momentum-codemode", hidden: true, factory: wrapFactory(sdk.createCodemodeExtension({ models: false })) },
+    { name: "momentum-tool-search", hidden: true, factory: wrapFactory(sdk.createToolSearchExtension(), true) },
+    { name: "momentum-mcp-identity", hidden: true, factory: pi => {
       const restrictReadonly = () => {
         if (record.mode() === "readonly") pi.setActiveTools(pi.getActiveTools().filter(name => !trustedTools.has(name)));
       };
@@ -253,7 +253,7 @@ export async function createMcpSessionExtensions(options: {
       pi.on("tool_result", event => {
         if (record.disposed || record.mode() === "readonly" || event.toolName !== "tool_search" || event.isError) return;
         const tools = pi.getAllTools();
-        if (tools.find(tool => tool.name === "tool_search")?.sourceInfo.path !== "<inline:easymint-tool-search>") return;
+        if (tools.find(tool => tool.name === "tool_search")?.sourceInfo.path !== "<inline:momentum-tool-search>") return;
         const details = event.details as { loaded?: unknown } | undefined;
         const loaded = Array.isArray(details?.loaded) ? details.loaded.filter((item): item is string => typeof item === "string") : [];
         const query = typeof event.input.query === "string" ? event.input.query : "";

@@ -14,7 +14,7 @@ vi.mock("../mcp-runtime",()=>({createMcpSessionExtensions:async()=>[],disposeMcp
 const submission={action:"save",title:"配置缓存下的验证需区分进程",when:"本任务的配置缓存模块出现重复结果时",do:"分别在热进程和新进程运行同一小样，先比较结果再改配置",verification:"合成对照材料记录了热进程与新进程结果不同",limits:"只适用于该加载模块，根因没有完全确定",basis:"observed",scope:"project"};
 it.each([false,true])("binds a real SDK experience call and observed tool evidence; readonly tightening=%s",async(tighten)=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"em-knowledge-native-"));let session:import("../pi-sdk").AgentSession|undefined,service:import("./service").MemoryService|undefined,db:import("./database").MemoryDatabase|undefined;
- vi.stubEnv("EASYMINT_HOME",root);vi.stubEnv("PI_CODING_AGENT_DIR",path.join(root,"agent"));caches.clear();
+ vi.stubEnv("MOMENTUM_HOME",root);vi.stubEnv("PI_CODING_AGENT_DIR",path.join(root,"agent"));caches.clear();
  try{
   const runtime=await ModelRuntime.create({modelsPath:null,authPath:path.join(root,"auth.json"),allowModelNetwork:false}),faux=fauxProvider({provider:"knowledge-fixture",models:[{id:"fixture"}],tokensPerSecond:0});runtime.registerNativeProvider(faux.provider);await runtime.refresh({allowNetwork:false});
   vi.mocked((await import("../pi-init")).getModelRuntime).mockResolvedValue(runtime);

@@ -34,7 +34,7 @@ export class DesktopTray {
       const window=BrowserWindow.fromWebContents(event.sender);
       const input=z.object({id:z.string().uuid(),hide:z.boolean(),dontRemind:z.boolean(),quit:z.boolean().optional()}).strict()
         .refine(input=>!input.quit || (!input.hide && !input.dontRemind)).parse(value);
-      if(!window || !this.windows.has(window))throw new Error("Window is not managed by EasyMint");
+      if(!window || !this.windows.has(window))throw new Error("Window is not managed by Momentum");
       return this.respond(window,input);
     });
     mainUiI18n.on("languageChanged",this.refreshMenu);
@@ -107,7 +107,7 @@ export class DesktopTray {
     if(this.tray && !this.tray.isDestroyed())return true;
     try {
       this.tray=new Tray(this.icon());
-      this.tray.setToolTip("EasyMint");
+      this.tray.setToolTip("Momentum");
       this.tray.setContextMenu(this.buildMenu(this.liveWindows()));
       if(process.platform==="darwin"){
         // Cocoa opens the installed menu after the mouse-down event.

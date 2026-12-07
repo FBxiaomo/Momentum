@@ -1,7 +1,7 @@
 /**
  * 项目运行进程管理 - 多命令独立启停、内存日志
  *
- * 检测入口：只读 <project>/.easymint/run.json（Mint 开发完生成）。
+ * 检测入口：只读 <project>/.momentum/run.json（Mint 开发完生成）。
  */
 
 import { spawn, execSync, type ChildProcess } from "child_process";
@@ -92,7 +92,7 @@ function isGroupAlive(pid: number): boolean {
 
 /** 读 run.json，返回所有命令配置 */
 function readRunJson(projectPath: string): Runnable[] {
-  const runJson = join(resolveHome(projectPath), ".easymint", "run.json");
+  const runJson = join(resolveHome(projectPath), ".momentum", "run.json");
   if (!existsSync(runJson)) return [];
   try {
     const data = JSON.parse(readFileSync(runJson, "utf-8"));
@@ -126,7 +126,7 @@ function getCommandConfig(projectPath: string, commandId: string): Runnable | un
 /** 写 run.json（前端编辑/删除脚本后保存）。保留原文件其余字段与条目的未知字段
  *  （兼容旧版/自定义扩展字段，仅覆盖已知字段）；文件变化经 runJsonWatchers 广播 → 前端自动刷新 */
 export function saveRunJson(projectPath: string, runnables: Runnable[]): void {
-  const runJson = join(resolveHome(projectPath), ".easymint", "run.json");
+  const runJson = join(resolveHome(projectPath), ".momentum", "run.json");
   let extra: Record<string, unknown> = {};
   let oldCommands: Array<Record<string, unknown>> = [];
   if (existsSync(runJson)) {
@@ -165,13 +165,13 @@ export function detectRunnable(projectPath: string): Runnable[] {
 const runJsonWatchers = new Set<string>();
 
 /**
- * 监听 .easymint/run.json 变化 → 广播 → 前端运行面板自动重新检测。
+ * 监听 .momentum/run.json 变化 → 广播 → 前端运行面板自动重新检测。
  * Mint 直接写文件即可(无需 MCP 工具/手动刷新),链路自动闭环。
  */
 export function ensureRunJsonWatch(projectPath: string): void {
   const resolved = resolveHome(projectPath);
   if (runJsonWatchers.has(resolved)) return;
-  const dir = join(resolved, ".easymint");
+  const dir = join(resolved, ".momentum");
   if (!existsSync(dir)) return;
   runJsonWatchers.add(resolved);
   try {

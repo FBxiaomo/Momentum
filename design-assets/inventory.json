@@ -512,8 +512,8 @@
       "source": "resources/em-html-editor/template-dashboard.html",
       "type": "generated-HTML-seed",
       "generator": "scripts/gen-visual-templates.mjs",
-      "projectOutput": ".easymint/design/templates/template-dashboard.html",
-      "legacyProjectOutput": ".easymint/templates/template-dashboard.html",
+      "projectOutput": ".momentum/design/templates/template-dashboard.html",
+      "legacyProjectOutput": ".momentum/templates/template-dashboard.html",
       "note": "Selected-style output and legacy seed are separate installation paths, not eight independent design systems."
     },
     {
@@ -521,8 +521,8 @@
       "source": "resources/em-html-editor/template-landing.html",
       "type": "generated-HTML-seed",
       "generator": "scripts/gen-visual-templates.mjs",
-      "projectOutput": ".easymint/design/templates/template-landing.html",
-      "legacyProjectOutput": ".easymint/templates/template-landing.html",
+      "projectOutput": ".momentum/design/templates/template-landing.html",
+      "legacyProjectOutput": ".momentum/templates/template-landing.html",
       "note": "Selected-style output and legacy seed are separate installation paths, not eight independent design systems."
     },
     {
@@ -530,8 +530,8 @@
       "source": "resources/em-html-editor/template-form.html",
       "type": "generated-HTML-seed",
       "generator": "scripts/gen-visual-templates.mjs",
-      "projectOutput": ".easymint/design/templates/template-form.html",
-      "legacyProjectOutput": ".easymint/templates/template-form.html",
+      "projectOutput": ".momentum/design/templates/template-form.html",
+      "legacyProjectOutput": ".momentum/templates/template-form.html",
       "note": "Selected-style output and legacy seed are separate installation paths, not eight independent design systems."
     },
     {
@@ -539,8 +539,8 @@
       "source": "resources/em-html-editor/template-detail.html",
       "type": "generated-HTML-seed",
       "generator": "scripts/gen-visual-templates.mjs",
-      "projectOutput": ".easymint/design/templates/template-detail.html",
-      "legacyProjectOutput": ".easymint/templates/template-detail.html",
+      "projectOutput": ".momentum/design/templates/template-detail.html",
+      "legacyProjectOutput": ".momentum/templates/template-detail.html",
       "note": "Selected-style output and legacy seed are separate installation paths, not eight independent design systems."
     }
   ],
@@ -1640,10 +1640,10 @@
     "sharedRenderer": "app/shared/visual-design/showcase.ts",
     "sharedInteractions": "app/shared/visual-design/showcase-interactions.ts",
     "sourceDelivery": [
-      ".easymint/design/showcase.html",
-      ".easymint/design/motion.html",
-      ".easymint/design/components.css",
-      ".easymint/design/runtime.js"
+      ".momentum/design/showcase.html",
+      ".momentum/design/motion.html",
+      ".momentum/design/components.css",
+      ".momentum/design/runtime.js"
     ],
     "curatedHistoricalMotion": {
       "count": 2,
@@ -1674,10 +1674,10 @@
       "viewport-presets"
     ],
     "projectExports": [
-      ".easymint/design/showcase.html",
-      ".easymint/design/showcase-mobile.html",
-      ".easymint/design/scene-contract.json",
-      ".easymint/design/DESIGN.md"
+      ".momentum/design/showcase.html",
+      ".momentum/design/showcase-mobile.html",
+      ".momentum/design/scene-contract.json",
+      ".momentum/design/DESIGN.md"
     ],
     "primaryReference": "actual-scene-html-css-runtime",
     "verification": "34 real browser screenshots; no horizontal overflow or clipped controls at 900x700 web and 390x780 mobile; representative interactions checked"

@@ -475,7 +475,7 @@ export class MemoryService {
     const plan=planDelivery(changed,{delivered:visibility.delivered,allowance,removedKeys});
     if(!plan.block || !this.canRead(context))return;
     const expected=plan.items.filter(item=>item.key.startsWith("memory:")&&readVersions.has(item.key.slice(7))).map(item=>({key:item.key.slice(7),revision:readVersions.get(item.key.slice(7))!}));
-    try{return await this.deliverRead(context,[...expected,...removedKeys.map(key=>({key:key.slice(7),revision:0,invalidated:true}))],()=>({customType:"easymint_memory",content:plan.block!,display:false,details:{memoryDelivery:{items:plan.items,tokens:plan.tokens}}}));}
+    try{return await this.deliverRead(context,[...expected,...removedKeys.map(key=>({key:key.slice(7),revision:0,invalidated:true}))],()=>({customType:"momentum_memory",content:plan.block!,display:false,details:{memoryDelivery:{items:plan.items,tokens:plan.tokens}}}));}
     catch(error){this.warning=`记忆参考已变化，未交付旧内容：${(error as Error).message}`;return;}
   }
   private async bindInput(context:MemorySessionContext,kind:string,basis:string,quote?:string,signal?:AbortSignal) {

@@ -1,8 +1,8 @@
 /**
- * 会话待办服务 — .easymint/session-todos/<sessionId>.json
+ * 会话待办服务 — .momentum/session-todos/<sessionId>.json
  *
  * Mint 执行追踪清单（AI 全自治、用户只读）。
- * 与用户待办（.easymint/todos.json，UI 面板管理）是两套清单：本模块管「本次执行中的步骤追踪」。
+ * 与用户待办（.momentum/todos.json，UI 面板管理）是两套清单：本模块管「本次执行中的步骤追踪」。
  */
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
@@ -31,7 +31,7 @@ const MAX_CONTENT = 200;
 const STATUS_CN: Record<SessionTodoStatus, string> = { pending: "待办", in_progress: "进行中", completed: "完成" };
 
 function filePath(projectPath: string, sessionId: string): string {
-  return path.join(projectPath, ".easymint", "session-todos", `${sessionId}.json`);
+  return path.join(projectPath, ".momentum", "session-todos", `${sessionId}.json`);
 }
 
 export function readSessionTodos(projectPath: string, sessionId: string): SessionTodo[] {

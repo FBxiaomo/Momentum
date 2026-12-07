@@ -18,8 +18,8 @@ const click=(name:string)=>act(async()=>{const button=[...document.querySelector
 it.each([
  ["darwin", "zh-CN", "隐藏窗口", "程序坞", "⌘Q"],
  ["darwin", "en", "Hide window", "Dock", "⌘Q"],
- ["win32", "zh-CN", "最小化到托盘", "任务栏右下角", "退出 EasyMint"],
- ["win32", "en", "Minimize to tray", "right of the taskbar", "Quit EasyMint"],
+ ["win32", "zh-CN", "最小化到托盘", "任务栏右下角", "退出 Momentum"],
+ ["win32", "en", "Minimize to tray", "right of the taskbar", "Quit Momentum"],
 ])("shows platform-specific recovery and exit instructions on %s (%s)",async(platform,locale,action,restore,quit)=>{
  window.electronAPI.platform=platform;
  await act(async()=>{await uiI18n.changeLanguage(locale);});

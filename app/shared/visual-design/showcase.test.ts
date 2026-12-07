@@ -55,8 +55,8 @@ describe('product showcases', () => {
     const spec=createVisualSpec({styleId:'flat',locale:'en'});
     const html=renderVisualDocument(spec,{css:'',runtime:''},{layout:'showcase',device:'mobile',title:'<script>unsafe</script>'});
     expect(html).toContain(renderShowcase(spec).replace(/class="sc-page[^"]*"/,match=>`${match} data-device="mobile"`));
-    expect(html).toContain('data-easymint-root'); expect(html).toContain('data-easymint-runtime');
-    expect(html).toContain('data-easymint-theme');
+    expect(html).toContain('data-momentum-root'); expect(html).toContain('data-momentum-runtime');
+    expect(html).toContain('data-momentum-theme');
     expect(html).toContain('data-sc-add'); expect(html).toContain('root.addEventListener');
     expect(html).toContain('&lt;script&gt;unsafe&lt;/script&gt;');
     expect(VISUAL_STYLE_FILES).toContain('showcase.css');

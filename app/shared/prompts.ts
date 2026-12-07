@@ -1,6 +1,6 @@
 import { isMobileTarget } from "./project-targets";
 /**
- * EasyMint 业务消息与项目场景；可编辑角色正文由主进程读取应用默认资源与用户覆盖。
+ * Momentum 业务消息与项目场景；可编辑角色正文由主进程读取应用默认资源与用户覆盖。
  *
  * 保持纯字符串和模板函数，不在shared／renderer读取配置文件。
  * main 和 renderer 直接 import，不需要 IPC。

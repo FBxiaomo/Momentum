@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 export type ThemeMode = "light" | "dark" | "auto";
 
-const STORAGE_KEY = "easymint_theme";
+const STORAGE_KEY = "momentum_theme";
 
 function readStored(): ThemeMode {
   try {

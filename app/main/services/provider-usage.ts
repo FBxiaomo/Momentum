@@ -50,7 +50,7 @@ export function usageRequest(config: ProviderConfig, auth: UsageAuth): { url: st
         }
       } catch { return undefined; }
     }
-    headers["User-Agent"] = "EasyMint";
+    headers["User-Agent"] = "Momentum";
     return { url: `https://${host}/copilot_internal/user`, headers };
   }
   return undefined;

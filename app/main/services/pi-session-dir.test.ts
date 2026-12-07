@@ -5,7 +5,7 @@
  * 这里会立刻变红（本次问题的根因正是那份手抄规则与 Pi 漂移）。
  *
  * 隔离：把 PI_CODING_AGENT_DIR 指到临时目录，避免 SessionManager 的 mkdir 副作用
- * 污染真实 ~/.easymint/agent/sessions（CLAUDE.md 测试纪律：真实文件系统判定须隔离/注入）。
+ * 污染真实 ~/.momentum/agent/sessions（CLAUDE.md 测试纪律：真实文件系统判定须隔离/注入）。
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,7 +45,7 @@ describe("会话目录 = SDK 默认目录（防漂移锚定）", () => {
   it("各种 cwd 下都与 SessionManager 的默认目录一致", async () => {
     const { SessionManager } = await import("@earendil-works/pi-coding-agent");
     const cwds = [
-      "/Users/amon/dev/project/EasyMint",
+      "/Users/amon/dev/project/Momentum",
       "/Users/amon/cn/中文 目录",
       "/tmp/a-b-c",
       "/Users/amon/trailing-slash/",

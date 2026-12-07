@@ -1,6 +1,6 @@
 /**
- * Issue 记录服务 - 纯本地记录，存 <project>/.easymint/issues.json
- * Mint 通过 easymint-ui MCP 的 list_issues 工具读取。
+ * Issue 记录服务 - 纯本地记录，存 <project>/.momentum/issues.json
+ * Mint 通过 momentum-ui MCP 的 list_issues 工具读取。
  */
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
@@ -18,7 +18,7 @@ export interface Issue {
 }
 
 function issuesPath(projectPath: string): string {
-  return join(projectPath, ".easymint", "issues.json");
+  return join(projectPath, ".momentum", "issues.json");
 }
 
 function readIssues(projectPath: string): Issue[] {
@@ -40,7 +40,7 @@ function readIssues(projectPath: string): Issue[] {
 }
 
 function writeIssues(projectPath: string, issues: Issue[]): void {
-  const dir = join(projectPath, ".easymint");
+  const dir = join(projectPath, ".momentum");
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   const p = issuesPath(projectPath);
   const tmp = p + ".tmp";

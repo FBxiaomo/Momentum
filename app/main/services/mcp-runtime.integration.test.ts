@@ -26,13 +26,13 @@ vi.mock("./mcp-service", async original => {
 
 let root: string, cwd: string, agentDir: string;
 const active: AgentSession[] = [];
-const priorHome = process.env.EASYMINT_HOME;
+const priorHome = process.env.MOMENTUM_HOME;
 const priorPi = process.env.PI_CODING_AGENT_DIR;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "em-pi-mcp-"));
   cwd = path.join(root, "project"); agentDir = path.join(root, "agent");
   fs.mkdirSync(cwd, { recursive: true }); fs.mkdirSync(agentDir, { recursive: true });
-  process.env.EASYMINT_HOME = root; process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.MOMENTUM_HOME = root; process.env.PI_CODING_AGENT_DIR = agentDir;
   sandbox.release.mockClear(); sandbox.wrap.mockReset(); sandbox.initialize.mockClear();
   sandbox.wrap.mockImplementation(async (command: string, { context }: { context: { environment: Record<string, string> } }) => ({
     kind: "argv", argv: parse(command).map(String), env: context.environment, release: sandbox.release,
@@ -40,7 +40,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await Promise.all(active.splice(0).map(disposePiSession));
-  if (priorHome === undefined) delete process.env.EASYMINT_HOME; else process.env.EASYMINT_HOME = priorHome;
+  if (priorHome === undefined) delete process.env.MOMENTUM_HOME; else process.env.MOMENTUM_HOME = priorHome;
   if (priorPi === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = priorPi;
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -48,8 +48,8 @@ function config(extra: Partial<McpServerConfig> = {}): McpServerConfig {
   return { type: "stdio", command: process.execPath, args: [path.resolve("tests/fixtures/echo-mcp.cjs")], timeout: 2500, ...extra };
 }
 function writeProject(cfg = config(), name = "echo") {
-  fs.mkdirSync(path.join(cwd, ".easymint"), { recursive: true });
-  fs.writeFileSync(path.join(cwd, ".easymint/mcp.json"), JSON.stringify({ mcpServers: { [name]: cfg } }));
+  fs.mkdirSync(path.join(cwd, ".momentum"), { recursive: true });
+  fs.writeFileSync(path.join(cwd, ".momentum/mcp.json"), JSON.stringify({ mcpServers: { [name]: cfg } }));
 }
 async function waitFor(predicate: () => boolean) {
   const until = Date.now() + 5000;
@@ -87,7 +87,7 @@ describe("Pi MCP host integration", () => {
     const firstStart = phase === "initialize" ? "setInterval(()=>{},1000);" : `process.env.EM_ECHO_LIST_DELAY_MS='5000';require(${JSON.stringify(fixture)});`;
     const code = `const fs=require('fs');if(!fs.existsSync(${JSON.stringify(pidFile)})){fs.writeFileSync(${JSON.stringify(pidFile)},String(process.pid));${firstStart}}else{require(${JSON.stringify(fixture)});}`;
     writeProject();
-    fs.writeFileSync(path.join(cwd, ".easymint/mcp.json"), JSON.stringify({ mcpServers: {
+    fs.writeFileSync(path.join(cwd, ".momentum/mcp.json"), JSON.stringify({ mcpServers: {
       echo: config(), codegraph: config({ args: ["-e", code], timeout: 800, requestTimeoutSeconds: phase === "tools/list" ? 0.8 : 10 }),
     } }));
     approveMcpServer(cwd, "echo"); approveMcpServer(cwd, "codegraph");
@@ -202,8 +202,8 @@ describe("Pi MCP host integration", () => {
 
   it("does not wait for unrelated connecting servers while paging guidance", async () => {
     const gate = path.join(root, "slow-server-gate");
-    fs.mkdirSync(path.join(cwd, ".easymint"), { recursive: true });
-    fs.writeFileSync(path.join(cwd, ".easymint/mcp.json"), JSON.stringify({ mcpServers: {
+    fs.mkdirSync(path.join(cwd, ".momentum"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".momentum/mcp.json"), JSON.stringify({ mcpServers: {
       echo: config({ exposure: "deferred", timeout: 15000, env: { EM_ECHO_LIST_GATE: gate } }),
       echo2: config({ exposure: "deferred", env: { EM_ECHO_INSTRUCTIONS: "Target server guidance" } }),
     } }));
@@ -231,8 +231,8 @@ describe("Pi MCP host integration", () => {
   }, 15000);
 
   it("does not search other servers when a requested guidance page does not exist", async () => {
-    fs.mkdirSync(path.join(cwd, ".easymint"), { recursive: true });
-    fs.writeFileSync(path.join(cwd, ".easymint/mcp.json"), JSON.stringify({ mcpServers: {
+    fs.mkdirSync(path.join(cwd, ".momentum"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".momentum/mcp.json"), JSON.stringify({ mcpServers: {
       echo: config({ exposure: "deferred" }), zzz: config({ exposure: "deferred" }),
     } }));
     approveMcpServer(cwd, "echo"); approveMcpServer(cwd, "zzz");

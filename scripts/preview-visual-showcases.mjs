@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 const root=path.resolve(import.meta.dirname,'..');
 const output=await build({stdin:{contents:'export {createVisualSpec} from "./app/shared/visual-design/spec.ts"; export {STYLE_PRESETS} from "./app/shared/visual-design/presets.ts"; export {renderVisualDocument,VISUAL_STYLE_FILES} from "./app/shared/visual-design/document.ts"; export {showcaseRuntimeSource} from "./app/shared/visual-design/showcase-runtime.ts";',resolveDir:root},bundle:true,platform:'node',format:'esm',write:false});
 const {createVisualSpec,STYLE_PRESETS,renderVisualDocument,VISUAL_STYLE_FILES,showcaseRuntimeSource}=await import('data:text/javascript;base64,'+Buffer.from(output.outputFiles[0].text).toString('base64'));
-const runtimePath=path.join(root,'resources/visual-design/runtime.js'),runtimeMarker='/* EasyMint scene runtime */',currentRuntime=fs.readFileSync(runtimePath,'utf8');
+const runtimePath=path.join(root,'resources/visual-design/runtime.js'),runtimeMarker='/* Momentum scene runtime */',currentRuntime=fs.readFileSync(runtimePath,'utf8');
 const runtime=(currentRuntime.includes(runtimeMarker)?currentRuntime.slice(0,currentRuntime.indexOf(runtimeMarker)):currentRuntime+'\n')+showcaseRuntimeSource();fs.writeFileSync(runtimePath,runtime);
 const assets={css:VISUAL_STYLE_FILES.map(file=>fs.readFileSync(path.join(root,'resources/visual-design',file),'utf8')).join('\n'),runtime};
 const dir=path.join(root,'private_docs/design/ui-showcases-2026-10-24');fs.mkdirSync(dir,{recursive:true});

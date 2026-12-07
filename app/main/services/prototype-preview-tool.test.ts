@@ -27,7 +27,7 @@ async function preview(input: { path?: string } = {}) {
   const tool = (await createProductTools(root)).find(tool => tool.name === "show_prototype")!;
   return tool.execute("preview", input, new AbortController().signal, undefined, {} as never);
 }
-it.each(["prototype/index.html", ".easymint/design/gallery.html"])("returns a working default link for %s and preserves the editor", async file => {
+it.each(["prototype/index.html", ".momentum/design/gallery.html"])("returns a working default link for %s and preserves the editor", async file => {
   const filePath = write(file, "default preview");
   const result = await preview();
   const text = result.content.find(item => item.type === "text");

@@ -87,7 +87,7 @@ describe("EM_SKILLS 注册", () => {
     }
   });
 
-  it("EM_SKILLS 与 BUNDLED_SKILLS 不相交（BUNDLED 会被拷到 ~/.easymint/skills，品牌库不能走那条）", async () => {
+  it("EM_SKILLS 与 BUNDLED_SKILLS 不相交（BUNDLED 会被拷到 ~/.momentum/skills，品牌库不能走那条）", async () => {
     const { EM_SKILLS, BUNDLED_SKILLS } = await import("./skill-service");
     const bundled = new Set<string>(BUNDLED_SKILLS);
     expect(EM_SKILLS.filter((n: string) => bundled.has(n))).toEqual([]);

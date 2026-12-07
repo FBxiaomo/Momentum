@@ -159,7 +159,7 @@ export function mountLiquidWebGL(root: HTMLElement, options: { liveBackdrop?: bo
     root.dataset.liquidBackend = 'blur-fallback';
     root.dataset.liquidError = error instanceof Error ? error.message : String(error);
     surfaces.forEach(canvas => canvas.remove());
-    console.warn('EasyMint Liquid Glass fallback:', root.dataset.liquidError);
+    console.warn('Momentum Liquid Glass fallback:', root.dataset.liquidError);
   }
   try {
     material = program(materialSource);

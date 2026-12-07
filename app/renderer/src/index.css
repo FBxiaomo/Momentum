@@ -119,7 +119,7 @@ html[data-platform="win32"] {
 }
 
 /*
- * EasyMint — Theme system
+ * Momentum — Theme system
  *
  * Every visual property lives under :root as a CSS variable.
  * To create a new theme, copy the :root block and change values.

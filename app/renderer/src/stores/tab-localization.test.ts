@@ -57,7 +57,7 @@ describe("localized tab placeholders", () => {
     const tab = useTabStore.getState().tabs[0]!;
     useTabStore.getState().updateTab(tab.id, { dirty: true });
     expect(useTabStore.getState().tabs[0]?.titleKey).toBe("ui.tab-store.conversation");
-    const persisted = JSON.parse(storage.get("easymint-tabs")!);
+    const persisted = JSON.parse(storage.get("momentum-tabs")!);
     expect(persisted.state.tabs[0].titleKey).toBe("ui.tab-store.conversation");
     expect(save.mock.lastCall?.[0].tabs[0].titleKey).toBe("ui.tab-store.conversation");
     useTabStore.getState().closeTab(tab.id);

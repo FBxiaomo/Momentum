@@ -38,7 +38,7 @@ describe("final prompt assembly", () => {
     await service.runWorker("/tmp/health-project", "AUTHORIZED_TASK", {} as never);
     await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
     expect(factory).toHaveBeenCalledOnce();
-    expect(factory.mock.calls[0][0]).toMatchObject({ deliveryMode: "task", systemPrompt: expect.stringContaining("EasyMint") });
+    expect(factory.mock.calls[0][0]).toMatchObject({ deliveryMode: "task", systemPrompt: expect.stringContaining("Momentum") });
   });
   it("keeps the runtime base separate from editable role and thinking language preferences", () => {
     const { internals } = create();

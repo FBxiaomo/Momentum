@@ -13,23 +13,23 @@ export function resolveHome(dir: string): string {
 }
 
 /**
- * EM 全局数据目录（默认 `~/.easymint`）。
+ * EM 全局数据目录（默认 `~/.momentum`）。
  *
- * `EASYMINT_HOME` 可覆盖它。用途：开发版与安装版默认共用同一份配置，跨版本混开时旧版本
+ * `MOMENTUM_HOME` 可覆盖它。用途：开发版与安装版默认共用同一份配置，跨版本混开时旧版本
  * 读不到新结构的字段（见 `em-settings-schema` 的结构迁移）；把开发版指到独立目录即可互不干扰，
  * `npm run dev:isolated` 就是这个用法。
  *
- * ⚠️ **只影响全局目录**——项目级的 `<项目>/.easymint/` 跟项目走，不受此变量影响。
+ * ⚠️ **只影响全局目录**——项目级的 `<项目>/.momentum/` 跟项目走，不受此变量影响。
  * ⚠️ 在**模块加载时**求值（多处是模块级常量），所以必须在启动进程**之前**设置该变量：
  * 代码里再赋值已经晚了——要写在 `package.json` 的 script 或命令行前置 env 里。
  */
 export function emHome(): string {
-  const override = process.env.EASYMINT_HOME?.trim();
-  return override ? resolveHome(override) : path.join(os.homedir(), ".easymint");
+  const override = process.env.MOMENTUM_HOME?.trim();
+  return override ? resolveHome(override) : path.join(os.homedir(), ".momentum");
 }
 
 /**
- * Pi SDK 的 agentDir：`~/.easymint/agent`，**严格对应 Pi 默认的 `~/.pi/agent` 层级**。
+ * Pi SDK 的 agentDir：`~/.momentum/agent`，**严格对应 Pi 默认的 `~/.pi/agent` 层级**。
  *
  * 为什么要一个 helper：Pi 把它自己的东西（settings/auth/models/sessions，以及 1.0.4 起的
  * mcp.json、mcp-auth.json、mcp.log）全放在这一层。主进程启动时用官方 env 通道
@@ -38,8 +38,8 @@ export function emHome(): string {
  * `path.join(emHome(), "agent")` 硬拼——那份目录名一旦被官方 env 或 Pi 内部布局改动带偏，
  * 硬拼处会静默指向另一个目录（写进去的配置再也读不到，且无任何报错）。
  *
- * 另：项目级配置目录是 `CONFIG_DIR_NAME`（由 `piConfig.configDir` 定制为 `.easymint`），
- * 拿不到该常量时按 `path.join(cwd, ".easymint")` 拼，见各调用点注释。
+ * 另：项目级配置目录是 `CONFIG_DIR_NAME`（由 `piConfig.configDir` 定制为 `.momentum`），
+ * 拿不到该常量时按 `path.join(cwd, ".momentum")` 拼，见各调用点注释。
  */
 export function emAgentDir(): string {
   return path.join(emHome(), "agent");

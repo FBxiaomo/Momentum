@@ -49,16 +49,16 @@ export async function createProductTools(projectPath?: string): Promise<ToolDefi
   })) as any);
   tools.push(defineTool({
     name: "show_prototype", label: "显示原型",
-    description: "为项目内静态 HTML 页面创建可点击的本地 HTTP 预览链接，同时打开 EM HTML 编辑器。可选 path 指定项目相对路径（如 app/index.html）；省略时先找 prototype/index.html，再找设计画廊。返回 url 可直接作为 Markdown 链接；服务随 EasyMint 退出关闭，仅本机可访问。需要构建或后端的应用应使用其实际开发服务地址。打开预览不代表完成渲染验收。",
+    description: "为项目内静态 HTML 页面创建可点击的本地 HTTP 预览链接，同时打开 EM HTML 编辑器。可选 path 指定项目相对路径（如 app/index.html）；省略时先找 prototype/index.html，再找设计画廊。返回 url 可直接作为 Markdown 链接；服务随 Momentum 退出关闭，仅本机可访问。需要构建或后端的应用应使用其实际开发服务地址。打开预览不代表完成渲染验收。",
     promptSnippet: "获取静态 HTML 页面的本地 HTTP 预览链接并打开编辑器",
     parameters: { type: "object", properties: { path: { type: "string", description: "项目内 HTML 页面路径；省略时预览默认原型" } } },
     async execute(_id: string, input: { path?: string }) {
       if (!projectPath) throw new Error("当前无项目路径");
       const original = join(projectPath, "prototype", "index.html");
-      const filePath = input.path ?? (existsSync(original) ? original : join(projectPath, ".easymint", "design", "gallery.html"));
+      const filePath = input.path ?? (existsSync(original) ? original : join(projectPath, ".momentum", "design", "gallery.html"));
       const preview = await createAssetPreview(projectPath, filePath);
       broadcast("editor:open-prototype", { projectPath, filePath: preview.filePath });
-      return { content: [{ type: "text" as const, text: `[打开原型预览](${preview.url})\n此链接仅供本机访问，EasyMint 退出后失效。` }], details: preview };
+      return { content: [{ type: "text" as const, text: `[打开原型预览](${preview.url})\n此链接仅供本机访问，Momentum 退出后失效。` }], details: preview };
     },
   }) as ToolDefinition);
 
@@ -100,7 +100,7 @@ export async function createProductTools(projectPath?: string): Promise<ToolDefi
   // list_issues
   tools.push(defineTool(noArgTool("list_issues", "列出 Issue", "读取项目 Issue 面板记录的问题清单。", () => {
     if (!projectPath) return "当前无项目路径";
-    const p = join(projectPath, ".easymint", "issues.json");
+    const p = join(projectPath, ".momentum", "issues.json");
     if (!existsSync(p)) return "暂无记录的 Issue";
     try {
       const data = JSON.parse(readFileSync(p, "utf-8"));
@@ -131,7 +131,7 @@ export async function createProductTools(projectPath?: string): Promise<ToolDefi
     },
     async execute(_tid: any, params: any) {
       if (!projectPath) return { content: [{ type: "text" as const, text: "当前无项目路径" }] };
-      const p = join(projectPath, ".easymint", "issues.json");
+      const p = join(projectPath, ".momentum", "issues.json");
       if (!existsSync(p)) return { content: [{ type: "text" as const, text: "暂无记录的 Issue" }] };
       try {
         const data = JSON.parse(readFileSync(p, "utf-8"));

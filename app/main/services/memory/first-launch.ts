@@ -19,7 +19,7 @@ function removeTargets(roots:string[],targets:string[]):void {
  const files:string[]=[],directories:string[]=[];for(const target of targets)plan(target,files,directories);
  for(const file of files)fs.unlinkSync(file);for(const directory of directories)fs.rmdirSync(directory);
 }
-/** 标准布局才访问父级全局目录；隔离数据库不猜测其父目录属于EasyMint。 */
+/** 标准布局才访问父级全局目录；隔离数据库不猜测其父目录属于Momentum。 */
 export function memoryHome(memoryRoot:string):string {return path.basename(memoryRoot)==="memory"?path.dirname(memoryRoot):memoryRoot;}
 export function assertNoUnindexedBodies(memoryRoot:string):void {
  for(const root of new Set([memoryHome(memoryRoot),memoryRoot])){const stat=ordinary(root);if(stat&&!stat.isDirectory())throw new Error("记忆根目录不是普通目录");}
@@ -38,6 +38,6 @@ export function cleanupLegacyGlobal(memoryRoot:string):void {
 }
 /** 旧项目入口清理失败只返回警告；不跟随链接，也不扩大到项目正文。 */
 export function cleanupLegacyProject(projectPath:string):{warnings:string[]} {
- try{const root=path.resolve(projectPath),metadata=path.join(root,".easymint");if(!ordinary(root)?.isDirectory())throw new Error("项目目录尚不可访问");removeTargets([root,metadata],[path.join(metadata,"experiences"),path.join(metadata,"learn-state.json")]);return {warnings:[]};}
+ try{const root=path.resolve(projectPath),metadata=path.join(root,".momentum");if(!ordinary(root)?.isDirectory())throw new Error("项目目录尚不可访问");removeTargets([root,metadata],[path.join(metadata,"experiences"),path.join(metadata,"learn-state.json")]);return {warnings:[]};}
  catch(error){return {warnings:[`项目旧经验未清理：${(error as Error).message}`]};}
 }

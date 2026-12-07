@@ -4,7 +4,7 @@ const path = require("node:path");
 /**
  * electron-builder afterPack 钩子:
  * 在生成最终安装包 (AppImage / dmg / nsis) 前，
- * 将 asar.unpacked 下的 @earendil-works/pi-coding-agent 的 package.json 预先写入 .easymint。
+ * 将 asar.unpacked 下的 @earendil-works/pi-coding-agent 的 package.json 预先写入 .momentum。
  * 避免在 Linux AppImage 等只读挂载文件系统运行时触发 EROFS 写入失败。
  *
  * 2026-10-26 起 `@earendil-works/**` 默认打进 app.asar（只解包 native/wasm），
@@ -37,7 +37,7 @@ exports.default = async function (context) {
   }
   const resourcesDirs = [
     path.join(appOutDir, "resources"),
-    path.join(appOutDir, "EasyMint.app", "Contents", "Resources"),
+    path.join(appOutDir, "Momentum.app", "Contents", "Resources"),
   ];
 
   const readPackedPackageJson = (resources) => {
@@ -65,10 +65,10 @@ exports.default = async function (context) {
     if (fs.existsSync(unpackedPath)) {
       try {
         const pkg = JSON.parse(fs.readFileSync(unpackedPath, "utf-8"));
-        if (pkg.piConfig?.configDir !== ".easymint") {
-          pkg.piConfig = { ...pkg.piConfig, configDir: ".easymint" };
+        if (pkg.piConfig?.configDir !== ".momentum") {
+          pkg.piConfig = { ...pkg.piConfig, configDir: ".momentum" };
           fs.writeFileSync(unpackedPath, JSON.stringify(pkg, null, 2));
-          console.log("[after-pack] 已成功在打包产物中注入 piConfig.configDir: .easymint ->", unpackedPath);
+          console.log("[after-pack] 已成功在打包产物中注入 piConfig.configDir: .momentum ->", unpackedPath);
         }
         patched = true;
       } catch (e) {
@@ -81,14 +81,14 @@ exports.default = async function (context) {
     const pkg = readPackedPackageJson(resources);
     if (!pkg) {
       console.warn("[after-pack] 未找到 pi-coding-agent/package.json（解包与 asar 内都没有），跳过 piConfig 校验");
-    } else if (pkg.piConfig?.configDir !== ".easymint") {
+    } else if (pkg.piConfig?.configDir !== ".momentum") {
       console.error(
-        "[after-pack] ⚠️ asar 内的 pi SDK 未定制 configDir（期望 .easymint，实际",
+        "[after-pack] ⚠️ asar 内的 pi SDK 未定制 configDir（期望 .momentum，实际",
         pkg.piConfig?.configDir ?? "未设置",
         "）：用户新建项目会落在 .pi/。打包前请执行 node scripts/patch-pi-config.cjs",
       );
     } else {
-      console.log("[after-pack] asar 内 piConfig.configDir 校验通过: .easymint");
+      console.log("[after-pack] asar 内 piConfig.configDir 校验通过: .momentum");
     }
   }
 };

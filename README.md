@@ -3,25 +3,25 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/appicon-dark.png" />
-    <img src="assets/appicon-light.png" width="128" alt="EasyMint" />
+    <img src="assets/appicon-light.png" width="128" alt="Momentum" />
   </picture>
 </p>
 
-<h1 align="center">EasyMint</h1>
+<h1 align="center">Momentum</h1>
 
 <p align="center">
   <strong>从想法、原型到交付的开源 AI 编程工作台。</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/tianemon/EasyMint/releases"><img src="https://img.shields.io/github/v/release/tianemon/EasyMint?style=flat-square&color=16a34a" alt="Version" /></a>
+  <a href="https://github.com/tianemon/Momentum/releases"><img src="https://img.shields.io/github/v/release/tianemon/Momentum?style=flat-square&color=16a34a" alt="Version" /></a>
   <img src="https://img.shields.io/badge/Pi%20Coding%20Agent-1.5.0-blue?style=flat-square" alt="Pi Coding Agent" />
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/tianemon/EasyMint">GitHub</a> ·
-  <a href="https://gitee.com/tianemon/easymint">Gitee</a>
+  <a href="https://github.com/tianemon/Momentum">GitHub</a> ·
+  <a href="https://gitee.com/tianemon/momentum">Gitee</a>
 </p>
 
 ---
@@ -30,9 +30,9 @@
 
 说出你想做什么，与 Mint 一起明确功能，在同一个桌面工作台里推进设计、开发与验收。需要原型的界面项目，可以先选择视觉方向、试用可交互页面，再确认正式实现。
 
-EasyMint 内置 [Pi Coding Agent](https://github.com/earendil-works/pi) 编程引擎，支持 macOS、Windows 和 Linux：新手可以通过项目引导逐步推进，开发者可以把它作为日常的多 Agent 编程工作台。
+Momentum 内置 [Pi Coding Agent](https://github.com/earendil-works/pi) 编程引擎，支持 macOS、Windows 和 Linux：新手可以通过项目引导逐步推进，开发者可以把它作为日常的多 Agent 编程工作台。
 
-![EasyMint 启动后的首页：左侧项目与会话，中间是「开始创造」和输入框](assets/screenshots/site-00-hero.webp)
+![Momentum 启动后的首页：左侧项目与会话，中间是「开始创造」和输入框](assets/screenshots/site-00-hero.webp)
 
 *在项目会话中先阅读交付结论，需要时展开思考与工具过程。截图暂用中文界面，应用同时支持英文。*
 
@@ -40,13 +40,13 @@ EasyMint 内置 [Pi Coding Agent](https://github.com/earendil-works/pi) 编程�
 
 许多软件的起点并不是一份完整需求，而是一句模糊的判断：某个流程太麻烦，某个工具还缺一块，或者想为自己做一个小产品。真正开始之后，问题才逐渐出现——功能应该怎样拆分，原型、开发与验收是什么关系，又该怎样把要求讲给 AI，才能得到可用的结果。
 
-EasyMint 不假设用户已经掌握这些。四步项目定义把“想做什么”展开为可以逐项选择、逐项修改的约束：基本信息确定范围，功能清单帮助拆分能力，视觉方向把审美偏好变成可比较的页面，交付偏好则明确完成度、部署方式、AI 能力与成本边界。用户不需要先学会编写提示词，也不需要先理解项目结构；先对眼前的选择做出判断即可。
+Momentum 不假设用户已经掌握这些。四步项目定义把“想做什么”展开为可以逐项选择、逐项修改的约束：基本信息确定范围，功能清单帮助拆分能力，视觉方向把审美偏好变成可比较的页面，交付偏好则明确完成度、部署方式、AI 能力与成本边界。用户不需要先学会编写提示词，也不需要先理解项目结构；先对眼前的选择做出判断即可。
 
-项目开始后，Mint 在实现、解释和复盘之间推进协作。用户会看到需求如何变成任务，任务如何变成原型与代码，哪些约束影响了结果，以及下一轮修改可以怎样表达。EasyMint 的目标不是让人跳过学习，而是让第一个项目能够开始，并在真实协作中逐步建立对软件周期与 AI 沟通方式的理解。
+项目开始后，Mint 在实现、解释和复盘之间推进协作。用户会看到需求如何变成任务，任务如何变成原型与代码，哪些约束影响了结果，以及下一轮修改可以怎样表达。Momentum 的目标不是让人跳过学习，而是让第一个项目能够开始，并在真实协作中逐步建立对软件周期与 AI 沟通方式的理解。
 
 ## 快速开始
 
-前往 [GitHub Releases](https://github.com/tianemon/EasyMint/releases) 下载安装包（安装包均超过 Gitee 单附件 100 MB 上限，二进制只从 GitHub Releases 发布；Gitee 仓库为代码镜像）：
+前往 [GitHub Releases](https://github.com/tianemon/Momentum/releases) 下载安装包（安装包均超过 Gitee 单附件 100 MB 上限，二进制只从 GitHub Releases 发布；Gitee 仓库为代码镜像）：
 
 | 平台 | 下载格式 |
 |---|---|
@@ -56,14 +56,14 @@ EasyMint 不假设用户已经掌握这些。四步项目定义把“想做什�
 
 ### macOS 首次打开
 
-安装包没有 Apple 开发者签名、无法公证，所以系统会拦一次：弹窗显示「未打开“EasyMint”——Apple 无法验证“EasyMint”是否包含可能危害 Mac 安全或泄漏隐私的恶意软件」，按钮只有「完成」和「移到废纸篓」。
+安装包没有 Apple 开发者签名、无法公证，所以系统会拦一次：弹窗显示「未打开“Momentum”——Apple 无法验证“Momentum”是否包含可能危害 Mac 安全或泄漏隐私的恶意软件」，按钮只有「完成」和「移到废纸篓」。
 
 macOS 15 起右键「打开」不再能绕过，用下面任一种放行（只需一次）。
 
 **方式一：终端命令（最快）**
 
 ```bash
-sudo xattr -rd com.apple.quarantine /Applications/EasyMint.app
+sudo xattr -rd com.apple.quarantine /Applications/Momentum.app
 ```
 
 输入开机密码（输入时屏幕不显示字符）后回车，再双击即可打开。这条命令只清除这一个 app 的隔离标记，不修改系统安全设置，也不影响其他应用。
@@ -72,11 +72,11 @@ sudo xattr -rd com.apple.quarantine /Applications/EasyMint.app
 
 1. 在拦截弹窗里点「完成」，不要点「移到废纸篓」
 2. 打开「系统设置 → 隐私与安全性」
-3. 向下滚动到「安全性」区域，会看到「已阻止“EasyMint”以保护 Mac」
+3. 向下滚动到「安全性」区域，会看到「已阻止“Momentum”以保护 Mac」
 4. 点「仍要打开」，输入密码或用 Touch ID 确认
-5. 再双击一次 EasyMint，这次弹窗里会出现「打开」按钮，点它
+5. 再双击一次 Momentum，这次弹窗里会出现「打开」按钮，点它
 
-**每次手动下载新安装包都要再放行一次**：新下载的 dmg 会重新带上隔离标记。应用内自动更新不受影响（不经过浏览器，不会带隔离标记）。卸载旧版不会删除项目、会话或设置——它们都在 `~/.easymint/`。
+**每次手动下载新安装包都要再放行一次**：新下载的 dmg 会重新带上隔离标记。应用内自动更新不受影响（不经过浏览器，不会带隔离标记）。卸载旧版不会删除项目、会话或设置——它们都在 `~/.momentum/`。
 
 Windows 若出现 SmartScreen 提示，点「更多信息」→「仍要运行」；Linux 的 AppImage 需要先 `chmod +x`。
 
@@ -86,12 +86,12 @@ Windows 版随包提供 Git 和 Bash，首次启动自动准备，可在「设�
 
 版本变化与兼容说明见 [更新日志](CHANGELOG.md)。
 
-1. **配置 AI 供应商**：按首次设置引导，使用供应商支持的 API Key 或账号授权。EasyMint 自身无需注册账号，模型调用按供应商规则计费，详见下方「AI 供应商」。
+1. **配置 AI 供应商**：按首次设置引导，使用供应商支持的 API Key 或账号授权。Momentum 自身无需注册账号，模型调用按供应商规则计费，详见下方「AI 供应商」。
 2. **创建或打开项目**：直接对话描述想法、使用四步表单，或导入已有目录。表单依次填写基本信息、功能清单、UI 风格与交付方式。
 3. **试用产出**：需要原型的界面项目先打开页面、讨论调整，再确认正式实现；简单任务可以直接推进，引导深度随项目范围调整。
 4. **继续开发与迭代**：Mint 亲自实现或委派适合独立完成的工作。查看结果，通过运行面板使用已配置的项目脚本，再提出下一项修改。
 
-静态原型链接**仅供本机访问，在 EasyMint 运行期间有效**，不等同于公开部署地址。需要构建工具或后端的应用使用各自的开发服务。
+静态原型链接**仅供本机访问，在 Momentum 运行期间有效**，不等同于公开部署地址。需要构建工具或后端的应用使用各自的开发服务。
 
 ## 核心特性
 
@@ -100,12 +100,12 @@ Windows 版随包提供 Git 和 Bash，首次启动自动准备，可在「设�
 - **多 Agent 分工**——Mint 协调需求与任务，Builder、Evaluator 和自定义角色按需执行或审查。新建会话时可组合 UI 设计、领域引导和自定义模式
 - **会话工作台**——多 Tab、多窗口、归档恢复、历史输入检索与悬浮便签。关闭到托盘后，可选择恢复单个窗口
 - **记忆**——用对话记住、更正或忘记重要内容，设置中查看 `MEMORY.md`，控制记忆和后台整理
-- **任务、待办与运行脚本**——跟进开发任务和 Issue，收集后续想法；运行已配置的项目命令，查看端口状态与彩色日志。运行面板读取项目的 `.easymint/run.json`
+- **任务、待办与运行脚本**——跟进开发任务和 Issue，收集后续想法；运行已配置的项目命令，查看端口状态与彩色日志。运行面板读取项目的 `.momentum/run.json`
 - **模型与图像能力**——切换供应商或自定义兼容接口，配置独立视觉模型、生成图片素材，也可通过自动路由搭配规划与执行模型
 - **Skills 与工具集成**——复用 Claude Code、Codex、GitHub Agent Skills 生态，连接 MCP 工具；原生 Pi 扩展需明确授权，并用于完全访问会话
 - **本地数据与权限控制**——项目文件和会话留在本机，可选只读、标准或完全访问；已配对设备间可通过局域网迁移项目与会话
 
-> 只需要编辑器内代码补全，或偏好不带项目引导的命令行工具时，其他形态可能更轻便。EasyMint 不提供多人共享的云端会话与文档。
+> 只需要编辑器内代码补全，或偏好不带项目引导的命令行工具时，其他形态可能更轻便。Momentum 不提供多人共享的云端会话与文档。
 
 ## 界面一览
 
@@ -154,15 +154,15 @@ Windows 版随包提供 Git 和 Bash，首次启动自动准备，可在「设�
 
 ## 本地数据与权限
 
-EasyMint 自身**没有账号系统、遥测或项目云存储**。AI 请求由本机直连你配置的供应商，消息、Agent 读取的文件、命令输出与图片可能进入请求，供应商的隐私和数据保留政策随之适用。完整说明见中英双语的 [隐私与数据处理](PRIVACY.md)。
+Momentum 自身**没有账号系统、遥测或项目云存储**。AI 请求由本机直连你配置的供应商，消息、Agent 读取的文件、命令输出与图片可能进入请求，供应商的隐私和数据保留政策随之适用。完整说明见中英双语的 [隐私与数据处理](PRIVACY.md)。
 
 默认本地存储分为：
 
 | 位置 | 内容 |
 |---|---|
 | 你的项目目录 | 源码、文档与生成的素材 |
-| `<project>/.easymint/` | 项目配置与待办 |
-| `~/.easymint/` | 应用设置、供应商凭据、会话、技能与项目运行区 |
+| `<project>/.momentum/` | 项目配置与待办 |
+| `~/.momentum/` | 应用设置、供应商凭据、会话、技能与项目运行区 |
 
 供应商凭据以明文保存在本机；MCP OAuth 凭据优先使用系统安全存储，Linux 缺少可用钥匙串时会回退为明文。请妥善保管全局数据目录。
 
@@ -175,18 +175,18 @@ EasyMint 自身**没有账号系统、遥测或项目云存储**。AI 请求由�
 <details>
 <summary>权限执行、兼容豁免与 Pi 扩展边界</summary>
 
-EasyMint 在**执行前判定**操作权限，标准档的命令同时运行在系统沙盒内。检查涉及以下三类边界：
+Momentum 在**执行前判定**操作权限，标准档的命令同时运行在系统沙盒内。检查涉及以下三类边界：
 
 Pi 扩展是用户明确授权的主进程代码，仅在**完全访问模式**的会话中加载。扩展初始化与事件处理不经过普通工具的内核沙盒；切回标准或只读后，当前回答可完成，扩展工具立即停用，会话在空闲时关闭并按新权限重建。
 
 - **系统核心**——系统目录、原始设备，以及磁盘与安全机制本身（`csrutil`、`spctl`、`fdesetup` 等）：三档都拒绝
-- **危险操作**——提权（`sudo` / `doas`）、系统服务变更，以及**会自动执行代码的持久化配置**（MCP 配置、开机自启目录、EasyMint 的模型与供应商设置）：三档都拒绝
+- **危险操作**——提权（`sudo` / `doas`）、系统服务变更，以及**会自动执行代码的持久化配置**（MCP 配置、开机自启目录、Momentum 的模型与供应商设置）：三档都拒绝
 - **普通资源**——只读档仅允许读取批准范围内的普通项目内容；标准档限定可写位置，并保护高敏凭据；完全访问放开普通工作区限制
 
 三档的差别在**环境与强制方式**，不在能不能干活：
 
 - **只读模式**——**普通项目内容读自由（敏感凭据除外），其余一律拒绝**：纯读工具采用白名单，未知工具默认拒绝；不执行命令、不写入文件或应用状态、不启用 MCP、不联网，SSH 私钥、云凭据和浏览器登录数据也不可读。代价是不能构建 / 测试 / 装依赖，**git 操作也不行**——它面向"只看不动"，不是日常开发档
-- **标准模式（默认）**——两层一起生效。**环境隔离**：`HOME`、`TMPDIR`、npm / pip / cargo 等缓存全部重定向到 `~/.easymint/runtimes/<项目标识>/`，不同项目使用各自的运行区，运行区独立存放于全局数据目录。**内核边界**：命令跑在系统级沙盒里（macOS Seatbelt / Linux bubblewrap / Windows 独立沙盒账户），越界写入与凭据读取由内核拦下。配套三件事让它不误伤：① **兼容性清单**；② **单命令兼容豁免**（`open` 只接受单个 HTTP(S) URL；复合命令、管道、重定向和命令替换不豁免）；③ **网络白名单**。`gh`、`gcloud` 等可能需要完全访问；**`git push` / `fetch` 可以直接用**（走 ssh-agent 签名，前提是 key 已在 agent 里）。
+- **标准模式（默认）**——两层一起生效。**环境隔离**：`HOME`、`TMPDIR`、npm / pip / cargo 等缓存全部重定向到 `~/.momentum/runtimes/<项目标识>/`，不同项目使用各自的运行区，运行区独立存放于全局数据目录。**内核边界**：命令跑在系统级沙盒里（macOS Seatbelt / Linux bubblewrap / Windows 独立沙盒账户），越界写入与凭据读取由内核拦下。配套三件事让它不误伤：① **兼容性清单**；② **单命令兼容豁免**（`open` 只接受单个 HTTP(S) URL；复合命令、管道、重定向和命令替换不豁免）；③ **网络白名单**。`gh`、`gcloud` 等可能需要完全访问；**`git push` / `fetch` 可以直接用**（走 ssh-agent 签名，前提是 key 已在 agent 里）。
 - **完全访问**——用你的真实环境执行、**不套沙盒**：`gh`、`git push`、系统命令、打开浏览器与浏览器自动化（Playwright）都能用；切换前有一次性风险确认。系统核心、提权与持久化配置只由执行前判定尽力拦截，动态脚本没有强隔离保证
 - **判定口径克制**——判定层只对确定目标的路径做提前判定，并拦截提权类命令；命令中的消息文本、正则与脚本内容不会被当成路径误判。它现在是**兜底**而非主防线：更早、更可读的拒绝理由由它给出，真正的强制在内核那层
 - **状态一眼可见**——输入卡的盾形图标与配色随权限档位切换：只读（盾内锁）、标准（盾内勾）、完全访问（盾内感叹号 + 危险色）
@@ -229,7 +229,7 @@ AI 输出的重要内容可钉成悬浮便签固定在聊天区：一键钉住�
 
 ### Skill 生态
 
-EasyMint 与主流 AI 编程工具的 skill 生态互通，已有的技能资产开箱即用：
+Momentum 与主流 AI 编程工具的 skill 生态互通，已有的技能资产开箱即用：
 
 - **自动发现**：Claude Code（`~/.claude/skills/`）、Codex（`~/.codex/skills/`）与 GitHub Agent Skills（项目 `.github/skills/`）目录下的标准 skill 自动出现在技能列表，只读发现、不改动原目录
 - **项目级优先**：项目内 `.claude/skills/`、`.codex/skills/`、`.github/skills/` 下的 skill 自动可用，与全局同名时以项目内的为准（界面标注来源与被遮蔽状态）
@@ -245,7 +245,7 @@ EasyMint 与主流 AI 编程工具的 skill 生态互通，已有的技能资产
 两种接入方式，按供应商二选一（部分供应商两种都支持，可在设置里切换）：
 
 - **账号登录（浏览器授权）**——不用自备 API Key，在应用内点登录、浏览器里完成授权即可：**Anthropic**（订阅用量按 token 计费，不占套餐额度）、**OpenAI Codex**（用 ChatGPT Plus / Pro 订阅账号登录）、**GitHub Copilot**（订阅账号）、**OpenRouter**、**Kimi Coding**、**xAI**
-- **API Key**——其余内置供应商（**OpenAI**、DeepSeek、智谱 GLM / Z.AI、MiniMax、Qwen、Google Gemini、小米 MiMo、OpenCode 等）与自定义供应商；密钥与账号凭据一样只存在本机，**以明文存放于 `~/.easymint/`**（与 `.npmrc`、`git-credentials`、`~/.aws/credentials` 同类做法；MCP OAuth 凭据优先使用系统安全存储，回退行为见隐私说明）——详见 [PRIVACY.md](PRIVACY.md)
+- **API Key**——其余内置供应商（**OpenAI**、DeepSeek、智谱 GLM / Z.AI、MiniMax、Qwen、Google Gemini、小米 MiMo、OpenCode 等）与自定义供应商；密钥与账号凭据一样只存在本机，**以明文存放于 `~/.momentum/`**（与 `.npmrc`、`git-credentials`、`~/.aws/credentials` 同类做法；MCP OAuth 凭据优先使用系统安全存储，回退行为见隐私说明）——详见 [PRIVACY.md](PRIVACY.md)
 
 > 某家供应商支持哪种接入方式，由内置引擎的能力声明决定——设置页的「认证方式」分段只在**两种都支持**的供应商上出现，只支持一种的不会给你一个填了也没用的输入框。**注意「OpenAI」与「OpenAI Codex」是两个独立预设**：前者是 OpenAI 官方 API（`api.openai.com`），只能填密钥；后者的接口对应 Codex 订阅（`chatgpt.com/backend-api`），只能账号登录。选哪个预设，决定你能用哪种方式接入。
 
@@ -253,9 +253,9 @@ EasyMint 与主流 AI 编程工具的 skill 生态互通，已有的技能资产
 
 Mint 内置的联网搜索与网页正文提取由 [Tavily](https://tavily.com) 提供。在 [app.tavily.com/home](https://app.tavily.com/home) 创建 API Key，填入「设置 → 模型 → 模型能力增强 → 联网能力」；搜索与抓取共用一个 Key，首次设置配置的也是同一处。
 
-内置工具使用 basic 搜索与提取。免费额度和计费由 Tavily 决定，参见[官方积分与价格说明](https://docs.tavily.com/documentation/api-credits)。提取失败时，EasyMint 可能改为从本机直接访问目标网址，详见 [PRIVACY.md](PRIVACY.md)。
+内置工具使用 basic 搜索与提取。免费额度和计费由 Tavily 决定，参见[官方积分与价格说明](https://docs.tavily.com/documentation/api-credits)。提取失败时，Momentum 可能改为从本机直接访问目标网址，详见 [PRIVACY.md](PRIVACY.md)。
 
-清空 Key 会停用 EasyMint 内置的搜索与抓取工具，没有独立开关。已配置的 MCP 工具或 Agent 执行的命令可能具有各自的联网能力与权限要求。
+清空 Key 会停用 Momentum 内置的搜索与抓取工具，没有独立开关。已配置的 MCP 工具或 Agent 执行的命令可能具有各自的联网能力与权限要求。
 
 ## 视觉识别
 
@@ -265,17 +265,17 @@ Mint 内置的联网搜索与网页正文提取由 [Tavily](https://tavily.com) 
 
 在「设置 → 模型 → 原生图像与自动模型」选择已配置供应商的图像模型，新建或重新打开会话后，即可让 Mint 生成或参考已有图片编辑素材。图片保存到项目内已有目录，聊天中的文件链接可打开预览；调用使用供应商凭据并产生图像 API 费用。
 
-配置规划与执行模型后，可在规划供应商的模型列表选择 `easymint-auto`。每条新消息先使用规划模型，成功编辑文件后切到执行模型，重试保持原模型；回复显示实际调用模型。自动路由正在运行时，等本轮结束再修改配置。模型切换可能失去缓存或触发上下文整理，费用收益需结合实际任务评估。
+配置规划与执行模型后，可在规划供应商的模型列表选择 `momentum-auto`。每条新消息先使用规划模型，成功编辑文件后切到执行模型，重试保持原模型；回复显示实际调用模型。自动路由正在运行时，等本轮结束再修改配置。模型切换可能失去缓存或触发上下文整理，费用收益需结合实际任务评估。
 
 ## 手机端（App 与浏览器）
 
-EasyMint 在**同一局域网内**提供手机与桌面端的连接。扫码配对后，手机端可浏览电脑上的项目并打开会话：发送消息、查看模型思考与工具调用过程、回答提问、查看后台任务与子 Agent 进度，并随消息附带图片与文档。进入尚未打开的项目时，桌面端会打开对应项目窗口。
+Momentum 在**同一局域网内**提供手机与桌面端的连接。扫码配对后，手机端可浏览电脑上的项目并打开会话：发送消息、查看模型思考与工具调用过程、回答提问、查看后台任务与子 Agent 进度，并随消息附带图片与文档。进入尚未打开的项目时，桌面端会打开对应项目窗口。
 
 连接旧版桌面端时，手机端会显示电脑上已打开的项目。
 
-手机客户端仓库：[**tianemon/EasyMintMobile**](https://github.com/tianemon/EasyMintMobile)
+手机客户端仓库：[**tianemon/MomentumMobile**](https://github.com/tianemon/MomentumMobile)
 
-- **安装**：到 [EasyMintMobile 的 Releases](https://github.com/tianemon/EasyMintMobile/releases) 下载 Android APK 安装（iOS 需要自行签名，该仓库里带本地打包脚本）
+- **安装**：到 [MomentumMobile 的 Releases](https://github.com/tianemon/MomentumMobile/releases) 下载 Android APK 安装（iOS 需要自行签名，该仓库里带本地打包脚本）
 - **配对**：电脑端侧边栏底部的「工具箱」→「连接手机」生成二维码 → 手机扫码并核对六位数字 → 在电脑上确认
 
 手机端只保存配对凭证，项目、会话与消息都留在电脑侧；两端通过 P-256 ECDH + AES-256-GCM 加密通道通信，电脑不会把项目绝对路径或 API 密钥发给手机。
@@ -309,9 +309,9 @@ EasyMint 在**同一局域网内**提供手机与桌面端的连接。扫码配�
 ## 本地开发
 
 ```bash
-git clone https://gitee.com/tianemon/easymint.git   # 国内镜像
-# 或 GitHub 主仓库：git clone https://github.com/tianemon/EasyMint.git
-cd easymint
+git clone https://gitee.com/tianemon/momentum.git   # 国内镜像
+# 或 GitHub 主仓库：git clone https://github.com/tianemon/Momentum.git
+cd momentum
 node scripts/install-deps.cjs
 npm run dev          # Vite dev server + Electron
 npm run build        # 生产构建
@@ -324,7 +324,7 @@ Windows 源码开发时，先运行 `node scripts/prepare-windows-runtime.cjs --
 
 ## 开发纪事
 
-EasyMint 的开发本身就是一次「AI 编程」实践：项目约 99% 由 DeepSeek 模型完成（7 月起为最便宜的 flash 档），从 14 个文件的 shell 模板长成如今的桌面产品。
+Momentum 的开发本身就是一次「AI 编程」实践：项目约 99% 由 DeepSeek 模型完成（7 月起为最便宜的 flash 档），从 14 个文件的 shell 模板长成如今的桌面产品。
 
 [**用最便宜的模型，做出专业级的桌面编程 Agent**](PROJECT_STORY.md)
 
@@ -333,4 +333,4 @@ EasyMint 的开发本身就是一次「AI 编程」实践：项目约 99% 由 De
 - **企业合作 / 私有化部署 / 定制开发**：[811978297@qq.com](mailto:811978297@qq.com) · [th811978297@gmail.com](mailto:th811978297@gmail.com)
 - **交流反馈群（QQ）**：730870205
 
-问题反馈和功能建议欢迎[提交 issue](https://github.com/tianemon/EasyMint/issues)，也欢迎加入 QQ 群交流。企业合作、私有化部署、内网环境适配及定制开发，请通过邮件联系，并简要说明使用场景、团队规模与具体需求。
+问题反馈和功能建议欢迎[提交 issue](https://github.com/tianemon/Momentum/issues)，也欢迎加入 QQ 群交流。企业合作、私有化部署、内网环境适配及定制开发，请通过邮件联系，并简要说明使用场景、团队规模与具体需求。

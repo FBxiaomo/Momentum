@@ -20,7 +20,7 @@ beforeEach(async () => {
   project = path.join(root, "project");
   sessionDir = path.join(root, "sessions", "project-a");
   mkdirSync(sessionDir, { recursive: true });
-  vi.stubEnv("EASYMINT_HOME", path.join(root, "home"));
+  vi.stubEnv("MOMENTUM_HOME", path.join(root, "home"));
   vi.resetModules();
   service = await import("./session-service");
 });

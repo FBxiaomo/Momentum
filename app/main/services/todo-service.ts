@@ -1,5 +1,5 @@
 /**
- * 用户待办服务 — .easymint/todos.json（项目级唯一源）
+ * 用户待办服务 — .momentum/todos.json（项目级唯一源）
  *
  * 语义：用户的想法与计划清单（跨会话持久），UI 面板（输入卡片「待办」按钮）与 Mint 共读写。
  * 与 task.json（正式执行任务）、session-todos（Mint 执行追踪）三套清单互不混淆。
@@ -38,7 +38,7 @@ export interface TodoResult<T = unknown> {
 const EMPTY: TodosFile = { updatedAt: 0, todos: [] };
 
 function todosPath(projectPath: string): string {
-  return path.join(projectPath, ".easymint", "todos.json");
+  return path.join(projectPath, ".momentum", "todos.json");
 }
 
 function readTodos(projectPath: string): TodosFile {

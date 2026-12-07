@@ -387,7 +387,7 @@ export function conversationSettingsUpdate(blocks: Record<string, string>, entri
   return {
     customType: CONVERSATION_SETTINGS_MESSAGE_TYPE,
     display: false,
-    content: `EasyMint 主对话设置更新（以下各项替换同名设置）：\n${JSON.stringify(Object.fromEntries(changed.map(({ key, value }) => [key, value])), null, 2)}`,
+    content: `Momentum 主对话设置更新（以下各项替换同名设置）：\n${JSON.stringify(Object.fromEntries(changed.map(({ key, value }) => [key, value])), null, 2)}`,
     details: { settingsRevisions: Object.fromEntries(changed.map(({ key, revision }) => [key, revision])) },
   };
 }

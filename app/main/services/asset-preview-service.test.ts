@@ -94,10 +94,10 @@ describe("local asset previews", () => {
   });
 
   it("serves the generated design gallery without exposing other app configuration", async () => {
-    write(".easymint/design/gallery.html", "gallery");
-    write(".easymint/design/theme.css", "body{}");
-    write(".easymint/settings.json", "private");
-    const { url } = await createAssetPreview(project, ".easymint/design/gallery.html");
+    write(".momentum/design/gallery.html", "gallery");
+    write(".momentum/design/theme.css", "body{}");
+    write(".momentum/settings.json", "private");
+    const { url } = await createAssetPreview(project, ".momentum/design/gallery.html");
     expect(await (await fetch(url)).text()).toBe("gallery");
     expect((await fetch(new URL("theme.css", url))).status).toBe(200);
     expect((await fetch(new URL("../settings.json", url))).status).toBe(404);

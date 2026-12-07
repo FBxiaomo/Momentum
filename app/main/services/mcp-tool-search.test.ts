@@ -4,7 +4,7 @@ import { mcpSearchGuidance } from "./mcp-tool-search";
 
 function tool(server: string, instructions: string, suffix = "lookup"): ToolInfo {
   return { name: `mcp__${server}__${suffix}`, exposure: "deferred", description: "fixture",
-    parameters: { type: "object", properties: {} }, sourceInfo: { path: "<inline:easymint-mcp>" },
+    parameters: { type: "object", properties: {} }, sourceInfo: { path: "<inline:momentum-mcp>" },
     namespace: { name: `mcp__${server}`, aliases: [server], instructions } } as unknown as ToolInfo;
 }
 function payload(text: string | undefined): { servers: Array<{ server: string; instructions: string; nextQuery?: string }>; omittedServers?: string[] } {

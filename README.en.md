@@ -3,18 +3,18 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/appicon-dark.png" />
-    <img src="assets/appicon-light.png" width="128" alt="EasyMint" />
+    <img src="assets/appicon-light.png" width="128" alt="Momentum" />
   </picture>
 </p>
 
-<h1 align="center">EasyMint</h1>
+<h1 align="center">Momentum</h1>
 
 <p align="center">
   <strong>An open-source AI coding workspace, from your first idea to working software.</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/tianemon/EasyMint/releases"><img src="https://img.shields.io/github/v/release/tianemon/EasyMint?style=flat-square&color=16a34a" alt="Version" /></a>
+  <a href="https://github.com/tianemon/Momentum/releases"><img src="https://img.shields.io/github/v/release/tianemon/Momentum?style=flat-square&color=16a34a" alt="Version" /></a>
   <img src="https://img.shields.io/badge/Pi%20Coding%20Agent-1.5.0-blue?style=flat-square" alt="Pi Coding Agent" />
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" />
 </p>
@@ -25,23 +25,23 @@
 
 Describe what you want to build, refine the features with Mint, and continue through design, development, and acceptance in one desktop workspace. For UI projects that need a prototype, choose a visual direction and try an interactive page before approving implementation.
 
-EasyMint is powered by the built-in [Pi Coding Agent](https://github.com/earendil-works/pi). It supports macOS, Windows, and Linux, with guided project creation for beginners and a multi-agent coding workspace for developers.
+Momentum is powered by the built-in [Pi Coding Agent](https://github.com/earendil-works/pi). It supports macOS, Windows, and Linux, with guided project creation for beginners and a multi-agent coding workspace for developers.
 
 ![Mint presents a project delivery summary, with execution details folded above it](assets/screenshots/main.png)
 
-*A project conversation in EasyMint. Read the delivery summary first and expand thinking and tool activity when needed. Screenshots currently show the Chinese interface; the application also supports English.*
+*A project conversation in Momentum. Read the delivery summary first and expand thinking and tool activity when needed. Screenshots currently show the Chinese interface; the application also supports English.*
 
 ## Design philosophy: turn an idea into a project that can be discussed
 
 Many software projects do not begin with a complete requirements document. They begin with a vague observation: a workflow is too cumbersome, a tool is missing something, or someone wants to build a small product for themselves. The real questions appear only after starting—how should the features be separated, how do prototyping, development, and acceptance fit together, and how should the request be expressed to an AI so that the result is usable?
 
-EasyMint does not assume that the user already knows these things. The four-step project definition turns “what I want to make” into constraints that can be selected and revised one at a time: basic information establishes scope; the feature list helps decompose capabilities; visual direction turns aesthetic preference into comparable pages; and delivery preferences make completeness, deployment, AI capabilities, and cost boundaries explicit. The user does not need to learn prompt engineering or understand a project structure first; they only need to make judgments about the choices in front of them.
+Momentum does not assume that the user already knows these things. The four-step project definition turns “what I want to make” into constraints that can be selected and revised one at a time: basic information establishes scope; the feature list helps decompose capabilities; visual direction turns aesthetic preference into comparable pages; and delivery preferences make completeness, deployment, AI capabilities, and cost boundaries explicit. The user does not need to learn prompt engineering or understand a project structure first; they only need to make judgments about the choices in front of them.
 
-Once the project begins, Mint moves between implementation, explanation, and review. The user can see how requirements become tasks, how tasks become prototypes and code, which constraints shaped the result, and how the next round of changes can be expressed. EasyMint is not intended to let people skip learning. It is intended to make the first project possible, then build an understanding of software lifecycles and AI collaboration through real work.
+Once the project begins, Mint moves between implementation, explanation, and review. The user can see how requirements become tasks, how tasks become prototypes and code, which constraints shaped the result, and how the next round of changes can be expressed. Momentum is not intended to let people skip learning. It is intended to make the first project possible, then build an understanding of software lifecycles and AI collaboration through real work.
 
 ## Quick start
 
-Download an installer from [Releases](https://github.com/tianemon/EasyMint/releases):
+Download an installer from [Releases](https://github.com/tianemon/Momentum/releases):
 
 | Platform | Download |
 |---|---|
@@ -51,14 +51,14 @@ Download an installer from [Releases](https://github.com/tianemon/EasyMint/relea
 
 ### First launch on macOS
 
-The build has no Apple Developer ID and cannot be notarized, so macOS blocks it once with "Apple cannot check EasyMint for malicious software". The dialog only offers "Done" and "Move to Trash".
+The build has no Apple Developer ID and cannot be notarized, so macOS blocks it once with "Apple cannot check Momentum for malicious software". The dialog only offers "Done" and "Move to Trash".
 
 Right-click → Open no longer bypasses this since macOS 15. Use either of these (once).
 
 **Option 1: terminal (fastest)**
 
 ```bash
-sudo xattr -rd com.apple.quarantine /Applications/EasyMint.app
+sudo xattr -rd com.apple.quarantine /Applications/Momentum.app
 ```
 
 Enter your login password (it stays invisible while typing), then double-click the app. This only clears the quarantine flag for this app; it changes no system security settings and affects no other applications.
@@ -67,11 +67,11 @@ Enter your login password (it stays invisible while typing), then double-click t
 
 1. Click "Done" in the blocking dialog — not "Move to Trash"
 2. Open System Settings → Privacy & Security
-3. Scroll down to the Security section; macOS lists EasyMint as blocked
+3. Scroll down to the Security section; macOS lists Momentum as blocked
 4. Click "Open Anyway" and confirm with your password or Touch ID
-5. Double-click EasyMint again; the dialog now has an "Open" button
+5. Double-click Momentum again; the dialog now has an "Open" button
 
-**Every manual installer download needs this once**: a newly downloaded dmg carries the quarantine flag again. In-app auto-updates are unaffected (they bypass the browser, so no quarantine flag is set). Uninstalling the old version deletes no projects, sessions, or settings — they live in `~/.easymint/`.
+**Every manual installer download needs this once**: a newly downloaded dmg carries the quarantine flag again. In-app auto-updates are unaffected (they bypass the browser, so no quarantine flag is set). Uninstalling the old version deletes no projects, sessions, or settings — they live in `~/.momentum/`.
 
 On Windows, if SmartScreen appears, click "More info" → "Run anyway". On Linux, the AppImage needs `chmod +x` first.
 
@@ -79,12 +79,12 @@ Windows builds include Git and Bash and prepare them on first launch. Recheck or
 
 See [CHANGELOG.md](CHANGELOG.md) for release and compatibility notes (Chinese).
 
-1. **Configure an AI provider.** Follow the first-launch setup and use an API key or account authorization supported by your provider. EasyMint has no separate account system; model usage follows your provider's billing rules. See [AI providers](#ai-providers).
+1. **Configure an AI provider.** Follow the first-launch setup and use an API key or account authorization supported by your provider. Momentum has no separate account system; model usage follows your provider's billing rules. See [AI providers](#ai-providers).
 2. **Create or open a project.** Describe your idea in chat, use the four-step form, or import an existing directory. The form covers project details, features, visual style, and delivery preferences.
 3. **Try the result.** For a UI project that needs a prototype, open its preview and discuss changes before approving implementation. Simple tasks can proceed directly; project guidance adapts to the scope.
 4. **Continue development.** Mint implements directly or delegates suitable work. Review the result, use configured project scripts in the run panel, and describe the next change.
 
-Static prototype links are **local to your computer and remain available while EasyMint is running**. They are not public hosting links. Applications that need a build tool or backend use their own development service.
+Static prototype links are **local to your computer and remain available while Momentum is running**. They are not public hosting links. Applications that need a build tool or backend use their own development service.
 
 ## Features
 
@@ -92,12 +92,12 @@ Static prototype links are **local to your computer and remain available while E
 - **Interactive prototypes**: try a page before implementation. Static HTML previews come with a clickable local link without requiring a separate server setup.
 - **Multi-agent work**: Mint coordinates requirements and tasks; Builder, Evaluator, Mint-D, and custom agents can take on suitable implementation, review, design, and research work. Progress and results stay visible.
 - **A conversation workspace**: multiple tabs and windows, archived sessions, searchable input history, floating pinned notes, and execution records that keep conclusions visible while thinking and tools stay folded. Monitor context usage and compact long conversations when needed.
-- **Tasks, to-dos, and run scripts**: track development tasks and issues, collect follow-up ideas, and run configured project commands with port status and colored logs. The run panel reads the project's `.easymint/run.json` configuration.
+- **Tasks, to-dos, and run scripts**: track development tasks and issues, collect follow-up ideas, and run configured project commands with port status and colored logs. The run panel reads the project's `.momentum/run.json` configuration.
 - **Models and image tools**: choose providers or compatible custom endpoints, configure a separate vision model, generate image assets, or use planning and execution models through automatic routing.
 - **Skills and integrations**: reuse skills from Claude Code, Codex, and GitHub Agent Skills, connect MCP tools, and explicitly approve native Pi extensions for Full access sessions.
 - **Local data and controlled access**: keep project files and sessions on your machine, select Read-only, Standard, or Full access, and transfer projects and sessions between paired devices over the local network.
 
-> EasyMint may be a poor fit if you only need inline code completion or want a CLI without project guidance. It does not provide shared cloud-hosted sessions or documents.
+> Momentum may be a poor fit if you only need inline code completion or want a CLI without project guidance. It does not provide shared cloud-hosted sessions or documents.
 
 ## How a project begins: four steps, then collaboration
 
@@ -151,15 +151,15 @@ Choose agent responsibilities and reuse skills and MCP integrations in settings.
 
 ## Local data and permissions
 
-EasyMint itself has **no account system, telemetry, or project cloud storage**. AI requests go directly to the provider you configure; messages, files the agent reads, command output, and images may enter those requests. The provider's privacy and retention policies apply. See the bilingual [Privacy & Data Handling](PRIVACY.md) document.
+Momentum itself has **no account system, telemetry, or project cloud storage**. AI requests go directly to the provider you configure; messages, files the agent reads, command output, and images may enter those requests. The provider's privacy and retention policies apply. See the bilingual [Privacy & Data Handling](PRIVACY.md) document.
 
 Default local storage is split across:
 
 | Location | Contents |
 |---|---|
 | Your project directory | Source code, documents, and generated assets |
-| `<project>/.easymint/` | Project configuration, to-dos, and project-specific knowledge |
-| `~/.easymint/` | App settings, provider credentials, sessions, skills, and project runtimes |
+| `<project>/.momentum/` | Project configuration, to-dos, and project-specific knowledge |
+| `~/.momentum/` | App settings, provider credentials, sessions, skills, and project runtimes |
 
 Provider credentials are stored locally in plaintext. MCP OAuth credentials use the operating system's secure storage when available, with a plaintext fallback on Linux systems without a keyring. Keep the global data directory private.
 
@@ -172,10 +172,10 @@ Provider credentials are stored locally in plaintext. MCP OAuth credentials use 
 <details>
 <summary>Permission enforcement, compatibility exemptions, and Pi extension boundaries</summary>
 
-EasyMint checks operations **before execution**. Standard mode also runs commands inside an operating-system sandbox. Three categories define the boundaries:
+Momentum checks operations **before execution**. Standard mode also runs commands inside an operating-system sandbox. Three categories define the boundaries:
 
 - **System core**: system directories, raw devices, and disk or security mechanisms such as `csrutil`, `spctl`, and `fdesetup` are blocked in all modes.
-- **Dangerous operations**: privilege escalation (`sudo` / `doas`), system service changes, and persistent configurations that can execute code—such as MCP configuration, startup directories, and EasyMint model/provider settings—are blocked in all modes.
+- **Dangerous operations**: privilege escalation (`sudo` / `doas`), system service changes, and persistent configurations that can execute code—such as MCP configuration, startup directories, and Momentum model/provider settings—are blocked in all modes.
 - **Ordinary resources**: Read-only mode limits reads to approved ordinary project content. Standard mode confines writes to the project, its runtime, and permitted temporary areas, and blocks highly sensitive credentials. Full access removes the ordinary workspace restriction.
 
 Pi extensions are explicitly approved main-process code and load only in **Full access** sessions. Extension initialization and event handlers do not pass through the ordinary tool sandbox. When switching to Standard or Read-only, the current response may finish, extension tools stop immediately, and the session is rebuilt with the new permissions when idle.
@@ -183,7 +183,7 @@ Pi extensions are explicitly approved main-process code and load only in **Full 
 The modes differ as follows:
 
 - **Read-only**: allows approved read tools for ordinary project content. Unknown tools, commands, file and application-state changes, MCP, network access, and sensitive credentials are blocked. Builds, tests, dependency installation, and Git operations are unavailable.
-- **Standard (default)**: redirects `HOME`, `TMPDIR`, and npm/pip/cargo caches into `~/.easymint/runtimes/<project-id>/`. Commands run inside the OS sandbox. A compatibility list, single-command exemptions, and network allowlist support development tools. The `open` exemption accepts one HTTP(S) URL; compound commands, pipes, redirections, and command substitution do not qualify. `git push` and `fetch` can use SSH-agent signing when the key is already loaded. Tools needing host login directories may require Full access.
+- **Standard (default)**: redirects `HOME`, `TMPDIR`, and npm/pip/cargo caches into `~/.momentum/runtimes/<project-id>/`. Commands run inside the OS sandbox. A compatibility list, single-command exemptions, and network allowlist support development tools. The `open` exemption accepts one HTTP(S) URL; compound commands, pipes, redirections, and command substitution do not qualify. `git push` and `fetch` can use SSH-agent signing when the key is already loaded. Tools needing host login directories may require Full access.
 - **Full access**: uses the real host environment without an OS sandbox. Tools such as `gh`, Git, system commands, browsers, and Playwright can use the host environment. Switching requires a risk confirmation. Protection for system-core writes, privilege escalation, and persistent configuration is best effort before execution, not strong isolation against dynamic scripts.
 - **Conservative preflight checks**: checks target identifiable paths and privilege escalation. Message text, regular expressions, and script content are not treated as file paths. Kernel enforcement provides the additional boundary in sandboxed modes.
 - **Visible mode indicators**: the input card shows a lock shield for Read-only, a checked shield for Standard, and a warning shield with a danger color for Full access.
@@ -246,7 +246,7 @@ Presets include **Anthropic, OpenAI, OpenAI Codex, GitHub Copilot, OpenRouter, D
 Authentication depends on the provider:
 
 - **Account login (browser authorization)**: available presets include Anthropic (token-based charges rather than plan allowance), OpenAI Codex (ChatGPT Plus / Pro account), GitHub Copilot (subscription account), OpenRouter, Kimi Coding, and xAI.
-- **API key**: used by the other built-in presets—including OpenAI, DeepSeek, Zhipu GLM / Z.AI, MiniMax, Qwen, Google Gemini, Xiaomi MiMo, and OpenCode—and custom providers. Keys and account credentials are stored locally **in plaintext under `~/.easymint/`**, comparable to `.npmrc`, `git-credentials`, or `~/.aws/credentials`. MCP OAuth credentials use OS-protected storage when available; see the privacy document for fallback behavior. See [PRIVACY.md](PRIVACY.md).
+- **API key**: used by the other built-in presets—including OpenAI, DeepSeek, Zhipu GLM / Z.AI, MiniMax, Qwen, Google Gemini, Xiaomi MiMo, and OpenCode—and custom providers. Keys and account credentials are stored locally **in plaintext under `~/.momentum/`**, comparable to `.npmrc`, `git-credentials`, or `~/.aws/credentials`. MCP OAuth credentials use OS-protected storage when available; see the privacy document for fallback behavior. See [PRIVACY.md](PRIVACY.md).
 
 > Supported authentication methods come from the built-in engine's provider declarations. The settings selector appears only when both methods are supported. **OpenAI and OpenAI Codex are separate presets**: OpenAI uses the official API (`api.openai.com`) with an API key; OpenAI Codex uses the subscription endpoint (`chatgpt.com/backend-api`) with account login.
 
@@ -254,9 +254,9 @@ Authentication depends on the provider:
 
 Mint uses [Tavily](https://tavily.com) for built-in web search and page extraction. Create an API key at [app.tavily.com/home](https://app.tavily.com/home) and enter it under **Settings → Models → Model capabilities → Web access**. Search and extraction share the same key; onboarding configures that same setting.
 
-These tools use basic search and extraction. Free allowances and charges are set by Tavily; see its [credits and pricing](https://docs.tavily.com/documentation/api-credits). If extraction fails, EasyMint may fetch the URL directly from your computer, as described in [PRIVACY.md](PRIVACY.md).
+These tools use basic search and extraction. Free allowances and charges are set by Tavily; see its [credits and pricing](https://docs.tavily.com/documentation/api-credits). If extraction fails, Momentum may fetch the URL directly from your computer, as described in [PRIVACY.md](PRIVACY.md).
 
-Clearing the key disables EasyMint's built-in search and extraction tools; there is no separate toggle. Configured MCP tools or agent-run commands can have their own network capabilities and permission requirements.
+Clearing the key disables Momentum's built-in search and extraction tools; there is no separate toggle. Configured MCP tools or agent-run commands can have their own network capabilities and permission requirements.
 
 ## Vision
 
@@ -266,7 +266,7 @@ For text-only models, configure a separate vision model through an OpenAI- or An
 
 In **Settings → Models → Native images and automatic models**, select an image model from a configured provider. Start or reopen a chat to ask Mint to generate an asset or edit reference images. Assets are saved in an existing project directory and open from their chat links. Calls use provider credentials and incur image API charges.
 
-Configure planning and execution models, then select `easymint-auto` under the planning provider. Each new message starts with planning; successful file edits switch to execution, while retries keep their model. Replies show the actual provider and model. Wait for an active automatic-model run to finish before changing its configuration. Switching can lose prompt caching or trigger compaction; assess costs on your own workloads.
+Configure planning and execution models, then select `momentum-auto` under the planning provider. Each new message starts with planning; successful file edits switch to execution, while retries keep their model. Replies show the actual provider and model. Wait for an active automatic-model run to finish before changing its configuration. Switching can lose prompt caching or trigger compaction; assess costs on your own workloads.
 
 ## Mobile access (app and browser)
 
@@ -274,9 +274,9 @@ Connect a phone to the desktop application on the **same local network**. After 
 
 When connected to an older desktop version, the phone shows projects already open on the computer.
 
-Mobile repository: [**tianemon/EasyMintMobile**](https://github.com/tianemon/EasyMintMobile).
+Mobile repository: [**tianemon/MomentumMobile**](https://github.com/tianemon/MomentumMobile).
 
-- **Install**: download the Android APK from [EasyMintMobile Releases](https://github.com/tianemon/EasyMintMobile/releases). iOS requires your own signing; the repository includes local build scripts.
+- **Install**: download the Android APK from [MomentumMobile Releases](https://github.com/tianemon/MomentumMobile/releases). iOS requires your own signing; the repository includes local build scripts.
 - **Pair**: open the desktop sidebar toolbox (工具箱), choose “Connect phone” (连接手机), scan the QR code, compare the six-digit code, and confirm on the desktop.
 
 The phone stores pairing credentials only. Projects, sessions, and messages stay on the computer. Communication uses P-256 ECDH and AES-256-GCM encryption. The desktop does not send project absolute paths or API keys to the phone.
@@ -310,8 +310,8 @@ Switching language does not rewrite chat history, user-defined names, project fi
 ## Local development
 
 ```bash
-git clone https://github.com/tianemon/EasyMint.git
-cd EasyMint
+git clone https://github.com/tianemon/Momentum.git
+cd Momentum
 node scripts/install-deps.cjs
 npm run dev          # Vite dev server + Electron
 npm run build        # Production build
@@ -324,7 +324,7 @@ Requires a Node.js environment. The installer configures Electron downloads thro
 
 ## Development story
 
-EasyMint's development is itself an experiment in AI coding: approximately 99% of the project was produced using DeepSeek models (the lowest-cost flash tier since July), growing from a 14-file shell template into a desktop product.
+Momentum's development is itself an experiment in AI coding: approximately 99% of the project was produced using DeepSeek models (the lowest-cost flash tier since July), growing from a 14-file shell template into a desktop product.
 
 [**Building a desktop coding agent with a low-cost model**](PROJECT_STORY.md) (Chinese).
 
@@ -333,4 +333,4 @@ EasyMint's development is itself an experiment in AI coding: approximately 99% o
 - **Enterprise, private deployment and custom development**: [811978297@qq.com](mailto:811978297@qq.com) · [th811978297@gmail.com](mailto:th811978297@gmail.com)
 - **Community group (QQ, Chinese)**: 730870205
 
-For bug reports and feature requests, please [open an issue](https://github.com/tianemon/EasyMint/issues). You are also welcome to join the QQ group. For enterprise collaboration, on-premise deployment, private-network deployment requirements or custom development, email us with a brief description of your use case, team size and requirements.
+For bug reports and feature requests, please [open an issue](https://github.com/tianemon/Momentum/issues). You are also welcome to join the QQ group. For enterprise collaboration, on-premise deployment, private-network deployment requirements or custom development, email us with a brief description of your use case, team size and requirements.

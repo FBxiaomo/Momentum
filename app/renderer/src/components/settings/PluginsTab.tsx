@@ -517,7 +517,7 @@ function SkillsTab({ projectPath }: { projectPath?: string }): JSX.Element {
 
       {skills.length === 0 && (
         <p className="text-text-secondary text-xs text-center py-8">
-          {uiText("ui.PluginsTab.noSkillsPlaceASkillInEasymint")}</p>
+          {uiText("ui.PluginsTab.noSkillsPlaceASkillInMomentum")}</p>
       )}
     </div>
   );
@@ -818,7 +818,7 @@ function McpTab({ projectPath: projectPathProp }: { projectPath?: string }): JSX
     // 项目根 .mcp.json 为只读兼容来源（对齐 handleEdit 的提示）
     if (scope === "project-compat") { setActionErr(uiText("ui.PluginsTab.theProjectSRootMcpJsonIs")); return; }
     // 删除不可逆（配置 + 凭据从磁盘永久移除），二次确认
-    const scopeText = scope === "user" ? uiText("ui.PluginsTab.userSettingsEasymintMcpJson") : uiText("ui.PluginsTab.projectSettingsProjectEasymintMcpJson");
+    const scopeText = scope === "user" ? uiText("ui.PluginsTab.userSettingsMomentumMcpJson") : uiText("ui.PluginsTab.projectSettingsProjectMomentumMcpJson");
     const ok = await confirmDialog({
       title: uiText("ui.PluginsTab.deleteMcpServer", { v0: name }),
       message: uiText("ui.PluginsTab.permanentlyRemoveThisServerConfigurationIncludingCredentials", { v0: scopeText }),
@@ -941,7 +941,7 @@ function McpTab({ projectPath: projectPathProp }: { projectPath?: string }): JSX
         </div>
         {!adding && !editing && (
           <p className="text-[length:var(--text-11)] text-text-secondary mb-3">
-            {uiText("ui.PluginsTab.configurationIsStoredInEasymintMcpJson")}</p>
+            {uiText("ui.PluginsTab.configurationIsStoredInMomentumMcpJson")}</p>
         )}
         {actionErr && <p className="text-danger text-[length:var(--text-11)] mb-2">{appText(actionErr)}</p>}
 
@@ -1094,18 +1094,18 @@ function ExtensionsTab({ projectPath }: { projectPath?: string }): JSX.Element {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-medium text-text-primary">{uiText("ui.PluginsTab.piExtensions")}</h3>
-          <p className="text-xs text-text-secondary mt-1">{uiText("ui.PluginsTab.discoverNativePiAndEasymintExtensionsApproval")}</p>
+          <p className="text-xs text-text-secondary mt-1">{uiText("ui.PluginsTab.discoverNativePiAndMomentumExtensionsApproval")}</p>
         </div>
         <button type="button" className="settings-action" disabled={busy} onClick={() => void refresh()}>{uiText("ui.PluginsTab.refresh")}</button>
       </div>
       {error && <p className="text-xs text-danger">{appText(error)}</p>}
-      {!busy && items.length === 0 && <p className="text-xs text-text-muted py-4">{uiText("ui.PluginsTab.noPiOrEasymintExtensionsFound")}</p>}
+      {!busy && items.length === 0 && <p className="text-xs text-text-muted py-4">{uiText("ui.PluginsTab.noPiOrMomentumExtensionsFound")}</p>}
       {items.map((item) => (
         <div key={item.id} className="flex items-center justify-between gap-3 rounded-[var(--radius-lg)] bg-surface px-3 py-2">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="text-xs text-text-primary font-medium truncate">{item.name}</span>
-              <span className="text-[length:var(--text-3xs)] text-text-muted">{item.origin === "pi" ? uiText("ui.PluginsTab.nativePi") : "EasyMint"}</span>
+              <span className="text-[length:var(--text-3xs)] text-text-muted">{item.origin === "pi" ? uiText("ui.PluginsTab.nativePi") : "Momentum"}</span>
               <span className="text-[length:var(--text-3xs)] text-text-muted">{item.scope === "project" ? uiText("ui.PluginsTab.currentProject") : uiText("ui.PluginsTab.userScope")}</span>
               <span className="text-[length:var(--text-3xs)] text-text-muted">{{ ready: uiText("ui.PluginsTab.approvedRunsWithFullAccess"), pending: uiText("ui.PluginsTab.approvalRequired"), disabled: uiText("ui.PluginsTab.disabledInSourceConfiguration"), missing: uiText("ui.PluginsTab.fileMissing"), error: uiText("ui.PluginsTab.verificationFailed") }[item.status]}</span>
               {item.tools !== undefined && <span className="text-[length:var(--text-3xs)] text-text-muted">{item.tools} {uiText("ui.PluginsTab.tools")}{item.commands ?? 0} {uiText("ui.PluginsTab.commands")}</span>}

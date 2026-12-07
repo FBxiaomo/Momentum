@@ -32,7 +32,7 @@ export interface UpdateStatusPayload {
 
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const INITIAL_DELAY_MS = 10 * 1000;
-const RELEASES_URL = "https://github.com/tianemon/EasyMint/releases/latest";
+const RELEASES_URL = "https://github.com/tianemon/Momentum/releases/latest";
 
 let detectedVersion: string | null = null;      // update-available 时记录的版本号
 let downloadedVersion: string | null = null;   // 已下载完成的版本号
@@ -205,7 +205,7 @@ export function installUpdate(): void {
   const script = [
     "#!/bin/bash",
     "set -u",
-    'exec >>"/tmp/easymint-update.log" 2>&1',
+    'exec >>"/tmp/momentum-update.log" 2>&1',
     'echo "=== em update start: $(date) ==="',
     `APP=${shQuote(appPath)}`,
     `ZIP=${shQuote(downloadedFile)}`,
@@ -216,7 +216,7 @@ export function installUpdate(): void {
     "sleep 4",
     'rm -rf "$TMP" "$NEW" "$BAK"',
     'ditto -xk "$ZIP" "$TMP" || exit 1',
-    'ditto "$TMP/EasyMint.app" "$NEW" || exit 1',
+    'ditto "$TMP/Momentum.app" "$NEW" || exit 1',
     'mv "$APP" "$BAK" || exit 1',
     'mv "$NEW" "$APP" || { mv "$BAK" "$APP"; open "$APP"; exit 1; }',
     'echo "=== em update swapped: $(date) ==="',
@@ -224,7 +224,7 @@ export function installUpdate(): void {
     'open "$APP"',
   ].join("\n");
 
-  const scriptPath = path.join(os.tmpdir(), "easymint-update.sh");
+  const scriptPath = path.join(os.tmpdir(), "momentum-update.sh");
   fs.writeFileSync(scriptPath, script, { mode: 0o755 });
 
   spawn("bash", [scriptPath], { detached: true, stdio: "ignore" }).unref();
@@ -242,9 +242,9 @@ export function getDownloadedVersion(): string | null {
 
 /** electron-updater 缓存目录，不同平台位置不同 */
 function updaterCacheDir(): string {
-  if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Caches", "easymint-updater");
-  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA || os.tmpdir(), "easymint-updater");
-  return path.join(os.homedir(), ".cache", "easymint-updater"); // linux
+  if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Caches", "momentum-updater");
+  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA || os.tmpdir(), "momentum-updater");
+  return path.join(os.homedir(), ".cache", "momentum-updater"); // linux
 }
 
 export function clearUpdateCache(): { cleaned: string[]; errors: string[] } {

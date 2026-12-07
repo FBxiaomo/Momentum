@@ -1,12 +1,12 @@
 (function () {
   'use strict';
 
-  var REPO = 'tianemon/EasyMint';
+  var REPO = 'tianemon/Momentum';
 
   var MATCH = {
-    mac: /EasyMint-macOS-arm64\.dmg$/i,
-    win: /EasyMint-windows-x64\.exe$/i,
-    linux: /EasyMint-linux-x86_64\.AppImage$/i
+    mac: /Momentum-macOS-arm64\.dmg$/i,
+    win: /Momentum-windows-x64\.exe$/i,
+    linux: /Momentum-linux-x86_64\.AppImage$/i
   };
 
   function applyVersion(tagName, assets) {
@@ -245,7 +245,7 @@
       dialog.showModal();
     }
     var heroZoom = document.querySelector('[data-hero-zoom]');
-    heroZoom.addEventListener('click', function () { showImage(heroZoom.querySelector('img'), 'EasyMint · 完整工作界面实拍'); });
+    heroZoom.addEventListener('click', function () { showImage(heroZoom.querySelector('img'), 'Momentum · 完整工作界面实拍'); });
     var videoDialog = document.querySelector('.video-dialog');
     var video = videoDialog.querySelector('video');
     section.querySelector('[data-video]').addEventListener('click', function () {

@@ -77,7 +77,7 @@ Extract from the user request:
 
 ### Project contract before search
 
-Read an existing project VisualSpec/style package or confirmed design first. In EasyMint this is `.easymint/design/visual-spec.json` and its actual theme/components/templates. Reuse that decision; use a focused domain/stack search to fill a specific gap, not a fresh palette/layout that overrides it. For craft, material continuity and reducing generic AI composition, use the available `ui-aesthetic` skill. Its guidance and search output remain subordinate to user/project choices.
+Read an existing project VisualSpec/style package or confirmed design first. In Momentum this is `.momentum/design/visual-spec.json` and its actual theme/components/templates. Reuse that decision; use a focused domain/stack search to fill a specific gap, not a fresh palette/layout that overrides it. For craft, material continuity and reducing generic AI composition, use the available `ui-aesthetic` skill. Its guidance and search output remain subordinate to user/project choices.
 
 ### Step 2: Generate Design System (new visual directions without an existing contract)
 

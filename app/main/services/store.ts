@@ -173,7 +173,7 @@ export function mergeGlowGroups(
 
 const EM_DEFAULTS = {
   setupComplete: false,
-  defaultProjectDir: "~/EasyMintProject",
+  defaultProjectDir: "~/MomentumProject",
   contextThreshold: 75,
   sandboxDisabled: false,
 };

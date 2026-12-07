@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 vi.mock("electron", () => ({ app: { isPackaged: false } }));
 let root: string;
-beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "em-template-config-")); vi.stubEnv("EASYMINT_HOME", root); vi.resetModules(); });
+beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "em-template-config-")); vi.stubEnv("MOMENTUM_HOME", root); vi.resetModules(); });
 afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }); });
 describe("unified execution templates", () => {
   it("keeps the settings entry usable when startup encounters invalid prompt JSON", async () => {

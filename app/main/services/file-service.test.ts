@@ -100,7 +100,7 @@ describe("versioned editor writes", () => {
   });
 
   it.each(["system-prompts.json", "system-prompts-v2.json"])("protects %s from editor writes and creation", async config => {
-    const home = path.join(tmp, "em-home");vi.stubEnv("EASYMINT_HOME", home);mkdirSync(home);
+    const home = path.join(tmp, "em-home");vi.stubEnv("MOMENTUM_HOME", home);mkdirSync(home);
     const file = path.join(home, config);writeFileSync(file, '{"version":2}');
     const prior = opened(file);
     await expect(svc.writeContent(tmp, file, "{}", prior.hash)).rejects.toThrow("设置中修改");
@@ -239,7 +239,7 @@ describe("readTree", () => {
 
   it("filters protected descendants without rebuilding root validation for every directory", async () => {
     const home = path.join(tmp, "nested", "em-home");
-    vi.stubEnv("EASYMINT_HOME", home);
+    vi.stubEnv("MOMENTUM_HOME", home);
     touch("nested/em-home/.control-tmp/private-control-file");
     touch("nested/em-home/em-settings.json");
     touch("nested/em-home/visible.txt");
@@ -257,7 +257,7 @@ describe("readTree", () => {
   });
 
   it("retains protection for descendant names beginning with two dots", async () => {
-    vi.stubEnv("EASYMINT_HOME", path.join(tmp, "..em-home"));
+    vi.stubEnv("MOMENTUM_HOME", path.join(tmp, "..em-home"));
     touch("..em-home/.control-tmp/private-control-file");
     touch("ordinary.txt");
     const { nodes } = await svc.readTree(tmp, tmp);
@@ -267,7 +267,7 @@ describe("readTree", () => {
 
   it("also filters protected descendants when the traversal root is an allowed symlink alias", async () => {
     const home = path.join(sub, "em-home");
-    vi.stubEnv("EASYMINT_HOME", home);
+    vi.stubEnv("MOMENTUM_HOME", home);
     touch("sub/em-home/.control-tmp/private-control-file");
     touch("sub/visible.txt");
     const alias = path.join(tmp, "alias");

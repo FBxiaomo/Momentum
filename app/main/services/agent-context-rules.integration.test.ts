@@ -23,11 +23,11 @@ vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => os.tmpdir(
 vi.mock("./pi-init", async original => ({ ...await original<object>(), getModelRuntime: vi.fn() }));
 const AGENT_DELIVERY_RULES = getAgentDeliveryRules();
 const roots: string[] = [], sessions: AgentSession[] = [];
-const priorHome = process.env.EASYMINT_HOME, priorPi = process.env.PI_CODING_AGENT_DIR;
+const priorHome = process.env.MOMENTUM_HOME, priorPi = process.env.PI_CODING_AGENT_DIR;
 afterEach(async () => {
   await Promise.all(sessions.splice(0).map(disposePiSession));
   vi.restoreAllMocks();
-  if (priorHome === undefined) delete process.env.EASYMINT_HOME; else process.env.EASYMINT_HOME = priorHome;
+  if (priorHome === undefined) delete process.env.MOMENTUM_HOME; else process.env.MOMENTUM_HOME = priorHome;
   if (priorPi === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = priorPi;
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
@@ -36,7 +36,7 @@ async function setup(files: Record<string, string> = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "em-delivery-session-")); roots.push(root);
   const cwd = path.join(root, "project"), agentDir = path.join(root, "agent");
   fs.mkdirSync(cwd); fs.mkdirSync(agentDir);
-  process.env.EASYMINT_HOME = root; process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.MOMENTUM_HOME = root; process.env.PI_CODING_AGENT_DIR = agentDir;
   vi.spyOn(os, "homedir").mockReturnValue(root);
   for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(cwd, name), content);
   const runtime = await ModelRuntime.create({ modelsPath: null, authPath: path.join(root, "auth.json"), allowModelNetwork: false });
@@ -60,7 +60,7 @@ describe("delivery rules in production sessions", () => {
     const session = await env.create(base, mode);
     const prompt = session.systemPrompt;
     expect(prompt.split(getAgentDeliveryRules(mode))).toHaveLength(2);
-    expect(prompt.split("<easymint_delivery_rules>")).toHaveLength(2);
+    expect(prompt.split("<momentum_delivery_rules>")).toHaveLength(2);
     if (base) expect(prompt).toContain(base);
     else expect(prompt).toContain("You are a coding assistant running inside pi");
     expect(session.resourceLoader.getAgentsFiles().agentsFiles).toEqual([]);
@@ -118,7 +118,7 @@ describe("delivery rules in production sessions", () => {
     expect(session.systemPrompt).not.toContain("UNREADABLE_RULE");
     expect(session.systemPrompt).toContain("EACCES");
     expect(session.systemPrompt).toContain("不得声称已读这些文件");
-    expect(session.systemPrompt.split("<easymint_rule_loading>")).toHaveLength(2);
+    expect(session.systemPrompt.split("<momentum_rule_loading>")).toHaveLength(2);
     expect(session.systemPrompt.split(getAgentDeliveryRules(mode))).toHaveLength(2);
     expect(warn).toHaveBeenCalledOnce();
   });

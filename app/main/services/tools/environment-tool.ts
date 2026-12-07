@@ -18,7 +18,7 @@ const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MANAGED_DIR = emHome();
 const MANAGED_ENV = path.join(MANAGED_DIR, "environment.sh");
 const CONTROL_TMP = path.join(MANAGED_DIR, ".control-tmp");
-const LEGACY_HOOK_RE = /(?:^|\n)# >>> EasyMint managed environment >>>\n[\s\S]*?\n# <<< EasyMint managed environment <<<(?:\n|$)/g;
+const LEGACY_HOOK_RE = /(?:^|\n)# >>> Momentum managed environment >>>\n[\s\S]*?\n# <<< Momentum managed environment <<<(?:\n|$)/g;
 const USER_ENV_DENY = new Set([
   "BASH_ENV", "ENV", "ZDOTDIR", "PROMPT_COMMAND", "SHELLOPTS",
   "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
@@ -109,12 +109,12 @@ export async function createEnvironmentTool(projectPath: string): Promise<ToolDe
   return defineTool({
     name: "set_environment",
     label: "设置环境变量",
-    description: "安全设置或移除项目级 .env 或 EasyMint 用户环境变量。值按字面量保存，不执行其中的命令或替换。用户级修改只对以后启动的 EasyMint 终端和任务生效。",
+    description: "安全设置或移除项目级 .env 或 Momentum 用户环境变量。值按字面量保存，不执行其中的命令或替换。用户级修改只对以后启动的 Momentum 终端和任务生效。",
     promptSnippet: "设置开发所需的项目或用户环境变量",
     parameters: {
       type: "object" as const,
       properties: {
-        scope: { type: "string" as const, enum: ["project", "user"], description: "project 写当前项目 .env；user 写 EasyMint 管理的用户环境文件" },
+        scope: { type: "string" as const, enum: ["project", "user"], description: "project 写当前项目 .env；user 写 Momentum 管理的用户环境文件" },
         name: { type: "string" as const, description: "变量名，只允许字母、数字和下划线，且不能以数字开头" },
         value: { type: "string" as const, description: "变量值；action=set 时必填，按字面值保存" },
         action: { type: "string" as const, enum: ["set", "remove"], description: "设置或移除变量" },
@@ -138,7 +138,7 @@ export async function createEnvironmentTool(projectPath: string): Promise<ToolDe
         if (value && /[\r\n]/.test(value)) throw new Error("用户级持久环境变量暂不支持换行；项目 .env 可保存换行值");
         const current = fs.existsSync(MANAGED_ENV) ? fs.readFileSync(MANAGED_ENV, "utf8") : "";
         atomicWrite(MANAGED_ENV, updateKeyValue(current, name, value, (key, val) => `export ${key}=${shellLiteral(val)}`), true);
-        return { content: [{ type: "text" as const, text: `已${action === "set" ? "设置" : "移除"} EasyMint 用户环境变量 ${name}；新启动的 EasyMint 终端和任务将生效。` }], details: {} };
+        return { content: [{ type: "text" as const, text: `已${action === "set" ? "设置" : "移除"} Momentum 用户环境变量 ${name}；新启动的 Momentum 终端和任务将生效。` }], details: {} };
       }
 
       const file = path.join(projectPath, ".env");

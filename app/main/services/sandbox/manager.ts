@@ -81,7 +81,7 @@ export function isSandboxBypassed(): boolean {
  * - `full` 完全访问：永不套沙盒（不需要内核边界，见本文件底部历史背景）。
  *
  * 需要"不套沙盒"时只有两条路径：**完全访问**（用户显式选择），或 Linux 的「关闭沙盒运行」
- * 设置项（系统依赖装不上时的降级，见 isSandboxBypassed）。早期那个 `EASYMINT_SANDBOX_ENABLED`
+ * 设置项（系统依赖装不上时的降级，见 isSandboxBypassed）。早期那个 `MOMENTUM_SANDBOX_ENABLED`
  * 应急开关已随本次定案废弃——它的语义（"把标准档切进沙盒"）现在就是默认行为。
  */
 export function isSandboxEnabledForMode(mode: PermissionMode = "standard"): boolean {
@@ -444,7 +444,7 @@ function runtimeEnvironmentPrefix(environment: NodeJS.ProcessEnv): string {
     "PIP_CACHE_DIR", "UV_CACHE_DIR", "PYTHONUSERBASE", "GRADLE_USER_HOME", "MAVEN_OPTS",
     "CARGO_HOME", "GOPATH", "GOMODCACHE", "GOBIN", "PUB_CACHE", "DENO_DIR", "DOTNET_CLI_HOME",
     "NUGET_PACKAGES", "COMPOSER_HOME", "COMPOSER_CACHE_DIR", "CCACHE_DIR",
-    "PWD", "INIT_CWD", "EASYMINT_WORKSPACE", "EASYMINT_RUNTIME",
+    "PWD", "INIT_CWD", "MOMENTUM_WORKSPACE", "MOMENTUM_RUNTIME",
   ];
   const assignments = names.flatMap((name) => {
     const value = environment[name];
@@ -511,7 +511,7 @@ export function filterBenignViolations(stderr: string): string {
  * 违规事件（见 ensureSandbox 的 enableLogMonitor），而**它的停止闭包只在
  * SandboxManager.reset() 里被调用**（srt 内部变量 logMonitorShutdown，见
  * node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/sandbox-manager.js）。退出清场若不调它，
- * 监控进程会失去父进程（PPID=1）继续运行：LaunchServices 据此把 EasyMint 记为
+ * 监控进程会失去父进程（PPID=1）继续运行：LaunchServices 据此把 Momentum 记为
  * exited-with-subordinates，macOS 26+ 会在 Dock 上持续提示「仍在后台运行」（2026-09-24 实测
  * 该进程在退出后存活 6 分钟以上；存活条件未完全查清——独立进程实验未能复现，但主动释放总比
  * 等它自己退出可靠）。
@@ -530,7 +530,7 @@ export async function releaseSandbox(): Promise<void> {
 
 /**
  * 重置缓存状态（供生产使用）：依赖刚装好或用户点了「重新检测」时调用，
- * 让「装完即生效」不必重启 EasyMint——否则失败状态会一直被缓存住继续 fail-closed。
+ * 让「装完即生效」不必重启 Momentum——否则失败状态会一直被缓存住继续 fail-closed。
  */
 export async function resetSandboxState(): Promise<void> {
   await releaseSandbox();

@@ -4,7 +4,7 @@
  * Stores non-conversation UI state (permission mode, model, context usage, etc.)
  * keyed by SDK sessionId. Survives app restarts and tab switches.
  *
- * Path: ~/.easymint/session-cache/<sessionId>.json
+ * Path: ~/.momentum/session-cache/<sessionId>.json
  */
 
 import { readFileSync, existsSync, mkdirSync, unlinkSync, readdirSync, statSync, lstatSync } from "node:fs";

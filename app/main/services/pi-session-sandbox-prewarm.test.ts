@@ -11,13 +11,13 @@ import { createPiSession, disposePiSession } from "./pi-session";
 import { Store } from "./store";
 
 const roots: string[] = [];
-const originalHome = process.env.EASYMINT_HOME, originalPi = process.env.PI_CODING_AGENT_DIR;
+const originalHome = process.env.MOMENTUM_HOME, originalPi = process.env.PI_CODING_AGENT_DIR;
 beforeEach(() => { mocks.adopt.mockReset().mockReturnValue(true); mocks.commit.mockReset(); mocks.abandon.mockReset().mockResolvedValue(undefined); mocks.mcp.mockReset().mockResolvedValue([]); mocks.disposeMcp.mockReset().mockResolvedValue(undefined); mocks.start.mockReset(); mocks.stop.mockReset().mockResolvedValue(undefined); });
-afterEach(() => { if (originalHome === undefined) delete process.env.EASYMINT_HOME; else process.env.EASYMINT_HOME = originalHome; if (originalPi === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = originalPi; for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { if (originalHome === undefined) delete process.env.MOMENTUM_HOME; else process.env.MOMENTUM_HOME = originalHome; if (originalPi === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = originalPi; for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "em-sandbox-adopt-")); roots.push(root);
   const cwd = path.join(root, "project"), em = path.join(root, "em"), agentDir = path.join(em, "agent"); fs.mkdirSync(cwd);
-  process.env.EASYMINT_HOME = em; process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.MOMENTUM_HOME = em; process.env.PI_CODING_AGENT_DIR = agentDir;
   return { cwd, agentDir, store: new Store(em), permissionMode: "standard", sandboxDraftKey: "window:tab", canUseTool: async () => ({ behavior: "allow" as const, updatedInput: {} }) };
 }
 it("adopts the draft before creating MCP connections, and commits it to the real session", async () => {

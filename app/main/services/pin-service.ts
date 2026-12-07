@@ -1,7 +1,7 @@
 /**
  * Pin Service — 内容便签持久化
  *
- * 存储：~/.easymint/session-pins.json → Record<sessionId, Pin[]>
+ * 存储：~/.momentum/session-pins.json → Record<sessionId, Pin[]>
  *
  * ⚠️ 与 `pinned-sessions.json` 区分：本文件存会话内的「内容便签」；
  *    会话置顶（列表排序）在 `pinned-sessions.json`，由 session-service 维护。

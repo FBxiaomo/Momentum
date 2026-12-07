@@ -29,7 +29,7 @@ export function App(): JSX.Element {
   }), []);
   useEffect(() => window.electronAPI.piExtension.onNotice((notice) => toast(notice.message)), []);
   const [setupComplete, setSetupComplete] = useState(
-    localStorage.getItem("easymint_setup_complete") === "true"
+    localStorage.getItem("momentum_setup_complete") === "true"
   );
   // 接收端迁移弹窗(全局监听,不依赖具体项目页)
   const [incomingTransfer, setIncomingTransfer] = useState<{ transferId: string; fromName: string; projectName: string; fileCount: number; totalSize: number; sessionCount: number } | null>(null);
@@ -44,7 +44,7 @@ export function App(): JSX.Element {
   // 若先按 setupComplete=false 渲染，就会先闪一下引导页再被切走。
   // 初值沿用 localStorage：标记已在就无需等异步结果（打包版启动不白一下），只有“不知道”时才闸住。
   const [settingsLoaded, setSettingsLoaded] = useState(
-    () => localStorage.getItem("easymint_setup_complete") === "true"
+    () => localStorage.getItem("momentum_setup_complete") === "true"
   );
   // 原生设置（供应商/模型/思考等级）首次投影完整后重取一次：启动首屏那次读取走的是
   // 「文件降级视图」（模型运行时尚未建立），缺的是运行时才发现的内置 provider 与动态模型。
@@ -58,7 +58,7 @@ export function App(): JSX.Element {
       .then(() => {
         const fromMain = useSettingsStore.getState().setupComplete;
         if (fromMain && !setupComplete) {
-          localStorage.setItem("easymint_setup_complete", "true");
+          localStorage.setItem("momentum_setup_complete", "true");
           setSetupComplete(true);
         }
       })
@@ -122,8 +122,8 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     const handler = () => setSetupComplete(true);
-    window.addEventListener("easymint-setup-complete", handler);
-    return () => window.removeEventListener("easymint-setup-complete", handler);
+    window.addEventListener("momentum-setup-complete", handler);
+    return () => window.removeEventListener("momentum-setup-complete", handler);
   }, []);
 
   // 接收端迁移弹窗事件订阅

@@ -3,7 +3,7 @@
 // 口径与 2026-08 行为实证分析一致，用于提示词改动前后的同项目对比（实施计划第七节）。
 //
 // 用法: node scripts/mint-diag/mint-diag.mjs <session.jsonl> [pi|wb|cc]
-//   pi = EasyMint(Pi SDK) 会话（默认）；wb = WorkBuddy；cc = Claude Code
+//   pi = Momentum(Pi SDK) 会话（默认）；wb = WorkBuddy；cc = Claude Code
 import { NORMALIZERS, segment, catOf } from "./norm.mjs";
 
 const med = (a) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };

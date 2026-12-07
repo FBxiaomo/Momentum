@@ -1,7 +1,7 @@
 /**
  * run.json 读写的守卫测试。
  *
- * 为什么钉这一段：`.easymint/run.json` 是「运行面板」的唯一数据源，Mint 会直接写它。
+ * 为什么钉这一段：`.momentum/run.json` 是「运行面板」的唯一数据源，Mint 会直接写它。
  * 用户/旧版本可能在同一个文件里放自定义字段，保存时整份覆盖就会静默丢配置；
  * 而文件损坏时若抛错，运行面板会整块不可用。两件事都属于「出错了没人发现」。
  *
@@ -21,8 +21,8 @@ let runJson: string;
 
 beforeEach(() => {
   project = mkdtempSync(join(tmpdir(), "em-runjson-"));
-  mkdirSync(join(project, ".easymint"), { recursive: true });
-  runJson = join(project, ".easymint", "run.json");
+  mkdirSync(join(project, ".momentum"), { recursive: true });
+  runJson = join(project, ".momentum", "run.json");
 });
 
 afterEach(() => {

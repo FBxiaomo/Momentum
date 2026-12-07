@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { hasOpenModal } from "../ui/Modal";
 
-const DISMISSED_KEY = "easymint_mobile_connection_guide_v2";
-const DISMISSED_EVENT = "easymint:mobile-guide-dismissed";
+const DISMISSED_KEY = "momentum_mobile_connection_guide_v2";
+const DISMISSED_EVENT = "momentum:mobile-guide-dismissed";
 
 function wasDismissed(): boolean {
   try { return localStorage.getItem(DISMISSED_KEY) === "dismissed"; } catch { return false; }

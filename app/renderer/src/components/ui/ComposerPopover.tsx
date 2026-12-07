@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { registerOverlay } from "../../lib/overlay-stack";
 import { hasOpenModal } from "./Modal";
 
-const openedEvent = "easymint-composer-popover-opened";
+const openedEvent = "momentum-composer-popover-opened";
 
 /** Position the three input-card popovers against the trigger's actual viewport bounds. */
 export function ComposerPopover({ anchor, panel, onDismiss, children, className = "", ...props }: {

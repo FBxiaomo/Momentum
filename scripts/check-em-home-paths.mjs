@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `~/.easymint` 落盘条目 × 保护清单 的一致性守卫。
+ * `~/.momentum` 落盘条目 × 保护清单 的一致性守卫。
  *
  * **为什么需要**：`access-policy.ts` 的三份保护清单是**按名字逐个列举**的，不受类型系统保护 ——
  * 新增一个落盘文件时，没有任何机制提醒去登记它。实测代价（2026-09-24）：
@@ -113,7 +113,7 @@ const DECLARED = [
 const ALIASES = ["DATA_DIR", "MANAGED_DIR", "EM_HOME"];
 const LITERALS = String.raw`((?:"[^"]+"\s*,\s*)*"[^"]+")`;
 /**
- * 间接派生：`path.dirname(getMcpConfigPath())` 就是 **emAgentDir()**（`~/.easymint/agent/`，
+ * 间接派生：`path.dirname(getMcpConfigPath())` 就是 **emAgentDir()**（`~/.momentum/agent/`，
  * MCP 配置已归位到该层，与 Pi 摆放 mcp.json 的一层一致）。
  * **新增这类间接写法时必须在这里补一条**，否则那个新文件会逃过扫描 ——
  * 这正是本脚本的软肋：它认形式，而形式是可以绕的（实测：mcp-instructions.json 就是这么写的）。
@@ -128,7 +128,7 @@ const PATTERNS = [
   { re: new RegExp(String.raw`\$\{emHome\(\)\}\/([^/"'\s` + "`" + String.raw`]+)`, "g"), kind: "template" },
   ...INDIRECT.map((re) => ({ re, kind: "indirect" })),
   /**
-   * `emAgentDir()`（`~/.easymint/agent`，见 utils/paths.ts）落在 emHome 下**一级**，
+   * `emAgentDir()`（`~/.momentum/agent`，见 utils/paths.ts）落在 emHome 下**一级**，
    * 所以扫到 `path.join(emAgentDir(), "mcp.json")` 必须还原成 `agent/mcp.json` 再去比表——
    * 否则条目会以裸 `mcp.json` 的身份匹配到旧位置的登记行，看起来"已登记"实则对不上。
    */

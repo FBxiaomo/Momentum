@@ -365,8 +365,8 @@ describe("mobile web static service", () => {
 // ── PWA manifest 与桌面图标 ────────────────────────────────────────────────
 describe("PWA manifest 与桌面图标静态资源", () => {
   const MANIFEST_BODY = JSON.stringify({
-    name: "EasyMint Remote",
-    short_name: "EasyMint",
+    name: "Momentum Remote",
+    short_name: "Momentum",
     start_url: "/",
     display: "standalone",
     icons: [

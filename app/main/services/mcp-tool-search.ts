@@ -25,14 +25,14 @@ export function mcpSearchGuidance(
   if (!Number.isSafeInteger(requestedOffset)) return undefined;
 
   // Canonical names take precedence when another server's alias has the same spelling.
-  const hasCanonical = tools.some(tool => tool.sourceInfo.path === "<inline:easymint-mcp>" && tool.exposure !== "hidden"
+  const hasCanonical = tools.some(tool => tool.sourceInfo.path === "<inline:momentum-mcp>" && tool.exposure !== "hidden"
     && tool.namespace?.name.toLowerCase() === namespaceQuery)
     || resources.some(resource => resource.name.toLowerCase() === namespaceQuery);
   const selected = new Map<string, { text: string; offset: number }>();
   const approvals = new Map<string, boolean>();
   for (const tool of tools) {
     const ns = tool.namespace;
-    if (tool.sourceInfo.path !== "<inline:easymint-mcp>" || tool.exposure === "hidden"
+    if (tool.sourceInfo.path !== "<inline:momentum-mcp>" || tool.exposure === "hidden"
       || !ns?.name.startsWith("mcp__") || !ns.instructions?.trim()) continue;
     const exact = ns.name.toLowerCase() === namespaceQuery
       || (!hasCanonical && (ns.aliases ?? []).some(name => name.toLowerCase() === namespaceQuery));

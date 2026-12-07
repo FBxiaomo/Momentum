@@ -53,7 +53,7 @@ function message(error: unknown): string {
 /**
  * 工具箱「连接手机」面板：手机 App 与浏览器两条连接方式合一。
  * - App 二维码始终可生成（保持原有能力，不依赖 HTTP 开关）。
- * - 浏览器二维码需开启 HTTP 服务；默认展示它，避免手机相机扫到 easymint:// 自定义 scheme 无反应。
+ * - 浏览器二维码需开启 HTTP 服务；默认展示它，避免手机相机扫到 momentum:// 自定义 scheme 无反应。
  * - 两张码各用一份独立 offer（服务端 token 一次性消费），一次只显示一张 220px 大图提高可扫性。
  */
 export function MobileTerminalSection(): JSX.Element {

@@ -37,12 +37,12 @@ function servers(dir: string, name: string): string[] {
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "em-mcp-fallback-"));
   roots.push(home);
-  process.env.EASYMINT_HOME = home;
+  process.env.MOMENTUM_HOME = home;
   vi.spyOn(os, "homedir").mockReturnValue(home);
 });
 
 afterEach(() => {
-  delete process.env.EASYMINT_HOME;
+  delete process.env.MOMENTUM_HOME;
   for (const dir of roots.splice(0)) {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
   }

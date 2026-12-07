@@ -35,7 +35,7 @@ export function deriveRemoteKeys(sharedSecret: Buffer): RemoteSessionKeys {
   const derive = (info: string): Buffer => Buffer.from(crypto.hkdfSync(
     "sha256",
     sharedSecret,
-    Buffer.from("easymint-remote-terminal-v1", "utf8"),
+    Buffer.from("momentum-remote-terminal-v1", "utf8"),
     Buffer.from(info, "utf8"),
     KEY_SIZE,
   ));

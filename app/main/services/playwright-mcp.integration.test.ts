@@ -10,18 +10,18 @@ vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => os.tmpdir(
 // Optional real-browser integration: use an installed MCP CLI and Chrome, without downloading.
 const cli = process.env.PLAYWRIGHT_MCP_TEST_CLI;
 const browser = process.env.PLAYWRIGHT_MCP_TEST_BROWSER;
-const priorHome = process.env.EASYMINT_HOME;
+const priorHome = process.env.MOMENTUM_HOME;
 let root: string | undefined;
 afterEach(async () => {
   await resetSandboxState();
   if (root) fs.rmSync(root, { recursive: true, force: true });
-  if (priorHome === undefined) delete process.env.EASYMINT_HOME; else process.env.EASYMINT_HOME = priorHome;
+  if (priorHome === undefined) delete process.env.MOMENTUM_HOME; else process.env.MOMENTUM_HOME = priorHome;
 });
 describe.skipIf(!cli || !browser)("concurrent actual Playwright MCP sessions", () => {
   it("opens independent browsers from two standard-mode clients in the same workspace", async () => {
     root = fs.mkdtempSync(path.join(process.platform === "darwin" ? "/tmp" : os.tmpdir(), "em-browser-mcp-"));
     const cwd = path.join(root, "project"); fs.mkdirSync(cwd);
-    process.env.EASYMINT_HOME = path.join(root, "em");
+    process.env.MOMENTUM_HOME = path.join(root, "em");
     const sdk = await import("@earendil-works/pi-coding-agent");
     const connections = ["one", "two"].map(owner => new sdk.McpServerConnection({
       entry: { name: "browser", source: "test", config: { type: "stdio", command: process.execPath,

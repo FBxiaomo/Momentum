@@ -77,17 +77,17 @@ describe("pi-native configuration", () => {
     const config = { autoRouting: { planning: { provider: "local", model: "strong" }, execution: { provider: "local", model: "fast" } } };
     await repo.setNativeAi(config);
     expect(store.getSettings().nativeAi).toEqual(config);
-    expect((await repo.getRuntime()).getModel("local", "easymint-auto")?.api).toBe("pi-virtual");
+    expect((await repo.getRuntime()).getModel("local", "momentum-auto")?.api).toBe("pi-virtual");
     expect(read(file("models")).providers.local.models.map((model: { id: string }) => model.id)).toEqual(["strong", "fast"]);
     const reopened = await NativeConfig.create(new Store(store.getDataDir()));
     const runtime = await reopened.getRuntime();
-    expect(runtime.getModel("local", "easymint-auto")).toBeDefined();
-    const release = trackRoutingSession(runtime, { model: runtime.getModel("local", "easymint-auto"), isIdle: false });
+    expect(runtime.getModel("local", "momentum-auto")).toBeDefined();
+    const release = trackRoutingSession(runtime, { model: runtime.getModel("local", "momentum-auto"), isIdle: false });
     await expect(reopened.setNativeAi({})).rejects.toThrow("run finishes");
     expect(store.getSettings().nativeAi).toEqual(config);
     release();
     await reopened.setNativeAi({});
-    expect((await reopened.getRuntime()).getModel("local", "easymint-auto")).toBeUndefined();
+    expect((await reopened.getRuntime()).getModel("local", "momentum-auto")).toBeUndefined();
   });
   it("rolls back files and virtual-model registration when the synchronous projection fails", async () => {
     const { store, file } = fixture();
@@ -100,7 +100,7 @@ describe("pi-native configuration", () => {
     vi.spyOn(runtime, "registerVirtualModel").mockImplementationOnce(() => { throw new Error("projection failure"); });
     await expect(repo.setNativeAi({ autoRouting: { planning: config.autoRouting.planning, execution: config.autoRouting.planning } })).rejects.toThrow("projection failure");
     expect(store.getSettings().nativeAi).toEqual(config);
-    expect(runtime.getModel("local", "easymint-auto")).toBeDefined();
+    expect(runtime.getModel("local", "momentum-auto")).toBeDefined();
   });
   it("rechecks a run that starts while configuration preparation is awaiting", async () => {
     const { store, file } = fixture();

@@ -458,7 +458,7 @@ describe("RemoteTerminalService", () => {
 
     const offer = await service.createPairingOffer("192.168.1.8");
     // 二维码只带地址/端口/6 位短码——公钥与 token 都不能出现在码里，否则模块数翻倍
-    expect(offer.uri).toMatch(/^easymint:\/\/pair\?h=192\.168\.1\.8&p=\d+&c=[A-Z0-9]{6}$/);
+    expect(offer.uri).toMatch(/^momentum:\/\/pair\?h=192\.168\.1\.8&p=\d+&c=[A-Z0-9]{6}$/);
     expect(offer.uri.length).toBeLessThan(70);
     expect(offer.uri).not.toContain(offer.publicKey);
 

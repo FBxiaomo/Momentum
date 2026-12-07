@@ -98,7 +98,7 @@ export function creationSessionReady(service:Pick<ProjectService,"finishCreation
 
 export function finishCreationOwnership(store:Store,projectPath:string,projectId:string,expectedRevision:string):void {
   if(!store.getProjects().some(project=>project.id===projectId&&path.resolve(project.path)===path.resolve(projectPath)&&project.creationRules?.revision===expectedRevision&&!project.creationRules.preparedHash))throw new Error("新建项目配置已变化，请重新确认后再启动");
-  const metadata=fs.lstatSync(path.join(path.resolve(projectPath),".easymint"),{throwIfNoEntry:false});if(metadata&&(!metadata.isDirectory()||metadata.isSymbolicLink()))throw new Error("新建配置目录已被替换，未启动会话");
+  const metadata=fs.lstatSync(path.join(path.resolve(projectPath),".momentum"),{throwIfNoEntry:false});if(metadata&&(!metadata.isDirectory()||metadata.isSymbolicLink()))throw new Error("新建配置目录已被替换，未启动会话");
   const release=lockCreationOwnership(store,projectPath);
   try{
     const projects=store.getProjects(),project=projects.find(item=>item.id===projectId&&path.resolve(item.path)===path.resolve(projectPath));
@@ -112,7 +112,7 @@ function lockCreationOwnership(store: Store, projectPath?: string): () => void {
   const releaseRegistry = lockConfigDirectory(path.join(store.getDataDir(), ".control-tmp", "project-creation"));
   if (!projectPath) return releaseRegistry;
   try {
-    const releaseProject = lockConfigDirectory(path.join(path.resolve(projectPath), ".easymint"));
+    const releaseProject = lockConfigDirectory(path.join(path.resolve(projectPath), ".momentum"));
     return () => { try { releaseProject(); } finally { releaseRegistry(); } };
   } catch (error) { releaseRegistry(); throw error; }
 }
@@ -138,7 +138,7 @@ export class ProjectService {
   list(): Array<Project & { exists: boolean }> {
     // 系统 workspace 目录不是用户项目，过滤掉防止误删
     const settings = this.store.getSettings();
-    const base = resolveHome(settings.defaultProjectDir || "~/EasyMintProject");
+    const base = resolveHome(settings.defaultProjectDir || "~/MomentumProject");
     const workspaceDir = path.resolve(base, "workspace");
     return this.store.getProjects()
       .filter((p) => path.resolve(p.path) !== workspaceDir)
@@ -211,7 +211,7 @@ export class ProjectService {
    * The registry's ownership proof survives an app restart and is never inferred. */
   saveCreationProfile(projectPath:string,specification:string,saveProfile:()=>void|(()=>void)):{creationRulesHash:string;creationRevision:string} {
     if(!this.store.getProjects().some(project=>path.resolve(project.path)===path.resolve(projectPath)&&project.creationRules))throw new Error("新建规则所有权不可验证或首次会话已启动，未自动覆盖项目规则；请在项目中明确核对配置");
-    const metadata=fs.lstatSync(path.join(path.resolve(projectPath),".easymint"),{throwIfNoEntry:false});if(metadata&&(!metadata.isDirectory()||metadata.isSymbolicLink()))throw new Error("新建配置目录已被替换，已保留原件；未应用新配置");
+    const metadata=fs.lstatSync(path.join(path.resolve(projectPath),".momentum"),{throwIfNoEntry:false});if(metadata&&(!metadata.isDirectory()||metadata.isSymbolicLink()))throw new Error("新建配置目录已被替换，已保留原件；未应用新配置");
     const release=lockCreationOwnership(this.store,projectPath);
     try{
       const projects=this.store.getProjects(),project=projects.find(item=>path.resolve(item.path)===path.resolve(projectPath));
@@ -336,7 +336,7 @@ export class ProjectService {
         try { return path.relative(fs.realpathSync(candidate), target) === ""; }
         catch { return false; }
       };
-      const workspace = path.resolve(resolveHome(this.store.getSettings().defaultProjectDir || "~/EasyMintProject"), "workspace");
+      const workspace = path.resolve(resolveHome(this.store.getSettings().defaultProjectDir || "~/MomentumProject"), "workspace");
       if (occupied(workspace) || projects.some(item => item.id !== id && occupied(item.path))) {
         throw new Error(t("messages.projectRelocationOccupied"));
       }
@@ -483,7 +483,7 @@ export class ProjectService {
         await cp(oldSessDir, newSessDir, { recursive: true });
       }
 
-      // Pi SDK 会话目录(v0.7.2 起会话落盘 ~/.easymint/agent/sessions/<路径编码>)
+      // Pi SDK 会话目录(v0.7.2 起会话落盘 ~/.momentum/agent/sessions/<路径编码>)
       // ——必须一并复制，否则重命名后历史会话在新路径下不可见。
       // 这里用「复制」而非搬迁：旧目录留给下面的清理任务删（源目录此时还在用）。
       // ⚠️ 目标目录会被 getPiSessionDir 顺手 mkdir 出来 → 必须先清空壳再复制，

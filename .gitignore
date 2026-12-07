@@ -22,7 +22,7 @@ task-*.png
 **/.DS_Store
 !assets/screenshots/*.png
 !docs/**/*.png
-.easymint/
+.momentum/
 .workbuddy/
 prototype/
 
@@ -39,3 +39,8 @@ task.json
 
 /design-assets/labs/liquid-glass-template/README.md
 /design-assets/labs/liquid-glass-spectral/README.md
+
+# 本地代理与 IDE 状态
+.codeartsdoer/
+.arts/
+.security/

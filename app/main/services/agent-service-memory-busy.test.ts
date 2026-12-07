@@ -8,7 +8,7 @@ import type { Store } from "./store";
 const fixture = vi.hoisted(() => {
   const fs = process.getBuiltinModule("node:fs"), os = process.getBuiltinModule("node:os"), path = process.getBuiltinModule("node:path");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "em-memory-busy-"));
-  vi.stubEnv("EASYMINT_HOME", root);
+  vi.stubEnv("MOMENTUM_HOME", root);
   return { root, create: vi.fn(), dispose: vi.fn(async () => {}) };
 });
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => "/tmp" }, BrowserWindow: { getAllWindows: () => [] } }));
