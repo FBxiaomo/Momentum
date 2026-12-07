@@ -51,31 +51,3 @@ export function restoreTemplate(id: string, revision?: string): AgentTemplate {
 /** 显式启动迁移；读取模板和配置接口本身保持只读。 */
 export function seedDefaults(): string | undefined { return initializePromptConfigurationForStartup(); }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Escalation protocol — cross-Agent communication
-// ═══════════════════════════════════════════════════════════════════════════════
-
-/**
- * Escalation file format (.momentum/escalation.json).
- * Builder/Evaluator write this when blocked. Mint reads it and reports to user.
- */
-export interface Escalation {
-  type: "escalation";
-  from: string;        // Agent name
-  taskId: string;       // task.json task id
-  reason: string;       // human-readable reason
-  details: string;      // detailed error / context
-  options: string[];    // suggested actions, e.g. ["重试", "跳过", "人工介入"]
-  timestamp: number;
-}
-
-/**
- * Decision file format (.momentum/decision.json).
- * Mint writes this after user makes a decision, then Mint continues task execution.
- */
-export interface Decision {
-  taskId: string;
-  action: "retry" | "skip" | "abort";
-  reason?: string;
-  timestamp: number;
-}

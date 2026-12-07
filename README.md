@@ -14,13 +14,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tianemon/Momentum/releases"><img src="https://img.shields.io/github/v/release/tianemon/Momentum?style=flat-square&color=16a34a" alt="Version" /></a>
+  <a href="https://github.com/FBxiaomo/Momentum/releases"><img src="https://img.shields.io/github/v/release/FBxiaomo/Momentum?style=flat-square&color=16a34a" alt="Version" /></a>
   <img src="https://img.shields.io/badge/Pi%20Coding%20Agent-1.5.0-blue?style=flat-square" alt="Pi Coding Agent" />
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/tianemon/Momentum">GitHub</a> ·
+  <a href="https://github.com/FBxiaomo/Momentum">GitHub</a> ·
   <a href="https://gitee.com/tianemon/momentum">Gitee</a>
 </p>
 
@@ -46,7 +46,7 @@ Momentum 不假设用户已经掌握这些。四步项目定义把“想做什�
 
 ## 快速开始
 
-前往 [GitHub Releases](https://github.com/tianemon/Momentum/releases) 下载安装包（安装包均超过 Gitee 单附件 100 MB 上限，二进制只从 GitHub Releases 发布；Gitee 仓库为代码镜像）：
+前往 [GitHub Releases](https://github.com/FBxiaomo/Momentum/releases) 下载安装包（安装包均超过 Gitee 单附件 100 MB 上限，二进制只从 GitHub Releases 发布；Gitee 仓库为代码镜像）：
 
 | 平台 | 下载格式 |
 |---|---|
@@ -273,9 +273,9 @@ Momentum 在**同一局域网内**提供手机与桌面端的连接。扫码配�
 
 连接旧版桌面端时，手机端会显示电脑上已打开的项目。
 
-手机客户端仓库：[**tianemon/MomentumMobile**](https://github.com/tianemon/MomentumMobile)
+手机客户端仓库：[**FBxiaomo/MomentumMobile**](https://github.com/FBxiaomo/MomentumMobile)
 
-- **安装**：到 [MomentumMobile 的 Releases](https://github.com/tianemon/MomentumMobile/releases) 下载 Android APK 安装（iOS 需要自行签名，该仓库里带本地打包脚本）
+- **安装**：到 [MomentumMobile 的 Releases](https://github.com/FBxiaomo/MomentumMobile/releases) 下载 Android APK 安装（iOS 需要自行签名，该仓库里带本地打包脚本）
 - **配对**：电脑端侧边栏底部的「工具箱」→「连接手机」生成二维码 → 手机扫码并核对六位数字 → 在电脑上确认
 
 手机端只保存配对凭证，项目、会话与消息都留在电脑侧；两端通过 P-256 ECDH + AES-256-GCM 加密通道通信，电脑不会把项目绝对路径或 API 密钥发给手机。
@@ -310,7 +310,7 @@ Momentum 在**同一局域网内**提供手机与桌面端的连接。扫码配�
 
 ```bash
 git clone https://gitee.com/tianemon/momentum.git   # 国内镜像
-# 或 GitHub 主仓库：git clone https://github.com/tianemon/Momentum.git
+# 或 GitHub 主仓库：git clone https://github.com/FBxiaomo/Momentum.git
 cd momentum
 node scripts/install-deps.cjs
 npm run dev          # Vite dev server + Electron
@@ -333,4 +333,4 @@ Momentum 的开发本身就是一次「AI 编程」实践：项目约 99% 由 De
 - **企业合作 / 私有化部署 / 定制开发**：[811978297@qq.com](mailto:811978297@qq.com) · [th811978297@gmail.com](mailto:th811978297@gmail.com)
 - **交流反馈群（QQ）**：730870205
 
-问题反馈和功能建议欢迎[提交 issue](https://github.com/tianemon/Momentum/issues)，也欢迎加入 QQ 群交流。企业合作、私有化部署、内网环境适配及定制开发，请通过邮件联系，并简要说明使用场景、团队规模与具体需求。
+问题反馈和功能建议欢迎[提交 issue](https://github.com/FBxiaomo/Momentum/issues)，也欢迎加入 QQ 群交流。企业合作、私有化部署、内网环境适配及定制开发，请通过邮件联系，并简要说明使用场景、团队规模与具体需求。

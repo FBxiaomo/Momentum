@@ -137,7 +137,7 @@ read-only and standard modes refuse to read well-known credential files at all.
 ### 7. Contact
 
 Questions or corrections: open an issue at
-<https://github.com/tianemon/Momentum/issues>.
+<https://github.com/FBxiaomo/Momentum/issues>.
 
 ---
 
@@ -252,4 +252,4 @@ Agent 能**读写你项目里的文件**、能**执行 shell 命令**——这�
 
 ### 7. 联系方式
 
-问题或更正：到 <https://github.com/tianemon/Momentum/issues> 提 issue。
+问题或更正：到 <https://github.com/FBxiaomo/Momentum/issues> 提 issue。

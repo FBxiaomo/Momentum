@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/tianemon/Momentum/releases"><img src="https://img.shields.io/github/v/release/tianemon/Momentum?style=flat-square&color=16a34a" alt="Version" /></a>
+  <a href="https://github.com/FBxiaomo/Momentum/releases"><img src="https://img.shields.io/github/v/release/FBxiaomo/Momentum?style=flat-square&color=16a34a" alt="Version" /></a>
   <img src="https://img.shields.io/badge/Pi%20Coding%20Agent-1.5.0-blue?style=flat-square" alt="Pi Coding Agent" />
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" />
 </p>
@@ -41,7 +41,7 @@ Once the project begins, Mint moves between implementation, explanation, and rev
 
 ## Quick start
 
-Download an installer from [Releases](https://github.com/tianemon/Momentum/releases):
+Download an installer from [Releases](https://github.com/FBxiaomo/Momentum/releases):
 
 | Platform | Download |
 |---|---|
@@ -274,9 +274,9 @@ Connect a phone to the desktop application on the **same local network**. After 
 
 When connected to an older desktop version, the phone shows projects already open on the computer.
 
-Mobile repository: [**tianemon/MomentumMobile**](https://github.com/tianemon/MomentumMobile).
+Mobile repository: [**FBxiaomo/MomentumMobile**](https://github.com/FBxiaomo/MomentumMobile).
 
-- **Install**: download the Android APK from [MomentumMobile Releases](https://github.com/tianemon/MomentumMobile/releases). iOS requires your own signing; the repository includes local build scripts.
+- **Install**: download the Android APK from [MomentumMobile Releases](https://github.com/FBxiaomo/MomentumMobile/releases). iOS requires your own signing; the repository includes local build scripts.
 - **Pair**: open the desktop sidebar toolbox (工具箱), choose “Connect phone” (连接手机), scan the QR code, compare the six-digit code, and confirm on the desktop.
 
 The phone stores pairing credentials only. Projects, sessions, and messages stay on the computer. Communication uses P-256 ECDH and AES-256-GCM encryption. The desktop does not send project absolute paths or API keys to the phone.
@@ -310,7 +310,7 @@ Switching language does not rewrite chat history, user-defined names, project fi
 ## Local development
 
 ```bash
-git clone https://github.com/tianemon/Momentum.git
+git clone https://github.com/FBxiaomo/Momentum.git
 cd Momentum
 node scripts/install-deps.cjs
 npm run dev          # Vite dev server + Electron
@@ -333,4 +333,4 @@ Momentum's development is itself an experiment in AI coding: approximately 99% o
 - **Enterprise, private deployment and custom development**: [811978297@qq.com](mailto:811978297@qq.com) · [th811978297@gmail.com](mailto:th811978297@gmail.com)
 - **Community group (QQ, Chinese)**: 730870205
 
-For bug reports and feature requests, please [open an issue](https://github.com/tianemon/Momentum/issues). You are also welcome to join the QQ group. For enterprise collaboration, on-premise deployment, private-network deployment requirements or custom development, email us with a brief description of your use case, team size and requirements.
+For bug reports and feature requests, please [open an issue](https://github.com/FBxiaomo/Momentum/issues). You are also welcome to join the QQ group. For enterprise collaboration, on-premise deployment, private-network deployment requirements or custom development, email us with a brief description of your use case, team size and requirements.
