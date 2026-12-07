@@ -1,83 +1,66 @@
 import os from "node:os";
-import { AUTO_MODEL_ID } from "../../shared/native-ai";
-import { createImageGenerationTool } from "./tools/image-generation-tool";
-/**
- * Agent Service — Pi SDK 驱动
- *
- * 步骤三重写：Claude SDK 的 query/channel/for-await 全部替换为 Pi 的
- * createAgentSession + session.prompt + session.subscribe。
- *
- * 对外接口（IPC handlers 调用）完全不变。
- */
-
 import path from "node:path";
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import { BrowserWindow } from "electron";
+import { AUTO_MODEL_ID } from "../../shared/native-ai";
+import { UI_DESIGN_MODE_ID } from "../../shared/collaboration";
+import {
+  systemMessage,
+  SYSTEM_MESSAGE_LABELS,
+  type SystemMessageKind,
+  type SystemMessagePayload,
+} from "../../shared/prompts";
+import type { ContextImageEntry } from "../../shared/image-context";
 import { resolveHome, emHome } from "../utils/paths";
 import { broadcast, broadcastEvent } from "./ipc-broadcast";
 import { Store } from "./store";
-import {creationSessionReady,finishCreationOwnership,releaseCreationOwnership} from "./project-service";
-import { canRewindDetachedUser, isStaleSdkBusyRefusal } from "./rewind-policy";
+import { creationSessionReady, finishCreationOwnership, releaseCreationOwnership } from "./project-service";
 import { waitForAbortSettlement, settleSessionIdle } from "./abort-settlement";
 import { getConversationConfig, conversationPromptBlocks } from "./system-prompt-manager";
-import { UI_DESIGN_MODE_ID } from "../../shared/collaboration";
-import { getActiveModel } from "./pi-init";
 import { getNativeConfig } from "./native-config";
 import { createPiSession, resumePiSession, listPiSessions, disposePiSession } from "./pi-session";
 import { createWithPermissionGate, withSessionCreationLock } from "./session-permission-gate";
 import { waitForSessionPermissionTransition } from "./session-permission-transition";
-import { createTaskTool } from "./task/tool";
-import { createAgentTemplateTool } from "./task/tool";
 import { ensureDesignerTemplates } from "./designer-seed";
 import { isSessionOpenElsewhere } from "./session-visibility";
-import { sumUsage, type UsageEntry } from "./usage-totals";
-import { createSkillTool, createManageSkillTool } from "./tools/skill-tool";
-import { createMemoryTool } from "./tools/memory-tool";
-import {evidenceMessages,type MemoryUserAnswer} from "./memory/source";
-import {discoverSessions} from "./memory/tool-sessions";
-import { createOtherSessionsTool } from "./tools/other-sessions-tool";
+import { discoverSessions } from "./memory/tool-sessions";
 import { MemoryService, type MemorySessionContext } from "./memory/service";
 import { estimateMemoryTokens } from "./memory/context";
-import { createEnvironmentTool } from "./tools/environment-tool";
-import { createDependencyTool } from "./tools/dependency-tool";
-import { createImportTools } from "./import-tools";
-import { registerSessionIdMapping, abortDelegations, abortTask, getRunningSummary, getRunningDelegations, getOwnedSessionIds, resolveParentSessionId, hasRunningProjectDelegations } from "./task/registry";
+import {
+  registerSessionIdMapping,
+  abortDelegations,
+  abortTask,
+  getRunningSummary,
+  getRunningDelegations,
+  getOwnedSessionIds,
+  resolveParentSessionId,
+  hasRunningProjectDelegations,
+} from "./task/registry";
 import type { TaskStatus } from "./task/types";
 import { formatShellResult, formatHumanAction } from "./background-shell/tool";
 import type { HumanAction } from "./background-shell/human-action";
 import { backgroundShellRegistry, type BackgroundShell } from "./background-shell/registry";
-import { systemMessage, SYSTEM_MESSAGE_LABELS, compactionCardFields, type SystemMessageKind, type SystemMessagePayload } from "../../shared/prompts";
-import { classifyApiError, normalizeApiError } from "../../shared/api-errors";
-import { contentWithoutImages, contextImageEntries, type ContextImageEntry } from "../../shared/image-context";
-import { rollbackImageContextBranch } from "./image-context-rollback";
-import { createProductTools } from "./builtin-mcp";
 import { closeMcpContexts } from "./mcp-runtime";
 import { revokeWindowsExecutionOwners } from "./sandbox/windows-execution-manager";
 import { getWindowsSessionPrewarm, hasWindowsSessionPrewarm, stopWindowsSessionPrewarm } from "./sandbox/windows-session-prewarm";
-import { permissionService } from "./permission/agent-permission-service";
-import type { CanUseToolOptions, PermissionResult } from "./permission/agent-permission-service";
-import {
-  bridgeSessionEvents,
-  createMessageEntryTracker,
-  type PiChatEvent,
-} from "./event-bridge";
-import type { AgentSession, AgentSessionEvent, ToolDefinition } from "./pi-sdk";
-import { getDefineToolFn, getSessionManagerClass } from "./pi-sdk";
+import { bridgeSessionEvents, type PiChatEvent } from "./event-bridge";
+import type { AgentSession, AgentSessionEvent } from "./pi-sdk";
 import { readCache, writeCache, deleteCache } from "./session-cache";
-import { readSessionImageStats, type SessionImageStatsCache } from "./session-image-stats";
-import type { Model } from "@earendil-works/pi-ai";
-import { randomUUID } from "node:crypto";
-import { renameSession, hasCustomTitle } from "./session-service";
-import { buildProjectEnvSection, PERMISSION_RULES_PROMPT } from "./prompt-sections";
-import { resolveThinkingLevel } from "../../shared/thinking-levels";
 import { isPermissionModeTightening, normalizePermissionMode } from "./permission/execution-context";
+import { sessionAgentTypes, saveSessionTypes, type ActiveChat, type ActiveRun } from "./agent/session-types";
+import { clearPendingAsks, getPendingAskSnapshots, respondAsk } from "./agent/pending-ask";
+import { AgentToolFactory, buildSystemPrompt } from "./agent/tools";
+import { ModelController } from "./agent/model-control";
+import { ContextEditingController, type ImageMutationResult } from "./agent/context-editing";
+import { UsageStats } from "./agent/usage-stats";
+import { PromptBridgeController } from "./agent/prompt-bridge";
 
-// ── 类型 ────────────────────────────────────────────
+export { getDesignSessionIds, removeSessionTypes } from "./agent/session-types";
+export { createAskUserTool } from "./agent/tools";
+export { getPendingAskSnapshots, respondAsk };
 
 // 思考等级判定见 app/shared/thinking-levels.ts（主进程与渲染层共用）
-
-/** 权限回调签名（与 permissionService.createCanUseTool 返回一致） */
-type CanUseToolFn = (toolName: string, input: Record<string, unknown>, options: CanUseToolOptions) => Promise<PermissionResult>;
 
 /** 系统消息 kind → 首条会话标题(SDK 列表优先读 session_info.name,custom 首条时兜底) */
 const SYSTEM_KIND_TITLES: Record<string, string> = {
@@ -91,52 +74,6 @@ const SYSTEM_KIND_TITLES: Record<string, string> = {
 
 /** 停止最多等待 SDK 与本轮 prompt 完成；超时后不触碰仍可能在写入的会话树。 */
 const ABORT_SETTLEMENT_TIMEOUT_MS = 8_000;
-
-interface ActiveRun {
-  runId: string;
-  projectPath: string;
-  session: AgentSession | null;
-  abortController: AbortController;
-  completion?: Promise<void>;
-  abortDone?: Promise<void>;
-}
-
-type ImageMutationResult =
-  | { ok: true; removedBytes: number; removedImages: number }
-  | { ok: false; error: string; reloadRequired?: boolean };
-
-interface ActiveChat {
-  waitingForUser?: boolean;
-  chatId: string;
-  /** 对外 sessionId（Pi 真实 ID；前端迁移/权限/统计都用它） */
-  sessionId: string;
-  /** 新建会话时的 EM 临时 ID（task 工具绑定此 ID，findActiveChat 双键匹配） */
-  tempSessionId?: string;
-  session: AgentSession | null;
-  abortController: AbortController;
-  projectPath: string;
-  currentModel?: string;
-  /** 本轮提示发出前的分支 leaf id——用户打断且本轮无产出时用它把分支退回（撤回这条消息，见 abort） */
-  leafBeforePrompt?: string | null;
-  /** 本轮 prompt 的完整生命周期；停止须等预处理和落盘结束，才能判定是否撤回用户消息。 */
-  promptDone?: Promise<void>;
-  /** 本会话用户选择的思考等级（切模型后由 SDK 按模型能力推导默认值，需用它恢复用户意图） */
-  thinkingLevel?: string;
-  /** 本会话使用的供应商（查「按模型思考等级」用；缺省时按模型名全局匹配） */
-  provider?: string;
-  agentType?: "mint" | "builder" | "evaluator" | "designer";
-  firstUserMessage: string;
-  assistantUuid: string;
-  eventBuffer: PiChatEvent[];
-  /** 按需激活的历史操作会话（压缩/撤回/移出上下文；无工具/系统提示）——发消息时需重建 */
-  minimal?: boolean;
-  /** 从只读放宽后需要重建工具集，才能安全地按需加载此前未连接的 MCP。 */
-  rebuildToolsOnNextMessage?: boolean;
-  /** 本会话压缩次数（用于日志统计） */
-  compactCount: number;
-  /** 本次激活后的首个 API usage 已记录（只记数量，不记录提示词和参数内容）。 */
-  firstUsageLogged?: boolean;
-}
 
 /** 运行中委派快照项（agent:delegations IPC 返回，渲染层播种刷新后消失的委派卡片） */
 interface RunningDelegationSnapshotItem {
@@ -155,500 +92,29 @@ interface RunningDelegationSnapshotItem {
   }>;
 }
 
-/** 记录各 session 的 agent 类型 */
-const sessionAgentTypes = new Map<string, string>();
-const SESSION_TYPES_PATH = path.join(emHome(), "session-types.json");
 
-function loadSessionTypes(): Map<string, string> {
-  try {
-    if (fs.existsSync(SESSION_TYPES_PATH)) {
-      const data = JSON.parse(fs.readFileSync(SESSION_TYPES_PATH, "utf-8"));
-      const map = new Map<string, string>();
-      for (const [k, v] of Object.entries(data)) {
-        if (typeof v === "string") map.set(k, v);
-      }
-      return map;
-    }
-  } catch (e) { console.warn("[agent] 读取 session-types.json 失败:", (e as Error).message); }
-  return new Map();
-}
 
-function saveSessionTypes(map: Map<string, string>): void {
-  try {
-    const dir = path.dirname(SESSION_TYPES_PATH);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(SESSION_TYPES_PATH, JSON.stringify(Object.fromEntries(map), null, 2));
-  } catch (e) { console.warn("[agent] 保存 session-types.json 失败:", (e as Error).message); }
-}
 
-// 初始化时加载已有记录
-const loaded = loadSessionTypes();
-for (const [k, v] of loaded) sessionAgentTypes.set(k, v);
-
-export function getDesignSessionIds(): string[] {
-  const ids: string[] = [];
-  for (const [id, type] of sessionAgentTypes) {
-    if (type === "designer") ids.push(id);
-  }
-  return ids;
-}
-
-/** 删除项目时清除其会话的 agent 类型记录（内存 + 磁盘） */
-export function removeSessionTypes(sids: string[]): void {
-  let changed = false;
-  for (const sid of sids) {
-    if (sessionAgentTypes.delete(sid)) changed = true;
-  }
-  if (changed) saveSessionTypes(sessionAgentTypes);
-}
-
-// ── 上下文压缩 ──────────────────────────────────────
-
-// ── AgentService ────────────────────────────────────
-
-/** Mint 主动停止委派工具:停止当前会话运行中的子 Agent(委派)。
-    与用户点打断按钮等价,但由 Mint 自主决策(如发现子 Agent 方向错了/卡住)。
-    支持精确停止单个任务(delegation_id + index,配合 list_agents 查看),缺省停全部 */
-async function createStopAgentTool(sessionId: string): Promise<ToolDefinition> {
-  const defineTool = await getDefineToolFn();
-  return defineTool({
-    name: "stop_agent",
-    label: "停止子 Agent",
-    description:
-      "停止当前会话正在运行中的子 Agent(委派任务)。子 Agent 会被中止,任务状态回写 aborted。"
-      + "指定 delegation_id + index 只停止该任务(先用 list_agents 查看);不指定则停止全部。"
-      + "使用场景:① 发现子 Agent 方向错了,要重新委派 ② 子 Agent 卡住/超时 ③ 用户要求停下。",
-    promptSnippet: "停止运行中的子 Agent(可精确停单个,缺省停全部)",
-    promptGuidelines: [
-      "子 Agent 偏离任务方向、卡住或用户要求停时,用此工具停止而不是等待",
-      "批量委派时先 list_agents 查看,再用 delegation_id+index 精确停止跑偏的任务,保留正常的",
-      "停止后任务状态自动回写 aborted,可重新委派修正后的任务",
-    ],
-    parameters: {
-      type: "object" as const,
-      properties: {
-        delegation_id: { type: "string" as const, description: "可选:委派 ID(list_agents 返回),指定后只停该委派" },
-        index: { type: "number" as const, description: "可选:任务序号(list_agents 返回),与 delegation_id 搭配精确停止单个任务" },
-        reason: { type: "string" as const, description: "可选:停止原因(便于记录)" },
-      },
-    },
-    async execute(_tid: string, params: Record<string, unknown>) {
-      const { abortDelegations, abortTask } = await import("./task/registry");
-      const reason = params.reason ? String(params.reason) : "Mint 主动停止";
-      // 精确停止:delegation_id(+index) 指定单个
-      // 来源记 mint：本工具由 Mint 调用,停止通知文案按此显示「已中止」
-      if (params.delegation_id) {
-        const did = String(params.delegation_id);
-        const { getRunningDelegations } = await import("./task/registry");
-        const match = getRunningDelegations(sessionId).find((r) => r.delegationId === did || r.delegationId.startsWith(did));
-        if (!match) return { content: [{ type: "text" as const, text: `委派 ${did} 未在运行中` }], details: undefined };
-        if (typeof params.index === "number") {
-          abortTask(match.delegationId, params.index, "mint");
-          return { content: [{ type: "text" as const, text: `已停止任务 ${match.delegationId} 的 #${params.index}${reason ? `(${reason})` : ""}` }], details: undefined };
-        }
-        match.abort("mint");
-        return { content: [{ type: "text" as const, text: `已停止委派 ${match.delegationId}${reason ? `(${reason})` : ""}` }], details: undefined };
-      }
-      const count = abortDelegations(sessionId, "mint");
-      const text = count > 0
-        ? `已停止 ${count} 个运行中的子 Agent${reason ? `(${reason})` : ""}`
-        : "当前没有运行中的子 Agent";
-      return { content: [{ type: "text" as const, text }], details: undefined };
-    },
-  });
-}
-
-/** Mint 查看委派进度工具:返回当前会话运行中的委派任务状态清单,
-    配合 stop_agent 精确停止用(先看再决定) */
-async function createListAgentsTool(sessionId: string): Promise<ToolDefinition> {
-  const defineTool = await getDefineToolFn();
-  return defineTool({
-    name: "list_agents",
-    label: "查看子 Agent",
-    description:
-      "查看当前会话正在运行中的子 Agent(委派任务)清单:每个委派的任务状态、已耗时、任务简述。"
-      + "用于判断:① 还有哪些任务在跑 ② 哪个任务跑偏了/卡住了(配合 stop_agent 精确停止)。",
-    promptSnippet: "查看运行中的子 Agent 状态(任务、状态、耗时)",
-    promptGuidelines: [
-      "委派进行中想了解进度/决定是否停止时,先 list_agents 查看",
-      "返回的 delegation_id 和任务序号,可用于 stop_agent 精确停止",
-    ],
-    parameters: {
-      type: "object" as const,
-      properties: {},
-    },
-    async execute() {
-      const { getRunningDelegations } = await import("./task/registry");
-      const running = getRunningDelegations(sessionId);
-      if (running.length === 0) return { content: [{ type: "text" as const, text: "当前没有运行中的子 Agent" }], details: undefined };
-      const lines: string[] = [];
-      for (const r of running) {
-        const elapsed = Math.max(0, Math.round((Date.now() - r.startedAt) / 1000));
-        lines.push(`委派 ${r.delegationId} (已运行 ${elapsed}s, 共 ${r.tasks.length} 任务):`);
-        for (let i = 0; i < r.tasks.length; i++) {
-          const t = r.tasks[i]!;
-          const status = r.taskStatuses[i] || "pending";
-          const title = t.title || t.description || t.task.slice(0, 40);
-          // 运行中实时状态:当前工具 + 已调工具数(jsonl 运行中不落盘,这是唯一实时信息)
-          const currentTool = r.taskCurrentTools[i];
-          const toolCount = r.taskToolCounts[i] ?? 0;
-          const extra = status === "running"
-            ? (currentTool ? ` — 当前工具: ${currentTool}` : "") + (toolCount > 0 ? ` (已调 ${toolCount} 个工具)` : "")
-            : "";
-          lines.push(`  任务 ${i}: [${status}] ${title}${extra}`);
-        }
-      }
-      return { content: [{ type: "text" as const, text: lines.join("\n") }], details: undefined };
-    },
-  });
-}
-
-/** Mint 查看子 Agent 执行过程工具(阶梯式):
-    level=1 最新输出总结(默认,够判断就停);level=2 工具执行清单;level=3 全量思考+工具+输出(排查用) */
-async function createReadAgentLogTool(sessionId: string): Promise<ToolDefinition> {
-  const defineTool = await getDefineToolFn();
-  return defineTool({
-    name: "read_agent_log",
-    label: "查看子 Agent 执行过程",
-    description:
-      "查看子 Agent 的执行过程(已落盘的思考/工具调用/输出)。"
-      + "参数: delegation_id(list_agents 返回)+ index(任务序号)。"
-      + "level=1(默认)只返回最新一条输出总结;level=2 返回工具执行清单;level=3 返回全量过程(慎用,消耗大)。"
-      + "阶梯式使用:先 level=1 看结论,能判断就不深入;判断不了再升 level。",
-    promptSnippet: "查看子 Agent 执行过程(默认最新总结,可逐级深入)",
-    promptGuidelines: [
-      "运行中:jsonl 不实时落盘,read_agent_log 读不到工具调用——用 list_agents 看当前工具/已调工具数",
-      "完成后:jsonl 完整,read_agent_log 可靠(看结论/过程/复盘中止原因)",
-      "先 level=1 看最新输出总结,能得出结论就不必看过程",
-      "level=2 看工具执行清单(判断做了什么/卡在哪),level=3 全量仅排查用",
-      "子 Agent 正常运行时不要查看过程(等完成通知);卡住/结果异常/用户询问时才看",
-    ],
-    parameters: {
-      type: "object" as const,
-      properties: {
-        delegation_id: { type: "string" as const, description: "委派 ID(list_agents 返回)" },
-        index: { type: "number" as const, description: "任务序号(list_agents 返回)" },
-        level: { type: "number" as const, description: "可选:1=最新输出总结(默认) 2=工具执行清单 3=全量过程" },
-        tool_index: { type: "number" as const, description: "可选:与 level=2 搭配,查看第 N 次工具调用的输入输出(1 起)" },
-      },
-      required: ["delegation_id", "index"],
-    },
-    async execute(_tid: string, params: Record<string, unknown>) {
-      // 查委派(含完成的):read_agent_log 要能回溯已完成的过程——不能只查 running
-      const { getRunningDelegations, getDelegation } = await import("./task/registry");
-      const did = String(params.delegation_id || "");
-      const idx = Number(params.index);
-      const level = Number(params.level) || 1;
-      // 先查运行中(实时),再查全部(含完成)——前缀匹配
-      const running = getRunningDelegations(sessionId).find((r) => r.delegationId.startsWith(did));
-      let match = running;
-      if (!match) {
-        const rec = getDelegation(did);
-        if (rec && (rec.parentSessionId === sessionId || rec.tempParentSessionId === sessionId)) match = rec;
-      }
-      if (!match) return { content: [{ type: "text" as const, text: `委派 ${did} 不存在或不属于当前会话` }], details: undefined };
-      const file = match.childSessionFiles[idx];
-      if (!file) return { content: [{ type: "text" as const, text: `任务 ${idx} 尚未创建会话(jsonl 未生成)` }], details: undefined };
-      const { getSubagentMessages } = await import("./session-service");
-      const msgs = await getSubagentMessages(file);
-      if (msgs.length === 0) return { content: [{ type: "text" as const, text: "暂无已落盘的执行内容" }], details: undefined };
-
-      // 解析消息 content 块(主进程出口已归一化:toolCall→tool_use、arguments→input)
-      // toolResult 是独立消息(role=toolResult):解析时把 tool_use 与紧随的 toolResult 合并,
-      // 得到带输入输出的「工具事件」(tool_use 块带 result)
-      const blocks: Array<{ type: string; text?: string; name?: string; input?: unknown; result?: string }> = [];
-      for (const m of msgs) {
-        const msg = m.message as Record<string, unknown>;
-        const role = msg.role;
-        const content = msg.content;
-        if (!Array.isArray(content)) continue;
-        for (const b of content as Array<Record<string, unknown>>) {
-          if (typeof b?.type !== "string") continue;
-          if (b.type === "tool_use") {
-            blocks.push({ type: "tool_use", name: typeof b.name === "string" ? b.name : undefined, input: b.input });
-          } else if (role === "toolResult" && b.type === "text") {
-            // 工具结果:合并到最近一个无 result 的 tool_use 块
-            const last = [...blocks].reverse().find((x) => x.type === "tool_use" && x.result === undefined);
-            if (last) last.result = typeof b.text === "string" ? b.text : (b.content as string) ?? "";
-            else blocks.push({ type: "tool_result_text", text: typeof b.text === "string" ? b.text : "" });
-          } else {
-            blocks.push({
-              type: b.type,
-              text: typeof b.text === "string" ? b.text : (b.thinking as string) ?? undefined,
-              name: typeof b.name === "string" ? b.name : undefined,
-              input: b.input,
-            });
-          }
-        }
-      }
-      if (blocks.length === 0) return { content: [{ type: "text" as const, text: "已落盘但无解析内容" }], details: undefined };
-
-      if (level <= 1) {
-        // level 1: 最新一条文本输出
-        const lastText = [...blocks].reverse().find((b) => b.type === "text" && b.text?.trim());
-        const text = lastText?.text?.trim() || "(暂无文本输出)";
-        return { content: [{ type: "text" as const, text: `最新输出:\n${text.slice(0, 1000)}` }], details: undefined };
-      }
-
-      const toolIndex = Number(params.tool_index);
-      if (level === 2) {
-        const tools = blocks.filter((b) => b.type === "tool_use");
-        // tool_index 指定:查看第 N 次工具调用的完整输入输出
-        if (toolIndex >= 1 && toolIndex <= tools.length) {
-          const t = tools[toolIndex - 1]!;
-          const inputStr = t.input !== undefined ? JSON.stringify(t.input) : "(无参数)";
-          const resultStr = t.result ? t.result.slice(0, 2000) : "(运行中未落盘结果,完成后可查看)";
-          return { content: [{ type: "text" as const, text: `第 ${toolIndex} 次工具调用:\n[${t.name || "?"}] 输入: ${inputStr}\n输出: ${resultStr}` }], details: undefined };
-        }
-        // 默认:工具执行清单(序号 + 名 + 参数截断 + 结果首行)
-        const lines: string[] = [];
-        tools.forEach((t, i) => {
-          if (i >= 20) return;
-          const inputStr = t.input !== undefined ? JSON.stringify(t.input) : "";
-          const resultHead = t.result ? ` → ${t.result.split("\n")[0]?.slice(0, 60) ?? ""}` : " → (结果未落盘)";
-          lines.push(`${i + 1}. [${t.name || "?"}]${inputStr ? ` ${inputStr.slice(0, 120)}` : ""}${resultHead}`);
-        });
-        if (lines.length === 0) lines.push("(暂无工具调用)");
-        return { content: [{ type: "text" as const, text: `工具执行(${tools.length} 条):\n${lines.join("\n")}\n\n提示: 指定 tool_index=N 查看第 N 次的完整输入输出` }], details: undefined };
-      }
-
-      // level 3: 全量(思考+工具+输出)
-      const lines: string[] = [];
-      for (const b of blocks) {
-        if (b.type === "thinking") lines.push(`[思考] ${(b.text || "").slice(0, 500)}`);
-        else if (b.type === "tool_use") {
-          // input 可能缺失(无参工具)→ JSON.stringify(undefined) 返回 undefined,需兜底
-          const inputStr = b.input !== undefined ? JSON.stringify(b.input) : "";
-          const resultStr = b.result ? `\n  输出: ${b.result.slice(0, 300)}` : "";
-          lines.push(`[工具] ${b.name}: ${(inputStr || "").slice(0, 300)}${resultStr}`);
-        }
-        else if (b.type === "text" && b.text?.trim()) lines.push(`[输出] ${b.text.trim().slice(0, 500)}`);
-      }
-      const body = lines.join("\n").slice(0, 6000);
-      return { content: [{ type: "text" as const, text: `执行过程:\n${body}` }], details: undefined };
-    },
-  });
-}
-
-// ── ask_user 结构化提问（Mint → 用户点选） ──────────────
-
-/** 挂起的 ask_user 请求：工具 execute 等待用户回答（回合暂停） */
-interface PendingAsk {
-  resolve: (text: string, answers?: MemoryUserAnswer[]) => void;
-  sessionId: string;
-  questions: Array<{ id: string; question: string; options?: Array<{ value: string; label: string }> }>;
-  allowCustom: boolean;
-  createdAt: number;
-}
-
-const pendingAsks = new Map<string, PendingAsk>();
-
-export function getPendingAskSnapshots(sessionId?: string): Array<{
-  requestId: string;
-  sessionId: string;
-  questions: PendingAsk["questions"];
-  allowCustom: boolean;
-  createdAt: number;
-}> {
-  return [...pendingAsks.entries()]
-    .filter(([, ask]) => !sessionId || ask.sessionId === sessionId)
-    .map(([requestId, ask]) => ({
-      requestId,
-      sessionId: ask.sessionId,
-      questions: ask.questions,
-      allowCustom: ask.allowCustom,
-      createdAt: ask.createdAt,
-    }));
-}
-
-/** 响应 ask_user（IPC handler 调用）。answers 为 null/空 = 用户取消。
- *  返回 requestId 对应 sessionId（前端按此过滤），未找到返回 null */
-export function respondAsk(requestId: string, answers: Array<{ questionId: string; values: string[] }> | null): string | null {
-  const pending = pendingAsks.get(requestId);
-  if (!pending) return null;
-  pendingAsks.delete(requestId);
-  if (!answers || answers.length === 0) {
-    pending.resolve("（用户取消了提问，未作答）");
-  } else {
-    // 格式化:每题「问题行 + 回答行」上下排列、无标题——展开区/结果简洁可读;
-    // 回答把机器 value 映射回人看 label(此前只显示机器 value 且压成一行)
-    const byQ = new Map(pending.questions.map((q) => [q.id, q]));
-    const userAnswers:MemoryUserAnswer[]=[];
-    const blocks = answers.map((a) => {
-      const q = byQ.get(a.questionId);
-      const qText = q?.question ?? a.questionId;
-      const chosen = a.values.map((v) => {
-        const opt = q?.options?.find((o) => o.value === v);
-        return opt ? `${opt.label}(${v})` : v;
-      }).join("、");
-      userAnswers.push({question:qText,answer:chosen});
-      return `${qText}\n${chosen}`;
-    });
-    pending.resolve(blocks.join("\n\n"),userAnswers);
-  }
-  broadcast("agent:ask-closed", { requestId });
-  return pending.sessionId;
-}
-
-/** 清理某会话的全部挂起 ask（会话关闭兜底；正常路径走 abort 信号） */
-function clearPendingAsks(sessionId: string): void {
-  for (const [id, p] of pendingAsks) {
-    if (p.sessionId !== sessionId) continue;
-    pendingAsks.delete(id);
-    p.resolve("（提问已取消：会话已关闭）");
-    broadcast("agent:ask-closed", { requestId: id });
-  }
-}
-
-/** Mint 向用户结构化提问工具：问题 + 选项点选 + 自定义输入（支持多选与级联联动）。
- *  execute 挂起等待用户回答（run 级 signal 仅显式 abort 触发，正常回合等待安全），
- *  用户答后结果以文本返回，Mint 据此继续推进 */
-export async function createAskUserTool(sessionId: string): Promise<ToolDefinition> {
-  const defineTool = await getDefineToolFn();
-  return defineTool({
-    name: "ask_user",
-    label: "向用户提问",
-    // 挂起式工具（等用户回答）必须串行：SDK 默认同批工具并行，两张卡片会同时挂起，
-    // 而前端一次只显示一条——后到者既看不见也无人回答，回合白等
-    executionMode: "sequential",
-    description:
-      "向用户提出结构化选择题（可多个问题，每题单选，支持级联联动）。调用后回合暂停等待用户回答。"
-      + "仅用于先查证后仍缺的关键意图、必要访问／授权或未授权的业务／偏好／范围／成本取舍；先给推荐与影响。内部技术选择、工作顺序和已授权的准备验证自行推进，不为开始／继续或提供后续帮助而提问。"
-      + "选项结构（重要）：每个 option 必须同时含 value 与 label 两个字段，缺一会报参数校验错误——value 是机器标识、答案按它返回（简短英文小写下划线，如 keep_current，勿用中文）；label 是人看到的显示文本（简短，≤10 字）；补充说明放 description 字段（可空）。"
-      + "示例：{ value: \"opt_a\", label: \"方案A\", description: \"……\" }。每题 2-4 个选项为宜。"
-      + "推荐标记：你分析后若某个选项是当前情境下的最优解，给它加 recommended: true——用户会看到「推荐」徽章，但仍可自由选择；没有明显更优解时不要标，不要每题都标。",
-    promptSnippet: "向用户提问（选择题/级联）",
-    promptGuidelines: [
-      "先查证再判断：只对仍不明确的关键意图、必要访问/授权或未授权的视觉/交互/业务行为及范围/成本取舍提问；目标明确且已授权的任务、纯正面收益修复及内部技术选型直接推进，不问是否开始/继续",
-      "仅存在多种技术实现不触发提问；改变用户可感知行为且尚未获授权，或存在未决定的真实取舍才问。提问前给推荐理由，说明改/不改的预期效果与代价；选项互斥，级联问题用 depends_on 关联",
-      "调用后回合暂停等待用户回答，回答会作为工具结果返回，据此继续推进",
-      "用户跳过或取消不等于授权；待决定部分保持现状，继续不依赖该决定的已授权工作，不重复催问",
-      "有明确最优解时给该选项标 recommended: true（每题至多一个）——帮用户快速拍板；无更优解不标",
-    ],
-    parameters: {
-      type: "object" as const,
-      properties: {
-        questions: {
-          type: "array" as const,
-          description: "问题数组（按顺序展示；depends_on 未满足的问题隐藏，前置选择变化时动态出现）",
-          items: {
-            type: "object" as const,
-            properties: {
-              id: { type: "string" as const, description: "问题唯一标识（答案中按此返回）" },
-              question: { type: "string" as const, description: "问题文本" },
-              options: {
-                type: "array" as const,
-                description: "选项列表（省略则仅自定义输入模式）",
-                items: {
-                  type: "object" as const,
-                  properties: {
-                    value: { type: "string" as const, description: "选项机器标识，答案按此返回（简短英文小写下划线，如 mode_a；强烈建议填——缺省时系统自动按 label 生成）" },
-                    label: { type: "string" as const, description: "选项显示文本，人看（简短，≤10 字；必填）" },
-                    description: { type: "string" as const, description: "选项补充说明，人看（一句；可空）" },
-                    recommended: { type: "boolean" as const, description: "是否推荐选项——你分析后的当前情境最优解；每题至多一个，无明显更优解时不填" },
-                  },
-                  required: ["label"],
-                },
-              },
-              multi_select: { type: "boolean" as const, description: "是否多选（默认 false）——卡片会在问题后自动标注「（可多选）」，question 里不要重复写" },
-              depends_on: {
-                type: "object" as const,
-                description: "级联条件：{前置问题id: 选项value}，前置选择匹配才显示本问题",
-                additionalProperties: { type: "string" as const },
-              },
-            },
-            required: ["id", "question"],
-          },
-        },
-        allow_custom: { type: "boolean" as const, description: "是否允许用户直接输入自定义答案（默认 true）" },
-      },
-      required: ["questions"],
-    },
-    async execute(_tid: string, params: Record<string, unknown>, signal: AbortSignal | undefined) {
-      const rawQuestions = params.questions;
-      if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) {
-        return { content: [{ type: "text" as const, text: "ask_user 参数错误：questions 必须是非空数组" }], details: undefined };
-      }
-      const questions = rawQuestions.map((q) => q as Record<string, unknown>);
-      if (questions.some((q) => typeof q.id !== "string" || typeof q.question !== "string")) {
-        return { content: [{ type: "text" as const, text: "ask_user 参数错误：每个问题必须含 id(string) 和 question(string)" }], details: undefined };
-      }
-      // 选项 value 自动补全:模型偶尔漏 value(schema 已放宽 required 只留 label)——
-      // 缺省时用 label 做机器标识;跨题重复时追加序号保证唯一(答案按 value 返回,必须不重)
-      const usedValues = new Set<string>();
-      for (const q of questions) {
-        const opts = q.options;
-        if (!Array.isArray(opts)) continue;
-        for (const opt of opts as Array<Record<string, unknown>>) {
-          let v = typeof opt.value === "string" && opt.value.trim() ? opt.value.trim() : String(opt.label ?? `opt_${opts.length}`);
-          const base = v;
-          let i = 1;
-          while (usedValues.has(v)) { v = `${base}_${++i}`; }
-          usedValues.add(v);
-          opt.value = v;
-        }
-      }
-      const requestId = randomUUID();
-      // 新会话时工具闭包绑定的 sessionId 是临时 UUID（buildExtraTools 时尚未创建 Pi 会话），
-      // 前端 sid 已迁移为真实 ID——广播前解析为真实 ID（同委派通知机制），否则前端会话过滤不匹配
-      const realSid = resolveParentSessionId(sessionId);
-      const allowCustom = params.allow_custom !== false;
-      // 与快照（getPendingAskSnapshots）同一个创建时间：广播与快照两条路径字段必须一致，
-      // 手机端把事件体直接当 PendingAsk 用，缺该字段会拿到 undefined。
-      const createdAt = Date.now();
-      let userAnswers:MemoryUserAnswer[]|undefined;
-      const answer = await new Promise<string>((resolve) => {
-        if (signal?.aborted) { resolve("（提问已取消）"); return; }
-        const onAbort = () => {
-          if (!pendingAsks.has(requestId)) return;
-          pendingAsks.delete(requestId);
-          resolve("（提问已取消）");
-          broadcast("agent:ask-closed", { requestId });
-        };
-        // 正常响应路径解除 abort 监听——长会话多次提问不累积监听器
-        const wrappedResolve = (text: string, answers?:MemoryUserAnswer[]) => {
-          signal?.removeEventListener("abort", onAbort);
-          userAnswers=answers;resolve(text);
-        };
-        pendingAsks.set(requestId, {
-          sessionId: realSid,
-          resolve: wrappedResolve,
-          allowCustom,
-          createdAt,
-          questions: questions.map((q) => ({
-            id: String(q.id),
-            question: String(q.question),
-            // 选项表:answer 格式化时把机器 value 映射回人看的 label(展开区/结果可读性)
-            options: Array.isArray(q.options)
-              ? (q.options as Array<Record<string, unknown>>).map((o) => ({
-                  value: String(o.value ?? ""),
-                  label: String(o.label ?? o.value ?? ""),
-                }))
-              : [],
-          })),
-        });
-        // run 级 signal：用户打断 / killChat 时 abort → 取消挂起并通知前端关闭卡片
-        signal?.addEventListener("abort", onAbort, { once: true });
-        // 先登记 pending，再广播；新终端收到事件后立即拉快照也不会错过问题。
-        broadcast("agent:ask-request", {
-          requestId,
-          sessionId: realSid,
-          questions,
-          allowCustom,
-          createdAt,
-        });
-      });
-      return { content: [{ type: "text" as const, text: answer }], details: !answer.startsWith("（") ? { memoryUserEvidence: answer, memoryUserAnswers:userAnswers } : undefined };
-    },
-  });
-}
 
 export class AgentService {
   readonly memory: MemoryService;
+  private readonly modelControl: ModelController;
+  private readonly toolFactory: AgentToolFactory;
+  private readonly contextEditing: ContextEditingController;
+  private readonly usageStats: UsageStats;
+  private readonly promptBridge: PromptBridgeController;
+
   constructor(private store: Store) {
+    this.modelControl = new ModelController(store, {
+      findActiveChat: id => this.findActiveChat(id),
+      getActiveChats: () => this.activeChats.values(),
+      isPromptActive: id => this.activePromptSessions.has(id),
+      deferRefresh: () => { this._deferredRefreshNeeded = true; },
+      frontActivity: () => this.memory.frontActivity(),
+    });
     this.memory = new MemoryService(store, {
       changed: settings => broadcast("memory:changed", { settings }),
-      discoverSessions:projectPath=>discoverSessions(os.homedir(),projectPath),
+      discoverSessions: projectPath => discoverSessions(os.homedir(), projectPath),
       getBackend: async sessionId => {
         const id = resolveParentSessionId(sessionId);
         const config = await getNativeConfig(store);
@@ -658,14 +124,50 @@ export class AgentService {
         const routeRevision = config.modelConfigRevision(false);
         const runtime = await config.getRuntime();
         return {
-          runtime, model: await this.getModel(store, preferred),
+          runtime, model: await this.getModel(this.store, preferred),
           isCurrent: (beforeRequest: boolean) =>
             config.modelConfigRevision(beforeRequest) === (beforeRequest ? revision : routeRevision) && selection() === preferred,
         };
       },
       // Task children may outlive their parent's active chat entry.
       busy: () => this.activePromptSessions.size > 0 || this.activeRuns.size > 0 || getRunningSummary().count > 0,
-      getSession: id => { const chat = this.findActiveChat(id); return chat?.session ? { entries: chat.session.sessionManager.getEntries(), file:chat.session.sessionManager.getSessionFile() } : undefined; },
+      getSession: id => { const chat = this.findActiveChat(id); return chat?.session ? { entries: chat.session.sessionManager.getEntries(), file: chat.session.sessionManager.getSessionFile() } : undefined; },
+    });
+    this.toolFactory = new AgentToolFactory({
+      store,
+      memory: this.memory,
+      findActiveChat: id => this.findActiveChat(id),
+      memoryContext: (id, projectPath) => this.memoryContext(id, projectPath),
+      getAgentDir: () => this.getAgentDir(),
+      injectSystemMessage: (id, text, kind, opts) => this.injectSystemMessage(id, text, kind, opts),
+      switchModelForSkill: (id, modelName) => this.switchModelForSkill(id, modelName),
+    });
+    this.contextEditing = new ContextEditingController({
+      findActiveChat: id => this.findActiveChat(id),
+      activateSession: (id, projectPath) => this.activateSession(id, projectPath),
+      isSessionRunning: id => this.isSessionRunning(id),
+      mutatingSessions: this.mutatingSessions,
+      startingSessions: this.startingSessions,
+      activePromptSessions: this.activePromptSessions,
+      activeChatCount: () => this.activeChats.size,
+      sourceChanged: (id, projectPath, entries) => this.memory.sourceChanged(id, projectPath, entries),
+      broadcastPostCompactionUsage: (chat, estimatedAfter) => this.modelControl.broadcastPostCompactionUsage(chat, estimatedAfter),
+    }, ABORT_SETTLEMENT_TIMEOUT_MS);
+    this.usageStats = new UsageStats({ findActiveChat: id => this.findActiveChat(id) });
+    this.promptBridge = new PromptBridgeController({
+      activePromptSessions: this.activePromptSessions,
+      memory: this.memory,
+      memoryContext: (id, projectPath) => this.memoryContext(id, projectPath),
+      bufferEvent: (key, event, sequence) => this.bufferEvent(key, event, sequence),
+      isShuttingDown: () => this.shuttingDown,
+      consumeDeferredModelRefresh: () => {
+        const needed = this._deferredRefreshNeeded;
+        this._deferredRefreshNeeded = false;
+        return needed;
+      },
+      refreshActiveSessionsModel: () => this.refreshActiveSessionsModel(),
+      broadcastPostCompactionUsage: (chat, estimatedAfter) => this.modelControl.broadcastPostCompactionUsage(chat, estimatedAfter),
+      assertAcceptingWork: () => this.assertAcceptingWork(),
     });
     void this.memory.initialize().catch(error => console.warn("[memory] 初始化未完成:", (error as Error).message));
   }
@@ -706,163 +208,63 @@ export class AgentService {
     return path.join(emHome(), "agent");
   }
 
-  /**
-   * 解析会话要用的模型对象。
-   *
-   * **供应商恒由全局当前供应商决定**（用户 2026-10-29 定：切供应商对全部会话生效，会话不再
-   * 自己绑定供应商）；`preferredModel` 只表达「这个会话用哪个模型」。模型在当前供应商下解析
-   * 不到时退回它的默认模型——绝不跨供应商回落，否则请求会静默发到另一个供应商。
-   */
-  private async getModel(store: Store, preferredModel?: string): Promise<Model<any> | null> {
-    const providers = store.getSettings().apiProviders;
-    const current = providers?.current ?? undefined;
-    const currentModel = current ? providers?.configs?.[current]?.model : undefined;
-    if (preferredModel) {
-      const m = await this.resolveModelByName(preferredModel, current);
-      if (m) return m;
-      if (current && currentModel) {
-        const fallback = await this.resolveModelByName(currentModel, current);
-        if (fallback) {
-          console.warn(`[agent] 模型 ${preferredModel} 在当前供应商 ${current} 下不可用，回落到默认模型 ${currentModel}`);
-          return fallback;
-        }
-      }
-    }
-    // 默认模型(无兜底降级;模型不可用时返回 null,由 SDK/上层按默认行为处理)
-    return getActiveModel(store) ?? null;
+  private async getModel(_store: Store, preferredModel?: string): ReturnType<ModelController["getModel"]> {
+    return this.modelControl.getModel(preferredModel);
   }
 
-  private async buildExtraTools(projectPath: string, sessionId: string, chatId?: string, opts?: { worker?: boolean }): Promise<{
-    tools: ToolDefinition[];
-    canUseTool: CanUseToolFn;
-    /** 主对话记忆工具声明是否已注册（功能与写入权限另在宿主实时校验） */
-    memoryInstalled: boolean;
-  }> {
-    // 权限回调：按 sessionId 隔离白名单，由 createPiSession 统一包装所有工具（含基础 coding 工具）。
-    // cwd 用于标准（半沙盒）模式的越界写判定——只允许写当前工作空间内的文件。
-    const canUseTool = permissionService.createCanUseTool(
-      sessionId,
-      projectPath,
-      // 权限缓存 key 对齐：新会话绑定的是临时 randomUUID，前端切换模式后写缓存用的是
-      // 真实 SDK sid——按临时→真实映射解析后再读 session-cache，否则会话内切「完全访问」不生效
-      resolveParentSessionId,
-    );
-
-    const childKnowledgeContext=async(getChildContext:()=>MemorySessionContext,ownerToolCallId:string)=>{
-      const ownerFile=this.findActiveChat(sessionId)?.session?.sessionManager.getSessionFile();
-      const parent=this.memoryContext(sessionId,projectPath),owner=(await evidenceMessages(parent.entries,true)).find(entry=>entry.entryId===`toolcall:${ownerToolCallId}`);
-      const getContext=():MemorySessionContext=>({...getChildContext(),current:getContext,permissionSessionId:resolveParentSessionId(sessionId),ownerEntryId:owner?.entryId,ownerHash:owner?.hash,ownerMessageEntryId:owner?.messageEntryId,ownerSessionFile:ownerFile});return getContext;
-    };
-    try {
-      const taskTool = await createTaskTool({
-        cwd: projectPath,
-        agentDir: this.getAgentDir(),
-        store: this.store,
-        parentSessionId: sessionId,
-        chatId,
-        createKnowledgeTools:async(getChildContext,ownerToolCallId)=>{
-          const getContext=await childKnowledgeContext(getChildContext,ownerToolCallId);
-          return [await createMemoryTool(this.memory,getContext),await createMemoryTool(this.memory,getContext,"experience")];
-        },
-        captureKnowledge:async(context,ownerToolCallId)=>{
-          const getContext=await childKnowledgeContext(()=>context,ownerToolCallId);const child=getContext();if(child.sessionFile)await this.memory.capture(child,child.sessionFile);
-        },
-        // 思考等级懒取：委派发生时读主会话当前生效值——这是子 Agent 等级的**唯一来源**
-        // （模板与委派参数都不再能配等级，见 task/model-resolution.ts）。
-        // 以会话真值 session.thinkingLevel 为准（与 broadcastThinkingLevel 同源），
-        // 取不到再回落 chat 缓存——否则新建会话早期缓存为空，会读到空值
-        getParentThinkingLevel: () => {
-          const chat = this.findActiveChat(sessionId);
-          const fromSession = (chat?.session as unknown as { thinkingLevel?: string } | null)?.thinkingLevel;
-          return fromSession ?? chat?.thinkingLevel;
-        },
-        // 主会话模型懒取——子 Agent 模型的**唯一来源**。以会话真值 session.model 为准（含热切后的模型），
-        // 取不到再回落 chat 缓存（currentModel 只在切模型路径上写，新建会话早期为空）
-        getParentModel: () => {
-          const chat = this.findActiveChat(sessionId);
-          const m = (chat?.session as unknown as { model?: { id?: string; provider?: string } } | null)?.model;
-          if (m?.id) return { model: m.id, provider: m.provider };
-          if (chat?.currentModel) return { model: chat.currentModel, provider: chat.provider };
-          return undefined;
-        },
-        getParentPermissionMode: () => readCache(resolveParentSessionId(sessionId))?.permissionMode,
-        // 子 Agent 跟随主会话权限（standard/full + 绝对禁区）——委派写操作与主会话同边界
-        canUseTool,
-        // 委派收尾汇总 → 开回合让 Mint 自动响应总结(最后一条通知,无后续排队;
-        // 委派过程的即时通知走 triggerTurn: false 路径不打断)
-        onComplete: (sid, text) => this.injectSystemMessage(sid, text, "delegation", { triggerTurn: true }),
-        // 单任务被用户停止 → 立即注入中止通知(kind: delegation,绿色气泡 ● 行);
-        // 单任务委派被停止时 triggerTurn: true——无后续通知,开回合让 Mint 回应
-        onTaskAborted: (sid, text, triggerTurn) => this.injectSystemMessage(sid, text, "delegation", triggerTurn ? { triggerTurn: true } : undefined),
-        // 单任务提前完成 → 立即注入完成通知,Mint 输出判断继续等待(对齐 cc)
-        onTaskCompleted: (sid, text) => this.injectSystemMessage(sid, text, "delegation"),
-      });
-      const productTools = await createProductTools(projectPath);
-      const agentTemplateTool = await createAgentTemplateTool();
-      const stopAgentTool = await createStopAgentTool(sessionId);
-      const listAgentsTool = await createListAgentsTool(sessionId);
-      const readAgentLogTool = await createReadAgentLogTool(sessionId);
-      const allTools = [taskTool, agentTemplateTool, stopAgentTool, listAgentsTool, readAgentLogTool, ...productTools];
-      if (this.store.getSettings().nativeAi?.imageModel) allTools.push(createImageGenerationTool(projectPath, this.store, canUseTool));
-      // 粘贴导入工具（用户明确意图驱动，恒装——见 import-tools.ts 头注释）
-      allTools.push(...(await createImportTools()));
-      // use_skill 非挂起类（读+统计），worker 也装——提示词多处「用 use_skill 加载」在 worker 同样成立；
-      // 其 model 切换 hook 在 worker（无 chat）下降级为 false，无害
-      allTools.push(await createSkillTool(projectPath, {
-        onModelSwitch: (modelName) => this.switchModelForSkill(sessionId, modelName),
-      }));
-      // ask_user 仅主会话装——worker（runWorker，无前端卡片）调用挂起交互工具会永久挂起（无 UI 可响应）
-      if (!opts?.worker) {
-        allTools.push(await createDependencyTool(projectPath));
-        allTools.push(await createEnvironmentTool(projectPath));
-        allTools.push(await createAskUserTool(sessionId));
-        // 待办（todo_write）：进度条在 ChatPanel，worker 无 UI 不装
-        const { createTodoWriteTool } = await import("./tools/todo-tool");
-        allTools.push(await createTodoWriteTool(projectPath, sessionId));
-        // 用户待办（todo_user）：输入卡片「待办」面板同源清单，worker 无 UI 不装
-        const { createUserTodoTool } = await import("./tools/user-todo-tool");
-        allTools.push(await createUserTodoTool(projectPath));
-      }
-      // manage_skill 受开关控制（D8：AI 写入能力默认关闭，设置→插件→Skills 一键开启；
-      // 活跃会话工具集固定于创建时——开关对新建/重启恢复的会话生效）
-      if (this.store.getSettings().manageSkillEnabled) {
-        allTools.push(await createManageSkillTool(projectPath));
-      }
-      // One fixed declaration; live settings and per-chat mode gate all operations in the host.
-      // Background workers do not own user memory. Legacy experience tools no longer write a second store.
-      const memoryInstalled = !opts?.worker;
-      if (memoryInstalled) {
-        allTools.push(await createMemoryTool(this.memory, () => this.memoryContext(sessionId, projectPath)));
-        allTools.push(await createMemoryTool(this.memory, () => this.memoryContext(sessionId, projectPath),"experience"));
-        allTools.push(await createOtherSessionsTool(projectPath,async target=>{const project=this.memory.project(target);if(!project)throw new Error("项目未登记");await this.memory.selectedProject(this.memoryContext(sessionId,projectPath),project.id);}));
-      }
-
-      return { tools: allTools, canUseTool, memoryInstalled };
-    } catch (e) {
-      console.error("[agent] tool creation failed:", e);
-      return { tools: [], canUseTool, memoryInstalled: false };
-    }
+  private async buildExtraTools(
+    projectPath: string,
+    sessionId: string,
+    chatId?: string,
+    opts?: { worker?: boolean },
+  ): ReturnType<AgentToolFactory["buildExtraTools"]> {
+    return this.toolFactory.buildExtraTools(projectPath, sessionId, chatId, opts);
   }
 
-  private buildSystemPrompt(projectPath: string, _isDesigner?: boolean, _opts?: { worker?: boolean; memoryInstalled?: boolean; collaborationModeIds?: string[] }): string {
-    const parts: string[] = [];
-
-    parts.push("你运行在 Momentum 桌面应用中。当前身份由主对话配置或任务调度提供；实际工具、权限与宿主事件以运行时为准。");
-
-    // skill 注入已收敛到 Pi 原生 <available_skills>（pi-session skillsOverride 并入四来源），
-    // EM 自拼 skills 段（buildSkillsPrompt）退役——避免双重注入
-
-    // 动态 section(借鉴 cc section 组装):项目环境 + 项目类型规范
-    const env = buildProjectEnvSection(projectPath);
-    if (env) parts.push(env);
-
-    // 权限边界（三档 + 绝对禁区）——提前告知模型边界与「被拒后如何应对」，
-    // 减少无谓的越界尝试；工具被拒时错误消息会带统一策略的规则、目标和阶段
-    parts.push(PERMISSION_RULES_PROMPT);
-
-
-    return parts.join("\n\n");
+  private buildSystemPrompt(projectPath: string, isDesigner?: boolean, opts?: { worker?: boolean; memoryInstalled?: boolean; collaborationModeIds?: string[] }): string {
+    return buildSystemPrompt(projectPath, isDesigner, opts);
   }
+
+  private async promptAndBridge(
+    session: AgentSession,
+    sessionId: string,
+    chatId: string,
+    text: string,
+    chat?: ActiveChat,
+    images?: Array<{ type: "image"; data: string; mimeType: string }>,
+    systemPayload?: SystemMessagePayload,
+  ): ReturnType<PromptBridgeController["promptAndBridge"]> {
+    return this.promptBridge.promptAndBridge(session, sessionId, chatId, text, chat, images, systemPayload);
+  }
+
+  private launchPrompt(
+    session: AgentSession,
+    sessionId: string,
+    chatId: string,
+    text: string,
+    chat?: ActiveChat,
+    images?: Array<{ type: "image"; data: string; mimeType: string }>,
+    systemPayload?: SystemMessagePayload,
+  ): void {
+    this.promptBridge.launchPrompt(session, sessionId, chatId, text, chat, images, systemPayload);
+  }
+
+  private async rebindToCurrentProvider(chat: ActiveChat): Promise<void> {
+    return this.modelControl.rebindToCurrentProvider(chat);
+  }
+
+  private applyThinkingLevel(chat: ActiveChat, level: string): void {
+    return this.modelControl.applyThinkingLevel(chat, level);
+  }
+
+  private broadcastThinkingLevel(chat: ActiveChat): void {
+    return this.modelControl.broadcastThinkingLevel(chat);
+  }
+
+  private async switchModelForSkill(sessionId: string, modelName: string): Promise<boolean> {
+    return this.modelControl.switchModelForSkill(sessionId, modelName);
+  }
+
 
   private onExtensionPrompt(sessionId: string, waiting: boolean, manager: object): void {
     const chat = this.findActiveChat(resolveParentSessionId(sessionId));
@@ -873,272 +275,6 @@ export class AgentService {
     this.bufferEvent(chat.sessionId, event, sent.sequence);
   }
 
-  /** 处理 prompt → 广播流事件到前端，含压缩追踪 */
-  private async promptAndBridge(
-    session: AgentSession,
-    sessionId: string,
-    chatId: string,
-    text: string,
-    chat?: ActiveChat,
-    images?: Array<{ type: "image"; data: string; mimeType: string }>,
-    systemPayload?: SystemMessagePayload,
-  ): Promise<void> {
-    let pendingResult: PiChatEvent | null = null;
-    // 固定本轮 signal；后续回合会重建 chat.abortController，不能让旧回合的预处理误读新 signal。
-    const promptAbortSignal = chat?.abortController.signal;
-    // 标记进行中回合（steer 用它区分「真在运行」vs「isStreaming 残留」——超时中断后
-    // SDK isStreaming 可能残留 true，若无此标记 steer 会把消息入队永不消费）
-    this.activePromptSessions.add(sessionId);
-    this.memory?.frontActivity();
-
-    // 回合内节流上报使用率:长工具回合(连续几十次工具调用)内上下文可能暴涨(工具结果大),
-    // 只在回合结束上报会错过 EM 弹窗阈值 → SDK 兜底(98%)直接压缩,用户感知"跳过阈值"。
-    // 5s 节流:回合内频繁流式事件不刷屏,回合结束的成功/错误路径仍各自强制上报
-    let lastCtxReport = 0;
-    const reportCtxThrottled = () => {
-      const now = Date.now();
-      if (now - lastCtxReport < 5000) return;
-      lastCtxReport = now;
-      const usage = session.getContextUsage();
-      if (usage) {
-        broadcast("agent:context-usage", {
-          sessionId, chatId, percentage: usage.percent ?? null,
-          totalTokens: usage.tokens ?? 0, maxTokens: usage.contextWindow,
-        });
-      }
-    };
-
-    const emitEvent = (ev: PiChatEvent) => {
-      ev.sessionId = sessionId;
-      ev.chatId = chatId;
-      if (ev.type === "error" && classifyApiError(ev.message ?? "").kind === "request_too_large") {
-        const retained = contextImageEntries(session.sessionManager.buildSessionProjection().entries);
-        console.warn("[agent] 413 image payload:", {
-          sessionId, provider: session.model?.provider, model: session.model?.id,
-          retainedImages: retained.reduce((sum, entry) => sum + entry.imageCount, 0),
-          retainedImageBase64Bytes: retained.reduce((sum, entry) => sum + entry.encodedBytes, 0),
-          modelMaxRequestBytes: session.model?.inputLimits?.maxRequestBytes ?? null,
-        });
-      }
-      const sent = broadcastEvent("agent:stream", ev);
-      this.bufferEvent(sessionId, ev, sent.sequence);
-      reportCtxThrottled();
-    };
-    // 条目 id 回填:SDK 不对普通 message 条目 emit entry_appended(见 createMessageEntryTracker),
-    // 在落盘后回查 sessionManager 补发——前端据此给气泡回填 entryId(编辑/重新生成入口的锚点)
-    const entryTracker = createMessageEntryTracker({ getSession: () => session, emit: emitEvent });
-
-    const unsub = session.subscribe((event: AgentSessionEvent) => {
-      try {
-        entryTracker.observe(event);
-        bridgeSessionEvents(event, {
-          onEvent: emitEvent,
-          getSession: () => session,
-          setPendingResult: (ev: PiChatEvent) => { pendingResult = ev; },
-        });
-
-        // 首次请求输入体量的观测埋点：只记数量，不记提示词与参数内容。
-        // 放在主链路之后并单独兜错——观测失败不该影响事件分发（外层 catch 一旦接住，
-        // 本条事件就不再进 entryTracker / bridge，等于丢一次实时更新）。
-        if (chat && !chat.firstUsageLogged && event.type === "message_end"
-          && event.message.role === "assistant" && event.message.usage) {
-          chat.firstUsageLogged = true;
-          try {
-            const usage = event.message.usage;
-            const active = new Set(session.getActiveToolNames());
-            const definitions = session.getAllTools().filter((tool) => active.has(tool.name));
-            const prompt = session.systemPrompt;
-            const sectionChars = (name: string): number => {
-              const open = `<${name}>`;
-              const close = `</${name}>`;
-              const start = prompt.indexOf(open);
-              const end = start < 0 ? -1 : prompt.indexOf(close, start + open.length);
-              return end < 0 ? 0 : end + close.length - start;
-            };
-            console.info("[agent] 首次请求输入体量", {
-              sessionId, model: session.model?.id,
-              // 兜底口径与 event-bridge 的 extractUsage 一致：provider 不一定回 cache 字段
-              inputTokens: (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0),
-              cacheReadTokens: usage.cacheRead ?? 0,
-              activeToolCount: definitions.length,
-              // broker 生效后应当恒为 0——留着当"没有悄悄退回全量加载"的断言
-              mcpToolCount: definitions.filter((tool) => tool.name.startsWith("mcp__")).length,
-              toolDefinitionChars: definitions.reduce((sum, tool) => sum + JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.parameters }).length, 0),
-              systemPromptChars: prompt.length,
-              projectContextChars: sectionChars("project_context"),
-              skillCatalogChars: sectionChars("skills"),
-            });
-          } catch (e) {
-            console.warn("[agent] 首次请求输入体量统计失败:", (e as Error).message);
-          }
-        }
-
-        // ── 压缩追踪 ──
-        if (chat && event.type === "compaction_end") {
-          if (!event.aborted && !event.willRetry) {
-            chat.compactCount++;
-            console.log(`[agent] compact #${chat.compactCount}: chatId=${chatId}`);
-          }
-          this.broadcastPostCompactionUsage(chat, event.result?.estimatedTokensAfter);
-          // 摘要卡不在这里处理：实时展示走 event-bridge 的 compacted 事件（带展示文本），
-          // 重开会话时从落盘的 compaction 条目重建——两条路共一份文本，不再另注入一条进模型上下文
-        }
-      } catch (e) {
-        console.error("[agent] bridge error:", e);
-      }
-    });
-
-    try {
-      // 不做超时限制——SDK/API 端自处理（长思考任务可能合法超过 10 分钟，EM 层超时
-      // 会误掐断；且曾因只 reject 不取消底层导致会话卡死）。中断由用户主动打断触发。
-      const send = systemPayload
-        ? session.sendCustomMessage({ ...systemPayload, details: { ...systemPayload.details, startsExecution: true } }, { triggerTurn: true })
-        : session.prompt(text, {
-          ...(images ? { images } : {}),
-          // abort 可能发生在 SDK prompt 的异步预处理（认证/扩展/图片归一）期间。
-          // 此时 session.abort() 看到 idle 会立即返回，而 SDK 随后仍会启动请求。
-          // preflightResult 紧邻 _runAgentPrompt；微任务里补 abort，确保刚进入运行态就停。
-          preflightResult: (accepted) => {
-            if (accepted && (this.shuttingDown || promptAbortSignal?.aborted)) {
-              queueMicrotask(() => { void session.abort().catch((e) => console.warn("[agent] 预处理后补打断失败:", e)); });
-            }
-          },
-        });
-      await send;
-      if (chat && this.memory) {
-        const file = session.sessionManager.getSessionFile();
-        if (file) void this.memory.capture(this.memoryContext(sessionId), file).catch(error => console.warn("[memory] 结论排队未完成:", (error as Error).message));
-      }
-
-      // (系统消息通知走 injectSystemMessage 的 triggerTurn: false 路径,不经此回合)
-      const pr = pendingResult as PiChatEvent | null;
-      if (pr) {
-        pr.sessionId = sessionId;
-        pr.chatId = chatId;
-        const sent = broadcastEvent("agent:stream", pr);
-        this.bufferEvent(sessionId, pr, sent.sequence);
-        // 载荷带 sessionId：远程通道按订阅会话过滤，缺它会被直接丢弃（手机端靠该事件清「回合结束」状态）
-        broadcast("agent:exit", { runId: chatId, sessionId, code: 0 });
-
-        // 上报真实上下文使用率
-        setTimeout(() => {
-          const usage = session.getContextUsage();
-          if (usage) {
-            broadcast("agent:context-usage", {
-              sessionId, chatId,
-              percentage: usage.percent ?? null,
-              totalTokens: usage.tokens ?? 0,
-              maxTokens: usage.contextWindow,
-            });
-          }
-        }, 500);
-
-        // ── 自动标题：新会话首轮完成后从用户原文提取标题 ──
-        // (系统消息作为首条时 firstUserMessage 已置空,不生成标题)
-        if (chat && chat.firstUserMessage) {
-          const firstMsg = chat.firstUserMessage;
-          chat.firstUserMessage = "";
-          // Naming is post-run metadata work: it must not keep the host busy after
-          // the UI receives exit, or turn a completed model run into a failed one.
-          void hasCustomTitle(sessionId, chat.projectPath).then(isNamed => {
-            if (isNamed) return;
-            const title = firstMsg.length > 15 ? firstMsg.slice(0, 15) + "…" : firstMsg;
-            return renameSession(sessionId, title, chat.projectPath);
-          }).catch(e => { console.warn(`[agent] 自动命名未落盘：session=${sessionId}`, e); });
-        }
-      } else {
-        // A prompt intercepted by an extension can resolve without starting an agent run.
-        // Release the UI without inventing a completed outcome.
-        broadcast("agent:exit", { runId: chatId, sessionId, code: 0 });
-      }
-    } catch (err: unknown) {
-      const msg = normalizeApiError(err);
-      const raw = err instanceof Error ? err.message : String(err);
-      console.error(`[agent] prompt error: chatId=${chatId}`, raw);
-      if (classifyApiError(raw).kind === "request_too_large") {
-        // SDK 已缩放并落盘的图片才是后续请求反复携带的载荷；本地上传原图大小不能替代这个指标。
-        const retained = contextImageEntries(session.sessionManager.buildSessionProjection().entries);
-        console.warn("[agent] 413 image payload:", {
-          sessionId, provider: session.model?.provider, model: session.model?.id,
-          retainedImages: retained.reduce((sum, entry) => sum + entry.imageCount, 0),
-          retainedImageBase64Bytes: retained.reduce((sum, entry) => sum + entry.encodedBytes, 0),
-          modelMaxRequestBytes: session.model?.inputLimits?.maxRequestBytes ?? null,
-        });
-      }
-      // Pi 压缩进行中拒绝新 prompt(user 消息不落盘,前端无响应)→ 明确提示可重试
-      const compactionBlocked = raw.toLowerCase().includes("compaction");
-      emitEvent({
-        type: "error", sessionId, chatId,
-        message: compactionBlocked ? "正在整理上下文，请稍候再试" : msg,
-        canRetry: compactionBlocked,
-      });
-      emitEvent({ type: "turn_end", sessionId, chatId,
-        outcome: promptAbortSignal?.aborted || classifyApiError(raw).code === "stopped" ? "cancelled" : "failed" });
-      broadcast("agent:exit", { runId: chatId, sessionId, code: -1 });
-      // 错误/超时/中断回合也刷新使用率——否则 ctxPct 停留旧值,EM 弹窗可能漏触发
-      // (error 回合无 usage → getContextUsage 估算,至少让前端看到当前口径)
-      setTimeout(() => {
-        const usage = session.getContextUsage();
-        if (usage) {
-          broadcast("agent:context-usage", {
-            sessionId, chatId,
-            percentage: usage.percent ?? null,
-            totalTokens: usage.tokens ?? 0,
-            maxTokens: usage.contextWindow,
-          });
-        }
-      }, 500);
-    } finally {
-      unsub();
-      if (chat) chat.waitingForUser = false;
-      this.activePromptSessions.delete(sessionId);this.memory.frontIdle();
-      // 输出中跳过了模型重绑(避免打断回合)的会话:回合结束(空闲)补一次刷新——
-      // 这样改窗口/参数在会话空闲后自动生效,不用等下次保存/重启
-      if (this._deferredRefreshNeeded) {
-        this._deferredRefreshNeeded = false;
-        void this.refreshActiveSessionsModel().catch((e) => console.warn("[agent] 回合结束补刷新失败:", (e as Error).message));
-      }
-    }
-  }
-
-  /** fire-and-forget 启动回合的统一收口。promptAndBridge 的回合内错误已由自身 try/catch
-   *  广播处理(前端可见);能逃逸到这里的只有订阅/初始化/finally 阶段的异常——补记日志、
-   *  复位「进行中回合」标记并补发 error/exit,否则该会话后续消息误判 isStreaming 残留、
-   *  且前端「正在请求」无人清除 */
-  private launchPrompt(
-    session: AgentSession,
-    sessionId: string,
-    chatId: string,
-    text: string,
-    chat?: ActiveChat,
-    images?: Array<{ type: "image"; data: string; mimeType: string }>,
-    systemPayload?: SystemMessagePayload,
-  ): void {
-    this.assertAcceptingWork();
-    // 记本轮起点：打断时若本轮无产出，就退回到这里（消息退出上下文，见 abort 的 rewind）
-    if (chat) {
-      chat.leafBeforePrompt = session.sessionManager?.getLeafId?.() ?? null;
-      chat.abortController = new AbortController();
-    }
-    const promptDone = this.promptAndBridge(session, sessionId, chatId, text, chat, images, systemPayload).catch((err: unknown) => {
-      const raw = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-      console.error(`[agent] 回合启动失败(未预期) chatId=${chatId} sessionId=${sessionId}:`, raw);
-      this.activePromptSessions.delete(sessionId);this.memory.frontIdle();
-      const failureEvents: PiChatEvent[] = [
-        { type: "error", sessionId, chatId, message: "请求未能成功启动，请重试", canRetry: true },
-        { type: "turn_end", sessionId, chatId, outcome: chat?.abortController.signal.aborted ? "cancelled" : "failed" },
-      ];
-      for (const event of failureEvents) {
-        const sent = broadcastEvent("agent:stream", event);
-        this.bufferEvent(sessionId, event, sent.sequence);
-      }
-      broadcast("agent:exit", { runId: chatId, sessionId, code: -1 });
-    });
-    if (chat) {
-      chat.promptDone = promptDone;
-      void promptDone.finally(() => { if (chat.promptDone === promptDone) chat.promptDone = undefined; });
-    }
-  }
 
   // ── Worker（one-shot，接口保持） ──────────────────
 
@@ -1156,7 +292,7 @@ export class AgentService {
 
     run.completion = (async () => {
       try {
-        const model = await this.getModel(this.store);
+        const model = await this.getModel(this.store, );
         this.assertAcceptingWork();
         if (!model) {
           broadcast("agent:stderr", { runId, data: "未配置 AI 模型，请在设置中配置 API", timestamp: Date.now() });
@@ -1256,7 +392,7 @@ export class AgentService {
       console.warn(`[agent] 停止未在 ${ABORT_SETTLEMENT_TIMEOUT_MS}ms 内确认完成，跳过撤回：session=${chat.sessionId}`);
       return { rewound: false, stopTimedOut: true };
     }
-    if (opts?.rewind && hadCurrentPrompt) return { rewound: await this.rewindIfNoOutput(chat) };
+    if (opts?.rewind && hadCurrentPrompt) return { rewound: await this.contextEditing.rewindIfNoOutput(chat) };
     if (opts?.rewind) return { rewound: false }; // 界面残留忙碌态不能撤掉上一轮已结束的提问
     if (!hadCurrentPrompt) return { rewound: false };
     console.log(`[agent] 打断未请求撤回（runId=${runId}）：编辑重发/关闭等路径，消息保留在上下文`);
@@ -1309,481 +445,43 @@ export class AgentService {
     await revokeWindowsExecutionOwners([...ownedIds]);
   }
 
-  /** 打断撤回：仅当本轮没有产出可见内容时，把会话分支退回本轮起点（那条消息退出上下文）。
-   *  会话文件是 append-only 树：废弃分支留在文件里，但不再进上下文（历史读取按当前分支）。
-   *  有产出 / 起点不在当前分支 / 出错 → 不动会话（用户已看到内容，退回会丢掉它）。 */
-  private async rewindIfNoOutput(chat: ActiveChat): Promise<boolean> {
-    const session = chat.session;
-    const mgr = session?.sessionManager;
-    const startId = chat.leafBeforePrompt ?? null;
-    if (!session || !mgr) {
-      console.log(`[agent] 撤回跳过：session=${!!session} mgr=${!!mgr} startId=${startId ?? "null"}`);
-      return false;
-    }
-    try {
-      const entries = mgr.getEntries() as Array<{ id: string; parentId?: string | null; type?: string; message?: { role?: string; content?: unknown } }>;
-      const byId = new Map(entries.map((e) => [e.id, e]));
-      let cur: { id: string; parentId?: string | null } | undefined = mgr.getLeafEntry();
-      const turn: typeof entries = [];
-      while (cur && cur.id !== startId) {
-        const e = byId.get(cur.id);
-        if (!e) break;
-        turn.push(e);
-        cur = e.parentId ? byId.get(e.parentId) : undefined;
-      }
-      if (startId !== null && cur?.id !== startId) {
-        console.warn(`[agent] 撤回跳过：回合起点不在当前分支（startId=${startId} leaf=${mgr.getLeafId() ?? "null"}）`);
-        return false;
-      }
-      // 有可见产出（正文/思考/工具调用任一）就不撤回——用户已看到内容，退回会丢掉它
-      const hasOutput = turn.some((e) => {
-        if (e.type !== "message" || e.message?.role !== "assistant") return false;
-        const content = e.message.content;
-        if (!Array.isArray(content)) return false;
-        return content.some((b) => {
-          const blk = b as { type?: string; text?: string; thinking?: string };
-          if (blk.type === "text") return !!blk.text?.trim();
-          if (blk.type === "thinking") return !!blk.thinking?.trim();
-          return blk.type === "toolCall" || blk.type === "tool_use";
-        });
-      });
-      // 撤回失败长期静默（仅 catch 一行 warn）：命中的分支与当时状态必须可见，
-      // 否则「该撤没撤」只能靠翻会话文件反推。以下日志为诊断用，无行为影响。
-      const leafBefore = mgr.getLeafId();
-      if (hasOutput) {
-        console.log(`[agent] 撤回跳过：本轮有产出（leaf=${leafBefore} startId=${startId} 回溯 ${turn.length} 条）`);
-        return false;
-      }
-      console.log(`[agent] 撤回执行前：leaf=${leafBefore} startId=${startId} 回溯 ${turn.length} 条 isStreaming=${session.isStreaming} isCompacting=${session.isCompacting}`);
-      const rewind = startId === null
-        ? this.rewindBranchToRoot(session)
-        : await this.rewindBranchTo(session, startId);
-      // 打断路径没有界面可提示（用户按的是停止，撤回失败只是消息留在上下文里，不会两版并存）→ 只记日志；
-      // 落点不符时没写 pin、文件尾仍在原处，重开即原样
-      if (!rewind.ok) console.warn(`[agent] 打断撤回未生效：${rewind.error}（startId=${startId}）`);
-      else await this.memory.sourceChanged(chat.sessionId, chat.projectPath, session.sessionManager.getEntries());
-      return rewind.ok;
-    } catch (e) {
-      console.warn(`[agent] 打断撤回失败：${(e as Error).name}: ${(e as Error).message}`);
-      return false;
-    }
-  }
 
-  /** 首轮回合起点是根（leaf=null）时的无输出撤回；同样用 pin 固化空分支。 */
-  private rewindBranchToRoot(session: AgentSession): { ok: true } | { ok: false; error: string } {
-    const mgr = session.sessionManager;
-    const leafBefore = mgr.getLeafId();
-    try {
-      mgr.resetLeaf();
-      session.refreshContext();
-      if (mgr.getLeafId() !== null) throw new Error("根节点落点不符");
-      mgr.appendCustomEntry("em_rewind_pin", { leaf: null });
-      console.log(`[agent] 撤回首轮无输出消息：leaf ${leafBefore ?? "null"} → 根节点（已钉住文件尾）`);
-      return { ok: true };
-    } catch (e) {
-      if (leafBefore === null) mgr.resetLeaf();
-      else mgr.branch(leafBefore);
-      session.refreshContext();
-      console.warn("[agent] 根节点撤回失败，已还原分支:", e);
-      return { ok: false, error: "撤回未生效（会话未改动），请重试" };
-    }
-  }
-
-  /** 撤回的原子动作：把分支退到 targetId、校验落点，再追加 em_rewind_pin 把文件尾钉在撤回后的位置。
-   *  SDK 的 leaf **只存在内存里**（session-manager 全程不写盘），重开时 _buildIndex 把 leaf 重置为
-   *  文件最后一条 → 不钉住的话被撤回的消息在重开会话后会复活（上下文与界面历史都回来）。追加一条
-   *  custom 条目把文件尾落在撤回后的位置：SDK 写明 custom 条目「不参与上下文」
-   *  （sessionEntryToContextMessages），EM 的历史读取（parseEntriesToMessages）也只认
-   *  message/custom_message/compaction——注意别用 custom_message，那个会渲染成 user 消息。
-   *
-   *  **为什么必须自己处理「目标就是当前 leaf」**：SDK 的 navigateTree 在 `targetId === getLeafId()`
-   *  时直接 return（agent-session.navigateTree 的第一段），**早于**它按条目类型决定落点的那段（user
-   *  消息 / custom_message 目标 → leaf = 父节点）。而编辑路径传的是**被编辑消息自身**的 entryId：该消息
-   *  正是文件尾那条时（回合中强退 / 进程被杀后重开最常见）撤回变成空操作 → 旧文本留在上下文里，重发的
-   *  新文本又加进去，两版并存。手工执行同一语义（落点 = 父节点）后按 SDK 规则对账。
-   *
-   *  **为什么落点要对账**：`em_rewind_pin` 把 leaf 固化进文件，落点错了重开后也错（且撤回不可逆）。
-   *  不符就不写 pin 并返回错误，由调用方转成可见提示。 */
-  private async rewindBranchTo(
-    session: AgentSession,
-    targetId: string,
-  ): Promise<{ ok: true } | { ok: false; error: string }> {
-    const mgr = session.sessionManager;
-    const leafBefore = mgr.getLeafId();
-    const target = mgr.getEntry(targetId);
-    // SDK 的落点规则（agent-session.navigateTree 的类型分支）：user 消息与 custom_message 目标 → 父节点，
-    // 其余（assistant / 工具结果 / 压缩记录 / 自定义条目）→ 目标自身
-    const userLikeTarget = !!target
-      && (target.type === "custom_message" || (target.type === "message" && target.message.role === "user"));
-    const parentId = target?.parentId ?? null;
-    const expectedLeaf = userLikeTarget ? parentId : targetId;
-    // 手工落点（与 navigateTree 的非摘要路径逐行一致）：branch()/resetLeaf() + 从投影重建上下文
-    // （_refreshFinalizedContext；不重建则内存里的 agent.state.messages 还是旧投影，下一次提问仍带着被撤回的内容）。
-    const applyManualLanding = (): void => {
-      if (expectedLeaf === null) mgr.resetLeaf();
-      else mgr.branch(expectedLeaf);
-      session.refreshContext();
-    };
-    if (userLikeTarget && targetId === leafBefore) {
-      // 命中 SDK 的早返回。这里直接落点，不再改传 parentId 走一趟 navigateTree：父节点自己也是 user 消息时
-      // （上一轮没有产出，两条询问相邻）navigateTree 会再往上跳一层、多撤一条。
-      applyManualLanding();
-    } else {
-      try {
-        await session.navigateTree(targetId, { summarize: false });
-      } catch (err) {
-        const msg = (err as Error)?.message ?? String(err);
-        // SDK 报忙而本进程无运行中回合 = SDK 运行态标志残留（isStreaming/isCompacting 未复位，
-        // 见 isSessionRunning 的注释）。此时回退手工落点，否则撤回会以「当前回答还在进行中」告吹——
-        // 而真实原因只是那个标志没被复位。
-        if (!isStaleSdkBusyRefusal(msg, { running: this.isSessionRunning(session.sessionId), compacting: session.isCompacting })) {
-          throw err;
-        }
-        console.warn(`[agent] 撤回回退手工落点：SDK 报忙但本进程无运行中回合（session=${session.sessionId} 原因=${msg}）`);
-        applyManualLanding();
-      }
-    }
-    const leafAfter = mgr.getLeafId();
-    if (leafAfter !== expectedLeaf) {
-      // 落点不符：把 leaf 放回撤回前的位置（撤回等于没发生）+ 重建内存上下文。
-      // 不写 pin——pin 会把错的落点固化进文件，而这个错落点还可能在会话继续时被当成新的父节点
-      if (leafBefore === null) mgr.resetLeaf();
-      else mgr.branch(leafBefore);
-      session.refreshContext();
-      console.warn(`[agent] 撤回未生效：目标 ${targetId} 预期落点 ${expectedLeaf ?? "null"}，实际 ${leafAfter ?? "null"}（已还原到 ${leafBefore ?? "null"}）——不写 pin`);
-      return { ok: false, error: "撤回未生效（会话未改动），请重试" };
-    }
-    const pinId = mgr.appendCustomEntry("em_rewind_pin", { leaf: targetId });
-    console.log(`[agent] 撤回：leaf ${leafBefore ?? "null"} → ${leafAfter ?? "null"}（钉住 ${pinId}，目标 ${targetId}）`);
-    return { ok: true };
-  }
-
-  /** 按节点撤回（编辑消息 / 重新生成用）：不依赖运行中的回合，把分支退到指定条目。
-   *  与 abort() 上的撤回（rewindIfNoOutput：仅本轮无产出时退到本轮起点）相互独立——编辑场景没有
-   *  回合可打断，所以是单独入口。目标必须存在且在当前分支路径上，非法目标**不改动任何状态**。
-   *
-   *  `opts.target === "prompt"`（重新生成用）：把传入条目当「某条回答」，先沿 parentId 向上解析出它的
-   *  **所属提问**（第一条 role=user 的消息条目），再撤回那个提问（leaf 落到提问的父节点）。
-   *  走语义参数而不是新增 IPC：撤回的动作与全部守卫（会话已加载 / 分支路径 / 回合中 / 压缩中 /
-   *  em_rewind_pin 落盘 / SDK 错误文案映射）完全一致，另开一条通路只会多一份同样的守卫；
-   *  「回归到这条回答所属的提问」本就只是撤回目标的一种解析方式。
-   *  返回 `promptEntryId`：调用方按它找到本地那条提问气泡，复用气泡重发（保附件、免再读记录）。 */
   async rewindToNode(
     sessionId: string,
     targetEntryId: string,
     opts?: { target?: "entry" | "prompt"; projectPath?: string },
   ): Promise<{ ok: true; promptEntryId?: string } | { ok: false; error: string }> {
-    if (this.mutatingSessions.has(sessionId) || this.startingSessions.has(sessionId)) {
-      return { ok: false, error: "会话正在处理另一项操作，请稍后重试" };
-    }
-    this.mutatingSessions.add(sessionId);
-    try {
-      const toPrompt = opts?.target === "prompt";
-      let chat = this.findActiveChat(sessionId);
-      if (!chat?.session && opts?.projectPath) {
-        try {
-          await this.activateSession(sessionId, opts.projectPath);
-          chat = this.findActiveChat(sessionId);
-        } catch (e) {
-          console.warn(`[agent] 按节点撤回加载会话失败：session=${sessionId}`, e);
-          return { ok: false, error: "会话加载失败，无法撤回，请重试" };
-        }
-      }
-      const session = chat?.session;
-      if (!chat || !session) {
-        console.log(`[agent] 按节点撤回跳过：会话未加载（sessionId=${sessionId} chat=${!!chat} session=${!!session}）`);
-        return { ok: false, error: "会话未加载，无法撤回（重新打开该会话后重试）" };
-      }
-      const mgr = session.sessionManager;
-      if (!targetEntryId) {
-        console.log(`[agent] 按节点撤回拒绝：目标 id 为空（sessionId=${sessionId}）`);
-        return { ok: false, error: "撤回目标缺失，无法撤回" };
-      }
-      const targetEntry = mgr.getEntry(targetEntryId);
-      if (!targetEntry) {
-        console.log(`[agent] 按节点撤回拒绝：目标条目不存在（sessionId=${sessionId} target=${targetEntryId}）`);
-        return { ok: false, error: "目标消息不在当前会话里，无法撤回" };
-      }
-      // 重新生成：沿目标条目的 parentId 找所属提问（工具结果/系统注入/压缩记录都不是提问）。
-      // 解析用条目自己的父链；稍后仍要求该回答在当前分支上，避免过期窗口重放旧回答截断新内容。
-      let rewindId = targetEntryId;
-      if (toPrompt) {
-        let cur: ReturnType<typeof mgr.getEntry> = targetEntry;
-        while (cur && !(cur.type === "message" && cur.message.role === "user")) {
-          cur = cur.parentId ? mgr.getEntry(cur.parentId) : undefined;
-        }
-        if (!cur) {
-          console.log(`[agent] 按节点撤回拒绝：找不到所属提问（sessionId=${sessionId} target=${targetEntryId}）`);
-          return { ok: false, error: "找不到这条回答对应的提问，无法重新生成" };
-        }
-        rewindId = cur.id;
-      }
-      const rewindEntry = mgr.getEntry(rewindId)!;
-      // 分支路径校验用 getBranch（从当前 leaf 沿 parentId 回溯）：只认当前分支上的节点，
-      // 否则会悄悄把另一条废弃分支上的历史接回来。
-      // 打断撤回后的 user 气泡可重发，但仅当当前落点仍紧贴它原父节点（或停在其后的撤回 pin）。
-      // 「父节点在分支上的任意位置」太宽：另一窗口在父节点后续写后，旧窗口仍可点过期气泡，
-      // 会把新内容无提示截断。assistant 目标没有此例外。
-      const branchIds = new Set(mgr.getBranch().map((e) => e.id));
-      if (toPrompt && !branchIds.has(targetEntryId)) {
-        console.log(`[agent] 重新生成拒绝：回答已不在当前分支（sessionId=${sessionId} target=${targetEntryId}）`);
-        return { ok: false, error: "这条回答已不在当前对话分支上，请重新加载会话" };
-      }
-      const userParentId = rewindEntry.type === "message" && rewindEntry.message.role === "user" ? rewindEntry.parentId : undefined;
-      const leafId = mgr.getLeafId();
-      const leafEntry = leafId ? mgr.getEntry(leafId) : undefined;
-      const leafPin = leafEntry?.type === "custom" && leafEntry.customType === "em_rewind_pin"
-        ? { parentId: leafEntry.parentId }
-        : undefined;
-      const safeDetachedUser = userParentId !== undefined && canRewindDetachedUser(userParentId, leafId, leafPin);
-      if (!branchIds.has(rewindId) && !safeDetachedUser) {
-        console.log(`[agent] 按节点撤回拒绝：目标不在当前分支（sessionId=${sessionId} target=${rewindId} parent=${userParentId ?? "null"} leaf=${mgr.getLeafId() ?? "null"}）`);
-        return { ok: false, error: "目标消息不在当前对话分支上，无法撤回" };
-      }
-      // 运行态用 EM 自己的 activePromptSessions（SDK 的 isStreaming 在超时中断等路径会残留，见 isSessionRunning）
-      if (this.isSessionRunning(chat.sessionId)) {
-        console.log(`[agent] 按节点撤回拒绝：回合进行中（sessionId=${chat.sessionId} target=${rewindId}）`);
-        return { ok: false, error: "当前回答还在进行中，停止后才能撤回" };
-      }
-      if (session.isCompacting) {
-        console.log(`[agent] 按节点撤回拒绝：会话压缩中（sessionId=${chat.sessionId} target=${rewindId}）`);
-        return { ok: false, error: "会话正在压缩中，请稍后重试" };
-      }
-      try {
-        const rewind = await this.rewindBranchTo(session, rewindId);
-        if (!rewind.ok) return rewind;
-        await this.memory.sourceChanged(chat.sessionId, chat.projectPath, mgr.getEntries());
-        return toPrompt ? { ok: true, promptEntryId: rewindId } : { ok: true };
-      } catch (e) {
-        const err = e as Error;
-        console.warn(`[agent] 按节点撤回失败：session=${chat.sessionId} target=${rewindId} ${err.name}: ${err.message}`);
-        // SDK 拒绝时抛英文原文（回合进行中 / 压缩中 / 目标不存在）——转成可读文案，原始信息只进日志
-        const msg = err.message ?? "";
-        if (msg.includes("current response to finish")) return { ok: false, error: "当前回答还在进行中，停止后才能撤回" };
-        if (msg.includes("compaction")) return { ok: false, error: "会话正在压缩中，请稍后重试" };
-        if (msg.includes("not found")) return { ok: false, error: "目标消息不在当前会话里，无法撤回" };
-        return { ok: false, error: "撤回失败，请重试（详情见主进程日志）" };
-      }
-    } finally {
-      this.mutatingSessions.delete(sessionId);
-    }
+    return this.contextEditing.rewindToNode(sessionId, targetEntryId, opts);
   }
 
-  /** 单条消息移出 / 恢复模型上下文（轻量档）：只改会话投影，**不截断分支、不影响它之后的对话**。
-   *
-   *  与 rewindToNode（级联撤回，编辑重推 / 重新生成用）是同一批能力的轻/重两档：那个把 leaf 退到目标之前、
-   *  目标之后的全部内容退出上下文且不可恢复；这个只追加一条 context_edit 条目（SDK `appendContextEdit`），
-   *  对话内容与顺序（分支路径）原样不动，目标之后的对话照旧在上下文里、界面上也不消失（只是模型看不到那一条）。
-   *
-   *  ⚠「不动 leaf」的说法不准确（SDK 文档只说「不改 raw history / usage / UI history」）：追加条目照例把
-   *  **leaf 前进到新的编辑条目**（`_appendEntry` 对所有 append 一视同仁）。这不但无害、还是重开后仍然生效的
-   *  前提——编辑条目必须落在分支路径上，leaf 不前进它就不在路径上，被摘掉的那条重开会话后会静默复活。
-   *
-   *  **必须 refreshContext()**：appendContextEdit 改的是 SessionManager 的条目（会话投影），内存里已构建的
-   *  `agent.state.messages` 只有 `_refreshFinalizedContext` 会重建——不重建则下一轮提问仍带着被摘掉的那条。
-   *  （SDK 自己的 `_omitRecoveryAttempt` 也是 append 后立刻 refresh，同一条规则。）
-   *
-   *  `inContext = true` 是**恢复**（＝可撤销）：再追加一条带**原内容**的 context_edit。投影对同一目标只认
-   *  **最后一条** edit（SDK buildSessionProjection 的 edits Map 后写覆盖先写），而原条目从未被改动——
-   *  内容从原条目读回即可原样还原（含思考块 / 工具调用，不是只还原文本）。
-   *
-   *  一个布尔两个方向而不是两条 IPC：两条路径的守卫、日志风格与错误文案完全同构，另开通路只会多一份同样的守卫。
-   */
   async setEntryInContext(
     sessionId: string,
     targetEntryId: string,
     inContext: boolean,
     projectPath?: string,
   ): Promise<{ ok: true } | { ok: false; error: string }> {
-    if (this.mutatingSessions.has(sessionId) || this.startingSessions.has(sessionId)) {
-      return { ok: false, error: "会话正在处理另一项操作，请稍后重试" };
-    }
-    this.mutatingSessions.add(sessionId);
-    try {
-      const verb = inContext ? "恢复进上下文" : "移出上下文";
-      let chat = this.findActiveChat(sessionId);
-      if (!chat?.session && projectPath) {
-        try {
-          await this.activateSession(sessionId, projectPath);
-          chat = this.findActiveChat(sessionId);
-        } catch (e) {
-          console.warn(`[agent] ${verb}加载会话失败：session=${sessionId}`, e);
-          return { ok: false, error: `会话加载失败，无法${verb}，请重试` };
-        }
-      }
-      const session = chat?.session;
-      if (!chat || !session) {
-        console.log(`[agent] ${verb}跳过：会话未加载（sessionId=${sessionId} chat=${!!chat} session=${!!session}）`);
-        return { ok: false, error: `会话未加载，无法${verb}（重新打开该会话后重试）` };
-      }
-      const mgr = session.sessionManager;
-      if (!targetEntryId) {
-        console.log(`[agent] ${verb}拒绝：目标 id 为空（sessionId=${sessionId}）`);
-        return { ok: false, error: `目标缺失，无法${verb}` };
-      }
-      const target = mgr.getEntry(targetEntryId);
-      if (!target) {
-        console.log(`[agent] ${verb}拒绝：目标条目不存在（sessionId=${sessionId} target=${targetEntryId}）`);
-        return { ok: false, error: `目标不在当前会话记录里，无法${verb}` };
-      }
-      // 分支校验与 SDK 自己的 appendContextEdit 同款（从当前 leaf 沿 parentId 回溯）：界面留着的旧气泡
-      // （撤回后没被裁掉那种）常常已不在分支上，提前拦下来才能给可读文案（否则只有 SDK 的英文原文）。
-      // 注意这里**没有** rewindToNode 的「user 消息且父节点在分支上」宽免：那个宽免的前提是撤回会把 leaf
-      // 落到父节点、分支被截断到那里；移出上下文不截断分支，目标不在分支上就等于把废弃分支接回来（SDK 也正是这么判的）。
-      const branchIds = new Set(mgr.getBranch().map((e) => e.id));
-      if (!branchIds.has(targetEntryId)) {
-        console.log(`[agent] ${verb}拒绝：目标不在当前分支（sessionId=${sessionId} target=${targetEntryId} leaf=${mgr.getLeafId() ?? "null"}）`);
-        return { ok: false, error: `这条消息不在当前对话分支上，无法${verb}` };
-      }
-      // 回合进行中拒绝：appendContextEdit 会把 leaf 前移，而 refreshContext() 会用投影**整个重建
-      // agent.state.messages**——正在增长的那条回复此时只在内存里（还没落盘成条目，投影里没有它），
-      // 重建等于把它从内存上下文里换掉，而运行中的回合还在改这个数组。与撤回链路同一取舍：
-      // 宁可让用户等回合结束，也不并发改写运行中的会话状态。
-      // 运行态判据用 EM 自己的 activePromptSessions（SDK 的 isStreaming 在超时中断等路径会残留，见 isSessionRunning）。
-      if (this.isSessionRunning(chat.sessionId)) {
-        console.log(`[agent] ${verb}拒绝：回合进行中（sessionId=${chat.sessionId} target=${targetEntryId}）`);
-        return { ok: false, error: `当前回答还在进行中，停止后才能${verb}` };
-      }
-      if (session.isCompacting) {
-        console.log(`[agent] ${verb}拒绝：会话压缩中（sessionId=${chat.sessionId} target=${targetEntryId}）`);
-        return { ok: false, error: "会话正在压缩中，请稍后重试" };
-      }
-      // 恢复用的原内容：投影对 message 条目直接用条目里的 message（content 为 null 时按空数组归一，
-      // 见 SDK sessionEntryToContextMessages），custom_message 条目用条目自己的 content——两处都取原值，
-      // 不做文本重建（文本重建会丢掉思考块与工具调用）。
-      const rawOriginal = target.type === "custom_message"
-        ? target.content
-        : target.type === "message"
-          ? (target.message as { content?: unknown }).content
-          : undefined;
-      try {
-        const replacement = inContext
-          ? { content: typeof rawOriginal === "string" || Array.isArray(rawOriginal) ? rawOriginal : [] }
-          : null;
-        const editId = mgr.appendContextEdit(targetEntryId, replacement);
-        session.refreshContext();
-        await this.memory.sourceChanged(chat.sessionId, chat.projectPath, mgr.getEntries());
-        console.log(`[agent] ${verb}：目标 ${targetEntryId} → 编辑条目 ${editId}（leaf=${mgr.getLeafId() ?? "null"}，模型上下文 ${session.messages.length} 条）`);
-        return { ok: true };
-      } catch (e) {
-        const err = e as Error;
-        console.warn(`[agent] ${verb}失败：session=${chat.sessionId} target=${targetEntryId} ${err.name}: ${err.message}`);
-        // SDK 的英文原文只进日志，对用户给可读文案（与 rewindToNode 同一手法）
-        const msg = err.message ?? "";
-        if (msg.includes("not found")) return { ok: false, error: `目标不在当前会话记录里，无法${verb}` };
-        if (msg.includes("not on the active branch")) return { ok: false, error: `这条消息不在当前对话分支上，无法${verb}` };
-        if (msg.includes("editable model content")) return { ok: false, error: `这类条目不支持${verb}` };
-        return { ok: false, error: `${verb}失败，请重试（详情见主进程日志）` };
-      }
-    } finally {
-      this.mutatingSessions.delete(sessionId);
-    }
+    return this.contextEditing.setEntryInContext(sessionId, targetEntryId, inContext, projectPath);
   }
 
-  /** Images before the failed user prompt that are still sent to the model. */
+
+
+
   async getImageRetryCandidates(
     sessionId: string,
     failedEntryId: string,
     projectPath?: string,
   ): Promise<{ ok: true; candidates: ContextImageEntry[] } | { ok: false; error: string }> {
-    let chat = this.findActiveChat(sessionId);
-    if (!chat?.session && projectPath) {
-      try {
-        await this.activateSession(sessionId, projectPath);
-        chat = this.findActiveChat(sessionId);
-      } catch {
-        return { ok: false, error: "会话加载失败，请重新打开后重试" };
-      }
-    }
-    const session = chat?.session;
-    if (!session) return { ok: false, error: "会话未加载，请重新打开后重试" };
-    const branch = session.sessionManager.getBranch();
-    const failedIndex = branch.findIndex((entry) => entry.id === failedEntryId && entry.type === "message" && entry.message.role === "user");
-    if (failedIndex < 0) return { ok: false, error: "失败的提问已不在当前对话分支上" };
-    const SM = await getSessionManagerClass();
-    const preview = SM.inMemory(session.sessionManager.getCwd(), undefined, [session.sessionManager.getHeader()!, ...branch.slice(0, failedIndex)]);
-    const candidates = contextImageEntries(preview.buildSessionProjection().entries);
-    return { ok: true, candidates };
+    return this.contextEditing.getImageRetryCandidates(sessionId, failedEntryId, projectPath);
   }
 
-  /** Current normalized image payload retained in the model context. */
   async getContextImageStats(sessionId: string, projectPath?: string): Promise<{ ok: true; candidates: ContextImageEntry[]; encodedBytes: number; maxRequestBytes?: number } | { ok: false; error: string }> {
-    const active = this.findActiveChat(sessionId);
-    if (active?.session) {
-      try {
-        const candidates = contextImageEntries(active.session.sessionManager.buildSessionProjection().entries);
-        return {
-          ok: true,
-          candidates,
-          encodedBytes: candidates.reduce((total, entry) => total + entry.encodedBytes, 0),
-          maxRequestBytes: active.session.model?.inputLimits?.maxRequestBytes,
-        };
-      } catch { /* 落到磁盘读 */ }
-    }
-
-    // 未激活：**读磁盘，不建最小会话**。
-    //
-    // 打开会话时前端就会问这个统计（ChatPanel 的图片占用 effect）。原先这里调 activateSession，
-    // 于是"纯读一条会话"也会把整份 jsonl resume 成活跃 chat：状态点变绿、内存常驻、关掉后
-    // 还要等 2 分钟才回收——而它只是为了算图片占了几个字节（本仓库有 51MB 的会话）。
-    if (!projectPath) return { ok: false, error: "会话未加载" };
-    try {
-      const stats = await readSessionImageStats(projectPath, sessionId, this.contextImageCache);
-      return stats ? { ok: true, ...stats } : { ok: false, error: "会话未加载" };
-    } catch {
-      return { ok: false, error: "会话加载失败" };
-    }
+    return this.contextEditing.getContextImageStats(sessionId, projectPath);
   }
 
-  /** Proactive cleanup; no user turn is rewound. */
   async removeContextImages(sessionId: string, selectedEntryIds: string[], projectPath?: string): Promise<ImageMutationResult> {
-    if (this.mutatingSessions.has(sessionId) || this.startingSessions.has(sessionId)) return { ok: false, error: "会话正在处理另一项操作，请稍后重试" };
-    this.mutatingSessions.add(sessionId);
-    let rollback: { session: AgentSession; leaf: string | null } | null = null;
-    try {
-      let chat = this.findActiveChat(sessionId);
-      if (!chat?.session && projectPath) {
-        try {
-          await this.activateSession(sessionId, projectPath);
-          chat = this.findActiveChat(sessionId);
-        } catch {
-          return { ok: false, error: "会话加载失败" };
-        }
-      }
-      const session = chat?.session;
-      if (!session) return { ok: false, error: "会话未加载" };
-      if (this.isSessionRunning(sessionId) || session.isCompacting) return { ok: false, error: "当前回答或压缩尚未结束，请稍后再整理" };
-      const selected = new Set(selectedEntryIds);
-      if (selected.size === 0 || selected.size !== selectedEntryIds.length) return { ok: false, error: "请至少选择一条历史图片消息" };
-      const projection = session.sessionManager.buildSessionProjection();
-      const candidates = contextImageEntries(projection.entries);
-      const chosen = candidates.filter((entry) => selected.has(entry.entryId));
-      if (chosen.length !== selected.size) return { ok: false, error: "图片记录已变化，请重新打开整理窗口" };
-      rollback = { session, leaf: session.sessionManager.getLeafId() };
-      for (const candidate of chosen) {
-        const entry = projection.entries.find((item) => item.sourceEntry.id === candidate.entryId)!;
-        const content = contentWithoutImages((entry.messages[0] as { content?: unknown }).content);
-        session.sessionManager.appendContextEdit(candidate.entryId, { content: content as Array<{ type: "text"; text: string }> });
-      }
-      session.refreshContext();
-      await this.memory.sourceChanged(sessionId, chat!.projectPath, session.sessionManager.getEntries());
-      rollback = null;
-      return { ok: true, removedBytes: chosen.reduce((total, entry) => total + entry.encodedBytes, 0), removedImages: chosen.reduce((total, entry) => total + entry.imageCount, 0) };
-    } catch (error) {
-      console.error("[agent] 预先整理历史图片失败:", error);
-      if (rollback) {
-        const restored = rollbackImageContextBranch(rollback.session, rollback.leaf);
-        return restored
-          ? { ok: false, error: "整理未完成，原会话已恢复，请重试" }
-          : { ok: false, error: "整理未完成，请重新加载会话以核对当前内容", reloadRequired: true };
-      }
-      return { ok: false, error: "整理历史图片失败，请重试" };
-    } finally {
-      this.mutatingSessions.delete(sessionId);
-    }
+    return this.contextEditing.removeContextImages(sessionId, selectedEntryIds, projectPath);
   }
 
-  /** Rewind the failed turn, then persist image-only context edits before it is retried. */
   async prepareImageRetry(
     sessionId: string,
     failedEntryId: string,
@@ -1791,78 +489,10 @@ export class AgentService {
     omitCurrentImages: boolean,
     projectPath?: string,
   ): Promise<ImageMutationResult> {
-    if (this.mutatingSessions.has(sessionId) || this.startingSessions.has(sessionId)) {
-      return { ok: false, error: "会话正在处理另一项操作，请稍后重试" };
-    }
-    this.mutatingSessions.add(sessionId);
-    let rollback: { session: AgentSession; leaf: string | null } | null = null;
-    try {
-      let chat = this.findActiveChat(sessionId);
-      if (!chat?.session && projectPath) {
-        try {
-          await this.activateSession(sessionId, projectPath);
-          chat = this.findActiveChat(sessionId);
-        } catch {
-          return { ok: false, error: "会话加载失败，请重新打开后重试" };
-        }
-      }
-      const session = chat?.session;
-      if (!session) return { ok: false, error: "会话未加载，请重新打开后重试" };
-      if (this.isSessionRunning(sessionId) || session.isCompacting) {
-        return { ok: false, error: "当前回答或压缩尚未结束，请稍后重试" };
-      }
-      const mgr = session.sessionManager;
-      const branch = mgr.getBranch();
-      const failedIndex = branch.findIndex((entry) => entry.id === failedEntryId && entry.type === "message" && entry.message.role === "user");
-      if (failedIndex < 0) return { ok: false, error: "失败的提问已不在当前对话分支上" };
-      const laterUser = branch.slice(failedIndex + 1).some((entry) => entry.type === "message" && entry.message.role === "user");
-      if (laterUser) return { ok: false, error: "此后已有新提问，请重新打开会话后整理图片" };
-      const selected = new Set(selectedEntryIds);
-      if ((!omitCurrentImages && selected.size === 0) || selected.size !== selectedEntryIds.length) {
-        return { ok: false, error: "请选择历史图片，或改为按文件路径重试" };
-      }
-      // Preview the branch that rewind will expose. A later SDK compaction may currently hide
-      // older images; counting today's projection would miss images restored by the rewind.
-      const SM = await getSessionManagerClass();
-      const preview = SM.inMemory(mgr.getCwd(), undefined, [mgr.getHeader()!, ...branch.slice(0, failedIndex)]);
-      const projection = preview.buildSessionProjection();
-      const candidates = contextImageEntries(projection.entries);
-      const chosen = candidates.filter((entry) => selected.has(entry.entryId));
-      if (chosen.length !== selected.size) return { ok: false, error: "图片记录已变化，请重新打开整理窗口" };
-      const replacements = chosen.map((candidate) => {
-        const projected = projection.entries.find((entry) => entry.sourceEntry.id === candidate.entryId)!;
-        return { candidate, content: contentWithoutImages((projected.messages[0] as { content?: unknown }).content) };
-      });
-      rollback = { session, leaf: mgr.getLeafId() };
-      const rewind = await this.rewindBranchTo(session, failedEntryId);
-      if (!rewind.ok) {
-        rollback = null;
-        return rewind;
-      }
-      for (const { candidate, content } of replacements) {
-        mgr.appendContextEdit(candidate.entryId, { content: content as Array<{ type: "text"; text: string }> });
-      }
-      session.refreshContext();
-      await this.memory.sourceChanged(sessionId, chat!.projectPath, session.sessionManager.getEntries());
-      rollback = null;
-      return {
-        ok: true,
-        removedBytes: chosen.reduce((total, entry) => total + entry.encodedBytes, 0),
-        removedImages: chosen.reduce((total, entry) => total + entry.imageCount, 0),
-      };
-    } catch (error) {
-      console.error("[agent] 整理历史图片失败:", error);
-      if (rollback) {
-        const restored = rollbackImageContextBranch(rollback.session, rollback.leaf);
-        return restored
-          ? { ok: false, error: "整理未完成，原会话已恢复，请重试" }
-          : { ok: false, error: "整理未完成，请重新加载会话以核对当前内容", reloadRequired: true };
-      }
-      return { ok: false, error: "整理历史图片失败，请重试" };
-    } finally {
-      this.mutatingSessions.delete(sessionId);
-    }
+    return this.contextEditing.prepareImageRetry(sessionId, failedEntryId, selectedEntryIds, omitCurrentImages, projectPath);
   }
+
+
 
 
 // ── Chat（长生命周期会话） ─────────────────────────
@@ -2316,260 +946,24 @@ export class AgentService {
     return events;
   }
 
-  /** 按模型名（可选指定供应商）解析运行时 Model 对象；找不到返回 null（不触发运行时重建） */
-  private async resolveModelByName(modelName: string, providerId?: string): Promise<Model<any> | null> {
-    const { getModelRuntime } = await import("./pi-init");
-    const runtime = await getModelRuntime(this.store);
-    const providers = this.store.getSettings().apiProviders;
-    // 会话级切换:指定供应商优先(设置中切供应商时联动传入);缺省用全局 current
-    const activeId = providerId ? (await getNativeConfig(this.store)).resolveProviderId(providerId) : providers?.current;
-    const activeCfg = activeId ? providers?.configs?.[activeId] : undefined;
-    if (!activeCfg || !activeId) return null;
-    const provider = activeId;
-    return (runtime.getModel(provider, modelName) as Model<any>) ?? null;
-  }
-
-  /** 会话热切模型并广播前端（手动切换与 skill model 字段共用收口——前端 chatModel 显示与 session-cache 持久化都依赖此广播） */
-  private async applySessionModel(chat: ActiveChat, model: Model<any>, modelName: string): Promise<void> {
-    await chat.session!.setModel(model as any);
-    this.memory.frontActivity();
-    chat.currentModel = modelName;
-    chat.provider = model.provider;
-    writeCache(chat.sessionId, { model: modelName });
-    broadcast("agent:model-changed", { sessionId: chat.sessionId, model: modelName, provider: model.provider });
-    // SDK 切模型时已按全局默认推导过等级(可能把 max 压成 off)。
-    // 用本会话用户选过的等级恢复,并回传实际生效值
-    if (chat.thinkingLevel) this.applyThinkingLevel(chat, chat.thinkingLevel);
-    else this.broadcastThinkingLevel(chat);
-    // 立即重报使用率:窗口/输出是模型定义的一部分,改了模型参数后若不重报,
-    // 聊天页的圆环会一直停在旧窗口算出的百分比上(要等下一条消息才刷新)。
-    // 传入模型自身窗口值兜底——刚 setModel 时会话 usage 可能还没更新
-    this.broadcastContextUsage(chat, model.contextWindow);
-  }
-
-  /**
-   * 上报当前上下文使用率(圆环数据源):percentage 为 null 时前端显示「—」。
-   * 窗口值优先取会话实时 usage,取不到则用刚绑定的 Model.contextWindow 兜底——
-   * 刚 setModel / 压缩后尚无新回复时 usage 可能为空,少了兜底就不上报,圆环会停在旧窗口。
-   */
-  private broadcastContextUsage(chat: ActiveChat, fallbackWindow?: number, windowOnly = false): void {
-    try {
-      const usage = chat.session?.getContextUsage?.();
-      const window = usage?.contextWindow ?? fallbackWindow;
-      if (!window) return;
-      // windowOnly:只更新窗口(percent 传 undefined = 前端保持原百分比)——
-      // 无 usage 可算时传 null 会把圆环清成「—」,反而像回退
-      broadcast("agent:context-usage", {
-        sessionId: chat.sessionId, chatId: chat.chatId,
-        percentage: windowOnly ? undefined : (usage?.percent ?? null),
-        totalTokens: usage?.tokens ?? 0,
-        maxTokens: window,
-      });
-      console.log(`[agent] 上下文窗口上报 ${window}${usage?.contextWindow ? "" : "（来自模型定义兜底）"} · chat=${chat.chatId}`);
-    } catch { /* 会话状态异常时不上报,下次消息会再报 */ }
-  }
-
-  /** 供应商配置变更后重建活跃会话的模型对象。
-   *  模型定义在会话创建时绑定（sendMessage 对已有会话直接复用 session），配置改动（能力声明/模型列表）
-   *  对已开会话默认不生效——这里按会话当前模型名重新解析并 setModel，使改动对新老会话都即时生效。
-   *  输出中的会话跳过：避免打断当前回合，该会话下次发消息前仍用旧对象。 */
   hasActiveAutomaticRun(): boolean {
     return [...this.activeChats.values()].some(chat => chat.session?.model?.api === "pi-virtual" && chat.session.model.id === AUTO_MODEL_ID && this.activePromptSessions.has(chat.sessionId));
   }
 
   async refreshActiveSessionsModel(): Promise<void> {
-    const { getModelRuntime } = await import("./pi-init");
-    await getModelRuntime(this.store);
-    // 未绑定模型的会话(还没发过消息)用激活供应商的默认模型解析——
-    // 否则改了参数要等该会话真正创建后才生效,用户看到的是「必须重启」
-    const providers = this.store.getSettings().apiProviders;
-    const activeId = providers?.current;
-    const activeCfg = activeId ? providers?.configs?.[activeId] : undefined;
-    const fallbackModel = activeCfg?.model ?? "";
-
-    for (const [, chat] of this.activeChats) {
-      const modelName = chat.currentModel || fallbackModel;
-      // 供应商恒为全局 current：切供应商要让**全部会话**跟着走（2026-10-29 定），
-      // 不再用会话自己绑定的 provider（那会让旧会话继续打旧供应商）
-      const providerId = activeId ?? undefined;
-      if (!modelName) {
-        console.log(`[agent] 刷新会话模型跳过 chat=${chat.chatId}（无模型可解析）`);
-        continue;
-      }
-      let model = await this.resolveModelByName(modelName, providerId);
-      // 会话原模型在新供应商里不存在（切了供应商）→ 用新供应商的默认模型，而不是保留旧模型
-      if (!model && fallbackModel && modelName !== fallbackModel) model = await this.resolveModelByName(fallbackModel, providerId);
-      if (!model && modelName === AUTO_MODEL_ID) model = await getActiveModel(this.store);
-      if (!model) {
-        console.log(`[agent] 刷新会话模型失败: 运行时查不到 ${modelName}`);
-        continue;
-      }
-      if (!chat.session) {
-        // 会话未创建:只把新窗口推给前端(不动百分比——没有 usage 可算,清空反而误导)
-        console.log(`[agent] 会话 ${chat.chatId} 未创建，仅上报窗口 ${model.contextWindow}`);
-        this.broadcastContextUsage(chat, model.contextWindow, true);
-        continue;
-      }
-      if (this.activePromptSessions.has(chat.sessionId)) {
-        console.log(`[agent] 刷新会话模型跳过 chat=${chat.chatId}（正在输出中），仅上报窗口`);
-        this.broadcastContextUsage(chat, model.contextWindow, true);
-        // 标记待补刷新:该会话回合结束后会自动重绑(见 promptAndBridge finally)
-        this._deferredRefreshNeeded = true;
-        continue;
-      }
-      // 落盘/广播一律用**实际解析到的模型 id**：切供应商后旧模型名解析不到、落到新供应商默认模型时，
-      // 若仍写旧名，界面会显示 gpt 而请求实际是 deepseek-chat（正是要修的那类不一致）
-      console.log(`[agent] 会话 ${chat.chatId} 重新绑定模型 ${model.id} 窗口=${model.contextWindow}`);
-      await this.applySessionModel(chat, model, model.id);
-    }
+    return this.modelControl.refreshActiveSessionsModel();
   }
 
-  /** 压缩后上报使用率。
-   *  优先用 SDK compaction_end 事件里的 estimatedTokensAfter（压缩完成时已算好的估算值）——
-   *  getContextUsage 在「压缩后尚无新回复」时故意返回 percent null（压缩前的 usage 不可信），
-   *  只用它拿 contextWindow 并兼作估算值缺失时的兑底（此时 UI 显示「—」，等下一条回复才刷新）。 */
-  private broadcastPostCompactionUsage(chat: ActiveChat, estimatedAfter?: number): void {
-    const usage = chat.session?.getContextUsage();
-    const contextWindow = usage?.contextWindow ?? 0;
-    if (typeof estimatedAfter === "number" && estimatedAfter > 0 && contextWindow > 0) {
-      broadcast("agent:context-usage", {
-        sessionId: chat.sessionId, chatId: chat.chatId, percentage: (estimatedAfter / contextWindow) * 100,
-        totalTokens: estimatedAfter, maxTokens: contextWindow,
-      });
-      return;
-    }
-    if (usage) {
-      broadcast("agent:context-usage", {
-        sessionId: chat.sessionId, chatId: chat.chatId, percentage: usage.percent ?? null,
-        totalTokens: usage.tokens ?? 0, maxTokens: usage.contextWindow,
-      });
-    }
-  }
-
-  /**
-   * 按「原义匹配 → 向上找 → 向下找」把期望等级落到模型实际支持的档位：
-   *   1. 模型支持该档 → 直接用（原义匹配）
-   *   2. 不支持 → 向上找：第一个不低于它的可用档（选了思考档就不会落到「关闭」）
-   *   3. 向上没有（所选已超出模型能力）→ 向下找：低于它的可用档中最高的一档（顶格）
-   *   4. 都没有 → off
-   */
-  private resolveEffectiveLevel(session: AgentSession | null, requested: string): string {
-    let available: string[] = [];
-    try { available = (session as any)?.getAvailableThinkingLevels?.() ?? []; } catch { available = []; }
-    // 判定规则与渲染层共用（app/shared/thinking-levels.ts），避免两边结果不一致
-    return resolveThinkingLevel(requested, available);
-  }
-
-  /** 应用思考等级并回传实际生效值与该模型支持的档位（前端按回传值显示） */
-  private applyThinkingLevel(chat: ActiveChat, level: string): void {
-    const effective = this.resolveEffectiveLevel(chat.session, level);
-    chat.thinkingLevel = effective;
-    try { chat.session?.setThinkingLevel(effective as any); }
-    catch (e) { console.warn("[agent] setThinkingLevel 失败:", (e as Error).message); }
-    this.broadcastThinkingLevel(chat);
-  }
-
-  /** 回传生效等级 + 该模型支持的等级列表(聊天页据此只展示可用档位) */
-  private broadcastThinkingLevel(chat: ActiveChat): void {
-    try {
-      const effective = (chat.session as any)?.thinkingLevel;
-      if (!effective) return;
-      let available: string[] | undefined;
-      try { available = (chat.session as any)?.getAvailableThinkingLevels?.(); } catch { available = undefined; }
-      broadcast("agent:thinking-level-changed", {
-        sessionId: chat.sessionId, level: effective, available,
-      });
-    } catch { /* 读取失败不阻塞 */ }
-  }
-
-  /**
-   * 查询会话当前生效的思考等级 + 该模型支持的等级列表。
-   * 用途：打开已有会话时前端立即按模型收敛下拉——广播只在切模型/发消息时触发,
-   * 只靠广播的话,刚打开会话、还没发消息前下拉仍是完整 7 档。
-   */
-  /**
-   * 按模型 ID 直接算出支持的思考等级（不依赖会话是否创建）。
-   * 打开会话、新建会话、下拉切模型时都能立即收敛档位列表。
-   */
   async getModelThinkingSupport(modelId: string): Promise<string[] | null> {
-    if (!modelId) return null;
-    try {
-      // 优先用运行时 Model 的 thinkingLevelMap：用户在模型管理里声明的档位应优先于官方值，
-      // 按已配置供应商逐个查该模型（不再用静态表近似匹配猜同族）。
-      // 不用 SDK 的 getSupportedThinkingLevels：pi-ai 是 ESM-only，主进程 CJS bundle require 不到它
-      const { getModelRuntime } = await import("./pi-init");
-      const { supportedThinkingLevelsOfSpec, getStaticModelSpec } = await import("./pi-init-static");
-      const runtime = await getModelRuntime(this.store);
-      const providers = this.store.getSettings().apiProviders;
-      const entries = Object.entries(providers?.configs ?? {});
-      // 激活供应商优先：同一 modelId 在多家供应商都存在（网关转售同名模型）时，
-      // 应取当前会话真正在用的那家，否则档位会跟着别家能力走
-      const ordered = providers?.current
-        ? [...entries.filter(([id]) => id === providers.current), ...entries.filter(([id]) => id !== providers.current)]
-        : entries;
-      for (const [configId] of ordered) {
-        const providerId = configId;
-        const model = runtime.getModel(providerId, modelId);
-        if (model) return supportedThinkingLevelsOfSpec(model as unknown as Record<string, any>);
-      }
-      // 运行时里没有该模型（未保存的新条目 / 已删除）→ 静态表精确匹配兜底，未知返回 null（前端按全部档位）
-      return supportedThinkingLevelsOfSpec(getStaticModelSpec(modelId));
-    } catch { return null; }
+    return this.modelControl.getModelThinkingSupport(modelId);
   }
 
   getThinkingInfo(sessionId: string): { level?: string; available?: string[] } | null {
-    const chat = this.findActiveChat(sessionId);
-    if (!chat?.session) return null;
-    try {
-      const level = (chat.session as any)?.thinkingLevel as string | undefined;
-      let available: string[] | undefined;
-      try { available = (chat.session as any)?.getAvailableThinkingLevels?.(); } catch { available = undefined; }
-      return { level, available };
-    } catch { return null; }
+    return this.modelControl.getThinkingInfo(sessionId);
   }
 
-  /**
-   * 供应商统一到全局 current 的兜底：会话仍绑着别的供应商时按当前供应商重绑。
-   *
-   * 切供应商触发的 refreshActiveSessionsModel 会跳过「正在输出」的会话，新供应商没有可回退模型时
-   * 也会跳过；这些会话下一次发消息前必须过这里，否则请求仍会打到旧供应商（2026-10-29 定的规则）。
-   */
-  private async rebindToCurrentProvider(chat: ActiveChat): Promise<void> {
-    const current = this.store.getSettings().apiProviders?.current ?? undefined;
-    const bound = (chat.session as unknown as { model?: { provider?: string } } | null)?.model?.provider;
-    if (!current || !bound || bound === current) return;
-    const model = await this.getModel(this.store, chat.currentModel);
-    if (!model) throw new Error(`当前供应商 ${current} 没有可用模型，请先在设置里配置`);
-    await this.applySessionModel(chat, model, model.id);
-    console.log(`[agent] 重绑会话 ${chat.chatId}：${bound} → ${current}/${model.id}`);
-  }
-
-  /**
-   * 切换会话模型——**只影响该会话**，不动全局默认模型（用户 2026-10-29 定）。
-   * 供应商恒为全局 current；模型在当前供应商下不存在时抛错，由渲染层提示并回滚显示，不再静默失败。
-   */
   async setModel(sessionId: string, modelName: string): Promise<void> {
-    const current = this.store.getSettings().apiProviders?.current ?? undefined;
-    const model = await this.resolveModelByName(modelName, current);
-    if (!model) throw new Error(`模型不可用：${modelName}，请检查供应商配置`);
-    const chat = this.findActiveChat(sessionId);
-    // 会话未激活（应用重启后还没建立 session）：写进缓存，下一次发送/恢复时按它解析
-    if (!chat?.session) {
-      writeCache(sessionId, { model: modelName });
-      this.memory.frontActivity();
-      return;
-    }
-    await this.applySessionModel(chat, model, modelName);
-  }
-
-  /** skill frontmatter `model` 字段触发的会话级切换；模型不存在降级忽略（不重建运行时，返回 false 由调用方说明） */
-  private async switchModelForSkill(sessionId: string, modelName: string): Promise<boolean> {
-    const chat = this.findActiveChat(sessionId);
-    if (!chat?.session) return false;
-    const model = await this.resolveModelByName(modelName);
-    if (!model) return false;
-    await this.applySessionModel(chat, model, modelName);
-    return true;
+    return this.modelControl.setModel(sessionId, modelName);
   }
 
   async killChat(chatId: string): Promise<void> {
@@ -2609,13 +1003,6 @@ export class AgentService {
   /** 关闭 tab 后的会话回收记录(按 sessionId 防重复) */
   private reclaims = new Map<string, ReturnType<typeof setTimeout>>();
 
-  /**
-   * 上下文图片统计的磁盘读缓存（键 = 会话文件路径，mtime 变化即失效）。
-   *
-   * 解析本身搬到了 `session-image-stats`（只读磁盘、够不到 activateSession）；
-   * 缓存留在这里是为了随 AgentService 一起回收，不引入模块级全局状态。
-   */
-  private contextImageCache: SessionImageStatsCache = new Map();
 
   /** 关闭标签后保留两分钟；运行中的回合、委派和后台命令完成后才回收。 */
   reclaimChat(sessionId: string): void {
@@ -2663,105 +1050,9 @@ export class AgentService {
 
   /** 获取会话统计（token 消耗、费用等）——活跃会话走内存，磁盘会话直接读 JSONL */
   async getSessionStats(sessionId: string, projectPath?: string): Promise<Record<string, unknown> | null> {
-    // 1. 活跃会话：直接用 Pi 的 getSessionStats
-    const chat = this.findActiveChat(sessionId);
-    if (chat?.session) {
-      try {
-        const stats = chat.session.getSessionStats();
-        // 子 Agent（委派）的调用不在主会话 transcript 里，token 要一并汇总（见 readSubagentEntries）
-        const subagentEntries = await this.readSubagentEntries(stats.sessionId, projectPath);
-        const sub = sumUsage(subagentEntries);
-        return {
-          sessionId: stats.sessionId, sessionFile: stats.sessionFile,
-          userMessages: stats.userMessages, assistantMessages: stats.assistantMessages,
-          toolCalls: stats.toolCalls, totalMessages: stats.totalMessages,
-          tokens: {
-            input: stats.tokens.input + sub.input,
-            output: stats.tokens.output + sub.output,
-            cacheRead: stats.tokens.cacheRead + sub.cacheRead,
-            cacheWrite: stats.tokens.cacheWrite + sub.cacheWrite,
-            total: stats.tokens.total + sub.input + sub.output + sub.cacheRead + sub.cacheWrite,
-          },
-          contextUsage: stats.contextUsage,
-        };
-      } catch { /* fall through to disk read */ }
-    }
-
-    // 2. 磁盘会话：直接读 JSONL 统计
-    if (!projectPath) return null;
-    try {
-      const { listPiSessions, getPiSessionDir } = await import("./pi-session");
-      const { getSessionManagerClass } = await import("./pi-sdk");
-      const resolved = path.resolve(resolveHome(projectPath));
-      const sessions = await listPiSessions(resolved);
-      const info = sessions.find((s) => s.id === sessionId);
-      if (!info) return null;
-
-      const SM = await getSessionManagerClass();
-      const mgr = SM.open(info.path, getPiSessionDir(resolved), resolved);
-      const entries = mgr.getEntries();
-
-      let userMessages = 0, assistantMessages = 0, toolCalls = 0, totalMessages = 0;
-
-      // 消息计数只看主会话（界面上的「用户消息/AI 回复/工具调用」是主会话的语义）；
-      // token 与费用走 sumUsage（含 usage 条目、压缩/分支摘要与子 Agent），口径对齐 SDK
-      for (const entry of entries) {
-        if (entry.type !== "message") continue;
-        totalMessages++;
-        const msg = entry.message as unknown as { role?: string; content?: Array<{ type?: string }> };
-        if (msg.role === "user") userMessages++;
-        else if (msg.role === "assistant") {
-          assistantMessages++;
-          for (const block of msg.content ?? []) {
-            if (block.type === "toolCall") toolCalls++;
-          }
-        }
-      }
-
-      // token 走 sumUsage（含 usage 条目、压缩/分支摘要与子 Agent），口径对齐 SDK
-      const subagentEntries = await this.readSubagentEntries(sessionId, projectPath);
-      const usageTotals = sumUsage([...entries, ...subagentEntries] as UsageEntry[]);
-      return {
-        sessionId, sessionFile: info.path,
-        userMessages, assistantMessages, toolCalls, totalMessages,
-        tokens: {
-          input: usageTotals.input, output: usageTotals.output,
-          cacheRead: usageTotals.cacheRead, cacheWrite: usageTotals.cacheWrite,
-          total: usageTotals.input + usageTotals.output + usageTotals.cacheRead + usageTotals.cacheWrite,
-        },
-      };
-    } catch (e) {
-      console.error("[agent] getSessionStats disk read failed:", e);
-      return null;
-    }
+    return this.usageStats.getSessionStats(sessionId, projectPath);
   }
 
-  /** 读会话的**子 Agent** transcript（`<会话目录>/<会话ID>/subagents/*.jsonl`）
-   *
-   *  委派出去的子会话是独立 transcript（task/executor.ts 的 runSubagents），其 token 消耗
-   *  不在主会话里——不汇总它们，弹窗数字会系统性偏低（2026-09-26 用户对比账单时发现）。 */
-  private async readSubagentEntries(sessionId: string, projectPath: string | undefined): Promise<UsageEntry[]> {
-    if (!projectPath) return [];
-    try {
-      const { getSessionManagerClass } = await import("./pi-sdk");
-      const { getPiSessionDir } = await import("./pi-session");
-      const resolved = path.resolve(resolveHome(projectPath));
-      const sessionDir = getPiSessionDir(resolved);
-      const subagentDir = path.join(sessionDir, sessionId, "subagents");
-      if (!fs.existsSync(subagentDir)) return [];
-      const SM = await getSessionManagerClass();
-      const entries: UsageEntry[] = [];
-      for (const name of fs.readdirSync(subagentDir)) {
-        if (!name.endsWith(".jsonl")) continue;
-        entries.push(...(SM.open(path.join(subagentDir, name), sessionDir, resolved).getEntries() as UsageEntry[]));
-      }
-      return entries;
-    } catch (error) {
-      // 兜底：读不到子会话就只统计主会话（宁可偏小，也不能让统计整个失败）
-      console.error("[agent] 子 Agent 会话读取失败，仅统计主会话:", error instanceof Error ? error.message : String(error));
-      return [];
-    }
-  }
 
   // ── Pi 原生支持的操作 ─────────────────────────────
 
@@ -2986,124 +1277,17 @@ export class AgentService {
 
   /** 手动压缩上下文 */
   async compact(sessionId: string, instructions?: string): Promise<void> {
-    const chat = this.findActiveChat(sessionId);
-    console.log(`[compact] sessionId=${sessionId} chat=${!!chat} session=${!!chat?.session}`);
-    if (!chat?.session) {
-      console.error(`[compact] 未找到活跃会话: ${sessionId}（activeChats=${this.activeChats.size}）`);
-      return;
-    }
-    if (this.startingSessions.has(sessionId) || this.startingSessions.has(chat.sessionId) || this.mutatingSessions.has(chat.sessionId) || chat.session.isCompacting) {
-      throw new Error("会话正在处理另一项操作，请稍后重试");
-    }
-    this.mutatingSessions.add(chat.sessionId);
-    // sessionId 是远程通道的订阅过滤键（remote-terminal-service 按它判会话订阅），缺了会被丢弃
-    broadcast("agent:context-summarizing", { chatId: chat.chatId, sessionId, type: "compact" });
-    // 手动压缩桥接：compact() 直接调 SDK（不经 promptAndBridge 的 subscribe），
-    // compaction_start/end 事件无人转发 → 前端收不到 compacted、压缩后使用率不刷新
-    // （ctxPct 残留旧值）。这里临时订阅，把压缩生命周期事件桥到前端并刷新 usage。
-    const unsub = chat.session.subscribe((event: AgentSessionEvent) => {
-      try {
-        if (event.type === "compaction_start") {
-          broadcast("agent:stream", { type: "compacting", sessionId, chatId: chat.chatId });
-        } else if (event.type === "compaction_end") {
-          // 区分成败:失败(带 errorMessage/无 result)也发 compaction_end——若按成功广播,
-          // 前端蒙版消失且显示"已整理完毕",实际未压缩(用户感知"看似完成但没生效、无提示")
-          if (!event.aborted && !event.errorMessage && event.result) {
-            const summary = event.result.summary;
-            // 摘要卡实时显示：字段拼装与自动压缩路径共用（见 compactionCardFields）
-            broadcast("agent:stream", {
-              type: "compacted", sessionId, chatId: chat.chatId,
-              summary,
-              ...compactionCardFields(summary),
-            });
-            this.broadcastPostCompactionUsage(chat, event.result.estimatedTokensAfter);
-          } else if (!event.aborted && event.errorMessage) {
-            // 失败:广播 error(前端红字提示),随后 catch/finally 清蒙版——不伪装成功
-            console.error(`[agent] compact failed: ${event.errorMessage}`);
-            broadcast("agent:stream", {
-              type: "error", sessionId, chatId: chat.chatId,
-              message: event.errorMessage || "上下文压缩失败，请稍后重试",
-              canRetry: true, operation: "compaction",
-            });
-          }
-          // aborted(用户中止压缩):不广播错误——按钮状态即反馈,静默收尾
-          broadcast("agent:stream", { type: "compaction_finished", sessionId, chatId: chat.chatId });
-        }
-      } catch (e) {
-        console.error("[agent] compact bridge error:", e);
-      }
-    });
-    // 防卡死：SDK compact() 开头 await this.abort() → waitForIdle()——若 isStreaming 残留 true
-    // （上个回合异常结束/超时中断后 SDK isStreaming 未复位）waitForIdle 永不返回，compact 永久挂起：
-    // 无 compaction_start/end 事件、无返回——前端只看到入口日志后一切静止（对齐 sendMessage 1091 复位逻辑）
-    let compactTimer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      if (chat.session.isStreaming && !this.activePromptSessions.has(sessionId)) {
-        console.warn(`[compact] session ${sessionId} isStreaming 残留，强制复位后再压缩`);
-        if (!await settleSessionIdle(chat.session, ABORT_SETTLEMENT_TIMEOUT_MS)) {
-          throw new Error("会话停止等待 timed out (8s)");
-        }
-      }
-      console.log(`[compact] 调用 SDK compact（chatId=${chat.chatId}）…`);
-      // 压缩超时保护:SDK compact 摘要生成(调 LLM)可能网络挂起——EM 层 120s 超时,
-      // 超时时取消 SDK 的压缩请求，避免界面已结束等待、后台仍占着压缩态。
-      await Promise.race([
-        chat.session.compact(instructions),
-        new Promise((_, reject) => { compactTimer = setTimeout(() => {
-          chat.session!.abortCompaction();
-          reject(new Error("Compaction timed out (120s)"));
-        }, 120_000); }),
-      ]);
-      console.log(`[compact] SDK compact 返回（chatId=${chat.chatId}）`);
-      // 成功路径:SDK 内部发 compaction_end → 桥接/订阅广播 compacted（带摘要卡展示文本）
-    } catch (e) {
-      const errMsg = (e as Error).message;
-      // 超时场景:SDK compact 挂起未 emit compaction_end(无桥接广播)——需主动广播错误提示;
-      // 其他失败已由桥接 compaction_end(errorMessage) 分支广播(SDK 先 emit 再 throw,源码实证),只记日志防双条
-      if (errMsg.includes("timed out")) {
-        console.error(`[agent] compact 超时: chatId=${chat.chatId}`);
-        broadcast("agent:stream", {
-          type: "error", sessionId, chatId: chat.chatId,
-          message: errMsg.includes("8s") ? "会话尚未停止，请稍后重试或关闭会话后重新打开" : "上下文压缩超时（120s），请稍后重试", canRetry: true, operation: "compaction",
-        });
-      } else {
-        console.error(`[agent] compact failed: chatId=${chat.chatId}`, errMsg);
-      }
-    } finally {
-      if (compactTimer) clearTimeout(compactTimer);
-      unsub();
-      this.mutatingSessions.delete(chat.sessionId);
-      // 无论成败都清除蒙版(compaction_end 的 compacted 可能因 aborted/无 result 不广播)
-      broadcast("agent:context-summarizing", { chatId: chat.chatId, sessionId, type: "done" });
-    }
+    return this.contextEditing.compact(sessionId, instructions);
   }
 
   /** 切换思考级别 */
   setThinkingLevel(sessionId: string, level: string): void {
-    const chat = this.findActiveChat(sessionId);
-    chat?.session?.setThinkingLevel(level as any);
+    return this.modelControl.setThinkingLevel(sessionId, level);
   }
 
   /** 循环切换模型 */
   async cycleModel(sessionId: string, direction: "forward" | "backward" = "forward"): Promise<void> {
-    const chat = this.findActiveChat(sessionId);
-    if (!chat?.session) return;
-    const result = await chat.session.cycleModel(direction);
-    if (result) {
-      chat.currentModel = result.model.id;
-      // 广播统一为 EM 注册名（activeCfg.models 列表值）——前端显示、session-cache 持久化、
-      // 重启恢复 setModel 都按注册名解析；SDK id 与注册名通常一致，防御性映射防格式漂移
-      broadcast("agent:model-changed", { sessionId, model: this.toEmModelName(result.model.id) });
-    }
-  }
-
-  /** SDK 模型 id → EM 注册名（activeCfg.models 反向匹配；无匹配原样返回） */
-  private toEmModelName(sdkId: string): string {
-    const providers = this.store.getSettings().apiProviders;
-    const activeCfg = providers?.current ? providers.configs?.[providers.current] : undefined;
-    const models = activeCfg?.models ?? [];
-    if (models.includes(sdkId)) return sdkId;
-    return models.find((m) => sdkId.endsWith(m) || sdkId.includes(m)) ?? sdkId;
+    return this.modelControl.cycleModel(sessionId, direction);
   }
 
   /** 运行时切换活跃工具集 */

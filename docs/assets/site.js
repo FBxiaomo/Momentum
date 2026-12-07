@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var REPO = 'tianemon/Momentum';
+  var REPO = 'FBxiaomo/Momentum';
 
   var MATCH = {
     mac: /Momentum-macOS-arm64\.dmg$/i,

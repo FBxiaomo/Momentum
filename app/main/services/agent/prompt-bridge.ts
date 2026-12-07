@@ -1,0 +1,253 @@
+import { broadcast, broadcastEvent } from "../ipc-broadcast";
+import { bridgeSessionEvents, createMessageEntryTracker, type PiChatEvent } from "../event-bridge";
+import type { AgentSession, AgentSessionEvent } from "../pi-sdk";
+import type { MemoryService, MemorySessionContext } from "../memory/service";
+import { classifyApiError, normalizeApiError } from "../../../shared/api-errors";
+import { contextImageEntries } from "../../../shared/image-context";
+import type { SystemMessagePayload } from "../../../shared/prompts";
+import { hasCustomTitle, renameSession } from "../session-service";
+import type { ActiveChat } from "./session-types";
+
+export interface AgentPromptBridgeHost {
+  activePromptSessions: Set<string>;
+  memory: MemoryService;
+  memoryContext(id: string, projectPath?: string): MemorySessionContext;
+  bufferEvent(key: string, event: PiChatEvent, eventSequence: number): void;
+  isShuttingDown(): boolean;
+  consumeDeferredModelRefresh(): boolean;
+  refreshActiveSessionsModel(): Promise<void>;
+  broadcastPostCompactionUsage(chat: ActiveChat, estimatedAfter?: number): void;
+  assertAcceptingWork(): void;
+}
+
+export class PromptBridgeController {
+  constructor(private host: AgentPromptBridgeHost) {}
+
+  /** 处理 prompt → 广播流事件到前端，含压缩追踪。 */
+  async promptAndBridge(
+    session: AgentSession,
+    sessionId: string,
+    chatId: string,
+    text: string,
+    chat?: ActiveChat,
+    images?: Array<{ type: "image"; data: string; mimeType: string }>,
+    systemPayload?: SystemMessagePayload,
+  ): Promise<void> {
+    let pendingResult: PiChatEvent | null = null;
+    const promptAbortSignal = chat?.abortController.signal;
+    this.host.activePromptSessions.add(sessionId);
+    this.host.memory.frontActivity();
+
+    let lastCtxReport = 0;
+    const reportCtxThrottled = () => {
+      const now = Date.now();
+      if (now - lastCtxReport < 5000) return;
+      lastCtxReport = now;
+      const usage = session.getContextUsage();
+      if (usage) {
+        broadcast("agent:context-usage", {
+          sessionId, chatId, percentage: usage.percent ?? null,
+          totalTokens: usage.tokens ?? 0, maxTokens: usage.contextWindow,
+        });
+      }
+    };
+
+    const emitEvent = (ev: PiChatEvent) => {
+      ev.sessionId = sessionId;
+      ev.chatId = chatId;
+      if (ev.type === "error" && classifyApiError(ev.message ?? "").kind === "request_too_large") {
+        const retained = contextImageEntries(session.sessionManager.buildSessionProjection().entries);
+        console.warn("[agent] 413 image payload:", {
+          sessionId, provider: session.model?.provider, model: session.model?.id,
+          retainedImages: retained.reduce((sum, entry) => sum + entry.imageCount, 0),
+          retainedImageBase64Bytes: retained.reduce((sum, entry) => sum + entry.encodedBytes, 0),
+          modelMaxRequestBytes: session.model?.inputLimits?.maxRequestBytes ?? null,
+        });
+      }
+      const sent = broadcastEvent("agent:stream", ev);
+      this.host.bufferEvent(sessionId, ev, sent.sequence);
+      reportCtxThrottled();
+    };
+    const entryTracker = createMessageEntryTracker({ getSession: () => session, emit: emitEvent });
+
+    const unsub = session.subscribe((event: AgentSessionEvent) => {
+      try {
+        entryTracker.observe(event);
+        bridgeSessionEvents(event, {
+          onEvent: emitEvent,
+          getSession: () => session,
+          setPendingResult: (ev: PiChatEvent) => { pendingResult = ev; },
+        });
+
+        if (chat && !chat.firstUsageLogged && event.type === "message_end"
+          && event.message.role === "assistant" && event.message.usage) {
+          chat.firstUsageLogged = true;
+          try {
+            const usage = event.message.usage;
+            const active = new Set(session.getActiveToolNames());
+            const definitions = session.getAllTools().filter((tool) => active.has(tool.name));
+            const prompt = session.systemPrompt;
+            const sectionChars = (name: string): number => {
+              const open = `<${name}>`;
+              const close = `</${name}>`;
+              const start = prompt.indexOf(open);
+              const end = start < 0 ? -1 : prompt.indexOf(close, start + open.length);
+              return end < 0 ? 0 : end + close.length - start;
+            };
+            console.info("[agent] 首次请求输入体量", {
+              sessionId, model: session.model?.id,
+              inputTokens: (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0),
+              cacheReadTokens: usage.cacheRead ?? 0,
+              activeToolCount: definitions.length,
+              mcpToolCount: definitions.filter((tool) => tool.name.startsWith("mcp__")).length,
+              toolDefinitionChars: definitions.reduce((sum, tool) => sum + JSON.stringify({ name: tool.name, description: tool.description, parameters: tool.parameters }).length, 0),
+              systemPromptChars: prompt.length,
+              projectContextChars: sectionChars("project_context"),
+              skillCatalogChars: sectionChars("skills"),
+            });
+          } catch (e) {
+            console.warn("[agent] 首次请求输入体量统计失败:", (e as Error).message);
+          }
+        }
+
+        if (chat && event.type === "compaction_end") {
+          if (!event.aborted && !event.willRetry) {
+            chat.compactCount++;
+            console.log(`[agent] compact #${chat.compactCount}: chatId=${chatId}`);
+          }
+          this.host.broadcastPostCompactionUsage(chat, event.result?.estimatedTokensAfter);
+        }
+      } catch (e) {
+        console.error("[agent] bridge error:", e);
+      }
+    });
+
+    try {
+      const send = systemPayload
+        ? session.sendCustomMessage({ ...systemPayload, details: { ...systemPayload.details, startsExecution: true } }, { triggerTurn: true })
+        : session.prompt(text, {
+          ...(images ? { images } : {}),
+          preflightResult: (accepted) => {
+            if (accepted && (this.host.isShuttingDown() || promptAbortSignal?.aborted)) {
+              queueMicrotask(() => { void session.abort().catch((e) => console.warn("[agent] 预处理后补打断失败:", e)); });
+            }
+          },
+        });
+      await send;
+      if (chat) {
+        const file = session.sessionManager.getSessionFile();
+        if (file) void this.host.memory.capture(this.host.memoryContext(sessionId), file).catch(error => console.warn("[memory] 结论排队未完成:", (error as Error).message));
+      }
+
+      const pr = pendingResult as PiChatEvent | null;
+      if (pr) {
+        pr.sessionId = sessionId;
+        pr.chatId = chatId;
+        const sent = broadcastEvent("agent:stream", pr);
+        this.host.bufferEvent(sessionId, pr, sent.sequence);
+        broadcast("agent:exit", { runId: chatId, sessionId, code: 0 });
+
+        setTimeout(() => {
+          const usage = session.getContextUsage();
+          if (usage) {
+            broadcast("agent:context-usage", {
+              sessionId, chatId,
+              percentage: usage.percent ?? null,
+              totalTokens: usage.tokens ?? 0,
+              maxTokens: usage.contextWindow,
+            });
+          }
+        }, 500);
+
+        if (chat && chat.firstUserMessage) {
+          const firstMsg = chat.firstUserMessage;
+          chat.firstUserMessage = "";
+          void hasCustomTitle(sessionId, chat.projectPath).then(isNamed => {
+            if (isNamed) return;
+            const title = firstMsg.length > 15 ? firstMsg.slice(0, 15) + "…" : firstMsg;
+            return renameSession(sessionId, title, chat.projectPath);
+          }).catch(e => { console.warn(`[agent] 自动命名未落盘：session=${sessionId}`, e); });
+        }
+      } else {
+        broadcast("agent:exit", { runId: chatId, sessionId, code: 0 });
+      }
+    } catch (err: unknown) {
+      const msg = normalizeApiError(err);
+      const raw = err instanceof Error ? err.message : String(err);
+      console.error(`[agent] prompt error: chatId=${chatId}`, raw);
+      if (classifyApiError(raw).kind === "request_too_large") {
+        const retained = contextImageEntries(session.sessionManager.buildSessionProjection().entries);
+        console.warn("[agent] 413 image payload:", {
+          sessionId, provider: session.model?.provider, model: session.model?.id,
+          retainedImages: retained.reduce((sum, entry) => sum + entry.imageCount, 0),
+          retainedImageBase64Bytes: retained.reduce((sum, entry) => sum + entry.encodedBytes, 0),
+          modelMaxRequestBytes: session.model?.inputLimits?.maxRequestBytes ?? null,
+        });
+      }
+      const compactionBlocked = raw.toLowerCase().includes("compaction");
+      emitEvent({
+        type: "error", sessionId, chatId,
+        message: compactionBlocked ? "正在整理上下文，请稍候再试" : msg,
+        canRetry: compactionBlocked,
+      });
+      emitEvent({ type: "turn_end", sessionId, chatId,
+        outcome: promptAbortSignal?.aborted || classifyApiError(raw).code === "stopped" ? "cancelled" : "failed" });
+      broadcast("agent:exit", { runId: chatId, sessionId, code: -1 });
+      setTimeout(() => {
+        const usage = session.getContextUsage();
+        if (usage) {
+          broadcast("agent:context-usage", {
+            sessionId, chatId,
+            percentage: usage.percent ?? null,
+            totalTokens: usage.tokens ?? 0,
+            maxTokens: usage.contextWindow,
+          });
+        }
+      }, 500);
+    } finally {
+      unsub();
+      if (chat) chat.waitingForUser = false;
+      this.host.activePromptSessions.delete(sessionId);
+      this.host.memory.frontIdle();
+      if (this.host.consumeDeferredModelRefresh()) {
+        void this.host.refreshActiveSessionsModel().catch((e) => console.warn("[agent] 回合结束补刷新失败:", (e as Error).message));
+      }
+    }
+  }
+
+  /** fire-and-forget 启动回合的统一收口。 */
+  launchPrompt(
+    session: AgentSession,
+    sessionId: string,
+    chatId: string,
+    text: string,
+    chat?: ActiveChat,
+    images?: Array<{ type: "image"; data: string; mimeType: string }>,
+    systemPayload?: SystemMessagePayload,
+  ): void {
+    this.host.assertAcceptingWork();
+    if (chat) {
+      chat.leafBeforePrompt = session.sessionManager?.getLeafId?.() ?? null;
+      chat.abortController = new AbortController();
+    }
+    const promptDone = this.promptAndBridge(session, sessionId, chatId, text, chat, images, systemPayload).catch((err: unknown) => {
+      const raw = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      console.error(`[agent] 回合启动失败(未预期) chatId=${chatId} sessionId=${sessionId}:`, raw);
+      this.host.activePromptSessions.delete(sessionId);
+      this.host.memory.frontIdle();
+      const failureEvents: PiChatEvent[] = [
+        { type: "error", sessionId, chatId, message: "请求未能成功启动，请重试", canRetry: true },
+        { type: "turn_end", sessionId, chatId, outcome: chat?.abortController.signal.aborted ? "cancelled" : "failed" },
+      ];
+      for (const event of failureEvents) {
+        const sent = broadcastEvent("agent:stream", event);
+        this.host.bufferEvent(sessionId, event, sent.sequence);
+      }
+      broadcast("agent:exit", { runId: chatId, sessionId, code: -1 });
+    });
+    if (chat) {
+      chat.promptDone = promptDone;
+      void promptDone.finally(() => { if (chat.promptDone === promptDone) chat.promptDone = undefined; });
+    }
+  }
+}
