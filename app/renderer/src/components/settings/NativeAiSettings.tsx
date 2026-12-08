@@ -7,7 +7,10 @@ import { useSettingsStore } from "../../stores/settings-store";
 type Choice = ModelReference & { name: string };
 const encode = (value?: ModelReference) => value ? JSON.stringify(value) : "";
 
-export function NativeAiSettings(): JSX.Element {
+export function NativeAiSettings({ onSavingChange, onDirtyChange }: {
+  onSavingChange?: (saving: boolean) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+} = {}): JSX.Element {
   useUiLocale();
   const [models, setModels] = useState<{ chat: Choice[]; image: Choice[] }>({ chat: [], image: [] });
   const [image, setImage] = useState("");
@@ -37,6 +40,7 @@ export function NativeAiSettings(): JSX.Element {
   };
   const save = async () => {
     setSaving(true); setError(""); setSaved(false);
+    onSavingChange?.(true);
     try {
       const config: Configuration = {
         ...(image ? { imageModel: JSON.parse(image) as ModelReference } : {}),
@@ -45,13 +49,14 @@ export function NativeAiSettings(): JSX.Element {
       await window.electronAPI.settings.set("nativeAi", config);
       await useSettingsStore.getState().loadFromElectron();
       setSaved(true);
+      onDirtyChange?.(false);
     } catch (reason) { setError(String(reason instanceof Error ? reason.message : reason)); }
-    finally { setSaving(false); }
+    finally { setSaving(false); onSavingChange?.(false); }
   };
   const field = (label: string, value: string, change: (v: string) => void, items: Choice[]) => (
     <label className="flex flex-col gap-2 text-xs text-text-secondary">
       <span>{label}</span>
-      <Select block value={value} disabled={!loaded || saving} options={choices(items, value)} onChange={v => { change(v); setSaved(false); }} />
+      <Select block value={value} disabled={!loaded || saving} options={choices(items, value)} onChange={v => { change(v); setSaved(false); onDirtyChange?.(true); }} />
     </label>
   );
   return (

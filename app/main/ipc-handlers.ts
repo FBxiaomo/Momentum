@@ -1071,7 +1071,7 @@ const filePath = p.join(projectPath, "task.json");
     broadcast("migration:receipt", { ok: true, ...e });
     // 注入系统消息给发起迁移的会话(Mint 主导场景下,Mint 能看到迁移结果并衔接下一步)
     if (e.projectPath) {
-      const text = `迁移完成: 项目已在目标设备恢复成功。\n接收端已自动完成: 解压落位、会话恢复(cwd 已改写为对方路径)、通知对端 Mint。\n你可以告知用户迁移已完成,并提示在目标设备上继续开发。`;
+      const text = `迁移完成: 项目已在目标设备恢复成功。\n接收端已自动完成: 解压落位、会话恢复(cwd 已改写为对方路径)、通知对端 xMo。\n你可以告知用户迁移已完成,并提示在目标设备上继续开发。`;
       void listSessions(e.projectPath).then((sessions) => {
         if (sessions.length > 0) {
           agentService.injectSystemMessage(sessions[0]!.sessionId, text, "delegation");

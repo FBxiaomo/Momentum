@@ -1,4 +1,5 @@
 import {Toggle} from "../ui/Toggle";
+import { SelectionIndicator } from "../ui/SelectionIndicator";
 import { appMessage } from "../../lib/i18n";
 import { formatDate, formatRelativeTimestamp } from "../../lib/locale-format";
 import { appText } from "../../lib/i18n";
@@ -1151,23 +1152,18 @@ export function PluginsTab({ projectPath }: { projectPath?: string }): JSX.Eleme
   const [tab, setTab] = useState<"skills" | "mcp" | "extensions">("skills");
   return (
     <div className="space-y-1.5">
-      <div className="flex justify-center px-6">
-        <div className="inline-flex rounded-[var(--radius-lg)] overflow-hidden">
-          {([["skills", "Skills"], ["mcp", "MCP"], ["extensions", uiText("ui.PluginsTab.extensions")]] as const).map(([id, label], i) => (
+      <div className="settings-segments mb-3" role="group" aria-label={uiText("settings.navigation.plugins")}>
+          <SelectionIndicator value={tab} className="settings-segment-indicator" />
+          {([["skills", "Skills"], ["mcp", "MCP"], ["extensions", uiText("ui.PluginsTab.extensions")]] as const).map(([id, label]) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`px-4 py-1.5 text-xs font-medium transition-colors ${i > 0 ? "" : ""} ${
-                tab === id
-                  ? "bg-[color-mix(in_oklab,var(--color-accent)_15%,transparent)] text-accent"
-                  : "text-text-secondary hover:bg-surface-hover"
-              }`}
+              aria-pressed={tab === id}
             >
               {label}
             </button>
           ))}
-        </div>
       </div>
       {tab === "skills" ? <SkillsTab projectPath={projectPath} /> : tab === "mcp" ? <McpTab projectPath={projectPath} /> : <ExtensionsTab projectPath={projectPath} />}
     </div>

@@ -28,8 +28,8 @@ export interface WindowState extends WindowRect {
 }
 
 /** 与 BrowserWindow 的 minWidth/minHeight 同源——恢复时按同一组下限夹取，避免磁盘上的旧值小于下限。 */
-export const WINDOW_MIN_WIDTH = 1024;
-export const WINDOW_MIN_HEIGHT = 700;
+export const WINDOW_MIN_WIDTH = 360;
+export const WINDOW_MIN_HEIGHT = 480;
 
 /** 恢复后至少要露出这么多像素才算「这块屏还看得见它」：外接屏拔掉后旧坐标会把窗口丢到屏幕外。 */
 const MIN_VISIBLE = 100;

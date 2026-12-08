@@ -38,14 +38,15 @@ afterEach(() => {
 const render = () => renderToStaticMarkup(createElement(StatusBar, { sessionId: "session" }));
 
 describe("observable run status", () => {
-  it.each(["solid", "shimmer"] as const)("keeps terminal text and glyph in the selected %s colors", style => {
+  it.each(["solid", "shimmer"] as const)("keeps terminal status text in the selected %s color without leading icon", style => {
     useSettingsStore.setState({ statusTextStyle: style, statusColorLight: "#c05020", statusTextGroupsLight: [{id:"selected",name:"Selected",colors:["#8540c0","#3050b0"]}], activeStatusGroupLight:"selected" });
     for (const label of [uiText("pi.completed"), uiText("pi.cancelled")]) {
       useStatusStore.getState().pushSignal("session", "outcome", label, 4000);
       const html=render();
       expect(html).toContain(label);
-      expect(html.match(new RegExp(`color:${style === "solid" ? "#c05020" : "#8540c0"}`,"g"))).toHaveLength(2);
+      expect(html.match(new RegExp(`color:${style === "solid" ? "#c05020" : "#8540c0"}`,"g"))).toHaveLength(1);
       expect(html).not.toContain("status-glyph-shimmer");
+      expect(html).not.toContain("<svg");
     }
   });
   it("keeps a startup failure visible after the run is idle", () => {

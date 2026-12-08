@@ -20,7 +20,7 @@ async function waitForRenderer() {
   const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
     const ready = await new Promise(resolve => {
-      const request = http.get("http://127.0.0.1:5173/", response => {
+      const request = http.get("http://localhost:5173/", response => {
         response.resume();
         resolve(response.statusCode === 200);
       });
@@ -30,7 +30,7 @@ async function waitForRenderer() {
     if (ready) return;
     await new Promise(resolve => setTimeout(resolve, 300));
   }
-  throw new Error("等待 Vite 开发服务器超时（127.0.0.1:5173）");
+  throw new Error("等待 Vite 开发服务器超时（localhost:5173）");
 }
 
 async function main() {

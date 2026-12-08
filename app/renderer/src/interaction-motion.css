@@ -1,25 +1,81 @@
 /* Interaction polish only. Palette, typography, control geometry and message surfaces stay owned by index.css. */
+
+/* Material Design 3 Expressive Motion Physics (m3.material.io/styles/motion):
+   - Spatial springs (transform / size / radius): 物理欠阻尼弹簧，带自然过冲且可随时打断重定位
+   - Effects springs (color / opacity / shadow): 临界阻尼 (damping=1.0)，严格零过冲 */
+:root {
+  /* M3 Expressive Fast Spatial: damping 0.6, stiffness 800 (~420ms, 小型控件位移动效与按压回弹) */
+  --md-spring-spatial-fast: linear(0, 0.0754, 0.2492, 0.458, 0.6588, 0.8269, 0.952, 1.034, 1.078, 1.094, 1.091, 1.076, 1.056, 1.037, 1.02, 1.007, 0.9984, 0.9934, 0.9912, 0.9912, 0.9924, 0.9942, 0.996, 0.9977, 0.999, 1, 1, 1.001, 1);
+  --md-spring-spatial-fast-dur: 420ms;
+  /* M3 Spatial Track: damping 0.72, stiffness 560 (~420ms, 侧栏/分段轨道滑块，长距离跨组也克制不越界) */
+  --md-spring-spatial-track: linear(0, 0.0606, 0.1998, 0.369, 0.5366, 0.6847, 0.8051, 0.8962, 0.9602, 1.002, 1.025, 1.036, 1.038, 1.035, 1.03, 1.023, 1.017, 1.011, 1.007, 1.004, 1.001, 0.9998, 0.9989, 0.9986, 0.9985, 0.9987, 1);
+  --md-spring-spatial-track-dur: 420ms;
+  /* M3 Expressive Default Spatial: damping 0.8, stiffness 380 (~460ms, 弹窗与页面区域转场) */
+  --md-spring-spatial-default: linear(0, 0.0571, 0.1864, 0.3421, 0.496, 0.6331, 0.7465, 0.8353, 0.9012, 0.9477, 0.9787, 0.998, 1.009, 1.014, 1.015, 1.014, 1.012, 1.01, 1.008, 1.006, 1.004, 1.002, 1.002, 1.001, 1);
+  --md-spring-spatial-default-dur: 460ms;
+  /* M3 Fast Effects: damping 1.0, stiffness 3800 (150ms, 颜色/透明度快速响应，无弹跳) */
+  --md-spring-effects-fast: cubic-bezier(0.31, 0.94, 0.34, 1);
+  --md-spring-effects-fast-dur: 150ms;
+  /* M3 Default Effects: damping 1.0, stiffness 1600 (200ms, 遮罩与内容淡入) */
+  --md-spring-effects-default: cubic-bezier(0.34, 0.8, 0.34, 1);
+  --md-spring-effects-default-dur: 200ms;
+}
+
 .sb-tabs { position: relative; isolation: isolate; }
 .selection-indicator {
   position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none;
   border-radius: var(--radius-lg); background: var(--color-sidebar-active); box-shadow: var(--shadow-xs);
+  will-change: transform, width;
 }
 .selection-indicator[data-positioned="true"] {
-  transition: transform 180ms cubic-bezier(.2,.7,.2,1), width 180ms cubic-bezier(.2,.7,.2,1);
+  transition:
+    transform var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track),
+    width var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track),
+    height var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track);
 }
 .sb-tabs .sb-tab { position: relative; z-index: 1; }
-.sb-tabs .sb-tab.active { background: transparent; box-shadow: none; }
+.sb-tabs:has(.selection-indicator[data-positioned="true"]) .sb-tab.active { background: transparent; box-shadow: none; }
 
-:root :is(.sb-menu-btn,.sb-dropdown-item,.sb-tab,.sb-item,.inp-icon-btn,.inp-sel,.permission-mode-trigger,.btn-accent,.btn-raised) {
-  transition-property: background-color, color, box-shadow, transform;
-  transition-duration: 120ms, 120ms, 120ms, 90ms;
-  transition-timing-function: var(--ease-smooth);
+/* M3 开关控件（Toggle 组件）：轨道色用 Fast Effects，滑块位移与按压微延展用 Fast Spatial 弹簧 */
+.m3-switch {
+  cursor: pointer;
+  transition: background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
 }
-:root :is(.sb-menu-btn,.sb-dropdown-item,.sb-tab,.sb-item,.inp-icon-btn,.inp-sel,.permission-mode-trigger,.btn-accent,.btn-raised):active:not(:disabled):not([aria-disabled="true"]) {
-  transform: translateY(1px);
+.m3-switch:disabled { cursor: not-allowed; }
+.m3-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: var(--color-surface-elevated);
+  box-shadow: var(--shadow-xs);
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    width var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+}
+.m3-switch[aria-checked="true"] .m3-switch-thumb {
+  transform: translate3d(16px, 0, 0);
+}
+.m3-switch:active:not(:disabled) .m3-switch-thumb {
+  width: 15px;
+}
+.m3-switch[aria-checked="true"]:active:not(:disabled) .m3-switch-thumb {
+  transform: translate3d(13px, 0, 0);
+}
+
+:root :is(.sb-menu-btn,.sb-dropdown-item,.sb-tab,.sb-item,.inp-icon-btn,.inp-sel,.permission-mode-trigger,.model-thinking-trigger,.model-thinking-chip,.btn-accent,.btn-raised) {
+  transition-property: background-color, color, box-shadow, transform;
+  transition-duration: var(--md-spring-effects-fast-dur), var(--md-spring-effects-fast-dur), var(--md-spring-effects-fast-dur), var(--md-spring-spatial-fast-dur);
+  transition-timing-function: var(--md-spring-effects-fast), var(--md-spring-effects-fast), var(--md-spring-effects-fast), var(--md-spring-spatial-fast);
+}
+:root :is(.sb-menu-btn,.sb-dropdown-item,.sb-tab,.sb-item,.inp-icon-btn,.inp-sel,.permission-mode-trigger,.model-thinking-trigger,.model-thinking-chip,.btn-accent,.btn-raised):active:not(:disabled):not([aria-disabled="true"]) {
+  transform: translateY(1px) scale(0.98);
 }
 .chat-fold { transition-timing-function: cubic-bezier(.2,.7,.2,1); }
-.sb-dropdown.open,.permission-mode-menu,.em-menu-enter,[data-context-menu] {
+.sb-dropdown.open,.permission-mode-menu,.model-thinking-popover,.em-menu-enter,[data-context-menu] {
   animation: em-menu-enter 140ms cubic-bezier(.2,.7,.2,1) both;
 }
 @keyframes em-menu-enter {
@@ -33,12 +89,21 @@
 .msg-output-meta { line-height: 1.6; }
 
 @media (prefers-reduced-motion: reduce) {
-  .selection-indicator[data-positioned="true"],.chat-fold,
-  :root :is(.sb-menu-btn,.sb-dropdown-item,.sb-tab,.sb-item,.inp-icon-btn,.inp-sel,.permission-mode-trigger,.btn-accent,.btn-raised) {
+  .selection-indicator[data-positioned="true"],.chat-fold,.sidebar,.m3-switch,.m3-switch-thumb,.settings-action,.dialog-close-button,
+  :root :is(.sb-menu-btn,.sb-dropdown-item,.sb-tab,.sb-item,.inp-icon-btn,.inp-sel,.permission-mode-trigger,.model-thinking-trigger,.model-thinking-chip,.btn-accent,.btn-raised) {
     transition: none !important;
   }
-  .sb-dropdown.open,.permission-mode-menu,.em-menu-enter,[data-context-menu],.msg-in,
-  .mint-live .mint-avatar ellipse { animation: none !important; }
+  .sb-dropdown.open,.permission-mode-menu,.model-thinking-popover,.em-menu-enter,[data-context-menu],.msg-in,
+  .mint-live .mint-avatar .mom-trail-slit,
+  .mint-live .mint-avatar .mom-arrow-slit,
+  .mint-live .mint-avatar .mom-foot-echo,
+  .momentum-mark[data-playing="true"] .mom-trail-slit,
+  .momentum-mark[data-playing="true"] .mom-arrow-slit,
+  .momentum-mark[data-playing="true"] .mom-foot-echo { animation: none !important; }
+  .mint-live .mint-avatar .mom-static,
+  .momentum-mark[data-playing="true"] .mom-static { opacity: 1 !important; transition: none !important; }
+  .mint-live .mint-avatar .mom-motion,
+  .momentum-mark[data-playing="true"] .mom-motion { opacity: 0 !important; transition: none !important; }
   ::view-transition-new(root) { animation: none !important; }
 }
 
@@ -66,11 +131,11 @@
 }
 
 /* Match the composer edge even when the message scroller reserves a scrollbar gutter. */
-.msg-in.msg-in-user { padding-right: max(0px, calc(var(--s8) - var(--chat-scrollbar-width, 0px))); }
+.msg-in.msg-in-user { padding-right: max(0px, calc(min(var(--s8), var(--chat-content-inset)) - var(--chat-scrollbar-width, 0px))); }
 
-/* Keep matching horizontal insets for the message area and composer. */
+/* Keep matching horizontal insets for the message area and composer across narrow & wide viewports. */
 :root { --chat-block-gap: 12px; }
-.chat-message-content { padding-inline: calc(var(--chat-content-inset) - var(--s8)); padding-block: var(--chat-block-gap) 0; }
+.chat-message-content { padding-inline: max(0px, calc(var(--chat-content-inset) - var(--s8))); padding-block: var(--chat-block-gap) 0; }
 .chat-flow-row { display: flex; flex-direction: column; gap: var(--chat-block-gap); padding-bottom: var(--chat-block-gap); }
 .assistant-flow, .assistant-content-flow, .completed-execution, .execution-transcript { display: flex; flex-direction: column; gap: var(--chat-block-gap); min-width: 0; }
 .assistant-flow:empty, .assistant-content-flow:empty { display: none; }
@@ -137,14 +202,17 @@
   border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) { .process-record-running { animation: none; } }
-.execution-process-completed { margin-inline: calc(var(--s8) + var(--s4)); }
+.execution-process-completed { margin-inline: calc(min(var(--s8), var(--chat-content-inset)) + var(--s4)); }
 .execution-time-heading, .execution-turn-time {
   display: flex; align-items: center; gap: 6px; width: 100%;
   padding: 0; margin-bottom: 0; min-height: 26px;
   border: 0; border-bottom: 1px solid var(--color-border); background: transparent;
   color: var(--color-text-muted); font-size: var(--text-xs); text-align: left;
 }
-.execution-time-heading { margin-inline: calc(var(--s8) + var(--s4)); width: calc(100% - 2 * (var(--s8) + var(--s4))); }
+.execution-time-heading {
+  margin-inline: calc(min(var(--s8), var(--chat-content-inset)) + var(--s4));
+  width: calc(100% - 2 * (min(var(--s8), var(--chat-content-inset)) + var(--s4)));
+}
 .execution-turn-time:enabled { cursor: pointer; }
 .execution-turn-time:enabled:hover { color: var(--color-text-primary); }
 .execution-transcript-message { margin-bottom: 0; }

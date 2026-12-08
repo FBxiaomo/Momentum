@@ -1,7 +1,7 @@
 import { NativeAiSettings } from "./NativeAiSettings";
 import { thinkingLevelOptions } from "../../lib/thinking-options";
 import { uiText, useUiLocale } from "../../lib/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useSettingsStore } from "../../stores/settings-store";
 import { ProvidersManager } from "./ProviderSettings";
 import { Select } from "../Select";
@@ -13,29 +13,35 @@ import { WebCapabilityConfig } from "./WebCapabilityConfig";
 /** 全局聊天思考等级:仅作为新聊天会话的初始默认,不控制 agent/task 委派 */
 function ChatThinkingLevelSection(): JSX.Element {
   useUiLocale();
+  const id = useId();
   const chatThinkingLevel = useSettingsStore((s) => s.chatThinkingLevel);
   const setChatThinkingLevel = useSettingsStore((s) => s.setChatThinkingLevel);
 
   return (
-    <section>
-      <h3 className="text-sm font-medium text-text-secondary mb-2">{uiText("ui.ProvidersTab.defaultThinkingLevelChat")}</h3>
-      <div className="bg-surface-alt rounded-[var(--radius-lg)] px-4 py-3">
+    <div className="settings-row">
+      <div className="settings-row-copy">
+        <label htmlFor={id} className="settings-row-label">{uiText("ui.ProvidersTab.defaultThinkingLevelChat")}</label>
+        <p id={`${id}-hint`} className="settings-row-description">{uiText("ui.ProvidersTab.initialThinkingLevelForNewChatsAnd")}</p>
+      </div>
+      <div className="settings-row-control">
         <Select
+          id={id}
+          aria-describedby={`${id}-hint`}
           block
           value={chatThinkingLevel}
           onChange={setChatThinkingLevel}
           options={thinkingLevelOptions()}
          
         />
-        <p className="text-[length:var(--text-2xs)] text-text-secondary mt-1.5">{uiText("ui.ProvidersTab.initialThinkingLevelForNewChatsAnd")}</p>
       </div>
-    </section>
+    </div>
   );
 }
 
 /** 全局默认权限模式:仅作为新聊天会话的初始默认;输入条开关切换时同步更新此默认 */
 function ChatPermissionModeSection(): JSX.Element {
   useUiLocale();
+  const id = useId();
   const chatPermissionMode = useSettingsStore((s) => s.chatPermissionMode);
   const setChatPermissionMode = useSettingsStore((s) => s.setChatPermissionMode);
   const handleChange = async (value: string): Promise<void> => {
@@ -45,10 +51,15 @@ function ChatPermissionModeSection(): JSX.Element {
   };
 
   return (
-    <section>
-      <h3 className="text-sm font-medium text-text-secondary mb-2">{uiText("ui.ProvidersTab.defaultPermissionModeChat")}</h3>
-      <div className="bg-surface-alt rounded-[var(--radius-lg)] px-4 py-3">
+    <div className="settings-row">
+      <div className="settings-row-copy">
+        <label htmlFor={id} className="settings-row-label">{uiText("ui.ProvidersTab.defaultPermissionModeChat")}</label>
+        <p id={`${id}-hint`} className="settings-row-description">{uiText("ui.ProvidersTab.readOnlyAllowsOrdinaryProjectReadsExcluding")}</p>
+      </div>
+      <div className="settings-row-control">
         <Select
+          id={id}
+          aria-describedby={`${id}-hint`}
           block
           value={chatPermissionMode}
           onChange={(v) => { void handleChange(v); }}
@@ -58,9 +69,38 @@ function ChatPermissionModeSection(): JSX.Element {
             { value: "full", label: uiText("ui.ProvidersTab.fullAccessUnrestrictedOrdinaryFiles") },
           ]}
         />
-        <p className="text-[length:var(--text-2xs)] text-text-secondary mt-1.5">{uiText("ui.ProvidersTab.readOnlyAllowsOrdinaryProjectReadsExcluding")}</p>
       </div>
-    </section>
+    </div>
+  );
+}
+
+function ContextThresholdSection(): JSX.Element {
+  useUiLocale();
+  const id = useId();
+  const threshold = useSettingsStore(state => state.contextThreshold);
+  const setThreshold = useSettingsStore(state => state.setContextThreshold);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const options = [...new Set([60, 65, 70, 75, 80, threshold])].sort((one, two) => one - two);
+  return (
+    <div className="settings-row">
+      <div className="settings-row-copy">
+        <label htmlFor={id} className="settings-row-label">{uiText("settings.contextThreshold")}</label>
+        <p id={`${id}-hint`} className="settings-row-description">{uiText("settings.contextThresholdHint")}</p>
+      </div>
+      <div className="settings-row-control">
+        <Select id={id} block value={String(threshold)} disabled={saving} aria-describedby={`${id}-hint`}
+          options={options.map(value => ({ value: String(value), label: `${value}%` }))}
+          onChange={async value => {
+            setSaving(true);
+            setFailed(false);
+            try { await setThreshold(Number(value)); }
+            catch { setFailed(true); }
+            finally { setSaving(false); }
+          }} />
+        {failed && <p role="alert" className="mt-1 text-xs text-danger">{uiText("settings.saveFailed")}</p>}
+      </div>
+    </div>
   );
 }
 
@@ -174,16 +214,24 @@ function BuiltinToolsSection(): JSX.Element {
   );
 }
 
-/** 模型设置:供应商管理 + 全局思考等级 + 模型能力增强。
- *  供应商的添加/编辑在独立弹窗中完成(ProviderFormDialog),本页始终是列表态。 */
-export function ProvidersTab(): JSX.Element {
+export function ConversationTab(): JSX.Element {
+  return (
+    <div className="space-y-6">
+      <section>
+        <ChatThinkingLevelSection />
+        <ChatPermissionModeSection />
+        <ContextThresholdSection />
+      </section>
+      <BuiltinToolsSection />
+    </div>
+  );
+}
+
+export function ProvidersTab({ onSavingChange, onDirtyChange }: Parameters<typeof NativeAiSettings>[0] = {}): JSX.Element {
   return (
     <div className="space-y-5">
       <ProvidersManager />
-      <ChatThinkingLevelSection />
-      <ChatPermissionModeSection />
-      <BuiltinToolsSection />
-      <NativeAiSettings />
+      <NativeAiSettings onSavingChange={onSavingChange} onDirtyChange={onDirtyChange} />
     </div>
   );
 }

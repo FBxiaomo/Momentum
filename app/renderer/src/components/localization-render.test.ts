@@ -6,7 +6,7 @@ import { uiI18n } from "../lib/i18n";
 vi.mock("../stores/theme-store", () => ({ useThemeStore: (selector: (value: { mode: string; effective: string }) => unknown) => selector({ mode: "light", effective: "light" }) }));
 vi.stubGlobal("window", { electronAPI: { platform: "darwin", settings: { get: async () => ({}), set: async () => {} } } });
 
-const { ProvidersTab } = await import("./settings/ProvidersTab");
+const { ConversationTab, ProvidersTab } = await import("./settings/ProvidersTab");
 const { PluginsTab } = await import("./settings/PluginsTab");
 const { AppearanceTab } = await import("./settings/AppearanceTab");
 const { GlowGroupManager } = await import("./settings/GlowGroupManager");
@@ -21,10 +21,12 @@ describe("English interface coverage", () => {
   it("renders provider and plugin settings in English", async () => {
     await uiI18n.changeLanguage("en");
     const providers = renderToStaticMarkup(createElement(ProvidersTab));
-    expect(providers).toContain("Default thinking level (chat)");
-    expect(providers).toContain("Default permission mode (chat)");
-    expect(providers).toContain("Web access");
-    expect(providers).not.toContain("模型能力增强");
+    expect(providers).toContain("API providers");
+    const conversation = renderToStaticMarkup(createElement(ConversationTab));
+    expect(conversation).toContain("Default thinking level (chat)");
+    expect(conversation).toContain("Default permission mode (chat)");
+    expect(conversation).toContain("Web access");
+    expect(conversation).not.toContain("模型能力增强");
     const plugins = renderToStaticMarkup(createElement(PluginsTab));
     expect(plugins).toContain("Discover external skills");
     expect(plugins).toContain("AI-managed");
@@ -34,7 +36,7 @@ describe("English interface coverage", () => {
   it("localizes untouched seeded color groups and preserves user group names", async () => {
     await uiI18n.changeLanguage("en");
     const html = renderToStaticMarkup(createElement(AppearanceTab));
-    expect(html).toContain("Interface language");
+    expect(html).toContain("Chat preview");
     expect(html).toContain("Reading font");
     expect(html).toContain("Interface font");
     expect(html).toContain("Custom 1");

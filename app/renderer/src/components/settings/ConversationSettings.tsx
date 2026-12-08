@@ -8,21 +8,32 @@ import { toast } from "../ui/Toast";
 import { modeDisplay } from "../../lib/collaboration";
 import { PromptEditorDialog } from "../PromptEditorDialog";
 import { Checkbox } from "../ui/Checkbox";
+import { confirmRestoreDefaults, useDiscardChanges } from "./useDiscardChanges";
+import { confirmDialog } from "../ui/ConfirmDialog";
 
 const inputClass = "em-input w-full px-2.5 py-1.5 text-xs text-text-primary disabled:opacity-60";
 const labelClass = "block text-[length:var(--text-11)] text-text-secondary mb-1";
-export interface RoleFooterSlots { restore: HTMLElement | null; save: HTMLElement | null }
+interface MainChatSettingsProps {
+  onSaved?: () => void;
+  onSavingChange?: (saving: boolean) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  roleFooter?: HTMLElement | null;
+}
 function reloadAfterConflict(): void {
   void useConversationStore.getState().load().catch(error => console.error("[conversation] reload", error));
 }
 
-export function MainChatSettings({ onSaved, onSavingChange, roleFooter }: { onSaved?: () => void; onSavingChange?:(saving:boolean)=>void; roleFooter?: RoleFooterSlots }): JSX.Element {
+export function MainChatSettings(props: MainChatSettingsProps): JSX.Element {
   const config = useConversationConfig();
   if (!config) return <p className="text-xs text-text-secondary">{uiText("ui.AgentTemplateSettings.loading")}</p>;
-  return <MainChatForm initial={config.main} initialRevision={config.mainRevision} warning={config.warning} onSaved={onSaved} onSavingChange={onSavingChange} roleFooter={roleFooter} />;
+  return <MainChatForm {...props} initial={config.main} initialRevision={config.mainRevision} warning={config.warning} />;
 }
 
-function MainChatForm({ initial, initialRevision, warning, onSaved, onSavingChange, roleFooter }: { initial: MainChatProfile; initialRevision?: string; warning?: string; onSaved?: () => void;onSavingChange?:(saving:boolean)=>void; roleFooter?: RoleFooterSlots }): JSX.Element {
+function MainChatForm({ initial, initialRevision, warning, onSaved, onSavingChange, onDirtyChange, roleFooter }: MainChatSettingsProps & {
+  initial: MainChatProfile;
+  initialRevision?: string;
+  warning?: string;
+}): JSX.Element {
   useUiLocale();
   const formId = useId();
   const [profile, setProfile] = useState(initial);
@@ -33,10 +44,17 @@ function MainChatForm({ initial, initialRevision, warning, onSaved, onSavingChan
   const avatarInput = useRef<HTMLInputElement>(null);
   const updateSaving = (value: boolean) => {setSaving(value);onSavingChange?.(value);};
   const update = useConversationStore(state => state.setConfig);
+  const confirmDiscard = useDiscardChanges(dirty);
   useEffect(() => {
     if (!dirty) { setProfile(initial); setRevision(initialRevision); }
   }, [initial, initialRevision, dirty]);
-  const edit = (value: Partial<MainChatProfile>) => { setDirty(true); setProfile(current => ({ ...current, ...value })); };
+  const updateDirty = (value: boolean) => { setDirty(value); onDirtyChange?.(value); };
+  const edit = (value: Partial<MainChatProfile>) => { updateDirty(true); setProfile(current => ({ ...current, ...value })); };
+  const cancel = () => {
+    setProfile(initial);
+    setRevision(initialRevision);
+    updateDirty(false);
+  };
   const save = async (restore = false) => {
     if (pending.current || (!restore && !profile.nickname.trim())) return;
     pending.current = true;
@@ -46,7 +64,7 @@ function MainChatForm({ initial, initialRevision, warning, onSaved, onSavingChan
       update(config);
       setProfile(config.main);
       setRevision(config.mainRevision);
-      setDirty(false);
+      updateDirty(false);
       if (!restore) onSaved?.();
     } catch (error) { toast(uiText("collaboration.failed", { detail: appMessage(error instanceof Error ? error.message : String(error)) })); reloadAfterConflict(); }
     finally { pending.current = false; updateSaving(false); }
@@ -71,10 +89,11 @@ function MainChatForm({ initial, initialRevision, warning, onSaved, onSavingChan
     } catch (error) { toast(uiText("collaboration.failed", { detail: appMessage(error instanceof Error ? error.message : String(error)) })); }
     finally { pending.current = false; updateSaving(false); }
   };
-  const restoreAction = <button type="button" disabled={saving} onClick={() => void save(true)} className="settings-action mr-auto" data-tone="quiet">{uiText("collaboration.restore")}</button>;
-  const saveAction = <button type="submit" form={formId} disabled={saving || !profile.nickname.trim()} className="btn-accent rounded-[var(--radius-lg)] px-5 py-1.5 text-sm font-medium disabled:opacity-50">{uiText("ui.AgentTemplateSettings.save")}</button>;
+  const restoreAction = <button type="button" disabled={saving} onClick={async () => { if (await confirmRestoreDefaults()) await save(true); }} className="settings-action mr-auto" data-tone="quiet">{uiText("collaboration.restore")}</button>;
+  const saveAction = <button type="submit" form={formId} disabled={saving || !profile.nickname.trim()} className="settings-action btn-accent">{uiText(saving ? "settings.saving" : "settings.saveChanges")}</button>;
   return <form id={formId} noValidate aria-label={uiText("collaboration.mainChat")} className="flex flex-col gap-3" onSubmit={event => { event.preventDefault(); event.stopPropagation(); void save(); }}>
     <div className="settings-body flex flex-col gap-3">
+    <h3 className="settings-row-label">{uiText("collaboration.mainChat")}</h3>
     {warning && <p role="alert" className="text-sm text-warning break-words">{appText(warning)}</p>}
     <div className="flex items-center gap-4 shrink-0 pb-1">
       <button type="button" disabled={saving} aria-label={uiText("collaboration.changeAvatar")} title={uiText("collaboration.changeAvatar")}
@@ -96,9 +115,14 @@ function MainChatForm({ initial, initialRevision, warning, onSaved, onSavingChan
     <label className="block"><span className={labelClass}>{uiText("collaboration.mainRules")}</span>
       <textarea className={`${inputClass} em-content-input h-40 resize-none`} disabled={saving} placeholder={uiText("collaboration.instructionsPlaceholder")} value={profile.rules} onChange={event => edit({ rules: event.target.value })} /></label>
     </div>
-    {roleFooter?.restore && roleFooter.save
-      ? <>{createPortal(restoreAction, roleFooter.restore)}{createPortal(saveAction, roleFooter.save)}</>
-      : <div className="flex justify-end items-center gap-3 shrink-0">{restoreAction}{saveAction}</div>}
+    {roleFooter ? <>
+      <div>{restoreAction}</div>
+      {(dirty || saving) && createPortal(<>
+        {dirty && <span role="status" className="mr-auto text-xs text-text-secondary">{uiText("settings.unsaved.title")}</span>}
+        <button type="button" disabled={saving} onClick={async () => { if (await confirmDiscard()) cancel(); }} className="settings-action" data-tone="quiet">{uiText("common.cancel")}</button>
+        {saveAction}
+      </>, roleFooter)}
+    </> : <div className="flex justify-end items-center gap-3 shrink-0">{restoreAction}{saveAction}</div>}
   </form>;
 }
 
@@ -108,6 +132,8 @@ export function CollaborationSettings(): JSX.Element {
   const [editing, setEditing] = useState<CollaborationMode | null>(null);
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const confirmDiscard = useDiscardChanges(dirty);
   const pending = useRef(false);
   const update = useConversationStore(state => state.setConfig);
   const draft = editing ?? { name: "", scenario: "", prompt: "", defaultEnabled: false };
@@ -122,16 +148,33 @@ export function CollaborationSettings(): JSX.Element {
         : action === "restore" && editing ? await window.electronAPI.conversation.restoreMode(editing.id, editing.revision)
           : await window.electronAPI.conversation.saveMode({ ...draft, id: editing?.id || undefined });
       update(result);
+      setDirty(false);
       if (action === "restore") setEditing(result.modes.find(mode => mode.id === editing?.id) ?? null);
       else { setEditing(null); setAdding(false); }
     } catch (error) { toast(uiText("collaboration.failed", { detail: appMessage(error instanceof Error ? error.message : String(error)) })); reloadAfterConflict(); }
     finally { pending.current = false; setSaving(false); }
   };
-  const editField = (value: Partial<CollaborationMode>) => setEditing({ ...draft, id: "", builtin: false, ...editing, ...value,
-    customizedFields: [...new Set([...(editing?.customizedFields ?? []), ...(["name", "scenario"] as const).filter(key => value[key] !== undefined)])],
-  });
-  const closeEditor = () => { setAdding(false); setEditing(null); };
-  const editor = (adding || editing) && <PromptEditorDialog title={editing?.id ? modeDisplay(editing, "name") : uiText("collaboration.addMode")} onClose={closeEditor} busy={saving}>
+  const editField = (value: Partial<CollaborationMode>) => {
+    setDirty(true);
+    setEditing({ ...draft, id: "", builtin: false, ...editing, ...value,
+      customizedFields: [...new Set([...(editing?.customizedFields ?? []), ...(["name", "scenario"] as const).filter(key => value[key] !== undefined)])],
+    });
+  };
+  const closeEditor = async () => {
+    if (saving || !(await confirmDiscard())) return;
+    setAdding(false); setEditing(null); setDirty(false);
+  };
+  const deleteMode = async () => {
+    if (!editing?.id) return;
+    const confirmed = await confirmDialog({
+      title: uiText("settings.deleteMode", { name: modeDisplay(editing, "name") }),
+      message: uiText("ui.AgentTemplateSettings.thisCannotBeUndone"),
+      confirmText: uiText("ui.AgentTemplateSettings.delete"),
+      danger: true,
+    });
+    if (confirmed) await submit("delete");
+  };
+  const editor = (adding || editing) && <PromptEditorDialog title={editing?.id ? modeDisplay(editing, "name") : uiText("collaboration.addMode")} onClose={() => void closeEditor()} busy={saving}>
     <form noValidate className="flex flex-col flex-1 min-h-0" onSubmit={event => { event.preventDefault(); event.stopPropagation(); void submit("save"); }}>
     <div className="settings-body flex flex-col flex-1 min-h-0 overflow-y-auto px-6 py-4 gap-4">
     <label className="block shrink-0"><span className={labelClass}>{uiText("ui.AgentTemplateSettings.name")}</span><input disabled={saving} required maxLength={40} className={inputClass} placeholder={uiText("collaboration.modeNamePlaceholder")} value={modeDisplay(draft, "name")} onChange={event => editField({ name: event.target.value })} /></label>
@@ -145,9 +188,9 @@ export function CollaborationSettings(): JSX.Element {
     </div>
     </div>
     <div className="flex justify-end gap-3 px-4 py-2 shrink-0">
-      {editing?.builtin && <button type="button" disabled={saving} className="settings-action mr-auto" data-tone="quiet" onClick={() => void submit("restore")}>{uiText("collaboration.restore")}</button>}
-      {editing?.id && !editing.builtin && <button type="button" disabled={saving} className="settings-action mr-auto" data-tone="danger" onClick={() => void submit("delete")}>{uiText("ui.AgentTemplateSettings.delete")}</button>}
-      <button type="button" disabled={saving} className="settings-action" data-tone="quiet" onClick={() => { setAdding(false); setEditing(null); }}>{uiText("common.cancel")}</button>
+      {editing?.builtin && <button type="button" disabled={saving} className="settings-action mr-auto" data-tone="quiet" onClick={async () => { if (await confirmRestoreDefaults()) await submit("restore"); }}>{uiText("collaboration.restore")}</button>}
+      {editing?.id && !editing.builtin && <button type="button" disabled={saving} className="settings-action mr-auto" data-tone="danger" onClick={() => void deleteMode()}>{uiText("ui.AgentTemplateSettings.delete")}</button>}
+      <button type="button" disabled={saving} className="settings-action" data-tone="quiet" onClick={() => void closeEditor()}>{uiText("common.cancel")}</button>
       <button type="submit" disabled={saving || !canSave} className="settings-action btn-accent">{uiText("ui.AgentTemplateSettings.save")}</button>
     </div>
   </form></PromptEditorDialog>;

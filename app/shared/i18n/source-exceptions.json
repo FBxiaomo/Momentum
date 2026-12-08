@@ -266,7 +266,7 @@
   },
   {
     "file": "app/renderer/src/components/new-project/project-requirements.ts",
-    "text": "让 Mint 推荐",
+    "text": "让 xMo 推荐",
     "reason": "Internal deployment preferences passed to the agent, not interface text"
   },
   {

@@ -1,12 +1,13 @@
 import { uiText, useUiLocale } from "../lib/i18n";
-import { memo, useRef, useState, useCallback, useMemo, useEffect, useId } from "react";
+import { memo, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, useId } from "react";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import { createPortal } from "react-dom";
 import { useSettingsStore } from "../stores/settings-store";
-import { thinkingLevelOptions } from "../lib/thinking-options";
+import { thinkingLevelLabel, thinkingLevelOptions } from "../lib/thinking-options";
 import { useStatusStore } from "../stores/status-store";
 import { useDelegationStore } from "../stores/delegation-store";
 import { useThemeStore } from "../stores/theme-store";
-import { Select } from "./Select";
 import { Tooltip } from "./ui/Tooltip";
 import { PlanUsageButton } from "./PlanUsageButton";
 import { TodoButton } from "./TodoButton";
@@ -14,9 +15,7 @@ import { ComposerPopover } from "./ui/ComposerPopover";
 import { ProjectMenuIcon } from "./ui/ProjectMenuIcon";
 import { AgentBar } from "./AgentBar";
 import { ShellBar } from "./ShellBar";
-import { OrbitGlow } from "./OrbitGlow";
-import { SlideGlow } from "./SlideGlow";
-import { BreatheGlow } from "./BreatheGlow";
+import { ActivityGlow } from "./ActivityGlow";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { ModelGlyph } from "./ModelGlyph";
 import { formatTokenWindow } from "../lib/token-format";
@@ -231,6 +230,195 @@ function PermissionModePicker({ value, onChange }: { value: PermissionMode; onCh
 
 // 档位值与顺序共用；显示名称由当前界面语言解析。
 
+interface ModelThinkingPickerProps {
+  active: boolean;
+  chatModel: string;
+  availableModels: string[];
+  modelLabels: Record<string, string>;
+  onModelChange: (m: string) => void;
+  thinkingLevel: string;
+  thinkingCapped?: string | null;
+  thinkingLevels?: string[] | null;
+  onThinkingLevelChange: (v: string) => void;
+}
+
+/** 输入栏「模型 + 思考强度」整合选择器：单按钮呈现当前模型与思考档位，单弹层集中切换。 */
+function ModelThinkingPicker({
+  active,
+  chatModel,
+  availableModels,
+  modelLabels,
+  onModelChange,
+  thinkingLevel,
+  thinkingCapped,
+  thinkingLevels,
+  onThinkingLevelChange,
+}: ModelThinkingPickerProps): JSX.Element {
+  useUiLocale();
+  const [expanded, setExpanded] = useState(false);
+  const open = active && expanded;
+  useEffect(() => { if (!active) setExpanded(false); }, [active]);
+  const panelId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  const modelOptions = useMemo(
+    () => availableModels.map((m) => ({ value: m, label: modelLabels[m] ?? m })),
+    [availableModels, modelLabels],
+  );
+  const currentModelLabel = useMemo(() => {
+    const matched = modelOptions.find((o) => o.value === chatModel);
+    if (matched) return matched.label;
+    if (chatModel) return modelLabels[chatModel] ?? chatModel;
+    return uiText("ui.ChatInput.noModelsAvailable");
+  }, [chatModel, modelLabels, modelOptions]);
+
+  const thinkingOptions = useMemo(() => thinkingLevelOptions(thinkingLevels), [thinkingLevels]);
+  const currentThinkingLabel = thinkingLevelLabel(thinkingLevel);
+  const thinkingEnabled = thinkingLevel !== "off";
+
+  useEffect(() => {
+    if (!open) return;
+    const selected = panelRef.current?.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]');
+    const fallback = panelRef.current?.querySelector<HTMLButtonElement>("button");
+    const target = selected ?? fallback;
+    target?.focus();
+    selected?.scrollIntoView({ block: "nearest" });
+  }, [open]);
+
+  const summaryText = `${uiText("settings.providers")}: ${currentModelLabel} · ${uiText("ui.ChatInput.thinkingLevel")}: ${currentThinkingLabel}`;
+
+  return (
+    <div className="shrink-0 max-w-full min-w-0">
+      <Tooltip tip={summaryText} className="max-w-full">
+        <button
+          ref={triggerRef}
+          type="button"
+          className="model-thinking-trigger"
+          disabled={!active}
+          aria-label={summaryText}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <ModelGlyph size={14} className="model-thinking-glyph" />
+          <span className="model-thinking-model">{currentModelLabel}</span>
+          <span className="model-thinking-sep" aria-hidden="true" />
+          <span className={`model-thinking-badge ${thinkingEnabled ? "is-active" : ""}`}>
+            <ThinkingIcon className="model-thinking-brain" />
+            <span>{currentThinkingLabel}</span>
+          </span>
+          <svg
+            className={`permission-mode-chevron ${open ? "rotate-180" : ""}`}
+            width="11"
+            height="11"
+            viewBox="0 0 12 12"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 4.5 6 7.5 9 4.5" />
+          </svg>
+        </button>
+      </Tooltip>
+      {open && (
+        <ComposerPopover
+          anchor={triggerRef}
+          panel={panelRef}
+          id={panelId}
+          aria-label={`${uiText("settings.providers")} / ${uiText("ui.ChatInput.thinkingLevel")}`}
+          className="model-thinking-popover"
+          onDismiss={(reason) => {
+            setExpanded(false);
+            if (reason === "escape") triggerRef.current?.focus();
+          }}
+        >
+          {/* 模型列表区 */}
+          <div className="model-thinking-section">
+            <div className="model-thinking-section-head">
+              <ModelGlyph size={12} className="shrink-0 opacity-75" />
+              <span>{uiText("settings.providers")}</span>
+            </div>
+            <div className="model-thinking-list" role="listbox" aria-label={uiText("settings.providers")}>
+              {modelOptions.length > 0 ? modelOptions.map((opt) => {
+                const selected = opt.value === chatModel;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    title={opt.label}
+                    className={`composer-option model-thinking-option ${selected ? "is-selected" : ""}`}
+                    onClick={() => {
+                      if (selected) {
+                        setExpanded(false);
+                        triggerRef.current?.focus();
+                      } else {
+                        onModelChange(opt.value);
+                      }
+                    }}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                    {selected && (
+                      <svg
+                        className="shrink-0 text-accent"
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-label={uiText("ui.ChatInput.selected")}
+                      >
+                        <path d="m5 12 4 4L19 6" />
+                      </svg>
+                    )}
+                  </button>
+                );
+              }) : (
+                <div className="model-thinking-empty">{uiText("ui.ChatInput.noModelsAvailable")}</div>
+              )}
+            </div>
+          </div>
+          {/* 思考强度分段选择区 */}
+          <div className="model-thinking-section model-thinking-section--thinking">
+            <div className="model-thinking-section-head">
+              <ThinkingIcon className="w-3 h-3 shrink-0 opacity-75" />
+              <span>{uiText("ui.ChatInput.thinkingLevel")}</span>
+              {thinkingCapped && thinkingCapped !== thinkingLevel && (
+                <span className="model-thinking-capped">{thinkingLevelLabel(thinkingCapped)}</span>
+              )}
+            </div>
+            <div className="model-thinking-levels" role="group" aria-label={uiText("ui.ChatInput.thinkingLevel")}>
+              {thinkingOptions.map((opt) => {
+                const selected = opt.value === thinkingLevel;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={selected}
+                    className={`composer-option model-thinking-chip ${selected ? "is-selected" : ""}`}
+                    onClick={() => onThinkingLevelChange(opt.value)}
+                  >
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </ComposerPopover>
+      )}
+    </div>
+  );
+}
+
 interface AttachPreviewProps {
   attaches: AttachItem[];
   setAttaches: (a: AttachItem[] | ((prev: AttachItem[]) => AttachItem[])) => void;
@@ -289,12 +477,43 @@ export const ChatInput = memo(function ChatInput({
   projectPath, active = true, busy, attaches, setAttaches, onSend, onStop, onPaste,
   imgInputRef, docInputRef, onImgChange, onDocChange, onPreviewImage,
   permissionMode, onPermissionModeChange, chatModel, onModelChange,
-  thinkingLevel, thinkingCapped: _thinkingCapped, thinkingLevels, onThinkingLevelChange,
+  thinkingLevel, thinkingCapped, thinkingLevels, onThinkingLevelChange,
   sessionId, onStatsClick,
 }: ChatInputProps & { sessionId: string; onStatsClick: () => void }): JSX.Element {
   useUiLocale();
   const [input, setInput] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const uiFontScale = useSettingsStore((s) => s.uiFontScale);
+
+  // 输入框自适应行高（默认 1 行紧凑起步，随内容/折行/缩放平滑增高至上限后再内部滚动）
+  const syncTextareaHeight = useCallback(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const maxHeight = 220;
+    el.style.height = "auto";
+    const nextHeight = Math.min(el.scrollHeight, maxHeight);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
+  }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    syncTextareaHeight();
+  }, [input, uiFontScale, syncTextareaHeight]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let lastWidth = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      // 仅在宽度变化（窗口缩放、侧栏折叠导致折行重排）时重算高度，避免高度变化自我触发
+      if (el.clientWidth !== lastWidth) {
+        lastWidth = el.clientWidth;
+        syncTextareaHeight();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [syncTextareaHeight]);
   // 上下文窗口是模型静态属性(无需会话/网络):打开页面或切模型时主动查一次并填上,
   // 这样即使没有会话、也没有 usage 广播,圆环 hover 也能显示窗口
   useEffect(() => {
@@ -412,13 +631,7 @@ export const ChatInput = memo(function ChatInput({
     <div className="input-card">
       {/* 状态指示光效(活跃=bussy||agentActive||shellActive):三预设全 canvas 绘制,组件挂载即动画;
           参数固定(粗细/速度/拖尾为组件内部常量,仅颜色可改) */}
-      {glowActive && glowEffect !== "off" && (glowEffect === "orbit" ? (
-        <OrbitGlow colors={glowColors} />
-      ) : glowEffect === "slide" ? (
-        <SlideGlow colors={glowColors} />
-      ) : (
-        <BreatheGlow colors={glowColors} />
-      ))}
+      {glowActive && glowEffect !== "off" && <ActivityGlow preset={glowEffect} colors={glowColors} />}
       {/* Compact 蒙版 */}
       {compacting && (
         <div className="absolute inset-0 z-float rounded-[var(--radius-lg)] bg-surface/70 backdrop-blur-[2px] flex items-center justify-center">
@@ -439,7 +652,7 @@ export const ChatInput = memo(function ChatInput({
             onKeyDown={handleKeyDown}
             onPaste={onPaste}
             placeholder={compacting ? undefined : instructionPlaceholder}
-            rows={4}
+            rows={1}
             disabled={inputDisabled}
             className="chat-input"
           />
@@ -515,51 +728,40 @@ export const ChatInput = memo(function ChatInput({
         <span className="inp-gap" />
         <PlanUsageButton />
         <PermissionModePicker value={permissionMode} onChange={onPermissionModeChange} />
-        {/* 模型标签:神经网络节点图标(三点互联,带三点聚拢动效)——组件见 ModelGlyph;hover 悬浮名称(与缓存命中率一致向上) */}
-        <Tooltip tip={uiText("settings.providers")} className="shrink-0">
-          <ModelGlyph label={uiText("settings.providers")} className="inp-lbl block" style={{ marginRight: -1, marginLeft: 2 }} />
-        </Tooltip>
-        <Select
-          value={chatModel}
-          onChange={onModelChange}
-          options={availableModels.length > 0 ? availableModels.map((m) => ({ value: m, label: modelLabels[m] ?? m })) : [{ value: "", label: uiText("ui.ChatInput.noModelsAvailable") }]}
-          align="center"
-          borderless
-        />
-        {/* 思考等级标签:大脑图标(Lucide brain)——替换原「思考」文字;hover 悬浮名称(与缓存命中率一致向上) */}
-        <Tooltip tip={uiText("ui.ChatInput.thinkingLevel")} className="shrink-0">
-          <ThinkingIcon className="inp-lbl block" style={{ marginRight: -1, marginLeft: 2 }} role="img" aria-label={uiText("ui.ChatInput.thinkingLevel")}>
-            <title>{uiText("ui.ChatInput.thinkingLevel")}</title>
-          </ThinkingIcon>
-        </Tooltip>
-        <Select
-          value={thinkingLevel}
-          onChange={onThinkingLevelChange}
-          options={thinkingLevelOptions(thinkingLevels)}
-          align="center"
-          borderless
+        {/* 模型与思考强度整合选择器：收束为一个紧凑胶囊按钮与单弹层 */}
+        <ModelThinkingPicker
+          active={active}
+          chatModel={chatModel}
+          availableModels={availableModels}
+          modelLabels={modelLabels}
+          onModelChange={onModelChange}
+          thinkingLevel={thinkingLevel}
+          thinkingCapped={thinkingCapped}
+          thinkingLevels={thinkingLevels}
+          onThinkingLevelChange={onThinkingLevelChange}
         />
         {/* 上下文使用率环:点击打开统计;百分比 hover 悬浮显示(圈内不常驻数字,悬浮向上与缓存命中率一致) */}
         <Tooltip tip={ctxTip(ctxPct, ctxWindow)} className="shrink-0">
-          <div className="ctx-ring" onClick={onStatsClick} style={{ cursor: "pointer" }}>
-            <svg width="20" height="20" viewBox="0 0 20 20">
+          <button type="button" className="ctx-ring" onClick={onStatsClick} aria-label={ctxTip(ctxPct, ctxWindow)} aria-haspopup="dialog">
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
               <circle className="ctx-ring-track" cx="10" cy="10" r="8"/>
               <circle className="ctx-ring-fill" cx="10" cy="10" r="8"
                 strokeDasharray="50.27" strokeDashoffset={ctxPct === null ? 50.27 : 50.27 * (1 - ctxPct / 100)}/>
             </svg>
-          </div>
+          </button>
         </Tooltip>
-        {inputDisabled ? (
-          <button className="send-btn" disabled><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1 1l14 7-14 7 4-7-4-7z"/></svg></button>
-        ) : busy && !input.trim() && attaches.length === 0 ? (
+        {!inputDisabled && busy && !input.trim() && attaches.length === 0 ? (
           // 忙碌且无输入 → 打断按钮；有输入 → 发送按钮（插话打断）
-          <button onClick={onStop} className="stop-btn"><svg className="w-4 h-4" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1"/></svg></button>
+          <button type="button" onClick={onStop} className="stop-btn" aria-label={uiText("ui.AgentBar.stop")} title={uiText("ui.AgentBar.stop")}><svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1"/></svg></button>
         ) : (
           <button
+            type="button"
             className="send-btn"
-            disabled={!input.trim() && attaches.length === 0}
+            aria-label={uiText("ui.AskUserCard.send")}
+            title={uiText("ui.AskUserCard.send")}
+            disabled={inputDisabled || (!input.trim() && attaches.length === 0)}
             onClick={() => { onSend(input); setInput(""); textareaRef.current?.focus(); }}
-          ><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1 1l14 7-14 7 4-7-4-7z"/></svg></button>
+          ><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1 1l14 7-14 7 4-7-4-7z"/></svg></button>
         )}
       </div>
     </div>

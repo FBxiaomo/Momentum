@@ -31,7 +31,7 @@ export async function createTodoWriteTool(
     name: "todo_write",
     label: "更新步骤",
     description:
-      "全量替换本会话的步骤清单（Mint 执行追踪——给用户看的当前进度承诺）。"
+      "全量替换本会话的步骤清单（xMo 执行追踪——给用户看的当前进度承诺）。"
       + "用户要求展示进度，或工作复杂到需要持续跟踪时使用；简单工作直接执行，不按读、改、测、提交等操作次数凑阶段。"
       + "传完整清单（含已完成项，用 status 标记），不是增量 patch。"
       + "校验：1-20 项、content ≤200 字符、至多 1 项 in_progress（当前焦点唯一）；waiting 只能标在 in_progress 项上。"

@@ -1,16 +1,21 @@
-import { LanguageSelector } from "./LanguageSelector";
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { useState } from "react";
 import { useSettingsStore } from "../../stores/settings-store";
 import { useThemeStore } from "../../stores/theme-store";
 import { GlowGroupManager } from "./GlowGroupManager";
 import { ColorPickerField } from "../ColorPicker";
+import { SelectionIndicator } from "../ui/SelectionIndicator";
 
-/** 界面设置:界面语言、聊天/界面字体缩放与状态指示光效 */
+/** 外观设置涵盖主题、阅读布局与状态光效。 */
 export function AppearanceTab(): JSX.Element {
   useUiLocale();
+  const themeMode = useThemeStore(state => state.mode);
+  const setThemeMode = useThemeStore(state => state.setMode);
   const chatFontScale = useSettingsStore((s) => s.chatFontScale);
   const setChatFontScale = useSettingsStore((s) => s.setChatFontScale);
+  // 对话区宽度模式
+  const chatWidth = useSettingsStore((s) => s.chatWidth);
+  const setChatWidth = useSettingsStore((s) => s.setChatWidth);
   const uiFontScale = useSettingsStore((s) => s.uiFontScale);
   const setUiFontScale = useSettingsStore((s) => s.setUiFontScale);
   // 输入卡片光效配置
@@ -64,84 +69,90 @@ export function AppearanceTab(): JSX.Element {
   const statusColor = editMode === "light" ? statusColorLight : statusColorDark;
   const setStatusColor = editMode === "light" ? setStatusColorLight : setStatusColorDark;
 
-  const GLOW_PRESETS: Array<{ id: "orbit" | "slide" | "breathe" | "off"; label: string; desc: string }> = [
+  const GLOW_PRESETS: Array<{ id: import("../../../../shared/glow-effect").GlowEffect; label: string; desc: string }> = [
     { id: "orbit", label: uiText("ui.AppearanceTab.orbit"), desc: uiText("ui.AppearanceTab.rotatingLightAroundTheBorder") },
     { id: "slide", label: uiText("ui.AppearanceTab.topSlide"), desc: uiText("ui.AppearanceTab.lightSlidingAcrossTheTopBorder") },
     { id: "breathe", label: uiText("ui.AppearanceTab.breathe"), desc: uiText("ui.AppearanceTab.glowRadiatingOutward") },
+    { id: "dual-orbit", label: uiText("ui.AppearanceTab.dual-orbit"), desc: uiText("ui.AppearanceTab.dual-orbitDesc") },
+    { id: "aurora", label: uiText("ui.AppearanceTab.aurora"), desc: uiText("ui.AppearanceTab.auroraDesc") },
+    { id: "pulse-wave", label: uiText("ui.AppearanceTab.pulse-wave"), desc: uiText("ui.AppearanceTab.pulse-waveDesc") },
+    { id: "corners", label: uiText("ui.AppearanceTab.corners"), desc: uiText("ui.AppearanceTab.cornersDesc") },
     { id: "off", label: uiText("common.close"), desc: uiText("ui.AppearanceTab.noLightingEffect") },
   ];
 
   return (
     <div className="space-y-5">
       <section>
-        <LanguageSelector />
-      </section>
-      {/* 阅读字体:动态内容区(聊天/编辑器/Shell 输出等)百分比缩放 */}
-      <section>
-        <h3 className="text-sm font-medium text-text-secondary mb-2">{uiText("ui.AppearanceTab.readingFont")}</h3>
-        <div className="bg-surface-alt rounded-[var(--radius-lg)] px-4 py-3">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-xs text-text-primary">{uiText("ui.AppearanceTab.fontScale")}</span>
-            <span className="text-xs text-text-secondary tabular-nums">{Math.round(chatFontScale * 100)}%</span>
+        <div className="settings-row">
+          <h3 id="settings-theme" className="settings-row-copy settings-row-label">{uiText("settings.theme")}</h3>
+          <div className="settings-row-control">
+            <div className="settings-segments" role="group" aria-labelledby="settings-theme">
+              <SelectionIndicator value={themeMode} className="settings-segment-indicator" />
+              {(["auto", "light", "dark"] as const).map(mode => (
+                <button key={mode} type="button" aria-pressed={themeMode === mode} onClick={() => setThemeMode(mode)}>
+                  {uiText(mode === "auto" ? "settings.followSystem" : mode === "light" ? "ui.AppearanceTab.light" : "ui.AppearanceTab.dark")}
+                </button>
+              ))}
+            </div>
           </div>
-          <input
-            type="range"
-            min="0.9"
-            max="1.3"
-            step="0.05"
-            value={chatFontScale}
-            onChange={(e) => setChatFontScale(Number(e.target.value))}
-            className="w-full accent-accent"
-          />
-          <div className="flex justify-between text-[length:var(--text-3xs)] text-text-muted mt-0.5">
-            <span>{uiText("ui.AppearanceTab.small")}</span>
-            <span>{uiText("ui.AppearanceTab.default100")}</span>
-            <span>{uiText("ui.AppearanceTab.large")}</span>
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <label htmlFor="settings-reading-font" className="settings-row-label">{uiText("ui.AppearanceTab.readingFont")}</label>
+            <p className="settings-row-description">{uiText("ui.AppearanceTab.scaleChatTextCodeBlocksTheEditor")}</p>
           </div>
-          <p className="text-[length:var(--text-2xs)] text-text-secondary mt-1">{uiText("ui.AppearanceTab.scaleChatTextCodeBlocksTheEditor")}</p>
+          <div className="settings-row-control flex items-center gap-3">
+            <input id="settings-reading-font" type="range" min="0.9" max="1.3" step="0.05" value={chatFontScale}
+              onChange={event => setChatFontScale(Number(event.target.value))} className="min-w-0 flex-1 accent-accent" />
+            <output htmlFor="settings-reading-font" className="w-12 text-right text-xs tabular-nums">{Math.round(chatFontScale * 100)}%</output>
+          </div>
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <label htmlFor="settings-interface-font" className="settings-row-label">{uiText("ui.AppearanceTab.interfaceFont")}</label>
+            <p className="settings-row-description">{uiText("ui.AppearanceTab.scaleFileListsSidebarsButtonsAndDialogs")}</p>
+          </div>
+          <div className="settings-row-control flex items-center gap-3">
+            <input id="settings-interface-font" type="range" min="0.9" max="1.3" step="0.05" value={uiFontScale}
+              onChange={event => setUiFontScale(Number(event.target.value))} className="min-w-0 flex-1 accent-accent" />
+            <output htmlFor="settings-interface-font" className="w-12 text-right text-xs tabular-nums">{Math.round(uiFontScale * 100)}%</output>
+          </div>
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <h3 id="settings-chat-width" className="settings-row-label">{uiText("ui.AppearanceTab.chatWidth")}</h3>
+            <p className="settings-row-description">{uiText("ui.AppearanceTab.chatWidthHint")}</p>
+          </div>
+          <div className="settings-row-control">
+            <div className="settings-segments" role="group" aria-labelledby="settings-chat-width">
+              <SelectionIndicator value={chatWidth} className="settings-segment-indicator" />
+              {(["compact", "wide"] as const).map(mode => (
+                <button key={mode} type="button" aria-pressed={chatWidth === mode} onClick={() => setChatWidth(mode)}>
+                  {uiText(mode === "compact" ? "ui.AppearanceTab.chatWidthCompact" : "ui.AppearanceTab.chatWidthWide")}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </section>
-
-      {/* 界面字体:百分比缩放统一控制 UI 骨架 */}
-      <section>
-        <h3 className="text-sm font-medium text-text-secondary mb-2">{uiText("ui.AppearanceTab.interfaceFont")}</h3>
-        <div className="bg-surface-alt rounded-[var(--radius-lg)] px-4 py-3">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-xs text-text-primary">{uiText("ui.AppearanceTab.fontScale")}</span>
-            <span className="text-xs text-text-secondary tabular-nums">{Math.round(uiFontScale * 100)}%</span>
-          </div>
-          <input
-            type="range"
-            min="0.9"
-            max="1.3"
-            step="0.05"
-            value={uiFontScale}
-            onChange={(e) => setUiFontScale(Number(e.target.value))}
-            className="w-full accent-accent"
-          />
-          <div className="flex justify-between text-[length:var(--text-3xs)] text-text-muted mt-0.5">
-            <span>{uiText("ui.AppearanceTab.small")}</span>
-            <span>{uiText("ui.AppearanceTab.default100")}</span>
-            <span>{uiText("ui.AppearanceTab.large")}</span>
-          </div>
-          <p className="text-[length:var(--text-2xs)] text-text-secondary mt-1">{uiText("ui.AppearanceTab.scaleFileListsSidebarsButtonsAndDialogs")}</p>
-        </div>
-      </section>
-
-      {/* 状态指示光效 */}
-      <section>
-        <h3 className="text-sm font-medium text-text-secondary mb-2">{uiText("ui.AppearanceTab.statusLighting")}</h3>
-        <div className="bg-surface-alt rounded-[var(--radius-lg)] px-4 py-3 space-y-4">
+      <figure className="rounded-[var(--radius-lg)] bg-surface-alt px-4 py-3">
+        <figcaption className="text-xs font-medium text-text-secondary">{uiText("settings.readingPreview")}</figcaption>
+        <p className="settings-reading-example" data-width={chatWidth} style={{ fontSize: `${chatFontScale * 0.9}rem` }}>
+          {uiText("settings.readingExample")}
+        </p>
+      </figure>
+      <details className="settings-lighting">
+        <summary>{uiText("ui.AppearanceTab.statusLighting")}</summary>
+        <div className="pt-4 space-y-4">
           {/* 亮/暗编辑模式切换 */}
-          <div className="inline-flex rounded-[var(--radius-lg)] overflow-hidden bg-surface">
+          <div className="settings-segments" role="group" aria-label={uiText("ui.AppearanceTab.statusLighting")}>
+            <SelectionIndicator value={editMode} className="settings-segment-indicator" />
             {(["light", "dark"] as const).map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => setEditMode(m)}
-                className={`px-4 py-1.5 text-xs transition-all ${
-                  editMode === m ? "bg-accent-soft text-accent font-medium" : "text-text-secondary em-hover-control"
-                }`}
+                aria-pressed={editMode === m}
               >
                 {m === "light" ? uiText("ui.AppearanceTab.light") : uiText("ui.AppearanceTab.dark")}
               </button>
@@ -151,11 +162,12 @@ export function AppearanceTab(): JSX.Element {
           {/* 输入卡片光效预设 */}
           <div>
             <span className="text-xs text-text-primary block mb-2">{uiText("ui.AppearanceTab.inputCardEffect")}</span>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="settings-lighting-grid gap-2">
               {GLOW_PRESETS.map((p) => (
                 <button
                   key={p.id}
                   type="button"
+                  aria-pressed={glowEffect === p.id}
                   onClick={() => setGlowEffect(p.id)}
                   className={`text-left px-3 py-2 rounded-[var(--radius-lg)] transition-all ${
                     glowEffect === p.id
@@ -173,7 +185,7 @@ export function AppearanceTab(): JSX.Element {
           {/* 颜色设置:输入卡片光效色与状态文本色两组配置并排(原分散在两处,右侧留白大) */}
           <div>
             <span className="text-xs text-text-primary block mb-2">{uiText("ui.AppearanceTab.colorSettings")}</span>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="settings-lighting-grid gap-4">
               {/* 输入卡片光效颜色:单色/多色模式切换(当前编辑模式);参数固定(粗细/速度/拖尾为组件常量) */}
               <div className="space-y-2">
                 <span className="text-[length:var(--text-2xs)] text-text-secondary block">{uiText("ui.AppearanceTab.inputCardEffectColors")}</span>
@@ -181,15 +193,14 @@ export function AppearanceTab(): JSX.Element {
                   <p className="text-[length:var(--text-2xs)] text-text-muted">{uiText("ui.AppearanceTab.lightingDisabled")}</p>
                 ) : (
                   <>
-                    <div className="inline-flex rounded-[var(--radius-lg)] overflow-hidden bg-surface">
+                    <div className="settings-segments settings-segments--compact" role="group" aria-label={uiText("ui.AppearanceTab.inputCardEffectColors")}>
+                      <SelectionIndicator value={glowColorMode} className="settings-segment-indicator" />
                       {(["solid", "multi"] as const).map((m) => (
                         <button
                           key={m}
                           type="button"
+                          aria-pressed={glowColorMode === m}
                           onClick={() => setGlowColorMode(m)}
-                          className={`px-3 py-1 text-xs transition-all ${
-                            glowColorMode === m ? "bg-accent-soft text-accent font-medium" : "text-text-secondary em-hover-control"
-                          }`}
                         >
                           {m === "solid" ? uiText("ui.AppearanceTab.singleColor") : uiText("ui.AppearanceTab.multipleColors")}
                         </button>
@@ -210,15 +221,14 @@ export function AppearanceTab(): JSX.Element {
               {/* 状态文本颜色:单色/流光模式切换 */}
               <div className="space-y-2">
                 <span className="text-[length:var(--text-2xs)] text-text-secondary block">{uiText("ui.AppearanceTab.statusTextColor")}</span>
-                <div className="inline-flex rounded-[var(--radius-lg)] overflow-hidden bg-surface">
+                <div className="settings-segments settings-segments--compact" role="group" aria-label={uiText("ui.AppearanceTab.statusTextColor")}>
+                  <SelectionIndicator value={statusTextStyle} className="settings-segment-indicator" />
                   {(["solid", "shimmer"] as const).map((s) => (
                     <button
                       key={s}
                       type="button"
+                      aria-pressed={statusTextStyle === s}
                       onClick={() => setStatusTextStyle(s)}
-                      className={`px-3 py-1 text-xs transition-all ${
-                        statusTextStyle === s ? "bg-accent-soft text-accent font-medium" : "text-text-secondary em-hover-control"
-                      }`}
                     >
                       {s === "solid" ? uiText("ui.AppearanceTab.singleColor") : uiText("ui.AppearanceTab.shimmer")}
                     </button>
@@ -236,7 +246,7 @@ export function AppearanceTab(): JSX.Element {
             </div>
           </div>
         </div>
-      </section>
+      </details>
     </div>
   );
 }

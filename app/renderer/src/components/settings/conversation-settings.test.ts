@@ -13,6 +13,7 @@ import { AgentTemplateSettings } from "../AgentTemplateSettings";
 import { CollaborationModePicker } from "../CollaborationModePicker";
 import { useConversationStore } from "../../stores/conversation-store";
 import { SettingsDialog } from "../SettingsDialog";
+import { ConfirmHost } from "../ui/ConfirmDialog";
 import { useCollaborationModes } from "../../hooks/useCollaborationModes";
 
 let host: HTMLDivElement, root: Root;
@@ -326,17 +327,35 @@ it("freezes a draft selection while creation is pending, unlocks on failure, and
 
 it("keeps the inline profile mounted while saving and releases settings navigation after failure",async()=>{
  let fail!:(error:Error)=>void;saveMain.mockImplementationOnce(()=>new Promise((_done,reject)=>{fail=reject;}));
- const close=vi.fn();await act(async()=>root.render(createElement(SettingsDialog,{open:true,initialTab:'agent',onClose:close})));
- const form=host.querySelector('form[aria-label="主对话"]')!;await input(form.querySelectorAll('textarea')[1]!,'Inline draft protected');
+ const close=vi.fn();await act(async()=>root.render([
+   createElement(SettingsDialog,{key:"settings",open:true,initialTab:'agent',onClose:close}),
+   createElement(ConfirmHost,{key:"confirm"}),
+ ]));
+ const panel=document.querySelector(".settings-panel-v3")!;
+ expect(panel.querySelector(".settings-footer")!.childElementCount).toBe(0);
+ const form=panel.querySelector('form[aria-label="主对话"]')!;await input(form.querySelectorAll('textarea')[1]!,'Inline draft protected');
+ expect(panel.querySelector(".settings-footer")!.textContent).toContain("保存更改");
  await act(async()=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
- expect([...host.querySelectorAll<HTMLButtonElement>('.settings-header-tab,.settings-header .dialog-close-button')].every(button=>button.disabled)).toBe(true);
- expect([...host.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='协作模式')!.disabled).toBe(true);
+ expect([...panel.querySelectorAll<HTMLButtonElement>('.settings-nav-button,.settings-header .dialog-close-button')].every(button=>button.disabled)).toBe(true);
+ expect([...panel.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='协作模式')!.disabled).toBe(true);
  await act(async()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
  expect(close).not.toHaveBeenCalled();expect(form.isConnected).toBe(true);
  await act(async()=>fail(new Error('synthetic inline save failure')));
  expect(form.querySelectorAll('textarea')[1]!.value).toBe('Inline draft protected');
- expect(host.querySelector<HTMLButtonElement>('.settings-header .dialog-close-button')!.disabled).toBe(false);
- await act(async()=>host.querySelector<HTMLButtonElement>('.settings-header .dialog-close-button')!.click());expect(close).toHaveBeenCalledOnce();
+ const about = [...panel.querySelectorAll<HTMLButtonElement>(".settings-nav-button")].find(button => button.textContent === "关于与更新")!;
+ await act(async()=>about.click());
+ const resolveDiscard = async (label: string) => act(async () => {
+   const button = [...document.querySelectorAll("button")].find(button => button.textContent === label)!;
+   expect(button).toBeDefined();
+   button.click();
+ });
+ await resolveDiscard("继续编辑");
+ expect(form.isConnected).toBe(true);
+ expect(close).not.toHaveBeenCalled();
+ expect(panel.querySelector<HTMLButtonElement>('.settings-header .dialog-close-button')!.disabled).toBe(false);
+ await act(async()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
+ await resolveDiscard("放弃更改");
+ expect(close).toHaveBeenCalledOnce();
 });
 it("does not confuse temporary send blocking with a created conversation",async()=>{
  const get=vi.fn(async()=>['ui-design']);window.electronAPI.conversation.getModes=get;

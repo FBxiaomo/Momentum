@@ -1,9 +1,11 @@
 import { useTranslation } from "react-i18next";
 import "../../lib/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useSettingsStore } from "../../stores/settings-store";
 import { EnvPanel } from "../env/EnvPanel";
 import { PiImportSection } from "./PiImport";
+import { LanguageSelector } from "./LanguageSelector";
+import { confirmDialog } from "../ui/ConfirmDialog";
 
 // ── Cache Management ──────────────────────────────────────────────────────────
 
@@ -16,137 +18,176 @@ function CacheManagementSection(): JSX.Element {
   const [clearing, setClearing] = useState(false);
   const [updateSize, setUpdateSize] = useState<number | null>(null);
   const [uploadSize, setUploadSize] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const pending = useRef(false);
 
-  const scan = () => {
-    window.electronAPI?.app?.updateCacheSize?.().then(setUpdateSize).catch(() => {});
-    window.electronAPI?.upload?.stats?.().then((s) => setUploadSize(s.totalSize)).catch(() => {});
-  };
-  useEffect(() => { scan(); }, []);
+  useEffect(() => {
+    let active = true;
+    const app = window.electronAPI?.app;
+    app?.updateCacheSize?.().then(size => { if (active) setUpdateSize(size); }).catch(() => { if (active) setUpdateSize(-1); });
+    window.electronAPI?.upload?.stats?.().then(stats => { if (active) setUploadSize(stats.totalSize); }).catch(() => { if (active) setUploadSize(-1); });
+    return () => { active = false; };
+  }, []);
 
   const handleClear = async () => {
-    setClearing(true);
-    await window.electronAPI?.app?.clearUpdateCache?.();
-    await scan();
-    setClearing(false);
+    if (pending.current || !updateSize || updateSize < 0) return;
+    pending.current = true;
+    try {
+      const confirmed = await confirmDialog({
+        title: t("settings.maintenance.clearInstaller"),
+        message: t("settings.maintenance.clearInstallerHint", { size: formatMB(updateSize) }),
+        confirmText: t("settings.maintenance.clearInstaller"),
+        danger: true,
+      });
+      if (!confirmed) return;
+      setClearing(true);
+      setError("");
+      const result = await window.electronAPI.app.clearUpdateCache();
+      if (result.errors.length) setError(t("settings.maintenance.clearFailed"));
+      setUpdateSize(await window.electronAPI.app.updateCacheSize());
+    } catch {
+      setError(t("settings.maintenance.clearFailed"));
+    } finally {
+      setClearing(false);
+      pending.current = false;
+    }
   };
+  const sizeText = (size: number | null) => size === null ? t("settings.scanning")
+    : size < 0 ? t("settings.maintenance.scanFailed")
+    : size === 0 ? t("settings.noCache")
+    : formatMB(size);
 
   return (
     <section>
-      <h3 className="text-sm font-medium text-text-secondary mb-2">{t("settings.cache")}</h3>
-      <div className="bg-surface-alt rounded-[var(--radius-lg)] overflow-hidden">
+      <h3 className="settings-row-label">{t("settings.cache")}</h3>
+      <div>
 
-        <div className="px-4 py-3 flex items-center justify-between em-hover-row transition-shadow">
+        <div className="settings-row">
           <div>
-            <h4 className="text-xs font-medium text-text-secondary">{t("settings.installerCache")}</h4>
-            {updateSize === null ? (
-              <p className="text-[length:var(--text-11)] text-text-muted">{t("settings.scanning")}</p>
-            ) : updateSize > 0 ? (
-              <p className="text-[length:var(--text-11)] text-text-secondary">{formatMB(updateSize)}</p>
-            ) : (
-              <p className="text-[length:var(--text-11)] text-text-muted">{t("settings.noCache")}</p>
-            )}
+            <h4 className="text-xs font-medium text-text-primary">{t("settings.installerCache")}</h4>
+            <p className="settings-row-description" role="status">{sizeText(updateSize)}</p>
           </div>
           {updateSize !== null && updateSize > 0 && (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
                 className="settings-action"
                 onClick={handleClear}
                 disabled={clearing}
               >
-                {clearing ? t("settings.clearing") : t("settings.clearCache")}
+                {clearing ? t("settings.clearing") : t("settings.maintenance.clearInstaller")}
               </button>
               <button
-                className="settings-action"
+                type="button"
+                className="settings-action" data-tone="quiet"
                 onClick={() => window.electronAPI?.app?.openUpdateCache?.()}
               >
-                {t("common.folder")}
+                {t("common.openFolder")}
               </button>
             </div>
           )}
         </div>
 
-        <div className="px-4 py-3 flex items-center justify-between em-hover-row transition-shadow">
+        <div className="settings-row">
           <div>
-            <h4 className="text-xs font-medium text-text-secondary">{t("settings.uploadCache")}</h4>
-            {uploadSize === null ? (
-              <p className="text-[length:var(--text-11)] text-text-muted">{t("settings.scanning")}</p>
-            ) : uploadSize > 0 ? (
-              <p className="text-[length:var(--text-11)] text-text-secondary">{formatMB(uploadSize)}</p>
-            ) : (
-              <p className="text-[length:var(--text-11)] text-text-muted">{t("settings.noCache")}</p>
-            )}
+            <h4 className="text-xs font-medium text-text-primary">{t("settings.uploadCache")}</h4>
+            <p className="settings-row-description">{sizeText(uploadSize)}</p>
           </div>
           {uploadSize !== null && uploadSize > 0 && (
             <button
-              className="settings-action"
+              type="button"
+              className="settings-action" data-tone="quiet"
               onClick={() => window.electronAPI?.upload?.openDir?.()}
             >
               {t("common.openFolder")}
             </button>
           )}
         </div>
+        {error && <p role="alert" className="text-xs text-danger">{error}</p>}
 
       </div>
     </section>
   );
 }
 
-/** 通用设置:默认项目路径 / 压缩阈值 / 缓存 / 环境检测 / 原生 pi 配置导入 */
-export function GeneralTab({ environmentTarget }: { environmentTarget?: string }): JSX.Element {
+export function GeneralTab(): JSX.Element {
   const { t } = useTranslation();
-  const {
-    defaultProjectDir,
-    contextThreshold,
-    setDefaultProjectDir,
-    setContextThreshold,
-  } = useSettingsStore();
-
-  const environment = <EnvPanel focusId={environmentTarget} />;
+  const id = useId();
+  const { defaultProjectDir, setDefaultProjectDir } = useSettingsStore();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef<Promise<void> | null>(null);
+  const pickerOpen = useRef(false);
+  const saveDirectory = async (value: string) => {
+    if (pending.current) return;
+    if (value === useSettingsStore.getState().defaultProjectDir) { setDraft(null); return; }
+    setDraft(value);
+    setSaving(true);
+    setError("");
+    const write = setDefaultProjectDir(value);
+    pending.current = write;
+    try {
+      await write;
+    } catch {
+      setError(t("settings.saveFailed"));
+    } finally {
+      if (pending.current === write) {
+        pending.current = null;
+        setDraft(null);
+        setSaving(false);
+      }
+    }
+  };
+  const browse = async () => {
+    if (pickerOpen.current) return;
+    pickerOpen.current = true;
+    setBrowsing(true);
+    try {
+      const directory = await window.electronAPI.dialog.openDirectory();
+      if (directory) {
+        await pending.current?.catch(() => {});
+        await saveDirectory(directory);
+      }
+    } catch {
+      setError(t("settings.directoryPickerFailed"));
+    } finally {
+      pickerOpen.current = false;
+      setBrowsing(false);
+    }
+  };
   return (
-    <div className="space-y-5">
-      {environmentTarget && environment}
-
-      {/* 路径 */}
-      <section>
-        <h3 className="text-sm font-medium text-text-secondary mb-2">{t("settings.defaultProjectDir")}</h3>
-        <div className="bg-surface-alt rounded-[var(--radius-lg)] px-4 py-3">
-          <input
-            className="em-input w-full px-3 py-2 text-text-primary text-sm"
-            placeholder="~/MomentumProject"
-            value={defaultProjectDir}
-            onChange={(e) => setDefaultProjectDir(e.target.value)}
-          />
-          <p className="text-[length:var(--text-2xs)] text-text-secondary mt-0.5">{t("settings.defaultProjectDirHint")}</p>
+    <div>
+      <LanguageSelector inSettings />
+      <form className="settings-row" onSubmit={event => { event.preventDefault(); void saveDirectory(draft ?? defaultProjectDir); }}>
+        <div className="settings-row-copy">
+          <label htmlFor={id} className="settings-row-label">{t("settings.defaultProjectDir")}</label>
+          <p id={`${id}-hint`} className="settings-row-description">{t("settings.defaultProjectDirHint")}</p>
         </div>
-      </section>
-
-      {/* Context threshold */}
-      <section>
-        <h3 className="text-sm font-medium text-text-secondary mb-2">{t("settings.contextThreshold")}</h3>
-        <div className="bg-surface-alt rounded-[var(--radius-lg)] px-4 py-3">
-          <div className="flex items-center gap-3">
-            <input
-              type="range"
-              min="60"
-              max="80"
-              step="5"
-              value={contextThreshold}
-              onChange={(e) => setContextThreshold(Number(e.target.value))}
-              className="flex-1 accent-accent"
-            />
-            <span className="text-sm text-text-primary font-medium w-10 text-right">{contextThreshold}%</span>
+        <div className="settings-row-control">
+          <div className="flex flex-wrap items-center gap-2">
+            <input id={id} aria-describedby={`${id}-hint`} className="em-input min-w-32 flex-1 px-3 py-2 text-text-primary text-sm"
+              placeholder="~/MomentumProject" value={draft ?? defaultProjectDir} readOnly={saving || browsing} data-save-on-blur
+              onChange={event => setDraft(event.target.value)}
+              onBlur={() => { if (draft !== null && !pending.current) void saveDirectory(draft); }} />
+            <button type="button" className="settings-action" disabled={browsing} onClick={() => void browse()}>
+              {t("ui.PiImport.chooseDirectory")}
+            </button>
           </div>
-          <p className="text-[length:var(--text-11)] text-text-secondary mt-1">{t("settings.contextThresholdHint")}</p>
+          {error && <p role="alert" className="mt-1 text-xs text-danger">{error}</p>}
+          {saving && <p role="status" className="mt-1 text-xs text-text-secondary">{t("settings.saving")}</p>}
         </div>
-      </section>
+      </form>
+    </div>
+  );
+}
 
-      {/* 更新缓存 */}
+export function MaintenanceTab({ environmentTarget }: { environmentTarget?: string }): JSX.Element {
+  return (
+    <div className="space-y-6">
+      <EnvPanel focusId={environmentTarget} />
       <CacheManagementSection />
-
-      {/* 环境检测 */}
-      {!environmentTarget && environment}
-
-      {/* 原生 pi 配置导入（手动触发；引导页 Step 2 是同一份流程的自动探测形态） */}
       <PiImportSection />
     </div>
   );

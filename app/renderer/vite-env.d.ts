@@ -614,7 +614,8 @@ interface ElectronAPI {
       chatFontLevel?: number;
       chatFontScale?: number;
       uiFontScale?: number;
-      glowEffect?: "orbit" | "slide" | "breathe" | "off";
+      chatWidth?: "compact" | "wide";
+      glowEffect?: import("../shared/glow-effect").GlowEffect;
       glowColorMode?: "solid" | "multi";
       glowColorLight?: string;
       glowColorDark?: string;

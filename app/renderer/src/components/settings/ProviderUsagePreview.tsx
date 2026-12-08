@@ -6,6 +6,7 @@ import { formatPlanLabel } from "@shared/codex-quota";
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { formatDate, formatNumber } from "../../lib/locale-format";
 import { registerOverlay } from "../../lib/overlay-stack";
+import { registerLocalEscape } from "../ui/Modal";
 import { formatUsageValue } from "../ProviderUsageSection";
 
 type Snapshot = Extract<AccountUsageResult, {ok:true}>;
@@ -115,14 +116,11 @@ function UsagePreview({ config }: { config: ProviderConfig }): JSX.Element {
     window.addEventListener("resize", place);
     const onScroll = (event: Event) => { if (!panel.current?.contains(event.target as Node)) close(); };
     window.addEventListener("scroll", onScroll, true);
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); dismiss(); }
-    };
     const onDown = (event: MouseEvent) => { if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) close(); };
-    window.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onDown);
     const unregister = registerOverlay(panel.current);
-    return () => { observer?.disconnect(); unregister(); window.removeEventListener("resize", place); window.removeEventListener("scroll", onScroll, true); window.removeEventListener("keydown", onKey, true); document.removeEventListener("mousedown", onDown); };
+    const unregisterEscape = trigger.current ? registerLocalEscape(trigger.current, dismiss) : undefined;
+    return () => { observer?.disconnect(); unregister(); unregisterEscape?.(); window.removeEventListener("resize", place); window.removeEventListener("scroll", onScroll, true); document.removeEventListener("mousedown", onDown); };
   }, [open, close, dismiss]);
 
   const rows: AccountUsageRow[] = snapshot?.rows ?? accountUsageLabels(config)!.map(label => ({id:label, label, unit:"usedPercent" as const}));

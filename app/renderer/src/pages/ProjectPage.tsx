@@ -462,8 +462,8 @@ export function ProjectPage(): JSX.Element {
         onOpenProject={handleOpenProject}
         onRenameProject={projectId && projectExists ? handleRenameProject : undefined}
         settingsOpen={showSettings}
-        onSettings={() => { setEnvironmentTarget(undefined); setSettingsTab(undefined); setShowSettings(true); }}
-        onEnvironmentRepair={id => { setEnvironmentTarget(id); setSettingsTab("general"); setShowSettings(true); }}
+        onSettings={page => { setEnvironmentTarget(undefined); setSettingsTab(page); setShowSettings(true); }}
+        onEnvironmentRepair={id => { setEnvironmentTarget(id); setSettingsTab("maintenance"); setShowSettings(true); }}
       />
 
       <main className="main-area">

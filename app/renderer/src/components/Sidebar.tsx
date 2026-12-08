@@ -36,7 +36,7 @@ interface SidebarProps {
   onNewProject?: () => void;
   onOpenProject?: () => void;
   onRenameProject?: () => void;
-  onSettings?: () => void;
+  onSettings?: (page?: "about") => void;
   settingsOpen?: boolean;
   onEnvironmentRepair?: (id: string) => void;
   onShowUpdate?: () => void;
@@ -50,6 +50,44 @@ export function Sidebar({
   onSettings, settingsOpen, onEnvironmentRepair,
 }: SidebarProps): JSX.Element {
   const { t, i18n } = useTranslation();
+  const [narrowViewport, setNarrowViewport] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 780px)").matches,
+  );
+  // 宽屏下用户显式选择的收起偏好；切回宽屏时按此恢复
+  const wideCollapsedRef = useRef(false);
+  const [collapsed, setCollapsed] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 780px)").matches,
+  );
+  const isOverlayOpen = narrowViewport && !collapsed;
+
+  // 窄窗（<= 780px）自动折叠侧边栏，拉宽后自动恢复宽屏态，让半屏/小窗拥有充裕的对话宽度
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 780px)");
+    const onChange = (e: MediaQueryListEvent) => {
+      setNarrowViewport(e.matches);
+      if (e.matches) {
+        setMenuOpen(false);
+        setDrawerOpen(false);
+        setToolboxOpen(false);
+        setCollapsed(true);
+      } else {
+        setCollapsed(wideCollapsedRef.current);
+      }
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  // 窄窗悬浮展开态支持按 Escape 收起
+  useEffect(() => {
+    if (!isOverlayOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCollapsed(true);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [isOverlayOpen]);
   const [activeTab, setActiveTab] = useState<SidebarTab>("sessions");
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("tasks");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -67,7 +105,7 @@ export function Sidebar({
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const newProjectRef = useRef<HTMLButtonElement>(null);
   const creationGuide = useProjectCreationGuide(projectId);
-  const mobileGuide = useMobileConnectionGuide(creationGuide.active || toolboxOpen || devicePanelOpen || mobilePanelOpen || menuOpen || drawerOpen);
+  const mobileGuide = useMobileConnectionGuide(collapsed || creationGuide.active || toolboxOpen || devicePanelOpen || mobilePanelOpen || menuOpen || drawerOpen);
   const drawerRef = useRef<HTMLDivElement>(null);
   const segRef = useRef<HTMLDivElement>(null);
 
@@ -94,9 +132,10 @@ export function Sidebar({
   const dotUnread = updateInfo?.version != null && updateInfo.version !== readVersion("dot");
   const bubbleUnread = updateInfo?.downloaded && updateInfo.version != null && updateInfo.version !== readVersion("bubble");
   const environment = useEnvironmentNotice();
-  const showDot = Boolean(environment.id) || (!!dotUnread && !bubbleUnread);
+  const showDot = Boolean(environment.id) || (collapsed ? dotUnread || bubbleUnread : dotUnread && !bubbleUnread);
   const openEnvironment = () => {
     if (!environment.id) return;
+    settingsButtonRef.current?.focus();
     environment.dismiss();
     onEnvironmentRepair?.(environment.id);
   };
@@ -107,7 +146,7 @@ export function Sidebar({
       markRead("bubble", updateInfo.version);
     }
     if (environment.id && onEnvironmentRepair) openEnvironment();
-    else onSettings?.();
+    else onSettings?.(dotUnread || bubbleUnread ? "about" : undefined);
   };
 
   // 点击下拉菜单以外区域 → 关闭
@@ -154,6 +193,7 @@ export function Sidebar({
   }, [drawerOpen, drawerTab, i18n.resolvedLanguage]);
 
   const mode = useThemeStore((s) => s.mode);
+  const themeLabel = `${t("settings.appearance")}: ${mode === "auto" ? t("settings.followSystem") : mode === "light" ? t("ui.AppearanceTab.light") : t("ui.AppearanceTab.dark")}`;
   const toggleTheme = useCallback(() => {
     useThemeStore.getState().toggle();
   }, []);
@@ -180,10 +220,30 @@ export function Sidebar({
 
   const projectDeleted = !projectExists && !!projectId;
 
+  const handleSessionSelect = useCallback((id: string) => {
+    onSessionClick?.(id);
+    if (narrowViewport) setCollapsed(true);
+  }, [onSessionClick, narrowViewport]);
+
+  const handleNewSessionClick = useCallback(() => {
+    onNewSession?.();
+    if (narrowViewport) setCollapsed(true);
+  }, [onNewSession, narrowViewport]);
+
+  const handleFileSelect = useCallback((filePath: string, fileName: string) => {
+    onFileClick?.(filePath, fileName);
+    if (narrowViewport) setCollapsed(true);
+  }, [onFileClick, narrowViewport]);
+
   return (
-    <aside className="sidebar">
-      {/* Drag strip — macOS 窗口按钮由系统渲染，此处仅占位 */}
-      <div className="sb-drag-strip" />
+    <>
+    {/* 窄窗下常驻 48px 占位，侧边栏始终悬浮固定定位，避免展开/收起过渡时挤动对话页面 */}
+    {narrowViewport && <div className="sidebar-overlay-spacer" aria-hidden="true" />}
+    {isOverlayOpen && <div className="sidebar-overlay-scrim" aria-hidden="true" onClick={() => setCollapsed(true)} />}
+    <aside className={`sidebar${narrowViewport ? " sidebar-narrow" : ""}${collapsed ? " sidebar-collapsed" : ""}${isOverlayOpen ? " sidebar-overlay" : ""}`}>
+      <div className="sb-drag-strip">
+        <span role="img" aria-label="Momentum" className={collapsed ? "sb-brand sb-brand-mark" : "sb-brand sb-brand-wordmark"} />
+      </div>
 
       {/* Project name + actions */}
       <div className="sb-project-area">
@@ -232,10 +292,32 @@ export function Sidebar({
             </div>
           )}
         </div>
+        <button
+          type="button" className="sb-menu-btn sb-collapse-toggle"
+          title={t(collapsed ? "nav.expandSidebar" : "nav.collapseSidebar")}
+          aria-label={t(collapsed ? "nav.expandSidebar" : "nav.collapseSidebar")}
+          aria-expanded={!collapsed} aria-controls="workspace-sidebar-body"
+          onClick={() => {
+            setMenuOpen(false);
+            setDrawerOpen(false);
+            setToolboxOpen(false);
+            setCollapsed((value) => {
+              const next = !value;
+              if (!narrowViewport) wideCollapsedRef.current = next;
+              return next;
+            });
+          }}
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="4.5" width="18" height="15" rx="2.5" /><path d="M9 5v14" />
+            <path d={collapsed ? "m13 9 3 3-3 3" : "m16 9-3 3 3 3"} />
+          </svg>
+        </button>
       </div>
 
       {creationGuide.active && <ProjectCreationGuide target={menuOpen ? newProjectRef : menuButtonRef} menuOpen={menuOpen} onClose={creationGuide.dismiss} />}
 
+      <div id="workspace-sidebar-body" className="sb-body-layout" hidden={collapsed}>
       {/* Tabs: 会话 | 文件 */}
       <div className="sb-tabs">
         <SelectionIndicator value={activeTab} />
@@ -249,14 +331,14 @@ export function Sidebar({
         <div className={activeTab === "sessions" ? "sb-session-lists flex flex-col min-h-0 flex-1" : "hidden"}>
           <SessionBar
             projectPath={projectPath}
-            onSessionClick={onSessionClick}
-            onNewSession={onNewSession}
+            onSessionClick={handleSessionSelect}
+            onNewSession={handleNewSessionClick}
             refreshKey={(sessionRefreshKey ?? 0) + archivedRefresh + sessionRefresh}
             onRestored={() => setArchivedRefresh((v) => v + 1)}
           />
           <SessionHistory
             projectPath={projectPath}
-            onSessionClick={onSessionClick}
+            onSessionClick={handleSessionSelect}
             onSessionDelete={onSessionDelete}
             activeSessionId={activeSessionId}
             refreshKey={(sessionRefreshKey ?? 0) + archivedRefresh + sessionRefresh}
@@ -268,7 +350,7 @@ export function Sidebar({
         <div className={activeTab === "files" ? undefined : "hidden"}>
           <FileTreePanel
             projectPath={projectPath}
-            onFileClick={onFileClick}
+            onFileClick={handleFileSelect}
             refreshToken={fileRefresh}
           />
         </div>
@@ -285,20 +367,21 @@ export function Sidebar({
         </div>
         <div className="sb-drawer-arrow em-glass" />
       </div>
+      </div>
 
       {/* Footer */}
       <div className="sb-foot">
-        <div className="sb-foot-row">
+        <div className="sb-foot-row" hidden={collapsed}>
           <div className="sb-seg-control" ref={segRef}>
-            <button className={`sb-seg-btn ${drawerTab === "tasks" && drawerOpen ? "active" : ""} ${drawerTab === "tasks" ? "on" : ""}`} onClick={() => toggleDrawer("tasks")}>
+            <button className={`sb-seg-btn ${drawerTab === "tasks" && drawerOpen ? "active" : ""} ${drawerTab === "tasks" ? "on" : ""}`} type="button" aria-expanded={drawerOpen && drawerTab === "tasks"} onClick={() => toggleDrawer("tasks")}>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>
               <span className="sb-seg-label">{t("nav.tasks")}</span>
             </button>
-            <button className={`sb-seg-btn ${drawerTab === "runs" && drawerOpen ? "active" : ""}`} onClick={() => toggleDrawer("runs")}>
+            <button className={`sb-seg-btn ${drawerTab === "runs" && drawerOpen ? "active" : ""}`} type="button" aria-expanded={drawerOpen && drawerTab === "runs"} onClick={() => toggleDrawer("runs")}>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
               <span className="sb-seg-label">{t("nav.runs")}</span>
             </button>
-            <button className={`sb-seg-btn ${drawerTab === "issues" && drawerOpen ? "active" : ""}`} onClick={() => toggleDrawer("issues")}>
+            <button className={`sb-seg-btn ${drawerTab === "issues" && drawerOpen ? "active" : ""}`} type="button" aria-expanded={drawerOpen && drawerTab === "issues"} onClick={() => toggleDrawer("issues")}>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
               <span className="sb-seg-label">{t("nav.issues")}</span>
             </button>
@@ -307,15 +390,17 @@ export function Sidebar({
         <div className="sb-foot-bottom">
           {/* 左组:设置 + 重启升级(下载完成后显示,同款图标按钮) */}
           <div className="relative inline-flex gap-1">
-            {environment.visible && !settingsOpen && !mobileGuide.visible && !creationGuide.active && onEnvironmentRepair && (
+            {!collapsed && environment.visible && !settingsOpen && !mobileGuide.visible && !creationGuide.active && onEnvironmentRepair && (
               <EnvironmentNotice runtime={environment.id === "windowsRuntime"} onLater={() => { environment.dismiss(); settingsButtonRef.current?.focus(); }} onRepair={openEnvironment} />
             )}
-            <button ref={settingsButtonRef} type="button" aria-label={t("environment.settings")} className={`sb-foot-btn ${showDot ? "has-dot" : ""}`} onClick={handleSettings}>
+            <button ref={settingsButtonRef} type="button" aria-label={t("environment.settings")} title={t("environment.settings")} aria-haspopup="dialog"
+              aria-expanded={settingsOpen} className={`sb-foot-btn ${showDot ? "has-dot" : ""}`} onClick={handleSettings}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
             </button>
             {/* 下载完成 → 「重启升级」文字按钮(比背景略亮的灰,略矮):点击直接执行安装;点设置按钮后消失 */}
-            {bubbleUnread && (
+            {!collapsed && bubbleUnread && (
               <button
+                type="button"
                 className="update-install-btn"
                 onClick={() => { window.electronAPI?.app?.installUpdate?.(); }}
                
@@ -324,33 +409,37 @@ export function Sidebar({
               </button>
             )}
           </div>
-          <div className="flex-1" />
-          <button
-            type="button"
-            className={`sb-foot-btn ${toolboxOpen ? "bg-surface-hover" : ""}`}
-            aria-label={t("ui.ToolboxPanel.toolbox")}
-            aria-expanded={toolboxOpen}
-            title={t("ui.ToolboxPanel.toolbox")}
-            onClick={() => setToolboxOpen((v) => !v)}
-           
-          >
-            <svg width="17" height="17" viewBox="0 0 256 256" fill="currentColor"><path d="M224,64H176V56a24,24,0,0,0-24-24H104A24,24,0,0,0,80,56v8H32A16,16,0,0,0,16,80V192a16,16,0,0,0,16,16H224a16,16,0,0,0,16-16V80A16,16,0,0,0,224,64ZM96,56a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96ZM224,80v32H192v-8a8,8,0,0,0-16,0v8H80v-8a8,8,0,0,0-16,0v8H32V80Zm0,112H32V128H64v8a8,8,0,0,0,16,0v-8h96v8a8,8,0,0,0,16,0v-8h32v64Z"/></svg>
-          </button>
-          <button className="sb-foot-btn" onClick={toggleTheme} >
-            {mode === "light" ? (
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
-            ) : mode === "dark" ? (
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
-            ) : (
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="12" cy="12" r="9"/><text x="12" y="16" textAnchor="middle" fill="currentColor" stroke="none" style={{ fontSize: "var(--text-11)" }} fontWeight="700" fontFamily="system-ui">A</text></svg>
-            )}
-          </button>
+          {!collapsed && (
+            <>
+              <div className="flex-1" />
+              <button
+                type="button"
+                className={`sb-foot-btn ${toolboxOpen ? "bg-surface-hover" : ""}`}
+                aria-label={t("ui.ToolboxPanel.toolbox")}
+                aria-expanded={toolboxOpen}
+                title={t("ui.ToolboxPanel.toolbox")}
+                onClick={() => setToolboxOpen((v) => !v)}
+
+              >
+                <svg width="17" height="17" viewBox="0 0 256 256" fill="currentColor"><path d="M224,64H176V56a24,24,0,0,0-24-24H104A24,24,0,0,0,80,56v8H32A16,16,0,0,0,16,80V192a16,16,0,0,0,16,16H224a16,16,0,0,0,16-16V80A16,16,0,0,0,224,64ZM96,56a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96ZM224,80v32H192v-8a8,8,0,0,0-16,0v8H80v-8a8,8,0,0,0-16,0v8H32V80Zm0,112H32V128H64v8a8,8,0,0,0,16,0v-8h96v8a8,8,0,0,0,16,0v-8h32v64Z"/></svg>
+              </button>
+              <button type="button" className="sb-foot-btn" title={themeLabel} aria-label={themeLabel} onClick={toggleTheme}>
+                {mode === "light" ? (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+                ) : mode === "dark" ? (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+                ) : (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="12" cy="12" r="9"/><text x="12" y="16" textAnchor="middle" fill="currentColor" stroke="none" style={{ fontSize: "var(--text-11)" }} fontWeight="700" fontFamily="system-ui">A</text></svg>
+                )}
+              </button>
+            </>
+          )}
         </div>
       </div>
       {/* 工具箱弹层:相对 sidebar 定位(底部按钮上方弹出,不受按钮容器尺寸影响)。
           两个抽屉都是 fixed 全覆盖浮层,同时打开会叠在一起——开一个先关另一个,
           不依赖遮罩挡住工具箱这个隐式前提(将来加托盘/快捷键入口就不成立了) */}
-      {mobileGuide.visible && <MobileConnectionGuide onClose={mobileGuide.dismiss} onOpen={() => { mobileGuide.dismiss(); setDevicePanelOpen(false); setMobilePanelOpen(true); }} />}
+      {!collapsed && mobileGuide.visible && <MobileConnectionGuide onClose={mobileGuide.dismiss} onOpen={() => { mobileGuide.dismiss(); setDevicePanelOpen(false); setMobilePanelOpen(true); }} />}
       <ToolboxPanel
         open={toolboxOpen}
         onClose={() => setToolboxOpen(false)}
@@ -362,5 +451,6 @@ export function Sidebar({
       {/* 连接手机浮层:fixed 覆盖整个视口(手机扫码配对) */}
       <MobileTerminalPanel open={mobilePanelOpen} onClose={() => setMobilePanelOpen(false)} />
     </aside>
+    </>
   );
 }

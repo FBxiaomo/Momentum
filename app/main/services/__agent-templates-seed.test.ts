@@ -13,7 +13,7 @@ describe("unified execution templates", () => {
     expect(templates.seedDefaults()).toContain("初始化未完成");
     const manager = await import("./system-prompt-manager");
     expect(manager.getConversationConfig().warning).toContain("合法 JSON");
-    expect(manager.getConversationConfig().main.nickname).toBe("Mint");
+    expect(manager.getConversationConfig().main.nickname).toBe("xMo");
     expect(fs.readFileSync(file, "utf8")).toBe("{broken");
   });
   it("resolves exact historical IDs before aliases and never treats prototype names as aliases", async () => {

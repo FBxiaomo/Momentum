@@ -1,7 +1,7 @@
 import { appText } from "../../lib/i18n";
 import { useTranslation } from "react-i18next";
 import "../../lib/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Modal } from "./Modal";
 
 /**
@@ -62,6 +62,7 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
 /** 挂载点：放在 App 根部（modal 层，高于普通弹层） */
 export function ConfirmHost(): JSX.Element | null {
   const { t } = useTranslation();
+  const id = useId();
   const [pending, setPendingLocal] = useState<PendingConfirm | null>(null);
   useEffect(() => {
     listenerRef = (p) => setPendingLocal(p);
@@ -79,9 +80,10 @@ export function ConfirmHost(): JSX.Element | null {
 
   return (
     <Modal tier="modal" overlayClassName="bg-black/40 backdrop-blur-sm" onClose={() => close(false)}>
-      <div className="bg-[var(--modal-fill)] rounded-[var(--radius-lg)] p-5 max-w-md w-full shadow-2xl mx-4">
-        <div className="text-sm font-medium text-text-primary mb-1.5">{appText(pending.title)}</div>
-        <p className="text-xs text-text-secondary mb-4 leading-relaxed whitespace-pre-line">{appText(pending.message)}</p>
+      <div role="alertdialog" aria-modal="true" aria-labelledby={`${id}-title`} aria-describedby={`${id}-body`}
+        className="bg-[var(--modal-fill)] rounded-[var(--radius-lg)] p-5 max-w-md w-full shadow-2xl mx-4">
+        <h2 id={`${id}-title`} className="text-sm font-medium text-text-primary mb-1.5">{appText(pending.title)}</h2>
+        <p id={`${id}-body`} className="text-xs text-text-secondary mb-4 leading-relaxed whitespace-pre-line">{appText(pending.message)}</p>
         <div className="flex gap-2 justify-end">
           <button
             type="button"

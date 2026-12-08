@@ -1,3 +1,4 @@
+import { readGlowEffect } from "../../shared/glow-effect";
 import { parseMemorySettings, type MemorySettings } from "../../shared/memory";
 import type {ProjectRuleOwnership} from "./project-rule-files";
 import { parseNativeAiSettings, type NativeAiSettings } from "../../shared/native-ai";
@@ -68,6 +69,8 @@ export interface Settings {
    * 政策：优先引导安装依赖，实在装不了才用它；仅 Linux 生效，见 sandbox/manager.isSandboxBypassed。
    */
   sandboxDisabled?: boolean;
+  /** 对话区宽度模式:compact=默认缩进(139px)/wide=宽松(32px) */
+  chatWidth?: "compact" | "wide";
   /** 旧版聊天字号级别(1-6,默认 3;仅兼容读取,新版本用 chatFontScale) */
   chatFontLevel?: number;
   /** 聊天字号缩放系数(0.9-1.3,默认 1):消息内容字号 */
@@ -75,7 +78,7 @@ export interface Settings {
   /** UI 界面字号缩放系数(0.9-1.3,默认 1) */
   uiFontScale?: number;
   /** 状态指示光效:输入卡片光效预设 */
-  glowEffect?: "orbit" | "slide" | "breathe" | "off";
+  glowEffect?: import("../../shared/glow-effect").GlowEffect;
   /** 光效颜色模式:单色(solid)/多色(multi) */
   glowColorMode?: "solid" | "multi";
   /** 光效单色(亮色模式) */
@@ -297,12 +300,13 @@ export class Store {
       sandboxDisabled: Boolean(emData.sandboxDisabled),
       chatThinkingLevel: (emData.chatThinkingLevel as string) ?? "medium",
       chatPermissionMode: normalizeStoredPermissionMode(emData.chatPermissionMode),
+      chatWidth: emData.chatWidth === "wide" ? "wide" : "compact",
       chatFontLevel: (emData.chatFontLevel as number) ?? 3,
       // chatFontScale 不兜底:老用户磁盘无此字段时须返回 undefined,
       // 前端 loadFromElectron 才能走 LEGACY_CHAT_FONT_SCALE 旧级别迁移(?? 1 会吞掉迁移)
       chatFontScale: emData.chatFontScale as number | undefined,
       uiFontScale: (emData.uiFontScale as number) ?? 1,
-      glowEffect: (emData.glowEffect as "orbit" | "slide" | "breathe" | "off") ?? "orbit",
+      glowEffect: readGlowEffect(emData.glowEffect),
       glowColorMode: (emData.glowColorMode as "solid" | "multi") ?? "multi",
       glowColorLight: (emData.glowColorLight as string) || "#16a34a",
       glowColorDark: (emData.glowColorDark as string) || "#4ade80",

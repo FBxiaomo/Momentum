@@ -1,3 +1,4 @@
+import { readGlowEffect } from "../../../shared/glow-effect";
 import { appMessage } from "../lib/i18n";
 import { uiText } from "../lib/i18n";
 import type { UiLanguage, UiLanguageState } from "@shared/i18n/locale";
@@ -56,6 +57,11 @@ function applyChatScale(scale: number): void {
   document.documentElement.style.setProperty("--chat-scale", String(scale));
 }
 
+/** 应用对话宽度模式到根元素(紧凑=默认缩进/宽松=收窄内边距;由设置页与启动加载共用) */
+function applyChatWidth(mode: "compact" | "wide"): void {
+  document.documentElement.dataset.chatWidth = mode;
+}
+
 /** 应用 UI 字号缩放系数到 CSS 变量(UI 骨架所有文字统一缩放;由滑杆与启动加载共用) */
 function applyUiScale(scale: number): void {
   document.documentElement.style.setProperty("--ui-scale", String(scale));
@@ -108,10 +114,12 @@ interface SettingsState {
   mobileWebPort: number;
   /** 聊天字号缩放系数(0.9~1.3,默认 1):控制消息内容(正文/代码/思考/工具折叠)字号 */
   chatFontScale: number;
+  /** 对话区宽度模式(默认紧凑):宽松时收窄水平内边距,消息与输入卡片变宽 */
+  chatWidth: "compact" | "wide";
   /** 界面字号缩放系数(0.9~1.3,默认 1):统一控制 UI 骨架(文件列表/侧边栏/状态栏/设置页/会话列表等)文字 */
   uiFontScale: number;
   /** 状态指示光效:输入卡片光效预设 */
-  glowEffect: "orbit" | "slide" | "breathe" | "off";
+  glowEffect: import("../../../shared/glow-effect").GlowEffect;
   /** 光效颜色模式:单色(solid)/多色(multi) */
   glowColorMode: "solid" | "multi";
   /** 光效单色(亮色模式) */
@@ -141,15 +149,16 @@ interface SettingsState {
   /** 当前启用的状态流光分组 id(暗色模式) */
   activeStatusGroupDark: string;
   apiProviders: ApiProvidersData | null;
-  setDefaultProjectDir: (dir: string) => void;
+  setDefaultProjectDir: (dir: string) => Promise<void>;
   setModel: (model: string) => void;
-  setContextThreshold: (pct: number) => void;
+  setContextThreshold: (pct: number) => Promise<void>;
   setChatThinkingLevel: (level: string) => void;
   setChatPermissionMode: (mode: "readonly" | "standard" | "full") => void;
   setSandboxDisabled: (disabled: boolean) => void;
   setChatFontScale: (scale: number) => void;
   setUiFontScale: (scale: number) => void;
-  setGlowEffect: (v: "orbit" | "slide" | "breathe" | "off") => void;
+  setChatWidth: (mode: "compact" | "wide") => void;
+  setGlowEffect: (v: import("../../../shared/glow-effect").GlowEffect) => void;
   setGlowColorMode: (v: "solid" | "multi") => void;
   setGlowColorLight: (v: string) => void;
   setGlowColorDark: (v: string) => void;
@@ -193,6 +202,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   mobileWebPort: 47779,
   chatFontScale: 1,
   uiFontScale: 1,
+  chatWidth: "compact",
   glowEffect: "orbit",
   glowColorMode: "multi",
   glowColorLight: "#16a34a",
@@ -216,13 +226,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       void get().loadFromElectron();
     });
   },
-  setDefaultProjectDir: (dir) => {
+  setDefaultProjectDir: async (dir) => {
+    await window.electronAPI?.settings?.set?.("defaultProjectDir", dir);
     set({ defaultProjectDir: dir });
-    window.electronAPI?.settings?.set?.("defaultProjectDir", dir);
   },
-  setContextThreshold: (pct: number) => {
+  setContextThreshold: async (pct) => {
+    await window.electronAPI?.settings?.set?.("contextThreshold", pct);
     set({ contextThreshold: pct });
-    window.electronAPI?.settings?.set?.("contextThreshold", pct);
   },
   setChatThinkingLevel: (level: string) => {
     set({ chatThinkingLevel: level });
@@ -248,6 +258,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ uiFontScale: scale });
     window.electronAPI?.settings?.set?.("uiFontScale", scale);
     applyUiScale(scale);
+  },
+  setChatWidth: (mode: "compact" | "wide") => {
+    set({ chatWidth: mode });
+    window.electronAPI?.settings?.set?.("chatWidth", mode);
+    applyChatWidth(mode);
   },
   setGlowEffect: (v) => { set({ glowEffect: v }); window.electronAPI?.settings?.set?.("glowEffect", v); },
   setGlowColorMode: (v) => { set({ glowColorMode: v }); window.electronAPI?.settings?.set?.("glowColorMode", v); },
@@ -299,7 +314,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           mobileWebPort: settings.mobileWebPort ?? 47779,
           chatFontScale: settings.chatFontScale ?? LEGACY_CHAT_FONT_SCALE[settings.chatFontLevel ?? 3] ?? 1,
           uiFontScale: settings.uiFontScale ?? 1,
-          glowEffect: (settings.glowEffect as "orbit" | "slide" | "breathe" | "off") ?? "orbit",
+          chatWidth: settings.chatWidth === "wide" ? "wide" : "compact",
+          glowEffect: readGlowEffect(settings.glowEffect),
           glowColorMode: (settings.glowColorMode as "solid" | "multi") ?? "multi",
           glowColorLight: settings.glowColorLight ?? "#16a34a",
           glowColorDark: settings.glowColorDark ?? "#4ade80",
@@ -332,6 +348,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         const chatScale = settings.chatFontScale ?? LEGACY_CHAT_FONT_SCALE[settings.chatFontLevel ?? 3] ?? 1;
         applyChatScale(chatScale);
         applyUiScale(settings.uiFontScale ?? 1);
+        // 启动时应用宽度模式——否则设置只在切换时生效,重启后回落紧凑
+        applyChatWidth(settings.chatWidth === "wide" ? "wide" : "compact");
         // 老版本只有 chatFontLevel(1-6 级):迁移为百分比并落盘新字段
         if (settings.chatFontScale === undefined && settings.chatFontLevel !== undefined) {
           window.electronAPI?.settings?.set?.("chatFontScale", chatScale);

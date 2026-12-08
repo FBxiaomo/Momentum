@@ -652,8 +652,8 @@ ipcMain.handle("editor:open", async (_e, filePath?: string) => {
     const editorWin = new BrowserWindow({
       width: 1400,
       height: 900,
-      minWidth: 800,
-      minHeight: 500,
+      minWidth: 420,
+      minHeight: 420,
       title: "EM HTML Editor",
       webPreferences: {
         sandbox: true,

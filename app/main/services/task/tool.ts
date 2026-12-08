@@ -104,7 +104,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
     label: "委派子 Agent",
     description:
       "创建一个独立的子 Agent 来完成指定任务。子 Agent 拥有独立的会话上下文和工具集，"
-      + "发起后立即返回启动信息，子任务在后台执行，完成结果异步送回主会话，由 Mint 核实并汇总。"
+      + "发起后立即返回启动信息，子任务在后台执行，完成结果异步送回主会话，由 xMo 核实并汇总。"
       + "主要用途是**长任务的上下文隔离**：大量阅读、探索或实验的中间过程留在独立会话，返回有边界的结论与证据。"
       + "也可用 tasks 数组**异步并行**搜集不同资料或探索互不依赖的方向，或对指定范围做**独立复核**。"
       + "子 Agent 看不到主对话历史，须在任务输入里补齐必要背景；深度为1，不再委派。模型与思考级别跟随主会话，task没有model/provider覆盖参数。启动信息不是完成，完成结果由异步通知提供，不重复派遣或空转轮询。"
@@ -349,7 +349,7 @@ export async function createAgentTemplateTool(): Promise<ToolDefinition> {
     label: "创建 Agent 模板",
     description:
       "创建自定义的子 Agent 模板，指定名称、职责说明和模板提示词。模型与思考级别跟随主会话。"
-      + "创建后 Mint 可用 task 工具的 agent 参数选择该模板进行委派。"
+      + "创建后 xMo 可用 task 工具的 agent 参数选择该模板进行委派。"
       + "示例：\"测试员\"跑测试，\"审查员\"只读代码审查。",
     promptSnippet: "创建可复用的子 Agent 模板（名字+职责+人设，供 task 委派选用）",
     promptGuidelines: [

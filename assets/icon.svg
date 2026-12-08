@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
-  <title id="title">Momentum</title>
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="#EEF2FF"/>
-  <g transform="translate(100 100) scale(0.8046875)">
-    <path d="M232 724V356L416 556L600 356" fill="none" stroke="#4F46E5" stroke-width="112" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M600 356L784 172M652 172H784V304" fill="none" stroke="#0F9F8F" stroke-width="112" stroke-linecap="round" stroke-linejoin="round"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -3 64 64" fill="#171717" role="img" aria-label="Momentum">
+  <style>
+    @media (prefers-color-scheme: dark) { svg { fill: #f2f2f2; } }
+  </style>
+  <polygon points="3,49 12,9 22,9 32,27 26,35 17,22 11,49"/>
+  <polygon points="27,40 43,16 35,16 37,8 57,8 53,29 46,29 47,23 34,42"/>
+  <polygon points="44,35 52,31 48,49 40,49"/>
 </svg>

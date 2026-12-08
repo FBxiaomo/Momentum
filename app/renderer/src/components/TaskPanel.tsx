@@ -1,5 +1,5 @@
 import { uiText, useUiLocale } from "../lib/i18n";
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useId } from "react";
 import { useTaskStore } from "../stores/task-store";
 import { useProjectStatusStore } from "../stores/project-status-store";
 import { useDelegationStore } from "../stores/delegation-store";
@@ -21,7 +21,9 @@ const STATUS_ICON: Record<string, JSX.Element> = {
 function TaskRow({ task, runningExec }: { task: { id: string; title: string; description?: string; status: string; completedAt?: number }; runningExec?: { status: string; durationMs: number } }): JSX.Element {
   useUiLocale();
   const [expanded, setExpanded] = useState(false);
+  const descriptionId = useId();
   const hasDesc = !!task.description;
+  const Row = hasDesc ? "button" : "div";
   // 委派实时执行覆盖静态 building/evaluating 心跳:显示「运行中 · Ns」
   const isRunning = runningExec?.status === "running";
   const displayStatus = isRunning ? "running" : task.status;
@@ -31,10 +33,12 @@ function TaskRow({ task, runningExec }: { task: { id: string; title: string; des
     <div
       className={`group rounded-[var(--radius-lg)] transition-all ${displayStatus === "building" || displayStatus === "running" || displayStatus === "evaluating" ? "bg-accent-bg" : displayStatus === "failed" ? "bg-danger-soft" : "em-hover-control"} ${displayStatus === "done" ? "opacity-60 hover:opacity-100" : ""}`}
     >
-      <div
-        className={`flex items-center gap-2.5 px-2.5 py-2 ${hasDesc ? "cursor-pointer" : "cursor-default"}`}
-        onClick={() => hasDesc && setExpanded(!expanded)}
-        
+      <Row
+        type={hasDesc ? "button" : undefined}
+        aria-expanded={hasDesc ? expanded : undefined}
+        aria-controls={hasDesc && expanded ? descriptionId : undefined}
+        className={`flex w-full items-center gap-2.5 rounded-[var(--radius-lg)] px-2.5 py-2 text-left ${hasDesc ? "cursor-pointer focus-visible:outline-accent focus-visible:-outline-offset-2" : "cursor-default"}`}
+        onClick={hasDesc ? () => setExpanded(value => !value) : undefined}
       >
         {isRunning ? (
           <svg viewBox="0 0 12 12" fill="none" className="w-3.5 h-3.5 shrink-0 animate-spin text-accent"><circle cx="6" cy="6" r="5" stroke="currentColor" strokeWidth="1.5" opacity="0.3"/><path d="M11 6a5 5 0 00-5-5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
@@ -51,9 +55,9 @@ function TaskRow({ task, runningExec }: { task: { id: string; title: string; des
             <path d="M4 6l4 4 4-4" />
           </svg>
         )}
-      </div>
+      </Row>
       {expanded && hasDesc && (
-        <div className="px-2.5 pb-2 pl-8">
+        <div id={descriptionId} className="px-2.5 pb-2 pl-8">
           <p className="text-[length:var(--text-2xs)] text-text-secondary leading-relaxed">{task.description}</p>
         </div>
       )}

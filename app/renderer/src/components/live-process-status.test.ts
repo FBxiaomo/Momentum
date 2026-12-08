@@ -76,12 +76,16 @@ it("does not mark a body, pending question boundary or interrupted history as li
  expect(liveProcessSlice(buildRunningProcessSlices(messages,buildTurnPresentations(messages,false)))).toBeUndefined();
 });
 
-it("uses the shared thinking icon for a live reasoning status",async()=>{
+it("renders live reasoning status as text-only without a leading status icon",async()=>{
  useStatusStore.getState().pushSignal("live","request","正在思考");
  await render([{kind:"thinking",text:"reasoning body",timestamp:0}]);
  expect(container.querySelectorAll(".execution-process-toggle")).toHaveLength(1);
- expect(container.querySelector("button.statusbar")?.textContent).toContain("正在思考");
- expect(container.querySelector("button.statusbar svg path")?.getAttribute("d")).toBe("M12 18V5");
+ const button=container.querySelector<HTMLButtonElement>("button.statusbar")!;
+ expect(button.textContent).toContain("正在思考");
+ expect(button.firstElementChild?.getAttribute("role")).toBe("status");
+ expect(button.querySelector('[data-momentum-mark="true"]')).toBeNull();
+ // 仅保留右侧展开指示箭头一个 svg，无前置状态图标
+ expect(button.querySelectorAll("svg")).toHaveLength(1);
 });
 
 it("keeps an in-flight call clickable when commentary follows the call in the message",async()=>{
