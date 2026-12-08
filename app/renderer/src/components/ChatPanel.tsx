@@ -3088,7 +3088,7 @@ export function AssistantIdentity({ msg, live }: { msg: ChatMessage; live: boole
   return <div className={`msg-in msg-assistant-identity${live ? " mint-live" : ""}`}>
     {role ? <div className="msg-avatar agent" style={{ backgroundColor: roleColor(role), color: "#fff" }}>{role.charAt(0).toUpperCase()}</div>
       : profile?.avatar ? <img src={profile.avatar} alt={profile.nickname} className="w-7 h-7 rounded-[var(--radius-lg)] object-cover" /> : <MintAvatar size={28} className="mint-avatar" />}
-    <span>{role ?? profile?.nickname ?? "Mint"}</span>
+    <span>{role ?? profile?.nickname ?? "xMo"}</span>
     {msg.outOfContext && <OutOfContextTag />}
     {msg.imageStripped && !msg.outOfContext && <ImageStrippedTag />}
     {role && msg.forwarded && <span className="text-text-secondary">{msg.forwardedFrom ? uiText("ui.ChatPanel.from", { v0: msg.forwardedFrom }) : uiText("ui.ChatPanel.forwarded")}</span>}
@@ -3119,7 +3119,7 @@ interface MemoChatMessageProps {
 
 export const MemoChatMessage = memo(function MemoChatMessage({ msg, runningSlices, omitProcessKey, onInspectProcess, processActive, processInterrupted, conclusions, streaming, busy, userBubble, onPin, onRegenerate, onContextMenu, sid }: MemoChatMessageProps) {
   useUiLocale();
-  const mainNickname = useConversationStore(state => state.config?.main.nickname ?? "Mint");
+  const mainNickname = useConversationStore(state => state.config?.main.nickname ?? "xMo");
   // 指令型系统消息的展开/收起（事件型不折叠——无此 state 参与）
   const [sysExpanded, setSysExpanded] = useState(false);
   // 思考/工具固定显示(无显示开关)——全部 entries 参与建块

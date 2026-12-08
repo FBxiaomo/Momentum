@@ -1,20 +1,6 @@
 /**
  * 运行时 Dock 图标（仅 macOS）：跟随应用的实际主题（亮/暗）切换。
- *
- * 四个图标口径并存，不要混用：
- *  - mac 包内图标（assets/icon.icns）：满幅直角，形状交给 macOS 26 系统自己套；
- *  - 非 mac 包内图标（assets/icon.png｜icon.ico）：Windows/Linux 不套形状，用自带形状的
- *    圆角图（本体占画布 80.5% + 超椭圆遮罩，与 mac 系统渲染出来的观感一致）；
- *  - 运行时图标（assets/appicon-{light,dark}.png）：同「自带形状」口径，随主题切。
- *  - DMG 卷图标（assets/icon-volume.icns）：同为「自带形状」口径——dmgbuild 只把 dmg.icon
- *    原样拷成卷根 `.VolumeIcon.icns`，Finder 画桌面那个盘符时**不套任何形状**（同本文件
- *    的运行时图标一类）。五条产物由 scripts/gen-appicon.py 生成（icns 两条需 --icns），
- *    改素材后重跑该脚本。
- *
- * WHY 运行时图标必须自带形状：`app.dock.setIcon()` 的图不经过系统的图标遮罩流程
- * （只有 bundle 图标会被套上圆角/超椭圆），所以运行时这张图若也用满幅直角口径，
- * Dock 里会呈现一个直角方块；反过来 bundle 图标若用了自带形状的图，系统会再套一层，
- * 出现两套形状叠加的断层。
+ * appicon-{light,dark}.png 由 scripts/gen-appicon.py 从 assets/icon.svg 生成。
  */
 import path from "node:path";
 import { app, nativeImage } from "electron";

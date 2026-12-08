@@ -1,138 +1,149 @@
-import { DialogCloseButton } from "./ui/DialogCloseButton";
-import { MemoryTab } from "./settings/MemoryTab";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import "../lib/i18n";
-import { useEffect, useState, useCallback } from "react";
+import "./settings/settings-layout.css";
 import { useSettingsStore } from "../stores/settings-store";
 import { readVersion, markRead } from "../lib/update-notice";
-import { GeneralTab } from "./settings/GeneralTab";
+import { DialogCloseButton } from "./ui/DialogCloseButton";
+import { Modal } from "./ui/Modal";
+import { SelectionIndicator } from "./ui/SelectionIndicator";
+import { GeneralTab, MaintenanceTab } from "./settings/GeneralTab";
 import { AppearanceTab } from "./settings/AppearanceTab";
 import { PluginsTab } from "./settings/PluginsTab";
 import { AgentTab } from "./settings/AgentTab";
-import { ProvidersTab } from "./settings/ProvidersTab";
+import { MemoryTab } from "./settings/MemoryTab";
+import { ConversationTab, ProvidersTab } from "./settings/ProvidersTab";
 import { AboutTab } from "./settings/AboutTab";
+import { useDiscardChanges } from "./settings/useDiscardChanges";
 
-export type SettingsTab = "general" | "appearance" | "plugins" | "providers" | "agent" | "memory" | "about";
+const GROUPS = [
+  { label: "settings.navigation.preferences", pages: ["general", "appearance"] },
+  { label: "settings.navigation.ai", pages: ["providers", "conversation", "agent", "memory"] },
+  { label: "settings.navigation.system", pages: ["plugins", "maintenance", "about"] },
+] as const;
+
+export type SettingsTab = (typeof GROUPS)[number]["pages"][number];
+const PAGE_ORDER: readonly SettingsTab[] = GROUPS.flatMap(group => [...group.pages]);
 
 interface SettingsDialogProps {
   open: boolean;
   onClose: () => void;
   initialTab?: SettingsTab;
   environmentTarget?: string;
-  /** 窗口内当前打开的项目路径（由 ProjectPage 传入，MCP 插件页用它查询项目级配置与状态） */
   projectPath?: string;
 }
 
-const TABS: Array<{ id: SettingsTab; label: string }> = [
-  { id: "general", label: "settings.general" },
-  { id: "appearance", label: "settings.appearance" },
-  { id: "providers", label: "settings.providers" },
-  { id: "plugins", label: "settings.plugins" },
-  { id: "agent", label: "settings.agent" },
-  { id: "memory", label: "memory.title" },
-  { id: "about", label: "settings.about" },
-];
-
-export function SettingsDialog({ open, onClose, initialTab, projectPath, environmentTarget }: SettingsDialogProps): JSX.Element | null {
-  const { t } = useTranslation();
-  const { loadFromElectron } = useSettingsStore();
-  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || "general");
-  const [roleSaving,setRoleSaving]=useState(false);
-  const [roleRestore, setRoleRestore] = useState<HTMLDivElement | null>(null);
-  const [roleSave, setRoleSave] = useState<HTMLDivElement | null>(null);
-  // 可更新版本(订阅广播):「关于」标题红点,进入关于页即已读
+export function SettingsDialog({ open, ...props }: SettingsDialogProps): JSX.Element | null {
   const [updateVersion, setUpdateVersion] = useState<string | null>(null);
-
-  // 外部指定 initialTab 时同步（如点「有新版本」→ 跳到关于页）
-  useEffect(() => { if (initialTab) setActiveTab(initialTab); }, [initialTab]);
-
-  // 订阅更新状态:available/downloading/downloaded 记录版本(红点);no-update/error 清除
   useEffect(() => {
-    const off = window.electronAPI?.app?.onUpdateStatus?.((data: { status: string; version?: string }) => {
-      if (data.status === "available" || data.status === "downloading" || data.status === "downloaded") {
+    let active = true;
+    let receivedStatus = false;
+    const app = window.electronAPI?.app;
+    const off = app?.onUpdateStatus?.((data) => {
+      if (["available", "downloading", "downloaded"].includes(data.status)) {
+        receivedStatus = true;
         setUpdateVersion(data.version ?? null);
       } else if (data.status === "no-update" || data.status === "error") {
+        receivedStatus = true;
         setUpdateVersion(null);
       }
     });
-    return () => { off?.(); };
+    app?.hasUpdate?.().then(({ hasUpdate, version }) => {
+      if (active && !receivedStatus && hasUpdate && version) setUpdateVersion(version);
+    }).catch(() => {});
+    return () => { active = false; off?.(); };
   }, []);
 
-  // 进入「关于」页 → 标题红点已读
+  return open ? <SettingsPanel {...props} updateVersion={updateVersion} /> : null;
+}
+
+function SettingsPanel({ onClose, initialTab, projectPath, environmentTarget, updateVersion }: Omit<SettingsDialogProps, "open"> & {
+  updateVersion: string | null;
+}): JSX.Element {
+  const { t } = useTranslation();
+  const titleId = useId();
+  const pageId = useId();
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? (environmentTarget ? "maintenance" : "general"));
+  const [navDirection, setNavDirection] = useState<"none" | "forward" | "backward">("none");
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [roleFooter, setRoleFooter] = useState<HTMLDivElement | null>(null);
+  const loadFromElectron = useSettingsStore(state => state.loadFromElectron);
+  const confirmDiscard = useDiscardChanges(dirty);
+
+  useEffect(() => { void loadFromElectron(); }, [loadFromElectron]);
   useEffect(() => {
     if (activeTab === "about" && updateVersion) markRead("tab", updateVersion);
   }, [activeTab, updateVersion]);
 
-  const aboutDot = updateVersion != null && updateVersion !== readVersion("tab");
+  const aboutDot = activeTab !== "about" && updateVersion != null && updateVersion !== readVersion("tab");
+  const pageLabel = (page: SettingsTab) => t(`settings.navigation.${page}`);
+  const selectPage = async (page: SettingsTab) => {
+    if (page === activeTab || saving || !(await confirmDiscard())) return;
+    setDirty(false);
+    setNavDirection(PAGE_ORDER.indexOf(page) > PAGE_ORDER.indexOf(activeTab) ? "forward" : "backward");
+    setActiveTab(page);
+  };
+  const requestClose = async () => {
+    if (saving || !(await confirmDiscard())) return;
+    const field = document.activeElement;
+    if (field instanceof HTMLInputElement && field.hasAttribute("data-save-on-blur")) field.blur();
+    onClose();
+  };
 
-  useEffect(() => {
-    if (!open) return;
-    loadFromElectron();
-    const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape" && !roleSaving) onClose(); };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, loadFromElectron, onClose,roleSaving]);
-
-  const handleClose = useCallback(() => {
-    if(!roleSaving)onClose();
-  }, [onClose,roleSaving]);
-
-  if (!open) return null;
+  const pages: Record<SettingsTab, () => JSX.Element> = {
+    general: () => <GeneralTab />,
+    appearance: () => <AppearanceTab />,
+    providers: () => <ProvidersTab onSavingChange={setSaving} onDirtyChange={setDirty} />,
+    conversation: () => <ConversationTab />,
+    agent: () => <AgentTab onSavingChange={setSaving} onDirtyChange={setDirty} roleFooter={roleFooter} confirmDiscard={confirmDiscard} />,
+    memory: () => <MemoryTab />,
+    plugins: () => <PluginsTab projectPath={projectPath} />,
+    maintenance: () => <MaintenanceTab environmentTarget={environmentTarget} />,
+    about: () => <AboutTab />,
+  };
 
   return (
-    <div className={`settings-overlay-v3 ${open ? "open" : ""}`}>
-      <div className="settings-panel-v3 flex flex-col" style={{ width: 760, height: 600 }}>
-        {/* Header */}
-        <div className="settings-header">
-          <div className="settings-header-tabs">
-            {TABS.map((tab) => (
-              <button
-                key={tab.id}
-                className={`settings-header-tab ${activeTab === tab.id ? "active" : ""}`}
-                onClick={() => setActiveTab(tab.id)}
-                disabled={roleSaving}
-              >
-                {t(tab.label)}
-                {tab.id === "about" && aboutDot && <span className="tab-update-dot" />}
-              </button>
+    <Modal onClose={() => void requestClose()} overlayClose={false} overlayClassName="settings-overlay-v3">
+      <div className="settings-panel-v3" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+        <header className="settings-header">
+          <h1 id={titleId}>{t("environment.settings")}</h1>
+          <select className="settings-page-select em-input" aria-label={t("settings.navigation.choosePage")} value={activeTab}
+            disabled={saving} onChange={event => void selectPage(event.target.value as SettingsTab)}>
+            {GROUPS.map(group => (
+              <optgroup key={group.label} label={t(group.label)}>
+                {group.pages.map(page => <option key={page} value={page}>{pageLabel(page)}{page === "about" && aboutDot ? ` · ${t("settings.navigation.updateAvailable")}` : ""}</option>)}
+              </optgroup>
             ))}
+          </select>
+          <DialogCloseButton disabled={saving} onClick={() => void requestClose()} />
+        </header>
+        <nav className="settings-navigation" aria-label={t("environment.settings")}>
+          <SelectionIndicator value={activeTab} selector='button[aria-current="page"]' className="settings-nav-indicator" />
+          {GROUPS.map(group => {
+            const labelId = `${titleId}-${group.pages[0]}`;
+            return (
+              <div key={group.label} className="settings-navigation-group" role="group" aria-labelledby={labelId}>
+                <div className="settings-navigation-label" id={labelId}>{t(group.label)}</div>
+                {group.pages.map(page => (
+                  <button key={page} type="button" className="settings-nav-button" aria-current={page === activeTab ? "page" : undefined}
+                    disabled={saving} onClick={() => void selectPage(page)}>
+                    {pageLabel(page)}
+                    {page === "about" && aboutDot && <span className="tab-update-dot" role="img" aria-label={t("settings.navigation.updateAvailable")} />}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </nav>
+        <section className="settings-content" aria-labelledby={pageId}>
+          <h2 className="settings-page-heading" id={pageId}>{pageLabel(activeTab)}</h2>
+          <div className="settings-body settings-page-body" key={activeTab} data-nav-direction={navDirection}>
+            {pages[activeTab]()}
           </div>
-          <DialogCloseButton disabled={roleSaving} onClick={handleClose} />
-        </div>
-
-        {/* Body(作用域类:无边框拼色设计语言只作用于此,见 index.css .settings-body) */}
-        <div className="settings-body px-6 py-5 flex-1 overflow-y-auto">
-          {activeTab === "general" ? (
-            <GeneralTab environmentTarget={environmentTarget} />
-          ) : activeTab === "appearance" ? (
-            <AppearanceTab />
-          ) : activeTab === "plugins" ? (
-            <PluginsTab projectPath={projectPath} />
-          ) : activeTab === "agent" ? (
-            <AgentTab onSavingChange={setRoleSaving} roleFooter={{ restore: roleRestore, save: roleSave }} />
-          ) : activeTab === "memory" ? (
-            <MemoryTab />
-          ) : activeTab === "providers" ? (
-            <ProvidersTab />
-          ) : activeTab === "about" ? (
-            <AboutTab />
-          ) : null}
-        </div>
-
-        {/* Footer：与顶部一致——不设色块分区（不加 bg-surface-alt），整窗一个面色；
-            操作区与内容区的分隔靠内边距，底部在滚动区之外不会与内容重叠 */}
-        <div className="settings-footer flex shrink-0 items-center justify-end gap-2 px-6 py-2">
-          <div ref={setRoleRestore} className="contents" />
-          <button
-            className="settings-footer-close px-5 py-1.5 rounded-[var(--radius-lg)] btn-accent text-sm font-medium"
-            onClick={handleClose}
-            disabled={roleSaving}
-          >
-            {t("common.close")}
-          </button>
-          <div ref={setRoleSave} className="agent-role-actions contents" />
-        </div>
+          <div className="settings-footer" ref={setRoleFooter} />
+        </section>
       </div>
-    </div>
+    </Modal>
   );
 }

@@ -57,26 +57,29 @@ export function TabBar(): JSX.Element | null {
   return (
     <div className="tabbar-v3">
       <WindowControls />
+      <div className="workspace-tab-scroll">
       {tabs.map((tab, i) => {
         const isActive = tab.id === activeTabId;
+        const title = tab.titleKey ? t(tab.titleKey) : tab.title;
         return (
-          <div key={tab.id} className="flex items-center min-w-0">
+          <div key={tab.id} className="workspace-tab-item">
             {i > 0 && <div className="tab-divider-v3" />}
-            <button
-              onClick={() => {
-                // 切到真实会话 tab → 关闭空会话 tab(与点击会话列表行为一致)
-                if (tab.type === "chat" && tab.sessionId) {
-                  useTabStore.getState().closeEmptyTab();
-                }
-                setActiveTab(tab.id);
-              }}
-              className={`tab-v3 ${isActive ? "active" : ""}`}
-            >
-              {(tab as { dirty?: boolean }).dirty && (
-                <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0 mr-1.5" />
-              )}
-              <span className="tab-text-v3"><span className="tab-text-inner">{tab.titleKey ? t(tab.titleKey) : tab.title}</span></span>
-              <span
+            <div className={`tab-v3 ${isActive ? "active" : ""}`}>
+              <button type="button" className="tab-select-v3" title={title} aria-current={isActive ? "page" : undefined}
+                onClick={() => {
+                  // 切到真实会话 tab → 关闭空会话 tab(与点击会话列表行为一致)
+                  if (tab.type === "chat" && tab.sessionId) {
+                    useTabStore.getState().closeEmptyTab();
+                  }
+                  setActiveTab(tab.id);
+                }}
+              >
+                {(tab as { dirty?: boolean }).dirty && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0 mr-1.5" />
+                )}
+                <span className="tab-text-v3">{title}</span>
+              </button>
+              <button type="button" aria-label={`${t("common.close")}: ${title}`} title={t("common.close")}
                 className="tab-close-v3"
                 onClick={async (e) => {
                   e.stopPropagation();
@@ -92,11 +95,12 @@ export function TabBar(): JSX.Element | null {
                 }}
               >
                 ×
-              </span>
-            </button>
+              </button>
+            </div>
           </div>
         );
       })}
+      </div>
     </div>
   );
 }

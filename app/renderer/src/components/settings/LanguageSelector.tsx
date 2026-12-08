@@ -5,7 +5,7 @@ import { useSettingsStore } from "../../stores/settings-store";
 import { Select } from "../Select";
 import "../../lib/i18n";
 
-export function LanguageSelector(): JSX.Element {
+export function LanguageSelector({ inSettings = false }: { inSettings?: boolean } = {}): JSX.Element {
   const { t } = useTranslation();
   const id = useId();
   const language = useSettingsStore((state) => state.uiLanguage);
@@ -14,10 +14,11 @@ export function LanguageSelector(): JSX.Element {
   const [failed, setFailed] = useState(false);
 
   return (
-    <div>
-      <label htmlFor={id} className="block text-sm font-medium text-text-secondary mb-2">
+    <div className={inSettings ? "settings-row" : undefined}>
+      <label htmlFor={id} className={inSettings ? "settings-row-copy settings-row-label" : "block text-sm font-medium text-text-secondary mb-2"}>
         {t("settings.language")}
       </label>
+      <div className={inSettings ? "settings-row-control" : undefined}>
       <Select
         id={id}
         block
@@ -43,6 +44,7 @@ export function LanguageSelector(): JSX.Element {
         ]}
       />
       {failed && <p id={`${id}-error`} role="alert" className="text-xs text-danger mt-1">{t("settings.languageSaveFailed")}</p>}
+      </div>
     </div>
   );
 }

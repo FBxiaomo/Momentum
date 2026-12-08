@@ -154,7 +154,7 @@ const LINUX_BINARIES: BinarySpec[] = [
 const USERNS_IMPACT = "系统不允许创建隔离空间——即使 bubblewrap 装好了，命令仍会被拦下";
 
 /** Windows 系统保护条目：装配本身要弹一次 UAC，影响也说清"少了它会被怎样" */
-const WIN_SANDBOX_IMPACT = "缺少它 Mint 无法隔离执行命令，也不限制其网络访问（安装时会弹一次系统授权窗口）";
+const WIN_SANDBOX_IMPACT = "缺少它 xMo 无法隔离执行命令，也不限制其网络访问（安装时会弹一次系统授权窗口）";
 
 
 /**

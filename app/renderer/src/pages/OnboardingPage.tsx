@@ -248,7 +248,8 @@ export function OnboardingPage(): JSX.Element {
                     </div>
                   </div>
                   <button
-                    className="em-hover-control w-full px-4 py-2 rounded-[var(--radius-lg)] text-text-secondary text-xs transition-all"
+                    type="button"
+                    className="settings-action"
                     onClick={() => setSavedCfg(null)}
                   >{t("onboarding.reconfigure")}</button>
                 </div>
@@ -274,14 +275,17 @@ export function OnboardingPage(): JSX.Element {
       <footer className="py-[11px] px-4 flex justify-between bg-surface-alt shrink-0">
         {currentStep === 0 ? (
           <button
-            className="btn-accent px-6 py-2 rounded-[var(--radius-lg)] font-medium ml-auto"
+            type="button"
+            className="settings-action btn-accent ml-auto px-6"
             onClick={goNext}
           >
             {t("onboarding.start")}
           </button>
         ) : (
           <button
-            className="em-hover-control px-6 py-2 rounded-[var(--radius-lg)] text-text-secondary transition-all"
+            type="button"
+            className="settings-action px-6"
+            data-tone="quiet"
             onClick={goPrev}
           >
             {t("common.back")}
@@ -289,7 +293,8 @@ export function OnboardingPage(): JSX.Element {
         )}
         {currentStep === 1 && (
           <button
-            className="btn-accent px-6 py-2 rounded-[var(--radius-lg)] font-medium"
+            type="button"
+            className="settings-action btn-accent px-6"
             disabled={Boolean(environment.operation)}
             onClick={goNext}
           >
@@ -298,7 +303,8 @@ export function OnboardingPage(): JSX.Element {
         )}
         {currentStep === 2 && (
           <button
-            className="btn-accent px-6 py-2 rounded-[var(--radius-lg)] font-medium"
+            type="button"
+            className="settings-action btn-accent px-6"
             disabled={!savedCfg}
             onClick={handleComplete}
           >

@@ -12,10 +12,11 @@ import {
   colorAt, colorAtLoop, halfEllipseProfile, pathAt, pathPerimeter, hexToRgb,
 } from "./glow-paths";
 
-export type GlowPreset = "orbit" | "slide" | "breathe";
+import type { GlowPreset } from "../../../shared/glow-effect";
+export type { GlowPreset } from "../../../shared/glow-effect";
 
 /** canvas 相对卡片的外扩量(px):光带粗细 + 光晕发散预留 */
-export const GLOW_OUTSET: Record<GlowPreset, number> = { orbit: 2, slide: 2, breathe: 18 };
+export const GLOW_OUTSET: Record<GlowPreset, number> = { orbit: 2, slide: 2, breathe: 18, "dual-orbit": 2, aurora: 2, "pulse-wave": 2, corners: 2 };
 
 export interface GlowSize {
   /** canvas CSS 尺寸(卡片 + 2×outset) */
@@ -51,7 +52,8 @@ export function drawGlow(
   if (colors.length === 0) return;
   if (preset === "orbit") drawOrbit(ctx, now, size, colors);
   else if (preset === "slide") drawSlide(ctx, now, size, colors);
-  else drawBreathe(ctx, now, size, colors);
+  else if (preset === "breathe") drawBreathe(ctx, now, size, colors);
+  else drawQuietGlow(ctx, preset, now, size, colors);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -422,6 +424,57 @@ function drawBreathe(ctx: GlowCtx, now: number, size: GlowSize, colors: string[]
     ctx.globalAlpha = a;
     ctx.drawImage(off, 0, 0);
     ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+
+/** Bounded-cost native strokes: no layout changes, filters, or bitmap allocation. */
+function drawQuietGlow(ctx: GlowCtx, preset: Exclude<GlowPreset, "orbit" | "slide" | "breathe">, now: number, size: GlowSize, colors: string[]) {
+  const { cssW, cssH } = size;
+  ctx.clearRect(0, 0, cssW, cssH);
+  const w = cssW - 4, h = cssH - 4;
+  if (w < 2 || h < 2) return;
+  const r = Math.max(0, Math.min(size.radius, w / 2, h / 2));
+  const period = pathPerimeter(w, h, r);
+  const phase = (now % 4800) / 4800;
+  ctx.save();
+  ctx.translate(2, 2);
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = "round";
+  if (preset === "dual-orbit") {
+    const band = period * 0.16;
+    for (let i = 0; i < 2; i++) {
+      ctx.strokeStyle = colors[i % colors.length]!;
+      ctx.globalAlpha = 0.68;
+      ctx.setLineDash([band, period - band]);
+      ctx.lineDashOffset = -(phase + i * 0.5) * period;
+      ctx.beginPath(); ctx.roundRect(0, 0, w, h, r); ctx.stroke();
+    }
+  } else if (preset === "aurora") {
+    const mid = (1 - Math.cos(phase * 2 * Math.PI)) / 2;
+    const grad = ctx.createLinearGradient(-w + w * mid, 0, w + w * mid, h);
+    for (let i = 0; i <= 8; i++) {
+      const [red, green, blue] = rgbOf(colors[i % colors.length]!);
+      grad.addColorStop(i / 8, `rgba(${red},${green},${blue},${0.18 + 0.5 * Math.sin(Math.PI * i / 4) ** 2})`);
+    }
+    ctx.strokeStyle = grad; ctx.beginPath(); ctx.roundRect(0, 0, w, h, r); ctx.stroke();
+  } else if (preset === "pulse-wave") {
+    const t = (now % 3200) / 3200;
+    const reach = (w / 2 - r) * (1 - (1 - t) ** 2);
+    const span = Math.min(w * 0.13, reach);
+    ctx.globalAlpha = Math.sin(Math.PI * t) * 0.8;
+    for (const sign of [-1, 1]) {
+      const x = w / 2 + sign * reach;
+      ctx.strokeStyle = colors[sign === 1 ? (1 % colors.length) : 0]!;
+      ctx.beginPath(); ctx.moveTo(x - sign * span, 0); ctx.lineTo(x, 0); ctx.stroke();
+    }
+  } else {
+    const centers = [[w-r,r],[w-r,h-r],[r,h-r],[r,r]] as const;
+    for (const [i, [x,y]] of centers.entries()) {
+      ctx.globalAlpha = 0.16 + 0.66 * ((1 + Math.cos(2*Math.PI*(phase-i/4))) / 2) ** 2;
+      ctx.strokeStyle = colors[i % colors.length]!;
+      ctx.beginPath(); ctx.arc(x, y, r, (i-1)*Math.PI/2, i*Math.PI/2); ctx.stroke();
+    }
   }
   ctx.restore();
 }

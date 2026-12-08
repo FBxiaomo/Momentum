@@ -28,7 +28,7 @@ afterEach(async () => {
 
 it("reads defaults without writing and preserves a legacy selected prompt through configuration saves", async () => {
   const manager = await import("./system-prompt-manager");
-  expect(manager.getConversationConfig().main).toMatchObject({ nickname: "Mint", avatar: "", personality: DEFAULT_MAIN_CHAT.personality });
+  expect(manager.getConversationConfig().main).toMatchObject({ nickname: "xMo", avatar: "", personality: DEFAULT_MAIN_CHAT.personality });
   expect(manager.getConversationConfig().main.personality).toContain("主对话助手");
   expect(manager.getConversationConfig().main.rules).not.toContain("<identity>");
   expect(manager.getConversationConfig().main.personality).toContain("简单问题用短段落");

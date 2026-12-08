@@ -1,7 +1,8 @@
 import { uiText, useUiLocale, appText } from "../lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import { confirmDialog } from "./ui/ConfirmDialog";
-import { MainChatSettings, type RoleFooterSlots } from "./settings/ConversationSettings";
+import { MainChatSettings } from "./settings/ConversationSettings";
+import { confirmRestoreDefaults, useDiscardChanges } from "./settings/useDiscardChanges";
 import { toast } from "./ui/Toast";
 import { appMessage } from "../lib/i18n";
 import { PromptEditorDialog } from "./PromptEditorDialog";
@@ -14,13 +15,19 @@ interface Template {
 const BUILTIN_IDS = new Set(["default-builder", "default-evaluator"]);
 
 /** Agent 模板设置(列表+编辑表单) */
-export function AgentTemplateSettings({onSavingChange, roleFooter}:{onSavingChange?:(saving:boolean)=>void; roleFooter?: RoleFooterSlots}={}): JSX.Element {
+export function AgentTemplateSettings({ onSavingChange, onDirtyChange, roleFooter }: {
+  onSavingChange?: (saving: boolean) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  roleFooter?: HTMLElement | null;
+} = {}): JSX.Element {
   useUiLocale();
   const [templates, setTemplates] = useState<Template[]>([]);
   const [editing, setEditing] = useState<Template | null>(null);
   const [adding, setAdding] = useState(false);
   const [loading, setLoading] = useState(true);
   const [editorSaving, setEditorSaving] = useState(false);
+  const [editorDirty, setEditorDirty] = useState(false);
+  const confirmDiscard = useDiscardChanges(editorDirty);
 
   const load = () => {
     window.electronAPI.agentTemplates.list()
@@ -37,8 +44,7 @@ export function AgentTemplateSettings({onSavingChange, roleFooter}:{onSavingChan
     } else {
       await window.electronAPI.agentTemplates.create({ ...data, agentType: "custom" });
     }
-    setEditing(null); setAdding(false);
-    load(); // reload list
+    closeEditor();
   };
 
   const handleDelete = async (id: string) => {
@@ -48,20 +54,22 @@ export function AgentTemplateSettings({onSavingChange, roleFooter}:{onSavingChan
     load();
   };
 
-  const closeEditor = () => { setEditing(null); setAdding(false); load(); };
+  const closeEditor = () => { setEditing(null); setAdding(false); setEditorDirty(false); load(); };
+  const requestClose = async () => { if (!editorSaving && await confirmDiscard()) closeEditor(); };
   const roles = templates.filter(template => template.id !== "mint");
 
   return (
     <div className="space-y-3">
       {(adding || editing) && <PromptEditorDialog
         title={editing ? `${uiText("ui.AgentTemplateSettings.editTemplate")} · ${editing.name}` : uiText("ui.AgentTemplateSettings.newTemplate2")}
-        onClose={closeEditor} busy={editorSaving}>
-        {editing && BUILTIN_IDS.has(editing.id) ? <TemplatePromptForm template={editing} onClose={closeEditor} onSavingChange={setEditorSaving} />
-            : <TemplateForm initial={editing} onSave={handleSave} onCancel={closeEditor} onSavingChange={setEditorSaving} />}
+        onClose={() => void requestClose()} busy={editorSaving}>
+        {editing && BUILTIN_IDS.has(editing.id) ? <TemplatePromptForm template={editing} onClose={closeEditor} onCancel={() => void requestClose()} onSavingChange={setEditorSaving} onDirtyChange={setEditorDirty} />
+            : <TemplateForm initial={editing} onSave={handleSave} onCancel={() => void requestClose()} onSavingChange={setEditorSaving} onDirtyChange={setEditorDirty} />}
       </PromptEditorDialog>}
-      <MainChatSettings onSavingChange={onSavingChange} roleFooter={roleFooter} />
-      <div className="flex items-center justify-end pt-2">
-        <button onClick={() => setAdding(true)}
+      <MainChatSettings onSavingChange={onSavingChange} onDirtyChange={onDirtyChange} roleFooter={roleFooter} />
+      <div className="flex items-center justify-between gap-2 pt-2">
+        <h3 className="settings-row-label">{uiText("ui.AgentTemplateSettings.agentTemplates")}</h3>
+        <button type="button" onClick={() => setAdding(true)}
           className="settings-action" data-tone="accent">
           {uiText("ui.AgentTemplateSettings.newTemplate")}</button>
       </div>
@@ -99,7 +107,13 @@ export function AgentTemplateSettings({onSavingChange, roleFooter}:{onSavingChan
   );
 }
 
-function TemplatePromptForm({ template, onClose, onSavingChange }: { template: Template; onClose: () => void; onSavingChange: (saving: boolean) => void }): JSX.Element {
+function TemplatePromptForm({ template, onClose, onCancel, onSavingChange, onDirtyChange }: {
+  template: Template;
+  onClose: () => void;
+  onCancel: () => void;
+  onSavingChange: (saving: boolean) => void;
+  onDirtyChange: (dirty: boolean) => void;
+}): JSX.Element {
   const [prompt, setPrompt] = useState(template.prompt);
   const [revision, setRevision] = useState(template.revision);
   const [saving, setSaving] = useState(false);
@@ -114,6 +128,7 @@ function TemplatePromptForm({ template, onClose, onSavingChange }: { template: T
         const result = await window.electronAPI.agentTemplates.restore(template.id, revision);
         setPrompt(result.prompt);
         setRevision(result.revision);
+        onDirtyChange(false);
       } else {
         await window.electronAPI.agentTemplates.update(template.id, { prompt }, revision);
         onClose();
@@ -128,11 +143,11 @@ function TemplatePromptForm({ template, onClose, onSavingChange }: { template: T
       <label className="block shrink-0"><span className="text-[length:var(--text-11)] text-text-secondary block mb-1">{uiText("collaboration.description")}</span>
         <input className="em-input w-full h-8 px-2.5 text-xs text-text-primary" readOnly value={appText(template.description)} /></label>
       <label className="flex flex-col flex-1 min-h-40"><span className="block text-[length:var(--text-11)] text-text-secondary mb-1">{uiText("collaboration.rules")}</span>
-        <textarea className="em-input em-content-input w-full px-2.5 py-1.5 text-text-primary flex-1 min-h-0 disabled:opacity-60" disabled={saving} required placeholder={uiText("collaboration.rulesPlaceholder")} value={prompt} onChange={event => setPrompt(event.target.value)} /></label>
+        <textarea className="em-input em-content-input w-full px-2.5 py-1.5 text-text-primary flex-1 min-h-0 disabled:opacity-60" disabled={saving} required placeholder={uiText("collaboration.rulesPlaceholder")} value={prompt} onChange={event => { setPrompt(event.target.value); onDirtyChange(true); }} /></label>
     </div>
     <div className="flex items-center justify-end gap-3 px-4 py-2 shrink-0">
-      <button type="button" disabled={saving} onClick={() => void save(true)} className="settings-action mr-auto" data-tone="quiet">{uiText("collaboration.restore")}</button>
-      <button type="button" disabled={saving} onClick={onClose} className="settings-action" data-tone="quiet">{uiText("common.cancel")}</button>
+      <button type="button" disabled={saving} onClick={async () => { if (await confirmRestoreDefaults()) await save(true); }} className="settings-action mr-auto" data-tone="quiet">{uiText("collaboration.restore")}</button>
+      <button type="button" disabled={saving} onClick={onCancel} className="settings-action" data-tone="quiet">{uiText("common.cancel")}</button>
       <button type="submit" disabled={saving || !prompt.trim()} className="settings-action btn-accent">{uiText("ui.AgentTemplateSettings.save")}</button>
     </div>
   </form>;
@@ -145,11 +160,12 @@ function TemplatePromptForm({ template, onClose, onSavingChange }: { template: T
  * （2026-09-16 用户拍板「取消全部子 agent 的配置入口」）。若将来有人想加回来，
  * 先想清楚"两处配置冲突时谁赢"——那正是这次被取消的原因。
  */
-function TemplateForm({ initial, onSave, onCancel, onSavingChange }: {
+function TemplateForm({ initial, onSave, onCancel, onSavingChange, onDirtyChange }: {
   initial: Template | null;
   onSave: (data: { name: string; description: string; prompt: string }) => Promise<void>;
   onCancel: () => void;
   onSavingChange: (saving: boolean) => void;
+  onDirtyChange: (dirty: boolean) => void;
 }): JSX.Element {
   useUiLocale();
   const [name, setName] = useState(initial?.name || "");
@@ -169,7 +185,7 @@ function TemplateForm({ initial, onSave, onCancel, onSavingChange }: {
   };
 
   return (
-    <form className="flex flex-col flex-1 min-h-0" onSubmit={event => { event.preventDefault(); event.stopPropagation(); void handleSave(); }}>
+    <form className="flex flex-col flex-1 min-h-0" onChange={() => onDirtyChange(true)} onSubmit={event => { event.preventDefault(); event.stopPropagation(); void handleSave(); }}>
       <div className="settings-body flex flex-col flex-1 min-h-0 overflow-y-auto px-6 py-4 gap-3">
       <div className="shrink-0">
         <label className="text-[length:var(--text-11)] text-text-secondary block mb-1 em-required">{uiText("ui.AgentTemplateSettings.name")}</label>

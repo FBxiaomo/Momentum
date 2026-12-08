@@ -29,7 +29,7 @@ vi.mock("../../stores/settings-store", () => {
 });
 vi.mock("../ui/ConfirmDialog", () => ({ confirmDialog: async (): Promise<boolean> => true }));
 
-const { ProvidersTab } = await import("./ProvidersTab");
+const { ConversationTab } = await import("./ProvidersTab");
 const { TavilyKeySection } = await import("./TavilyKeySection");
 const { isDuplicateProvider, saveProviderConfig } = await import("./ProviderSettings");
 
@@ -37,7 +37,7 @@ const countOf = (html: string, needle: string): number => html.split(needle).len
 
 describe("联网能力：一个 Key、没有开关", () => {
   it("设置页：Tavily Key 字段恰好 1 个，且没有任何能力开关", () => {
-    const html = renderToStaticMarkup(createElement(ProvidersTab));
+    const html = renderToStaticMarkup(createElement(ConversationTab));
     expect(countOf(html, "Tavily API Key"), "同一个 Tavily Key 出现了多个输入框——搜索与抓取应共用一个字段").toBe(1);
     expect(countOf(html, 'role="switch"'), "不该再有能力开关：填写 key 即启用").toBe(0);
     // 图片识别同样是「填 key 即启用」，它的 key 字段照常在

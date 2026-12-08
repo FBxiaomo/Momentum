@@ -52,7 +52,7 @@ export async function createStopAgentTool(sessionId: string): Promise<ToolDefini
     },
     async execute(_tid: string, params: Record<string, unknown>) {
       const { abortDelegations, abortTask } = await import("../task/registry");
-      const reason = params.reason ? String(params.reason) : "Mint 主动停止";
+      const reason = params.reason ? String(params.reason) : "xMo 主动停止";
       if (params.delegation_id) {
         const did = String(params.delegation_id);
         const { getRunningDelegations } = await import("../task/registry");

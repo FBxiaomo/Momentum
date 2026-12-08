@@ -20,17 +20,18 @@ vi.mock("../../stores/settings-store", () => {
 });
 vi.mock("../ui/ConfirmDialog", () => ({ confirmDialog: async (): Promise<boolean> => true }));
 
-const { GeneralTab } = await import("./GeneralTab");
+const { GeneralTab, MaintenanceTab } = await import("./GeneralTab");
 const { EnvPanel, nextAutoAction } = await import("../env/EnvPanel");
 const { shouldPersistTavilyKey } = await import("./WebCapabilityConfig");
 
 const countOf = (html: string, needle: string): number => html.split(needle).length - 1;
 
 describe("环境检测入口", () => {
-  it("通用设置只提供一个重新检测按钮", () => {
-    const html = renderToStaticMarkup(createElement(GeneralTab, {}));
+  it("环境与维护只提供一个重新检测按钮", () => {
+    const html = renderToStaticMarkup(createElement(MaintenanceTab, {}));
     expect(countOf(html, "重新检测")).toBe(1);
     expect(html).toContain("环境检测");
+    expect(renderToStaticMarkup(createElement(GeneralTab))).not.toContain("环境检测");
   });
 
   it("首次启动只提供检查过场，无重复的重新检测入口", () => {

@@ -1,20 +1,21 @@
 import { DialogCloseButton } from "../ui/DialogCloseButton";
 import { ProviderUsagePreview } from "./ProviderUsagePreview";
 import { uiText, useUiLocale, appText } from "../../lib/i18n";
-import { useState, useEffect, useRef, forwardRef, useImperativeHandle } from "react";
-import { createPortal } from "react-dom";
+import { useState, useEffect, useId, useRef, forwardRef, useImperativeHandle } from "react";
 import { useSettingsStore } from "../../stores/settings-store";
 import { getPreset, normalizeExtraModels } from "@shared/platform-presets";
 import type { ApiProvidersData, ProviderConfig, ExtraModelCapability } from "@shared/platform-presets";
 import type { ProviderAuthType } from "@shared/provider-auth";
 import { Select } from "../Select";
-import { hasOpenModal } from "../ui/Modal";
+import { Modal } from "../ui/Modal";
 import { BRAND_BY_PI_ID, providerSelectOptions } from "../../lib/provider-brands";
 import { authModeView } from "../../lib/auth-mode";
 import { toast } from "../ui/Toast";
 import { confirmDialog } from "../ui/ConfirmDialog";
 import { ModelManager, type OfficialModelInfo } from "./ModelManager";
 import { ACCOUNT_LOGIN_HINTS, ProviderAccountAuth, useProviderAuthStatus } from "./ProviderAccountAuth";
+import { SelectionIndicator } from "../ui/SelectionIndicator";
+import { useDiscardChanges } from "./useDiscardChanges";
 
 export interface ProviderFormHandle {
   /** 校验并保存;成功返回 true(内部已调 onSave),失败(校验不过)返回 false */
@@ -27,6 +28,8 @@ export interface ProviderFormProps {
   initial?: ProviderConfig | null;
   /** 隐藏表单自带的底部保存条(宿主自带操作栏时用,如独立弹窗) */
   bare?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
 }
 
 /** 认证方式分段（只对支持账号登录的供应商渲染） */
@@ -50,8 +53,12 @@ function apiTypeLabel(api: string): string {
 }
 
 export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
-  function ProviderForm({ onSave, onCancel, initial, bare }: ProviderFormProps, ref) {
+  function ProviderForm({ onSave, onCancel, initial, bare, onDirtyChange, onSavingChange }: ProviderFormProps, ref) {
   useUiLocale();
+  const fieldId = useId();
+  const [saving, setSaving] = useState(false);
+  const pendingSave = useRef(false);
+  const markDirty = () => onDirtyChange?.(true);
   const [presetId, setPresetId] = useState<string>(initial?.presetId || "custom");
   const preset = getPreset(presetId);
   const isCustom = presetId === "custom" || initial?.presetId === "custom";
@@ -84,7 +91,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
   const [providerInfo, setProviderInfo] = useState<{ name: string; baseUrl?: string; apis: string[] } | null>(null);
   // 连通测试(只探端点,0 token):自定义与内置共用同一入口
   const [testing, setTesting] = useState(false);
-  const [probe, setProbe] = useState<{ ok: boolean; detail: string } | null>(null);
+  const [probeResult, setProbe] = useState<{ url: string; ok: boolean; detail: string } | null>(null);
   // 官方目录外的自添加模型。string = 仅 ID 条目(参数未声明,需在模型管理区补填);
   // 对象 = 带显式参数声明(窗口/输出必填)。自定义供应商的模型清单也存这里。
   const [extraModels, setExtraModels] = useState<Array<string | ExtraModelCapability>>(() => {
@@ -148,6 +155,8 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
   }, [presetId]);
 
   const handlePresetSelect = async (id: string) => {
+    markDirty();
+    setProbe(null);
     setPresetId(id);
     // 认证方式随供应商走：换供应商就回默认，避免把上一个供应商的选择带过去
     setAuthType("api_key");
@@ -169,16 +178,19 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
   };
 
   /** 测试接口:只做连通(GET base,0 token,无需 Key/模型)——任何 HTTP 状态都算连通 */
+  const endpoint = (isCustom ? baseUrl : providerInfo?.baseUrl ?? "").trim();
+  const probe = probeResult?.url === endpoint ? probeResult : null;
   const runTest = async () => {
-    const url = (isCustom ? baseUrl.trim() : providerInfo?.baseUrl ?? "").trim();
+    if (testing) return;
+    const url = endpoint;
     if (!url) { toast(isCustom ? uiText("ui.ProviderSettings.enterABaseUrlFirst") : uiText("ui.ProviderSettings.officialEndpointIsStillLoadingTryAgain")); return; }
     setTesting(true);
     setProbe(null);
     try {
       const r = await window.electronAPI.settings.testProvider({ baseUrl: url });
-      setProbe({ ok: r.reachability.ok, detail: r.reachability.detail });
+      setProbe({ url, ok: r.reachability.ok, detail: r.reachability.detail });
     } catch (e) {
-      setProbe({ ok: false, detail: e instanceof Error ? e.message : String(e) });
+      setProbe({ url, ok: false, detail: e instanceof Error ? e.message : String(e) });
     } finally {
       setTesting(false);
     }
@@ -186,6 +198,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
 
 
   const handleSave = async (): Promise<boolean> => {
+    if (pendingSave.current) return false;
     if (!name.trim()) { toast(uiText("ui.ProviderSettings.enterAName")); return false; }
     // 账号登录没有本地 key：没登录就存下去，运行时拿不到凭据（表现为发消息无响应）。
     // 状态尚未查到（打开表单后的首次查询还没回来）时不下结论：该配置本就是账号登录，
@@ -223,8 +236,16 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
       baseUrl: isCustom ? baseUrl.trim() || undefined : initial?.baseUrl,
       apiType: isCustom ? (initial && !initial.apiType && apiType === "anthropic-messages" ? undefined : apiType) : initial?.apiType,
     };
+    pendingSave.current = true;
+    setSaving(true);
+    onSavingChange?.(true);
     try { await onSave(cfg); return true; }
     catch (error) { toast((error as Error).message); return false; }
+    finally {
+      pendingSave.current = false;
+      setSaving(false);
+      onSavingChange?.(false);
+    }
   };
 
   // 暴露 save 给宿主(独立弹窗底部操作栏经 ref 触发)
@@ -235,10 +256,12 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
 
   return (
     <div className="space-y-4">
+      <fieldset disabled={saving} className="min-w-0 space-y-4" onChange={markDirty}>
       {/* 平台选择:仅添加时可选;编辑态固定(供应商身份不可改,换平台=删了重建) */}
       <div>
-        <label className="text-xs text-text-secondary block mb-1.5">{uiText("ui.ProviderSettings.choosePlatform")}</label>
+        <label htmlFor={`${fieldId}-platform`} className="text-xs text-text-secondary block mb-1.5">{uiText("ui.ProviderSettings.choosePlatform")}</label>
         <Select
+          id={`${fieldId}-platform`}
           block
           className="[&>button]:h-8 [&>button]:text-xs"
           disabled={!!initial}
@@ -264,10 +287,11 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
       {/* 接入信息:Base URL / API 协议 —— 单一模板。自定义=可编辑;内置=SDK 预设只读。
           测试按钮在值右端(两页一致);下方为结果区与「验证密钥」可选项 */}
       <div>
-        <label className="text-xs text-text-secondary block mb-1.5 em-required">Base URL</label>
+        <label htmlFor={`${fieldId}-endpoint`} className="text-xs text-text-secondary block mb-1.5 em-required">Base URL</label>
         <div className="flex items-center gap-1.5">
           {isCustom ? (
             <input
+              id={`${fieldId}-endpoint`}
               className="em-input em-input-compact flex-1 min-w-0 h-8 px-2.5 text-xs text-text-primary"
               
               placeholder="https://api.example.com/v1"
@@ -276,6 +300,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
             />
           ) : (
             <input
+              id={`${fieldId}-endpoint`}
               readOnly
               className="em-input em-input-compact flex-1 min-w-0 h-8 px-2.5 text-xs text-text-primary"
               title={providerInfo?.baseUrl ? uiText("ui.ProviderSettings.sdkPresetReadOnly", { v0: providerInfo.baseUrl }) : undefined}
@@ -287,22 +312,23 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
             onClick={() => void runTest()}
             disabled={testing || (isCustom ? !baseUrl.trim() : !providerInfo?.baseUrl)}
             className="settings-action"
-          >{testing ? uiText("ui.ProviderSettings.testing") : uiText("ui.PluginsTab.testConnection")}</button>
+          >{uiText(testing ? "ui.ProviderSettings.testing" : probe && !probe.ok ? "settings.retryConnection" : "ui.PluginsTab.testConnection")}</button>
         </div>
         {probe?.detail && (
-          <p className={`text-[length:var(--text-2xs)] mt-1.5 ${probe.ok ? "text-success" : "text-danger"}`}>
+          <p role={probe.ok ? "status" : "alert"} className={`text-xs mt-1.5 break-words ${probe.ok ? "text-success" : "text-danger"}`}>
             {probe.ok ? uiText("ui.ProviderSettings.connected", { v0: appText(probe.detail) }) : uiText("ui.ProviderSettings.connectionFailed", { v0: appText(probe.detail) })}
           </p>
         )}
       </div>
       <div>
-        <label className="text-xs text-text-secondary block mb-1.5">{uiText("ui.ProviderSettings.apiProtocol")}</label>
+        <label htmlFor={`${fieldId}-protocol`} className="text-xs text-text-secondary block mb-1.5">{uiText("ui.ProviderSettings.apiProtocol")}</label>
         {isCustom ? (
           <Select
+            id={`${fieldId}-protocol`}
             block
             className="[&>button]:h-8 [&>button]:text-xs"
             value={apiType}
-            onChange={setApiType}
+            onChange={value => { markDirty(); setApiType(value); }}
             options={[
               { value: "anthropic-messages", label: "Anthropic Messages" },
               { value: "openai-completions", label: "OpenAI Completions" },
@@ -311,6 +337,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
           />
         ) : (
           <input
+            id={`${fieldId}-protocol`}
             readOnly
             className="em-input em-input-compact w-full h-8 px-2.5 text-xs text-text-secondary"
             value={providerInfo ? (providerInfo.apis.length > 0 ? providerInfo.apis.map(apiTypeLabel).join(" · ") : "—") : uiText("ui.EditorPanel.loading")}
@@ -321,17 +348,14 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
       {showAuthMode && (
         <div>
           <label className="text-xs text-text-secondary block mb-1.5">{uiText("ui.ProviderSettings.authentication")}</label>
-          <div className="flex gap-1.5">
+          <div className="settings-segments" role="group" aria-label={uiText("ui.ProviderSettings.authentication")}>
+            <SelectionIndicator value={effectiveAuthType} className="settings-segment-indicator" />
             {AUTH_MODE_OPTIONS.map((m) => (
               <button
                 key={m.id}
                 type="button"
-                onClick={() => setAuthType(m.id)}
-                className={`flex-1 h-8 rounded-[var(--radius-lg)] text-xs transition-all ${
-                  effectiveAuthType === m.id
-                    ? "bg-[var(--preset-active)] text-text-primary"
-                    : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"
-                }`}
+                aria-pressed={effectiveAuthType === m.id}
+                onClick={() => { markDirty(); setAuthType(m.id); }}
               >
                 {m.label}
               </button>
@@ -351,13 +375,13 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
       ) : (
         /* API Key */
         <div>
-          <label className="text-xs text-text-secondary block mb-1.5">API Key</label>
+          <label htmlFor={`${fieldId}-key`} className="text-xs text-text-secondary block mb-1.5">API Key</label>
           <div className="relative">
-            <input type={showKey ? "text" : "password"}
+            <input id={`${fieldId}-key`} type={showKey ? "text" : "password"}
               className="em-input em-input-compact w-full h-8 px-2.5 pr-9 text-text-primary text-xs transition-colors"
               placeholder={preset?.keyPlaceholder || "sk-..."} value={apiKey}
               onChange={(e) => setApiKey(e.target.value)} />
-            <button type="button" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-secondary hover:text-text-primary transition-colors"
+            <button type="button" aria-label={uiText(showKey ? "settings.hideApiKey" : "settings.showApiKey")} className="absolute right-1 top-1/2 -translate-y-1/2 grid size-7 place-items-center rounded text-text-secondary hover:bg-surface-hover hover:text-text-primary"
               onClick={() => setShowKey(!showKey)}>
               {showKey ? (
                 <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
@@ -371,13 +395,14 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
 
       {/* 默认模型:这个供应商用哪个模型。子 Agent 的模型与思考等级跟随主会话,不在此配置 */}
       <div>
-        <label className="text-xs text-text-secondary block mb-1.5">{uiText("ui.ProviderSettings.defaultModel")}</label>
+        <label htmlFor={`${fieldId}-model`} className="text-xs text-text-secondary block mb-1.5">{uiText("ui.ProviderSettings.defaultModel")}</label>
         <Select
+          id={`${fieldId}-model`}
           block
           className="[&>button]:h-8 [&>button]:text-xs"
           placeholder={!isCustom && officialModels === null ? uiText("ui.EditorPanel.loading") : (availableModels.length === 0 ? uiText("ui.ProviderSettings.noModelsAvailable") : uiText("ui.ProviderSettings.chooseModel"))}
           value={model}
-          onChange={(v: string) => setModel(v)}
+          onChange={value => { markDirty(); setModel(value); }}
           options={availableModels.map((m) => ({ value: m, label: labelOf(m) }))}
         />
       </div>
@@ -391,8 +416,9 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
         extraModels={extraModels}
         modelSupports={modelSupports}
         onDefaultModelChange={setModel}
-        onChange={(next) => { setExtraModels(next.extraModels); }}
+        onChange={(next) => { markDirty(); setExtraModels(next.extraModels); }}
       />
+      </fieldset>
 
       {/* 保存/取消条(仅非 bare 宿主,如 Onboarding 内联场景):sticky 底部始终可见。
           **例外保留底色**:本栏 sticky 在滚动区之内,去底色会让内容从栏下露出;
@@ -404,10 +430,10 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
       {!bare && (
         <div className="sticky bottom-0 pt-2 pb-1 flex justify-end gap-2 bg-surface-alt">
           {onCancel && (
-            <button type="button" onClick={onCancel} className="settings-action" data-tone="quiet">{uiText("ui.ProviderSettings.cancelSetup")}</button>
+            <button type="button" onClick={onCancel} disabled={saving} className="settings-action" data-tone="quiet">{uiText("ui.ProviderSettings.cancelSetup")}</button>
           )}
-          <button type="button" onClick={handleSave} className="settings-action btn-accent">
-            {uiText("ui.ProviderSettings.saveProvider")}</button>
+          <button type="button" onClick={handleSave} disabled={saving} className="settings-action btn-accent">
+            {uiText(saving ? "settings.saving" : "ui.ProviderSettings.saveProvider")}</button>
         </div>
       )}
     </div>
@@ -430,54 +456,37 @@ export function ProviderFormDialog({ initial, onSave, onClose }: {
 }): JSX.Element {
   useUiLocale();
   const saveRef = useRef<ProviderFormHandle>(null);
-  // 遮罩完整点击判定:仅当 mousedown 也落在遮罩上才算「点击外部」(拖选文字从表单拖到遮罩松开,click 会派发到遮罩但起点在框内,不应关闭)
-  const overlayDownRef = useRef(false);
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        // 上层还有 Modal 弹窗（账号登录授权框等）时让位：本弹窗先挂载、先收到 Esc，
-        // 不让位会把下层弹窗关掉而把上层留在屏幕上
-        if (hasOpenModal()) return;
-        e.stopImmediatePropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [onClose]);
+  const titleId = useId();
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const confirmDiscard = useDiscardChanges(dirty);
+  const requestClose = async () => {
+    if (!saving && await confirmDiscard()) onClose();
+  };
 
-  return createPortal(
-    <div className="no-drag fixed inset-0 z-modal flex items-center justify-center bg-black/40"
-      onMouseDown={(e) => { overlayDownRef.current = e.target === e.currentTarget; }}
-      onClick={(e) => { if (e.target === e.currentTarget && overlayDownRef.current) onClose(); }}
-    >
-      <div
-        className="relative bg-[var(--modal-fill)] rounded-[var(--radius-lg)] shadow-2xl flex flex-col overflow-hidden"
-        style={{ width: 580, height: "min(640px, calc(100vh - 96px))" }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* 头部:与内容/底部同为面板面(不设色块分区),仅比文字高一点 */}
-        <div className="flex items-center gap-2 px-4 py-1.5 shrink-0">
-          <span className="text-sm font-medium text-text-secondary truncate flex-1 min-w-0">
+  return (
+    <Modal overlayClassName="bg-black/40 p-4" overlayClose={false} onClose={() => void requestClose()}>
+      <section role="dialog" aria-modal="true" aria-labelledby={titleId}
+        className="settings-form-modal bg-[var(--modal-fill)] rounded-[var(--radius-lg)] shadow-2xl flex flex-col overflow-hidden w-[580px] max-w-full"
+        style={{ height: "min(640px, calc(100vh - 40px))" }}>
+        <header className="flex items-center gap-2 px-4 py-2 shrink-0">
+          <h2 id={titleId} className="text-sm font-semibold text-text-primary truncate flex-1 min-w-0">
             {initial ? uiText("ui.ProviderSettings.editProvider", { v0: initial.name ? ` · ${initial.name}` : "" }) : uiText("ui.ProviderSettings.addProvider")}
-          </span>
-          <DialogCloseButton onClick={onClose} />
+          </h2>
+          <DialogCloseButton disabled={saving} onClick={() => void requestClose()} />
+        </header>
+        <div className="settings-body flex-1 min-h-0 overflow-y-auto px-5 py-4">
+          <ProviderForm ref={saveRef} bare initial={initial} onSave={onSave} onDirtyChange={setDirty} onSavingChange={setSaving} />
         </div>
-        {/* 内容区:唯一滚动区——滚动条只存在于此,不会侵入底部操作栏。
-            pb-4 与上方 pt-4 对称:滚到底时最后一块内容不贴底栏(间距靠内容区内边距,不靠底栏外边距) */}
-        <div className="settings-body flex-1 min-h-0 overflow-y-auto px-6 pt-4 pb-4">
-          <ProviderForm ref={saveRef} bare initial={initial} onSave={onSave} onCancel={onClose} />
-        </div>
-        {/* 底部操作栏:滚动区外(flex 列结构),与头部一致不用色块分区,无分隔线 */}
-        <div className="flex items-center justify-end gap-2 px-4 py-1 shrink-0">
-          <button onClick={onClose}
-            className="settings-action" data-tone="quiet">{uiText("ui.ProviderSettings.cancelSetup")}</button>
-          <button onClick={() => saveRef.current?.save()}
-            className="settings-action btn-accent">{uiText("ui.ProviderSettings.saveProvider")}</button>
-        </div>
-      </div>
-    </div>,
-    document.body
+        <footer className="settings-footer">
+          {dirty && <span role="status" className="mr-auto text-xs text-text-secondary">{uiText("settings.unsaved.title")}</span>}
+          <button type="button" disabled={saving} onClick={() => void requestClose()}
+            className="settings-action" data-tone="quiet">{uiText("common.cancel")}</button>
+          <button type="button" disabled={saving} onClick={() => void saveRef.current?.save()}
+            className="settings-action btn-accent">{uiText(saving ? "settings.saving" : "ui.ProviderSettings.saveProvider")}</button>
+        </footer>
+      </section>
+    </Modal>
   );
 }
 

@@ -66,8 +66,7 @@ export function AboutTab(): JSX.Element {
 
   return (
     <div className="flex flex-col items-center justify-center py-12 space-y-6">
-      {/* 应用图标：跟随主题取亮/暗版（与 Dock 图标同一套素材 appicon-{light,dark}.png，
-          形状口径一致（自带圆角）；不再固定用亮色版的 icon.png */}
+      {/* 应用图标与 Dock 共用亮暗主题素材。 */}
       <img src={isDark ? "./appicon-dark.png" : "./appicon-light.png"} className="w-20 h-20 mb-2" />
       <div className="text-center">
         <h2 className="text-2xl font-bold text-text-primary">Momentum</h2>
@@ -159,26 +158,17 @@ export function AboutTab(): JSX.Element {
         <span className="text-text-secondary">{t("about.contact")}</span>
         <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
           <a
-            href="mailto:811978297@qq.com"
+            href="mailto:1092277506@qq.com"
             target="_blank"
             rel="noopener noreferrer"
             className="text-accent hover:underline"
           >
-            811978297@qq.com
-          </a>
-          <span className="text-text-muted">·</span>
-          <a
-            href="mailto:th811978291@gmail.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-accent hover:underline"
-          >
-            th811978291@gmail.com
+            1092277506@qq.com
           </a>
         </div>
         <div className="flex items-center gap-2 text-xs">
           <span className="text-text-secondary">{t("about.qqGroup")}</span>
-          <span className="text-text-primary select-all">730870205</span>
+          <span className="text-text-primary select-all">451386112</span>
         </div>
       </div>
 

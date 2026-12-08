@@ -65,6 +65,8 @@ export const EM_PATH = {
   // ── appearance.font ──
   appearanceFontUi: "appearance.font.ui",
   appearanceFontChat: "appearance.font.chat",
+  /** 对话区宽度模式（紧凑=默认缩进 / 宽松=收窄内边距） */
+  appearanceChatWidth: "appearance.chatWidth",
   /** 旧版字号档位（1-6，仅兼容读取） */
   appearanceFontLegacyLevel: "appearance.font.legacyLevel",
   // ── appearance.glow（输入卡片光效）──
@@ -126,6 +128,7 @@ export const SETTINGS_FIELDS = [
   [EM_PATH.permissionSandboxDisabled, "sandboxDisabled"],
   [EM_PATH.appearanceFontUi, "uiFontScale"],
   [EM_PATH.appearanceFontChat, "chatFontScale"],
+  [EM_PATH.appearanceChatWidth, "chatWidth"],
   [EM_PATH.appearanceFontLegacyLevel, "chatFontLevel"],
   [EM_PATH.appearanceGlowEffect, "glowEffect"],
   [EM_PATH.appearanceGlowColorMode, "glowColorMode"],

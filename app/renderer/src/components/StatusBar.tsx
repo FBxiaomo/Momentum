@@ -6,9 +6,6 @@ import { useTabStore } from "../stores/tab-store";
 import { useSettingsStore } from "../stores/settings-store";
 import { useThemeStore } from "../stores/theme-store";
 import { useAskStore } from "../stores/ask-store";
-import { ThinkingIcon } from "./ThinkingIcon";
-import { ModelGlyph } from "./ModelGlyph";
-import { ToolIcon } from "./ChatBlocks";
 import { toolActivity } from "./tool-activity";
 
 /** 旧的状态栏符号动画：字符序列顺序播放 → 端点停顿 → 倒序播放 → 停顿，循环。
@@ -64,7 +61,6 @@ export function StatusBar({ sessionId, expanded, onToggle, showCompletedOutcome 
   const waiting = !presentation && current?.id !== "stopping" && (asking || current?.id === "dialog");
   const activity = presentation ?? (current?.tool && !waiting ? toolActivity(current.tool.name, current.tool.args)
     : !current && !waiting && busy ? fallback : undefined);
-  const icon = activity?.icon ?? (!waiting && current?.id === "request" ? fallback?.icon : undefined);
   const text = waiting ? uiText("pi.waitingUser") : activity?.text ?? current?.text ?? "";
   // 状态文本样式配置:单色(solid,独立颜色)/流光(shimmer,启用组色彩注入 --shimmer-1..5)
   const statusTextStyle = useSettingsStore((s) => s.statusTextStyle);
@@ -148,18 +144,9 @@ export function StatusBar({ sessionId, expanded, onToggle, showCompletedOutcome 
   const restingColor = statusTextStyle === "shimmer" ? shimmerColors[0] ?? statusColor : statusColor;
   const textStyle: CSSProperties = animatedShimmer ? shimmerStyle : { color: restingColor };
 
-  // 图标颜色循环时长：用户反馈比文字流光慢，缩 1/3（= 原值 × 2/3）。
-  // 参考：文字流光一轮（shimmerSweep 一轮）实际是 shimmerDuration 的一半，要完全同步就改成分母 2。
-  const glyphShimmerDuration = (shimmerDuration * 2) / 3;
-
+  // 状态行统一只展示带流光/配色的状态文字（不重复展示前置图标，避免与上方 xMo 动效头像视觉打架）
   const statusContent = (
     <>
-      <span
-        className={`w-[1.25em] inline-flex items-center justify-center shrink-0${animatedShimmer ? " status-glyph-shimmer" : ""}`}
-        style={animatedShimmer ? ({ "--glyph-shimmer-dur": `${glyphShimmerDuration}s` } as CSSProperties) : { color: restingColor }}
-      >
-        {icon === "thinking" ? <ThinkingIcon /> : icon ? <ToolIcon name={icon} /> : <ModelGlyph animated={busy && !waiting} />}
-      </span>
       {text
         ? <span className="min-w-0 truncate text-xs font-medium" style={textStyle} title={activity?.fullText ?? appText(text)} role="status">{activity ? text : appText(text)}</span>
         : null}

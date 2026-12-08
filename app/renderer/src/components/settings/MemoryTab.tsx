@@ -16,8 +16,10 @@ export function MemoryTab():JSX.Element {
  useEffect(()=>{active.current=true;void reload();const off=window.electronAPI.memory.onChanged(()=>{void reload();});return ()=>{active.current=false;version.current++;off();};},[reload]);
  const configure=async(patch:Partial<MemorySettings>)=>{if(saving.current)return;saving.current=true;setBusy(true);setConfiguring(true);setError("");try{const next=await window.electronAPI.memory.configure(patch);if(active.current){setView(previous=>({settings:next,status:previous?.status??{count:0,pending:0,usedTokens:0},ready:patch.enabled===true?false:previous?.ready}));await reload();}}catch(cause){if(active.current)setError(appText(cause instanceof Error?cause.message:String(cause)));}finally{saving.current=false;if(active.current){setBusy(false);setConfiguring(false);}}};
  return <div className="flex h-full min-h-0 flex-col gap-4 text-xs">
-  <div className="flex items-center justify-between gap-3 shrink-0"><p className="text-text-primary">{uiText("memory.enabled")}</p><Toggle checked={settings?.enabled??false} disabled={!settings||busy} onChange={enabled=>void configure({enabled})} ariaLabel={uiText("memory.enabled")} /></div>
-  <div className="flex items-center justify-between gap-3 shrink-0"><div><p className="text-text-primary">{uiText("memory.background")}</p><p className="mt-1 text-text-secondary">{uiText("memory.backgroundHelp")}</p></div><Toggle checked={settings?.background??false} disabled={!settings?.enabled||busy} onChange={background=>void configure({background})} ariaLabel={uiText("memory.background")} /></div>
+  <div>
+    <div className="settings-row"><p className="settings-row-label">{uiText("memory.enabled")}</p><Toggle checked={settings?.enabled??false} disabled={!settings||busy} onChange={enabled=>void configure({enabled})} ariaLabel={uiText("memory.enabled")} /></div>
+    <div className="settings-row"><div className="settings-row-copy"><p className="settings-row-label">{uiText("memory.background")}</p><p className="settings-row-description">{uiText("memory.backgroundHelp")}</p></div><Toggle checked={settings?.background??false} disabled={!settings?.enabled||busy} onChange={background=>void configure({background})} ariaLabel={uiText("memory.background")} /></div>
+  </div>
 
   {!view&&!stateError&&<p role="status" className="text-text-secondary">{uiText("memory.loadingState")}</p>}
   {configuring&&<p role="status" className="text-text-secondary">{uiText("memory.savingSettings")}</p>}

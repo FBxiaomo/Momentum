@@ -8,7 +8,7 @@ export const DELIVERY_FIELDS = ["completeness", "deployPlatform", "aiIntegration
 export function deliveryContext(data: ProjectFormData, explicitOnly = false): string[] {
   data = normalizeCreationData(data);
   const ai = { none: "无", assistant: "AI 辅助", agent: "Agent 自主决策", "multi-agent": "多 Agent 协作" };
-  const deployment = { auto: "让 Mint 推荐", "client-only": "无需后端", "cloud-dev": "微信云开发", 本地: "本地", 云端: "云端服务", 混合: "本机使用并连接在线服务" };
+  const deployment = { auto: "让 xMo 推荐", "client-only": "无需后端", "cloud-dev": "微信云开发", 本地: "本地", 云端: "云端服务", 混合: "本机使用并连接在线服务" };
   const values = {
     completeness: `完成度「${data.completeness}」`, deployPlatform: `部署「${deployment[data.deployPlatform]}」`,
     aiIntegration: `AI 集成「${ai[data.aiIntegration]}」`, techBudget: `预算「${data.techBudget}」`,
