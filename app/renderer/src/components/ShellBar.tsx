@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useDelegationStore } from "../stores/delegation-store";
 import { ShellProcessView } from "./ShellProcessView";
 import { ToolIcon } from "./ChatBlocks";
+import { captureContainerOrigin, type ContainerOrigin } from "../lib/container-transform";
 
 /**
  * Shell 胶囊:显示「图标•N」(后台运行中的命令数),点击展开命令列表,
@@ -19,8 +20,9 @@ export function ShellBar({ sessionId }: { sessionId?: string }): JSX.Element | n
   );
   const [expanded, setExpanded] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   // 查看中的后台命令(弹层;命令结束后弹层保持,running 转 false)
-  const [viewing, setViewing] = useState<{ id: string; command: string; logPath: string } | null>(null);
+  const [viewing, setViewing] = useState<{ id: string; command: string; logPath: string; origin: ContainerOrigin } | null>(null);
 
   // 全部结束时收起浮层
   useEffect(() => {
@@ -49,7 +51,9 @@ export function ShellBar({ sessionId }: { sessionId?: string }): JSX.Element | n
   return (
     <div ref={containerRef} className="relative shrink-0">
       <button
+        ref={triggerRef}
         type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
         className="agent-breath flex items-center gap-1 rounded-[var(--radius-lg)] bg-success-soft px-2 py-0.5 text-[length:var(--text-11)] font-bold text-success cursor-pointer hover:bg-success-high"
        
@@ -60,20 +64,25 @@ export function ShellBar({ sessionId }: { sessionId?: string }): JSX.Element | n
 
       {/* 命令列表浮层(向上展开,覆盖输入卡片上方) */}
       {expanded && (
-        <div className="absolute bottom-full left-0 mb-1 w-max min-w-[224px] max-w-[320px] max-h-64 overflow-y-auto rounded-[var(--radius-lg)] border border-border bg-surface-elevated shadow-xl z-dropdown text-xs">
+        <div className="em-menu-enter absolute bottom-full left-0 mb-1 w-max min-w-[224px] max-w-[320px] max-h-64 overflow-y-auto rounded-[var(--radius-lg)] border border-border bg-surface-elevated shadow-xl z-dropdown text-xs">
           <div className="px-3 py-1.5 bg-accent-bg text-text-secondary font-medium">
             {uiText("ui.ShellBar.runningShells")}{shellTasks.length})
           </div>
           <div className="divide-y divide-border/60">
             {shellTasks.map((task) => (
-              <div key={task.id} className="flex items-center gap-2 px-3 py-2">
+              <div key={task.id} className="md-transform-origin flex items-center gap-2 px-3 py-2">
                 <svg className="animate-spin text-accent shrink-0" width="11" height="11" viewBox="0 0 16 16" fill="none">
                   <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" opacity="0.25" />
                   <path d="M14 8a6 6 0 00-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
                 </svg>
                 <button
                   type="button"
-                  onClick={() => { setViewing({ id: task.id, command: task.command, logPath: task.logPath }); setExpanded(false); }}
+                  onClick={event => {
+                    const trigger = event.currentTarget;
+                    const origin = captureContainerOrigin(trigger.parentElement ?? trigger, task.command, triggerRef.current);
+                    setViewing({ id: task.id, command: task.command, logPath: task.logPath, origin });
+                    setExpanded(false);
+                  }}
                   className="truncate flex-1 text-left font-mono text-text-primary hover:text-info transition-colors cursor-pointer"
                 >
                   {task.command}
@@ -102,6 +111,7 @@ export function ShellBar({ sessionId }: { sessionId?: string }): JSX.Element | n
           id={viewing.id}
           command={viewing.command}
           logPath={viewing.logPath}
+          transformOrigin={viewing.origin}
           running={viewingRunning}
           onClose={() => setViewing(null)}
         />

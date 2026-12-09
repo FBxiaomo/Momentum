@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./material-motion.css";
 @import "./interaction-motion.css";
 @import "./new-project-flow.css";
 @plugin "@tailwindcss/typography";
@@ -6,6 +7,13 @@
 /* Tailwind 4 主题：注册设计 token。
    :root 里的同名 CSS 变量会覆盖这里的编译期默认值，实现运行时换肤。 */
 @theme {
+  --default-transition-timing-function: var(--md-motion-ease-standard);
+  --ease-in: var(--md-motion-ease-exit);
+  --ease-out: var(--md-motion-ease-enter);
+  --ease-in-out: var(--md-motion-ease-standard);
+  --animate-spin: spin 1s var(--md-motion-ease-standard) infinite;
+  --animate-pulse: pulse 2s var(--md-motion-ease-standard) infinite;
+  --animate-bounce: bounce 1s var(--md-motion-ease-standard) infinite;
   --color-surface: var(--color-canvas);
   --color-surface-alt: var(--color-sidebar);
   --color-surface-hover: var(--color-sidebar-hover);
@@ -343,7 +351,7 @@ html[data-chat-width="wide"] .main-area {
   --chat-content-inset: clamp(var(--s4), 8vw, 140px);
 
   /* ── Animation ───────────────────── */
-  --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-smooth: var(--md-motion-ease-standard);
   --anim-fast: 150ms;
   --anim-normal: 200ms;
   --anim-slow: 250ms;
@@ -554,7 +562,7 @@ html[data-chat-width="wide"] .main-area {
 .sidebar-overlay-scrim {
   position: fixed; inset: 0; z-index: calc(var(--z-index-dialog) - 1);
   background: rgba(0, 0, 0, 0.28);
-  animation: fadeIn var(--anim-fast) var(--ease-smooth);
+  animation: fadeIn var(--anim-fast) var(--md-motion-ease-enter);
 }
 .sidebar.sidebar-narrow {
   position: fixed; top: 0; bottom: 0; left: 0;
@@ -627,7 +635,7 @@ html[data-platform="win32"] .sb-drag-strip { height: 35px; }
    上限取 170（而非原来的固定 180）是为左侧图标让位，保证高亮块与右侧菜单按钮之间留出间距 */
 .sb-project-name-clip { max-width: 170px; min-width: 0; overflow: hidden; }
 .sb-project-name-inner { display: inline-block; white-space: nowrap; }
-.sb-project-name:hover .sb-project-name-inner { animation: sb-marquee 4s linear infinite; }
+.sb-project-name:hover .sb-project-name-inner { animation: sb-marquee 4s var(--md-motion-ease-standard) infinite; }
 @keyframes sb-marquee {
   0%, 15% { transform: translateX(0); }
   /* min() 钳制：文字未超出可视区（170px）时不滚动 */
@@ -695,7 +703,7 @@ html[data-platform="win32"] .sb-drag-strip { height: 35px; }
   /* 配色跟「用户气泡」同一组变量：浅色 = accent 绿 + 反白字（与 .btn-accent 原本那对同值），
      暗色 = #183e76 深蓝 + #f6fafe 近白字。气泡改色，这枚按钮自动跟着走 */
   background: var(--msg-user-bg); color: var(--msg-user-text);
-  transition: transform 260ms cubic-bezier(.22, 1.4, .36, 1), background 150ms var(--ease-smooth), box-shadow 180ms var(--ease-smooth);
+  transition: transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast), background 150ms var(--ease-smooth), box-shadow 180ms var(--ease-smooth);
 }
 .creation-welcome .creation-welcome-action::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
@@ -704,7 +712,7 @@ html[data-platform="win32"] .sb-drag-strip { height: 35px; }
   transition: opacity 180ms var(--ease-smooth);
 }
 .creation-welcome .creation-welcome-action:hover { transform: translateY(-1px); box-shadow: 0 2px 6px rgb(0 0 0 / 28%); }
-.creation-welcome .creation-welcome-action:active { transform: translateY(0) scale(.97); box-shadow: none; transition-duration: 90ms; }
+.creation-welcome .creation-welcome-action:active { transform: translateY(0); box-shadow: none; transition-duration: 90ms; }
 /* 暗色这条必须带 [data-theme] + .creation-welcome 两层：与 .btn-accent 的 [data-theme] 规则同权重时它源序在后 */
 [data-theme="dark"] .creation-welcome .creation-welcome-action { background: var(--msg-user-bg); color: var(--msg-user-text); }
 [data-theme="dark"] .creation-welcome .creation-welcome-action:hover { background: #1d4a8a; }
@@ -732,7 +740,7 @@ html[data-platform="win32"] .sb-drag-strip { height: 35px; }
 .creation-dialog-body { padding: var(--s2) var(--s6) var(--s4); scrollbar-gutter: stable; }
 /* Release the animated transform after entry; forwards/both retain its stacking context.
    https://drafts.csswg.org/css-animations-1/#animation-fill-mode */
-.creation-step-content { border: 0; padding: 0; margin: 0; min-width: 0; animation: creation-step-in 180ms var(--ease-smooth) backwards; }
+.creation-step-content { border: 0; padding: 0; margin: 0; min-width: 0; animation: creation-step-in 180ms var(--md-motion-ease-enter) backwards; }
 .creation-dialog-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: var(--s3) var(--s6) var(--s2); border: 0; flex-shrink: 0; }
 .creation-style-picker { display: flex; flex-direction: column; gap: var(--s3); }
 .creation-dialog[data-step="3"] { width: min(1040px, calc(100vw - 32px)); height: min(780px, calc(100dvh - 48px)); }
@@ -809,7 +817,7 @@ html[data-platform="win32"] .sb-drag-strip { height: 35px; }
 .creation-text-button { align-self: flex-start; font-size: var(--text-xs); color: var(--color-text-secondary); padding: var(--s1) 0; text-underline-offset: 3px; }
 .creation-text-button:hover { color: var(--color-text-primary); text-decoration: underline; }
 .creation-footnote { font-size: var(--text-11); color: var(--color-text-muted); line-height: 1.7; }
-.creation-preview-dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; background: var(--modal-fill); border-radius: var(--radius-lg); box-shadow: var(--shadow-menu); padding: var(--s6); animation: creation-step-in 180ms var(--ease-smooth) backwards; }
+.creation-preview-dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; background: var(--modal-fill); border-radius: var(--radius-lg); box-shadow: var(--shadow-menu); padding: var(--s6); animation: creation-step-in 180ms var(--md-motion-ease-enter) backwards; }
 .creation-preview-header { display: flex; justify-content: space-between; gap: var(--s4); margin-bottom: var(--s4); }
 .creation-preview-header h3 { font-size: var(--text-lg); font-weight: 500; color: var(--color-text-primary); }
 .creation-preview-header p { font-size: var(--text-xs); color: var(--color-text-secondary); margin-top: var(--s1); }
@@ -822,7 +830,7 @@ html[data-platform="win32"] .sb-drag-strip { height: 35px; }
 .creation-device-switch svg { width: 14px; height: 14px; }
 .creation-preview-dialog-rich { display: flex; flex-direction: column; width: calc(100vw - 24px); height: calc(100dvh - 24px); max-height: calc(100dvh - 24px); padding: 18px 20px; overflow: hidden; }
 .creation-preview-dialog-rich > .creation-style-toolbar { margin-bottom: var(--s3); }
-.creation-spotlight { position: fixed; inset: 0; pointer-events: none; animation: fadeIn 180ms var(--ease-smooth) both; }
+.creation-spotlight { position: fixed; inset: 0; pointer-events: none; animation: fadeIn 180ms var(--md-motion-ease-enter) both; }
 .creation-spotlight-shade { position: absolute; background: rgb(12 20 17 / 44%); pointer-events: auto; }
 .creation-spotlight-card { position: absolute; pointer-events: auto; padding: var(--s6); border-radius: var(--radius-lg); background: var(--color-surface-elevated); box-shadow: var(--shadow-menu); }
 .creation-spotlight-card h3 { font-size: var(--text-lg); font-weight: 500; color: var(--color-text-primary); margin-top: var(--s2); }
@@ -911,7 +919,7 @@ html[data-platform="win32"] .sb-drag-strip { height: 35px; }
   transition: all 120ms var(--ease-smooth);
   border: none; background: transparent; width: 100%; text-align: left;
 }
-.sb-item:hover { background: var(--color-sidebar-hover); color: var(--color-text-primary); }
+.sb-item:hover { color: var(--color-text-primary); }
 .sb-item.active { background: var(--color-sidebar-active); color: var(--color-text-primary); box-shadow: var(--shadow-xs); }
 .sb-item-meta { font-size: calc(var(--chat-list-size) - 4px); color: var(--color-text-muted); margin-left: auto; flex-shrink: 0; }
 
@@ -928,8 +936,8 @@ html[data-platform="win32"] .sb-drag-strip { height: 35px; }
   transform: scaleY(0);
   pointer-events: none;
   opacity: 0;
-  transition: transform 0.35s cubic-bezier(0.4,0,0.2,1),
-              opacity 0.2s cubic-bezier(0.4,0,0.2,1);
+  transition: transform 0.35s var(--md-motion-ease-standard),
+              opacity 0.2s var(--md-motion-ease-standard);
 }
 .sb-drawer.open { transform: scaleY(1); pointer-events: auto; opacity: 1; }
 /* 外框材质 = 毛玻璃（.em-glass，与右侧滑出抽屉同一观感）——不再实色，透出后面的会话列表 */
@@ -947,7 +955,7 @@ html[data-platform="win32"] .sb-drag-strip { height: 35px; }
 .sb-drawer-body { height: 510px; overflow: hidden; }
 
 /* 运行面板标题 hover 滚动：文本溢出时鼠标悬停滚动到末尾完整显示（滚动距离由 JS 注入 --scroll-dist） */
-.run-title-scroll { animation: run-title-scroll 5s linear infinite; }
+.run-title-scroll { animation: run-title-scroll 5s var(--md-motion-ease-standard) infinite; }
 @keyframes run-title-scroll {
   0% { transform: translateX(0); }
   100% { transform: translateX(calc(var(--scroll-dist, 0px) * -1)); }
@@ -1071,7 +1079,7 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
    为什么不是横向扫光：流光是 background-clip: text，只作用于文字字形，SVG 图形裁不到；
    而让 SVG 渐变平移的 gradientTransform 不是 CSS 属性，Chromium 下只能靠 SMIL/JS。
    时长由外层用 --glyph-shimmer-dur 传入（= 流光的 colors.length × 8s，不重算）。 */
-.status-glyph-shimmer { animation: statusGlyphShimmer var(--glyph-shimmer-dur, 8s) linear infinite; }
+.status-glyph-shimmer { animation: statusGlyphShimmer var(--glyph-shimmer-dur, 8s) var(--md-motion-ease-standard) infinite; }
 @keyframes statusGlyphShimmer {
   0%   { color: var(--shimmer-1); }
   20%  { color: var(--shimmer-2); }
@@ -1127,7 +1135,10 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
   color: var(--color-text-muted); font-size: var(--text-base); line-height: var(--leading-normal);
 }
 .chat-input-menu-symbol {
-  display: inline-flex; width: 1.5em; height: 1.5em; vertical-align: middle;
+  display: inline-flex; width: 1.5em; height: 1.5em;
+  /* 按占位行的边界居中，避免字体基线将图标推到裁剪区。 */
+  vertical-align: top;
+  margin-block-start: calc((var(--leading-normal) - 1.5) * 0.5em);
 }
 .input-bar {
   display: flex; align-items: center; gap: var(--s2);
@@ -1176,10 +1187,10 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color var(--md-spring-effects-fast-dur, 150ms) var(--md-spring-effects-fast, ease-out),
-    color var(--md-spring-effects-fast-dur, 150ms) var(--md-spring-effects-fast, ease-out),
-    transform var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast, ease-out),
-    border-radius var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast, ease-out);
+    background-color var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    color var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    transform var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast),
+    border-radius var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast);
 }
 .settings-action:active:not(:disabled) {
   transform: scale(0.965);
@@ -1232,17 +1243,17 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
    节点用位移、连线用 scale——整体 scale 会把圆点一起缩小，所以拆开做；
    连线以三角形中心 (14.33, 12) 为原点缩放，端点自然跟着节点走，三角收拢时连线被圆点吞没。
    位移量 = (0.45 − 1) × (节点坐标 − 中心)：a = +5.13x，b = −2.57x +3.58y，c = −2.57x −3.58y。 */
-.model-glyph-node-a { animation: model-glyph-gather-a 2.4s ease-in-out infinite; }
+.model-glyph-node-a { animation: model-glyph-gather-a 2.4s var(--md-motion-ease-standard) infinite; }
 @keyframes model-glyph-gather-a {
   0%, 100% { transform: translate(0, 0); }
   50% { transform: translate(5.13px, 0); }
 }
-.model-glyph-node-b { animation: model-glyph-gather-b 2.4s ease-in-out infinite; }
+.model-glyph-node-b { animation: model-glyph-gather-b 2.4s var(--md-motion-ease-standard) infinite; }
 @keyframes model-glyph-gather-b {
   0%, 100% { transform: translate(0, 0); }
   50% { transform: translate(-2.57px, 3.58px); }
 }
-.model-glyph-node-c { animation: model-glyph-gather-c 2.4s ease-in-out infinite; }
+.model-glyph-node-c { animation: model-glyph-gather-c 2.4s var(--md-motion-ease-standard) infinite; }
 @keyframes model-glyph-gather-c {
   0%, 100% { transform: translate(0, 0); }
   50% { transform: translate(-2.57px, -3.58px); }
@@ -1250,7 +1261,7 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
 .model-glyph-edge {
   transform-box: view-box;
   transform-origin: 14.33px 12px;
-  animation: model-glyph-gather-edge 2.4s ease-in-out infinite;
+  animation: model-glyph-gather-edge 2.4s var(--md-motion-ease-standard) infinite;
 }
 @keyframes model-glyph-gather-edge {
   0%, 100% { transform: scale(1); }
@@ -1263,7 +1274,7 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
   font-size: var(--text-sm); padding: 4px 8px; border-radius: var(--radius-lg);
   background: var(--color-input-field); border: none;
   color: var(--color-text-secondary); outline: none;
-  transition: box-shadow 120ms, background 120ms;
+  transition: box-shadow 120ms var(--md-motion-ease-standard), background 120ms var(--md-motion-ease-standard);
 }
 .inp-sel:focus { box-shadow: none; /* 与输入框一致:聚焦无 accent 光环 */ }
 .inp-sel:hover:not(:disabled) { background: var(--color-surface-hover); }
@@ -1272,7 +1283,7 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
   display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
   min-height: 26px; padding: 4px 7px 4px 6px; border: none;
   border-radius: var(--radius-lg); background: var(--color-input-field); cursor: pointer;
-  font-size: var(--text-xs); line-height: 1; transition: color 120ms, background 120ms;
+  font-size: var(--text-xs); line-height: 1; transition: color 120ms var(--md-motion-ease-standard), background 120ms var(--md-motion-ease-standard);
 }
 .permission-mode-trigger:hover,
 .permission-mode-trigger[aria-expanded="true"] {
@@ -1293,7 +1304,7 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
 .permission-mode-option {
   display: flex; width: max-content; min-width: 100%; align-items: center; gap: 9px; padding: 8px;
   border: 0; border-radius: 0; background: transparent;
-  color: var(--color-text-primary); cursor: pointer; transition: background 120ms, color 120ms;
+  color: var(--color-text-primary); cursor: pointer; transition: background 120ms var(--md-motion-ease-standard), color 120ms var(--md-motion-ease-standard);
 }
 .permission-mode-option:hover { background: var(--color-surface-hover); }
 .permission-mode-option.is-selected { background: var(--color-accent-bg); }
@@ -1320,7 +1331,7 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
   border: none; border-radius: var(--radius-lg);
   background: var(--color-input-field); color: var(--color-text-secondary);
   cursor: pointer; font-size: var(--text-xs); line-height: 1;
-  transition: color 120ms, background 120ms;
+  transition: color 120ms var(--md-motion-ease-standard), background 120ms var(--md-motion-ease-standard);
 }
 .model-thinking-trigger:hover:not(:disabled),
 .model-thinking-trigger[aria-expanded="true"] {
@@ -1332,11 +1343,6 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
 .model-thinking-option:focus-visible,
 .model-thinking-chip:focus-visible {
   outline: 2px solid var(--color-accent); outline-offset: 2px;
-}
-.model-thinking-glyph { flex-shrink: 0; color: var(--color-text-muted); }
-.model-thinking-trigger:hover:not(:disabled) .model-thinking-glyph,
-.model-thinking-trigger[aria-expanded="true"] .model-thinking-glyph {
-  color: var(--color-text-secondary);
 }
 .model-thinking-model {
   min-width: 0; max-width: 156px; overflow: hidden;
@@ -1381,7 +1387,7 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
   width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-md);
   background: transparent; color: var(--color-text-primary);
   font-size: var(--text-xs); line-height: 1.35; text-align: left;
-  cursor: pointer; transition: background 120ms, color 120ms;
+  cursor: pointer; transition: background 120ms var(--md-motion-ease-standard), color 120ms var(--md-motion-ease-standard);
 }
 .model-thinking-option:hover { background: var(--color-surface-hover); }
 .model-thinking-option.is-selected {
@@ -1400,7 +1406,7 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
   background: var(--color-input-field); color: var(--color-text-secondary);
   font-size: var(--text-xs); line-height: 1.2; text-align: center;
   white-space: nowrap; cursor: pointer;
-  transition: background 120ms, color 120ms;
+  transition: background 120ms var(--md-motion-ease-standard), color 120ms var(--md-motion-ease-standard);
 }
 .model-thinking-chip:hover {
   background: var(--color-surface-hover); color: var(--color-text-primary);
@@ -1438,10 +1444,10 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
   border-radius: var(--radius-lg); border: none; background: transparent;
   color: var(--color-text-secondary); cursor: pointer;
   transition:
-    background-color var(--md-spring-effects-fast-dur, 150ms) var(--md-spring-effects-fast, ease-out),
-    color var(--md-spring-effects-fast-dur, 150ms) var(--md-spring-effects-fast, ease-out),
-    transform var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast, ease-out),
-    border-radius var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast, ease-out);
+    background-color var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    color var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    transform var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast),
+    border-radius var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast);
 }
 .dialog-close-button:active:not(:disabled) {
   transform: scale(0.92);
@@ -1503,8 +1509,8 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
 .theme-transition *,
 .theme-transition *::before,
 .theme-transition *::after {
-  transition: background-color 250ms ease, color 250ms ease, border-color 250ms ease,
-    fill 250ms ease, stroke 250ms ease, box-shadow 250ms ease;
+  transition: background-color 250ms var(--md-motion-ease-standard), color 250ms var(--md-motion-ease-standard), border-color 250ms var(--md-motion-ease-standard),
+    fill 250ms var(--md-motion-ease-standard), stroke 250ms var(--md-motion-ease-standard), box-shadow 250ms var(--md-motion-ease-standard);
 }
 
 /* View Transitions 扩散动画：切换期间冻结元素自身 transition，保证快照为纯新主题 */
@@ -1519,12 +1525,12 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 120px; }
 }
 /* clip-path 圆形揭开式扩散；mix-blend-mode: normal 去掉昂贵混合 */
 ::view-transition-new(root) {
-  animation: theme-wipe-left 450ms cubic-bezier(0.4, 0, 0.2, 1);
+  animation: theme-wipe-left 450ms var(--md-motion-ease-standard);
   mix-blend-mode: normal;
 }
 /* 新主题为亮色 → 从右上角展开（暗色从左下角收回） */
 html[data-theme="light"]::view-transition-new(root) {
-  animation: theme-wipe-right 450ms cubic-bezier(0.4, 0, 0.2, 1);
+  animation: theme-wipe-right 450ms var(--md-motion-ease-standard);
 }
 @keyframes theme-wipe-left {
   from { clip-path: circle(0% at 0% 100%); }
@@ -1727,7 +1733,7 @@ select.input {
   white-space: nowrap;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.1s;
+  transition: opacity 0.1s var(--md-motion-ease-standard);
   z-index: var(--z-index-dropdown);
 }
 .tip:hover::after { opacity: 1; }
@@ -1775,7 +1781,7 @@ select.input {
 /* ── Message entry ────────────────────────────────── */
 
 .msg-in {
-  animation: msgIn var(--anim-normal) var(--ease-smooth);
+  animation: msgIn var(--anim-normal) var(--md-motion-ease-enter);
   /* 对齐原型 .msg padding: 0 var(--s8)——外层 32px + 此处 32px = 64px，与输入卡片 margin 对齐 */
   padding: 0 var(--s8);
 }
@@ -1785,6 +1791,61 @@ select.input {
   background: var(--msg-user-bg);
   color: var(--msg-user-text);
   box-shadow: var(--msg-user-shadow);
+}
+.user-message-frame:has(.message-edit-composer) {
+  inline-size: min(100%, 38rem);
+  max-inline-size: 100%;
+}
+.message-edit-composer {
+  position: relative;
+  isolation: isolate;
+  color: var(--color-text-primary);
+}
+.message-edit-surface {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: -1;
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+  border: 1px solid var(--color-border);
+  border-radius: calc(var(--radius-lg) + 4px);
+  background: var(--color-input-card);
+  box-shadow: var(--shadow-sm);
+}
+.message-edit-composer:focus-within .message-edit-surface {
+  border-color: color-mix(in srgb, var(--color-accent) 56%, var(--color-border));
+}
+.message-edit-content {
+  padding: calc(var(--s3) + 1px) calc(var(--s4) + 1px) calc(var(--s2) + 1px);
+}
+.message-edit-input {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 2lh;
+  max-block-size: calc(12lh + 0.5px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  line-height: var(--leading-normal);
+  outline: none;
+  resize: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  field-sizing: content;
+}
+.message-edit-input::placeholder { color: var(--color-text-muted); }
+.message-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: var(--s2);
 }
 /* Keep scrollbar space stable so hovering never reflows a long user message. */
 .msg-bubble-user .user-message-scroll::-webkit-scrollbar-thumb {
@@ -1867,11 +1928,11 @@ select.input {
      保留标志性的斜切边与中缝留白，沿 M 轨迹绘制后由原形斜切箭帽破空飞出右上角。 */
 .momentum-mark .mom-static {
   opacity: 1;
-  transition: opacity 0.22s ease;
+  transition: opacity 0.22s var(--md-motion-ease-standard);
 }
 .momentum-mark .mom-motion {
   opacity: 0;
-  transition: opacity 0.22s ease;
+  transition: opacity 0.22s var(--md-motion-ease-standard);
 }
 .momentum-mark .mom-ghost {
   opacity: 0.16;
@@ -1894,15 +1955,15 @@ select.input {
 
 .mint-live .mint-avatar .mom-foot-echo,
 .momentum-mark[data-playing="true"] .mom-foot-echo {
-  animation: mom-foot-echo 2.0s linear infinite;
+  animation: mom-foot-echo 2.0s var(--md-motion-ease-standard) infinite;
 }
 .mint-live .mint-avatar .mom-trail-slit,
 .momentum-mark[data-playing="true"] .mom-trail-slit {
-  animation: mom-trail-slit 2.0s linear infinite;
+  animation: mom-trail-slit 2.0s var(--md-motion-ease-standard) infinite;
 }
 .mint-live .mint-avatar .mom-arrow-slit,
 .momentum-mark[data-playing="true"] .mom-arrow-slit {
-  animation: mom-arrow-slit 2.0s linear infinite;
+  animation: mom-arrow-slit 2.0s var(--md-motion-ease-standard) infinite;
 }
 
 @keyframes mom-foot-echo {
@@ -1992,7 +2053,7 @@ select.input {
 
 /* ── Session list item ─────────────────────────────── */
 
-.session-item { animation: sessionIn var(--anim-normal) var(--ease-smooth); }
+.session-item { animation: sessionIn var(--anim-normal) var(--md-motion-ease-enter); }
 @keyframes sessionIn {
   from { opacity: 0; transform: translateX(-6px); }
   to   { opacity: 1; transform: translateX(0); }
@@ -2012,8 +2073,8 @@ select.input {
 
 /* ── Modal ────────────────────────────────────────── */
 
-.modal-overlay { animation: fadeIn var(--anim-fast) var(--ease-smooth); }
-.modal-card    { animation: modalIn var(--anim-normal) var(--ease-smooth); }
+.modal-overlay { animation: fadeIn var(--md-motion-duration-state) var(--md-motion-ease-enter); }
+.modal-card    { animation: modalIn var(--md-motion-duration-enter) var(--md-motion-ease-enter); }
 @keyframes fadeIn {
   from { opacity: 0; }
   to   { opacity: 1; }
@@ -2023,7 +2084,7 @@ select.input {
   from { opacity: 0; transform: translateY(-4px); }
   to   { opacity: 1; transform: translateY(0); }
 }
-.archive-panel-in { animation: archivePanelIn 140ms ease-out; }
+.archive-panel-in { animation: archivePanelIn 140ms var(--md-motion-ease-enter); }
 @keyframes modalIn {
   from { opacity: 0; transform: translateY(12px) scale(0.97); }
   to   { opacity: 1; transform: translateY(0) scale(1); }
@@ -2035,7 +2096,7 @@ select.input {
 }
 
 .animate-progress-indeterminate {
-  animation: progressIndeterminate 2s ease-in-out infinite;
+  animation: progressIndeterminate 2s var(--md-motion-ease-standard) infinite;
 }
 
 /* ── SVG fill/stroke utilities ────────────────────────── */
@@ -2071,15 +2132,14 @@ select.input {
 .btn-accent {
   background: var(--color-accent);
   color: var(--color-text-inverse);
-  transition: background 0.15s;
+  transition: background 0.15s var(--md-motion-ease-standard);
 }
-.btn-accent:hover { background: var(--color-accent-hover); }
 .btn-accent:disabled { opacity: 0.4; cursor: not-allowed; }
 [data-theme="dark"] .btn-accent {
   background: #3a3a3a;
   color: var(--color-accent);
 }
-[data-theme="dark"] .btn-accent:hover { background: #454545; }/* 实色按钮·立体(试金石:供应商「测试连接」):底部柔和投影抬起 + 顶部 1px 内高光,
+/* 实色按钮·立体(试金石:供应商「测试连接」):底部柔和投影抬起 + 顶部 1px 内高光,
    hover 微抬、active 按压内陷。克制版——不用浮雕双面影,深浅主题各自一套。 */
 /* 浅色:底色取绿-800(更深),文字淡绿白(非纯白),hover 绿-900 */
 .btn-raised {
@@ -2087,7 +2147,7 @@ select.input {
   color: #eaf7ef;
   border: none;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  transition: box-shadow 0.12s, transform 0.06s, background 0.12s;
+  transition: box-shadow 0.12s var(--md-motion-ease-standard), transform 0.06s var(--md-motion-ease-standard), background 0.12s var(--md-motion-ease-standard);
 }
 .btn-raised:hover {
   background: #14532d;
@@ -2149,7 +2209,7 @@ select.input {
   box-shadow: var(--shadow-md);
   cursor: pointer;
   z-index: var(--z-index-float);
-  transition: background 0.15s, transform 0.15s;
+  transition: background 0.15s var(--md-motion-ease-standard), transform 0.15s var(--md-motion-ease-standard);
 }
 /* 圆圈箭头(回底部/流式中):内边距与胶囊垂直同步,两形态高度一致 */
 .new-msg-bubble--icon {
@@ -2212,7 +2272,7 @@ select.input {
    box-shadow 动画:blur 1.5px 为卡顿临界点内的最锐利值(实测 1px 以下实心化
    每帧大面积重绘卡顿,2px 以上走模糊 shader 摊薄不卡但太柔),spread 0↔1.5px 扩散呼吸 */
 .agent-breath {
-  animation: agent-breath 2.8s ease-in-out infinite;
+  animation: agent-breath 2.8s var(--md-motion-ease-standard) infinite;
 }
 /* 呼吸光晕：默认取 --agent-breath-glow（绿），.info-glow 改取 --shell-breath-glow（蓝）。
    颜色与组件语义已互换（2026-09-09 用户要求）：AgentBar 用蓝（info-glow）、ShellBar 用绿（默认）。 */
@@ -2231,7 +2291,7 @@ select.input {
 .agent-pill-icon {
   display: inline-flex;
   --agent-icon-bob: 1.5px;
-  animation: agent-icon-bob-flip 4.2s ease-in-out infinite;
+  animation: agent-icon-bob-flip 4.2s var(--md-motion-ease-standard) infinite;
 }
 @keyframes agent-icon-bob-flip {
   /* 浮动两次（每次 0.4s 上 + 0.4s 下），接着 0.5s 静止 */
@@ -2257,7 +2317,7 @@ select.input {
    光标路径（icon-cursor）在共用图标里，靠祖先 .shell-pill-icon 限定作用域——
    聊天里其它地方的同款 bash 图标不受影响。 */
 .shell-pill-icon .icon-cursor {
-  animation: shell-cursor-blink 1.2s linear infinite;
+  animation: shell-cursor-blink 1.2s var(--md-motion-ease-standard) infinite;
 }
 @keyframes shell-cursor-blink {
   0%, 45% { opacity: 1; }
@@ -2418,7 +2478,7 @@ body:has(:is([class*="z-dialog"], [class*="z-modal"]):not([class*="pointer-event
 }
 .environment-progress::after {
   content: ""; display: block; width: 32%; height: 100%; background: var(--color-accent);
-  border-radius: inherit; animation: environment-sweep 1.5s ease-in-out infinite alternate;
+  border-radius: inherit; animation: environment-sweep 1.5s var(--md-motion-ease-standard) infinite alternate;
 }
 .environment-onboarding > .environment-progress { justify-self: center; max-width: 100%; }
 @keyframes environment-sweep { to { transform: translateX(210%); } }

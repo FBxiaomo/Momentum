@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createComposerDraftStore } from "./composer-drafts";
 
 let sessionDir = "";
 vi.mock("./pi-session", () => ({
@@ -40,10 +41,15 @@ describe("deleteSession", () => {
     writeFileSync(path.join(subDir, "child.jsonl"), "{}");
     const sibling = path.join(sessionDir, "sibling.jsonl");
     writeFileSync(sibling, "unrelated");
+    const drafts = createComposerDraftStore();
+    drafts.save(`session:${id}`, "删除会话时清理这份草稿");
+    drafts.save("session:sibling", "保留这份草稿");
     await service.deleteSession(id, project);
     expect(existsSync(main)).toBe(false);
     expect(existsSync(subDir)).toBe(false);
     expect(readFileSync(sibling, "utf-8")).toBe("unrelated");
+    expect(drafts.read(`session:${id}`)).toBe("");
+    expect(drafts.read("session:sibling")).toBe("保留这份草稿");
   });
 
   it.each(["", ".", "..", "../other", "a/b", "a\\b", "unsupported:id"])("rejects unsafe identity %j before changing any record or metadata", async id => {

@@ -1,6 +1,9 @@
 import { registerMemoryIpc } from "./services/memory/ipc";
 import { FORM_ASSIST_KINDS } from "../shared/form-assist";
 import { FormAssistService } from "./services/form-assist-service";
+import { createComposerDraftStore } from "./services/composer-drafts";
+import { getTurnFileChangeDetails, listTurnFileChanges } from "./services/turn-file-changes";
+import { isSafeSessionId } from "../shared/session-id";
 import { saveCreationProjectAssets } from "./services/project-design";
 import { parseNativeAiSettings } from "../shared/native-ai";
 import { saveUiLanguage, getUiLanguageState, t } from "./services/ui-language";
@@ -86,6 +89,8 @@ import {
   listSessions,
   listDesignSessions,
   getSessionMessages,
+  openProjectSessionManager,
+  forkSession,
   getSubagentMessages,
   renameSession,
   deleteSession,
@@ -126,6 +131,20 @@ interface Services {
 }
 
 export function registerIpcHandlers({ mainWindow, projectService, fileService, agentService, store, remoteTerminalService }: Services): void {
+  const drafts = createComposerDraftStore();
+  const newDraftKey = z.string().regex(/^(?:workspace|project:.+)$/u);
+  const sessionDraftKey = z.string().regex(/^session:.+$/u);
+  const draftKey = z.union([newDraftKey, sessionDraftKey]);
+  ipcMain.handle("composer-draft:read", (_event, key: unknown) => drafts.read(draftKey.parse(key)));
+  ipcMain.handle("composer-draft:save", (_event, payload: unknown) => {
+    const { key, text } = z.object({ key: draftKey, text: z.string() }).parse(payload);
+    drafts.save(key, text);
+  });
+  ipcMain.handle("composer-draft:move", (_event, payload: unknown) => {
+    const { from, to } = z.object({ from: newDraftKey, to: sessionDraftKey }).parse(payload);
+    return drafts.move(from, to);
+  });
+
   const accountUsage = createProviderUsageService({
     providers: () => store.getSettings().apiProviders,
     snapshotFile: p.join(emHome(), "usage-snapshots.json"),
@@ -475,6 +494,26 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
       broadcast("agent:stream", { type: "error", sessionId, message: "消息发送失败，请重试", canRetry: true });
     });
   });
+  const chatQueueSessionId = z.string().refine(isSafeSessionId);
+  const chatQueueDraft = z.object({
+    text: z.string(),
+    prompt: z.string().min(1),
+    attaches: z.array(z.object({
+      name: z.string(), path: z.string(), dataUrl: z.string().optional(), kind: z.enum(["image", "doc"]),
+    })),
+    images: z.array(z.object({ type: z.literal("image"), data: z.string(), mimeType: z.string() })).optional(),
+  }).refine(draft => draft.text.trim() || draft.attaches.length > 0);
+  ipcMain.handle("agent:queue-message", (_e, payload: unknown) => {
+    const { sessionId, draft } = z.object({ sessionId: chatQueueSessionId, draft: chatQueueDraft }).parse(payload);
+    return agentService.enqueueChatMessage(sessionId, draft);
+  });
+  ipcMain.handle("agent:read-chat-queue", (_e, sessionId: unknown) => agentService.getChatQueue(chatQueueSessionId.parse(sessionId)));
+  ipcMain.handle("agent:chat-queue-action", (_e, payload: unknown) => {
+    const { sessionId, id, action } = z.object({
+      sessionId: chatQueueSessionId, id: z.uuid(), action: z.enum(["guide", "edit", "delete"]),
+    }).parse(payload);
+    return agentService.actOnQueuedMessage(sessionId, id, action);
+  });
   ipcMain.handle("agent:compact", async (_e, { sessionId, instructions }) => {
     await agentService.compact(sessionId, instructions);
   });
@@ -685,6 +724,49 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
   ipcMain.handle("conv:get", (_e, { id, projectPath }) => getSessionInfo(id, projectPath));
   ipcMain.handle("conv:design-sessions", () => getDesignSessionIds());
   ipcMain.handle("conv:messages", (_e, { id, projectPath }) => getSessionMessages(id, projectPath));
+  const changeQuery = z.object({ project: pathString, sessionId: nonEmptyString.max(256) });
+  const changeSession = async (event: Electron.IpcMainInvokeEvent, projectPath: string, sessionId: string) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const currentRoot = () => {
+      if (!window || window.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return;
+      const id = getWindowProjectId(window.id);
+      const project = id ? projectService.get(id) : undefined;
+      if (project?.exists) return p.resolve(resolveHome(project.path));
+    };
+    const root = currentRoot();
+    if (!root || root !== p.resolve(resolveHome(projectPath)) || !isSafeSessionId(sessionId)) return;
+    const chat = agentService.findActiveChat(sessionId);
+    const manager = chat?.session && chat.sessionId === sessionId && chat.projectPath === root
+      ? chat.session.sessionManager
+      : await openProjectSessionManager(sessionId, root);
+    if (currentRoot() === root) return manager;
+  };
+  ipcMain.handle("turn-file-changes:list", async (event, input: unknown) => {
+    const { project, sessionId } = expectPayload(changeQuery, input);
+    const manager = await changeSession(event, project, sessionId);
+    return manager ? listTurnFileChanges(manager) : [];
+  });
+  ipcMain.handle("turn-file-changes:details", async (event, input: unknown) => {
+    const { project, sessionId, id } = expectPayload(changeQuery.extend({ id: z.uuid() }), input);
+    const manager = await changeSession(event, project, sessionId);
+    return manager ? getTurnFileChangeDetails(manager, id) : [];
+  });
+  ipcMain.handle("conv:fork", (event, input: unknown) => {
+    const { id, entryId } = expectPayload(z.object({
+      id: nonEmptyString.max(256),
+      entryId: nonEmptyString.max(256),
+    }), input);
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return { ok: false, reason: "source-unavailable" };
+    const projectId = getWindowProjectId(window.id);
+    const project = projectId ? projectService.get(projectId) : undefined;
+    if (projectId && !project?.exists) return { ok: false, reason: "source-unavailable" };
+    const settings = store.getSettings();
+    const cwd = project?.path ?? p.resolve(resolveHome(settings.defaultProjectDir), "workspace");
+    return forkSession(id, entryId, cwd, title => title
+      ? t("sessions.branchTitle", { title })
+      : t("sessions.branchUntitled"), settings.chatPermissionMode);
+  });
   // 子 Agent 会话消息(按 jsonl 路径读;前端查看 Agent 过程)
   ipcMain.handle("task:get-subagent-messages", (event, { sessionFile }) => {
     const window = BrowserWindow.fromWebContents(event.sender);

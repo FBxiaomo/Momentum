@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useDelegationStore, type RunningTaskInfo } from "../stores/delegation-store";
 import { SubagentProcessView } from "./SubagentProcessView";
 import { ToolIcon } from "./ChatBlocks";
+import { captureContainerOrigin, type ContainerOrigin } from "../lib/container-transform";
 
 /**
  * Agent 胶囊:显示「图标•N」(输入卡片会话统计右侧),点击展开运行中的子 Agent 任务列表,
@@ -19,8 +20,9 @@ export function AgentBar({ sessionId }: { sessionId?: string }): JSX.Element | n
   );
   const [expanded, setExpanded] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   // 查看中的子 Agent(弹层;任务从列表移除后弹层保持打开,running 转 false)
-  const [viewing, setViewing] = useState<{ delegationId: string; index: number; title: string } | null>(null);
+  const [viewing, setViewing] = useState<{ delegationId: string; index: number; title: string; origin: ContainerOrigin } | null>(null);
 
   // 任务全部结束时收起浮层,避免下次展开时残留
   useEffect(() => {
@@ -52,7 +54,9 @@ export function AgentBar({ sessionId }: { sessionId?: string }): JSX.Element | n
   return (
     <div ref={containerRef} className="relative shrink-0">
       <button
+        ref={triggerRef}
         type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
         className="agent-breath info-glow flex items-center gap-1 rounded-[var(--radius-lg)] bg-info-soft px-2 py-0.5 text-[length:var(--text-11)] font-bold text-info cursor-pointer hover:bg-info-high"
        
@@ -63,20 +67,25 @@ export function AgentBar({ sessionId }: { sessionId?: string }): JSX.Element | n
 
       {/* 任务列表浮层(向上展开,覆盖输入卡片上方;最多显示 5 行,超出滚动) */}
       {expanded && (
-        <div className="absolute bottom-full left-0 mb-1 w-72 max-h-[210px] overflow-y-auto rounded-[var(--radius-lg)] border border-border bg-surface-elevated shadow-xl z-dropdown text-xs">
+        <div className="em-menu-enter absolute bottom-full left-0 mb-1 w-72 max-h-[210px] overflow-y-auto rounded-[var(--radius-lg)] border border-border bg-surface-elevated shadow-xl z-dropdown text-xs">
           <div className="px-3 py-1.5 bg-accent-bg text-text-secondary font-medium">
             {uiText("ui.AgentBar.runningAgents")}{agentTasks.length})
           </div>
           <div className="divide-y divide-border/60">
             {agentTasks.map((task) => (
-              <div key={`${task.delegationId}-${task.index}`} className="flex items-center gap-2 px-3 py-2">
+              <div key={`${task.delegationId}-${task.index}`} className="md-transform-origin flex items-center gap-2 px-3 py-2">
                 <svg className="animate-spin text-accent shrink-0" width="11" height="11" viewBox="0 0 16 16" fill="none">
                   <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" opacity="0.25" />
                   <path d="M14 8a6 6 0 00-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
                 </svg>
                 <button
                   type="button"
-                  onClick={() => { setViewing({ delegationId: task.delegationId, index: task.index, title: task.title }); setExpanded(false); }}
+                  onClick={event => {
+                    const trigger = event.currentTarget;
+                    const origin = captureContainerOrigin(trigger.parentElement ?? trigger, task.title, triggerRef.current);
+                    setViewing({ delegationId: task.delegationId, index: task.index, title: task.title, origin });
+                    setExpanded(false);
+                  }}
                   className="truncate flex-1 text-left text-text-primary hover:text-accent transition-colors cursor-pointer"
                   
                 >
@@ -101,6 +110,7 @@ export function AgentBar({ sessionId }: { sessionId?: string }): JSX.Element | n
           delegationId={viewing.delegationId}
           index={viewing.index}
           title={viewing.title}
+          transformOrigin={viewing.origin}
           running={viewingRunning}
           onClose={() => setViewing(null)}
         />

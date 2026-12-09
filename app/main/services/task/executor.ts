@@ -267,6 +267,7 @@ async function runSingleSubagent(opts: SubagentOptions): Promise<SingleResult> {
       permissionMode: opts.readOnly ? "readonly" : opts.permissionMode,
       getPermissionMode: () => opts.readOnly || opts.signal?.aborted ? "readonly" : opts.permissionMode,
       executionOwner: getDelegation(opts.delegationId)?.parentSessionId,
+      changeOwner: opts.delegationId,
     });
     knowledgeSession=session2;
     // 记录子会话 jsonl 路径(前端查看 Agent 过程用)
@@ -297,6 +298,7 @@ async function runSingleSubagent(opts: SubagentOptions): Promise<SingleResult> {
       permissionMode: opts.readOnly ? "readonly" : opts.permissionMode,
       getPermissionMode: () => opts.readOnly || opts.signal?.aborted ? "readonly" : opts.permissionMode,
       executionOwner: getDelegation(opts.delegationId)?.parentSessionId,
+      changeOwner: opts.delegationId,
     });
     knowledgeSession=session;
     // 记录子会话 jsonl 路径(前端查看 Agent 过程用)

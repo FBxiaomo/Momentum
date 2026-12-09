@@ -1,7 +1,7 @@
 .settings-overlay-v3 {
   padding: 16px;
   background: rgb(0 0 0 / 40%);
-  animation: settings-overlay-in var(--md-spring-effects-default-dur, 200ms) var(--md-spring-effects-default, ease-out) both;
+  animation: settings-overlay-in var(--md-motion-duration-state) var(--md-motion-ease-enter) both;
 }
 
 .settings-panel-v3 {
@@ -15,8 +15,8 @@
   color: var(--color-text-primary);
   /* M3 Expressive Dialog 入场：空间缩放用 Default Spatial 弹簧，透明度用 Fast Effects（无弹跳） */
   animation:
-    settings-panel-scale-in var(--md-spring-spatial-default-dur, 460ms) var(--md-spring-spatial-default, ease-out) both,
-    settings-panel-fade-in var(--md-spring-effects-fast-dur, 150ms) var(--md-spring-effects-fast, ease-out) both;
+    settings-panel-scale-in var(--md-spring-spatial-default-dur, 460ms) var(--md-spring-spatial-default) both,
+    settings-panel-fade-in var(--md-motion-duration-state) var(--md-motion-ease-enter) both;
 }
 
 @keyframes settings-overlay-in {
@@ -85,9 +85,9 @@
 
 .settings-nav-indicator[data-positioned="true"] {
   transition:
-    transform var(--md-spring-spatial-track-dur, 420ms) var(--md-spring-spatial-track, cubic-bezier(0.38, 1.21, 0.22, 1)),
-    width var(--md-spring-spatial-track-dur, 420ms) var(--md-spring-spatial-track, cubic-bezier(0.38, 1.21, 0.22, 1)),
-    height var(--md-spring-spatial-track-dur, 420ms) var(--md-spring-spatial-track, cubic-bezier(0.38, 1.21, 0.22, 1));
+    transform var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    width var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    height var(--md-motion-duration-state) var(--md-motion-ease-standard);
 }
 
 .settings-navigation-group {
@@ -129,10 +129,10 @@
   cursor: pointer;
   /* M3 动效分离：颜色用 Fast Effects（无过冲），按压形变与圆角形变用 Fast Spatial 弹簧 */
   transition:
-    color var(--md-spring-effects-fast-dur, 150ms) var(--md-spring-effects-fast, ease-out),
-    background-color var(--md-spring-effects-fast-dur, 150ms) var(--md-spring-effects-fast, ease-out),
-    transform var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast, ease-out),
-    border-radius var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast, ease-out);
+    color var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    background-color var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    transform var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast),
+    border-radius var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast);
 }
 
 .settings-nav-button:hover:not(:disabled):not([aria-current="page"]) {
@@ -193,27 +193,13 @@
   padding: 6px 22px 20px;
 }
 
-/* M3 Shared-Axis Y 方向感切页：位移用 Default Spatial 弹簧，淡入用 Default Effects */
-.settings-page-body[data-nav-direction="forward"] {
-  animation:
-    settings-page-slide-forward var(--md-spring-spatial-default-dur, 460ms) var(--md-spring-spatial-default, ease-out) both,
-    settings-panel-fade-in var(--md-spring-effects-default-dur, 200ms) var(--md-spring-effects-default, ease-out) both;
+.settings-page-enter {
+  animation: settings-page-fade-in 140ms var(--md-motion-ease-enter);
 }
 
-.settings-page-body[data-nav-direction="backward"] {
-  animation:
-    settings-page-slide-backward var(--md-spring-spatial-default-dur, 460ms) var(--md-spring-spatial-default, ease-out) both,
-    settings-panel-fade-in var(--md-spring-effects-default-dur, 200ms) var(--md-spring-effects-default, ease-out) both;
-}
-
-@keyframes settings-page-slide-forward {
-  from { transform: translate3d(0, 10px, 0); }
-  to { transform: translate3d(0, 0, 0); }
-}
-
-@keyframes settings-page-slide-backward {
-  from { transform: translate3d(0, -10px, 0); }
-  to { transform: translate3d(0, 0, 0); }
+@keyframes settings-page-fade-in {
+  from { opacity: 0.82; }
+  to { opacity: 1; }
 }
 
 .settings-footer {
@@ -301,9 +287,9 @@
 
 .settings-segment-indicator[data-positioned="true"] {
   transition:
-    transform var(--md-spring-spatial-track-dur, 420ms) var(--md-spring-spatial-track, cubic-bezier(0.38, 1.21, 0.22, 1)),
-    width var(--md-spring-spatial-track-dur, 420ms) var(--md-spring-spatial-track, cubic-bezier(0.38, 1.21, 0.22, 1)),
-    height var(--md-spring-spatial-track-dur, 420ms) var(--md-spring-spatial-track, cubic-bezier(0.38, 1.21, 0.22, 1));
+    transform var(--md-spring-spatial-track-dur, 420ms) var(--md-spring-spatial-track),
+    width var(--md-spring-spatial-track-dur, 420ms) var(--md-spring-spatial-track),
+    height var(--md-spring-spatial-track-dur, 420ms) var(--md-spring-spatial-track);
 }
 
 .settings-segments > button {
@@ -317,9 +303,9 @@
   color: var(--color-text-secondary);
   cursor: pointer;
   transition:
-    color var(--md-spring-effects-fast-dur, 150ms) var(--md-spring-effects-fast, ease-out),
-    background-color var(--md-spring-effects-fast-dur, 150ms) var(--md-spring-effects-fast, ease-out),
-    transform var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast, ease-out);
+    color var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    background-color var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    transform var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast);
 }
 
 .settings-segments > button:hover:not(:disabled):not([aria-pressed="true"]) {
@@ -359,7 +345,7 @@
   background: var(--modal-fill);
   overflow-wrap: anywhere;
   line-height: 1.55;
-  transition: width var(--md-spring-spatial-default-dur, 460ms) var(--md-spring-spatial-default, ease-out);
+  transition: width var(--md-spring-spatial-default-dur, 460ms) var(--md-spring-spatial-default);
 }
 
 .settings-reading-example[data-width="wide"] {
@@ -386,10 +372,10 @@
 
 .settings-lighting-grid > button {
   transition:
-    background-color var(--md-spring-effects-fast-dur, 150ms) var(--md-spring-effects-fast, ease-out),
-    color var(--md-spring-effects-fast-dur, 150ms) var(--md-spring-effects-fast, ease-out),
-    box-shadow var(--md-spring-effects-fast-dur, 150ms) var(--md-spring-effects-fast, ease-out),
-    transform var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast, ease-out);
+    background-color var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    color var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    box-shadow var(--md-motion-duration-state) var(--md-motion-ease-standard),
+    transform var(--md-spring-spatial-fast-dur, 420ms) var(--md-spring-spatial-fast);
 }
 
 .settings-lighting-grid > button:active:not(:disabled) {
@@ -399,7 +385,7 @@
 @media (prefers-reduced-motion: reduce) {
   .settings-overlay-v3,
   .settings-panel-v3,
-  .settings-page-body[data-nav-direction] {
+  .settings-page-enter {
     animation: none !important;
   }
 

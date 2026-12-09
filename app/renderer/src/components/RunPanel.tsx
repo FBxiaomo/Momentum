@@ -137,7 +137,7 @@ function inferPlatform(cmd: string, declared: string): string {
 
 /** 标题滚动显示：文本溢出时 hover 滚动到末尾完整显示（滚动距离 JS 计算，注入 CSS 变量） */
 function TitleMarquee({ text, onClick }: { text: string; onClick: () => void }): JSX.Element {
-  const ref = useRef<HTMLSpanElement>(null);
+  const ref = useRef<HTMLButtonElement>(null);
   const [overflow, setOverflow] = useState(false);
   const [dist, setDist] = useState(0);
   useEffect(() => {
@@ -148,10 +148,10 @@ function TitleMarquee({ text, onClick }: { text: string; onClick: () => void }):
     if (ov) setDist(el.scrollWidth - el.clientWidth);
   }, [text]);
   return (
-    <span ref={ref} className="flex-1 min-w-0 overflow-hidden whitespace-nowrap cursor-pointer rounded-[var(--radius-lg)] px-1 -mx-1 text-xs text-text-primary font-medium hover:text-accent hover:bg-accent-subtle transition-colors"
+    <button type="button" ref={ref} className="flex-1 min-w-0 overflow-hidden whitespace-nowrap cursor-pointer rounded-[var(--radius-lg)] px-1 -mx-1 text-left text-xs text-text-primary font-medium hover:text-accent transition-colors"
       onClick={onClick}>
       <span className={`inline-block ${overflow ? "run-title-scroll" : ""}`} style={{ "--scroll-dist": `${dist}px` } as CSSProperties}>{text}</span>
-    </span>
+    </button>
   );
 }
 
@@ -349,7 +349,7 @@ export function RunPanel({ projectPath }: RunPanelProps): JSX.Element {
                         ? <span className="text-success">{uiText("ui.RunPanel.idle")}</span>
                         : <>
                             <span className="text-danger">{uiText("ui.RunPanel.inUse")}</span>
-                            <span
+                            <button type="button"
                               data-port-toggle
                               className="text-danger underline cursor-pointer select-none"
                               onClick={function(e) { e.stopPropagation();
@@ -360,7 +360,7 @@ export function RunPanel({ projectPath }: RunPanelProps): JSX.Element {
                                   return next;
                                 });
                               }}
-                            >{uiText("ui.RunPanel.details")}</span>
+                            >{uiText("ui.RunPanel.details")}</button>
                             {showDetail[r.id] && (
                               <span data-port-detail className="absolute top-full mt-1 text-[length:var(--text-3xs)] text-text-primary bg-surface-elevated rounded-[var(--radius-lg)] px-2 py-1 shadow-lg z-dropdown"
                                 style={{ maxWidth: "200px", wordBreak: "break-all", lineHeight: "1.4" }}>
@@ -368,7 +368,7 @@ export function RunPanel({ projectPath }: RunPanelProps): JSX.Element {
                               </span>
                             )}
                             <button
-                              className="text-[length:var(--text-3xs)] px-1.5 py-0.5 rounded-[var(--radius-lg)] bg-danger-soft text-danger hover:bg-danger-bg active:scale-95 transition-all duration-100"
+                              className="text-[length:var(--text-3xs)] px-1.5 py-0.5 rounded-[var(--radius-lg)] bg-danger-soft text-danger hover:bg-danger-bg transition-colors duration-100"
                               onClick={function() { handleKillPort(r.id, r.url); }}
                             >{uiText("ui.RunPanel.release")}</button>
                           </>

@@ -181,18 +181,12 @@ export function FileTreeSelector({ files, onChange }: FileTreeSelectorProps): JS
     return (
       <div key={node.relPath}>
         <div
-          className="flex items-center gap-1.5 py-[3px] pr-2 rounded-[var(--radius-lg)] hover:bg-surface-hover transition-colors cursor-pointer group"
+          data-state-layer="" className="flex items-center gap-1.5 py-[3px] pr-2 rounded-[var(--radius-lg)] hover:bg-surface-hover transition-colors cursor-pointer group"
           style={{ paddingLeft: 8 + indent }}
           onClick={() => (isDir ? toggleExpand(node) : toggleNode(node))}
         >
           {isDir ? (
-            <span
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleExpand(node);
-              }}
-              className="shrink-0"
-            >
+            <span className="shrink-0">
               <ChevronIcon expanded={isExpanded} />
             </span>
           ) : (

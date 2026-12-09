@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { registerOverlay } from "../../lib/overlay-stack";
 
@@ -82,6 +82,8 @@ interface ModalProps {
   /** Esc / 遮罩点击 / 卸载统一入口（父组件通常用它卸载弹窗） */
   onClose: () => void;
   children: ReactNode;
+  overlayRef?: RefObject<HTMLDivElement | null>;
+  returnFocusTo?: HTMLElement | null;
   /** 层 token：dialog（默认）| modal */
   tier?: ModalTier;
   /** 遮罩根元素追加类（背景色/圆角透出等——各弹窗原有遮罩样式原样迁移到这里） */
@@ -96,12 +98,15 @@ export function Modal({
   portalTarget,
   onClose,
   children,
+  overlayRef,
+  returnFocusTo,
   tier = "dialog",
   overlayClassName = "",
   overlayClose = "click",
   canOverlayClose,
 }: ModalProps): JSX.Element {
-  const rootRef = useRef<HTMLDivElement>(null);
+  const internalRef = useRef<HTMLDivElement>(null);
+  const rootRef = overlayRef ?? internalRef;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   // 打开瞬间的触发元素：卸载时归还焦点（isConnected 守卫——触发按钮可能随列表刷新消失）
@@ -194,12 +199,12 @@ export function Modal({
       if (prev?.isConnected && (!next || next.root.contains(prev))) prev.focus({ preventScroll: true });
       else next?.focus();
     };
-  }, [tier]);
+  }, [tier, rootRef]);
 
   // 触发元素快照要在挂载副作用前取到——render 期记录即可（首帧 activeElement 即打开前的焦点）
   if (restoreRef.current === null) {
     const a = document.activeElement;
-    restoreRef.current = a instanceof HTMLElement ? a : null;
+    restoreRef.current = returnFocusTo ?? (a instanceof HTMLElement ? a : null);
   }
 
   const handleOverlayMouseDown = (e: React.MouseEvent<HTMLDivElement>): void => {

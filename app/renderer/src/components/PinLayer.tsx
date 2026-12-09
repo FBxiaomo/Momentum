@@ -212,7 +212,7 @@ function PinCard({ pin, sessionId, layerRef, onMinimize, colorIdx }: PinCardProp
   // 让 mousedown 阶段 DOM 静止,与消息气泡的拖选路径一致;拖动/resize 路径仍按下即置顶
   return (
     <div
-      className="absolute rounded-[var(--radius-lg)] bg-surface-elevated shadow-xl overflow-hidden animate-[card-in_200ms_ease-out]"
+      className="absolute rounded-[var(--radius-lg)] bg-surface-elevated shadow-xl overflow-hidden animate-[card-in_200ms_var(--md-motion-ease-enter)]"
       style={{ left: x, top: y, width: pin.width || CARD_W, zIndex: getPinZ(pin.id) ?? (pin.z || 0) }}
       ref={cardRef}
       data-pin-id={pin.id}
@@ -339,14 +339,14 @@ function PinTab({ pin, sessionId, layerRef, slotY, colorIdx }: PinTabProps): JSX
 
   return (
     <div
-      className={`absolute ${TAB_COLORS[colorIdx]} ${edge === "right" ? "rounded-l-[var(--radius-lg)]" : "rounded-r-[var(--radius-lg)]"} shadow-md cursor-pointer overflow-hidden animate-[tab-in_200ms_ease-out]`}
+      className={`absolute ${TAB_COLORS[colorIdx]} ${edge === "right" ? "rounded-l-[var(--radius-lg)]" : "rounded-r-[var(--radius-lg)]"} shadow-md cursor-pointer overflow-hidden animate-[tab-in_200ms_var(--md-motion-ease-enter)]`}
       style={{
         left: x,
         top: y,
         height: TAB_H,
         width: hovered ? EXT_W : TAB_W,
         transform: hovered && edge === "right" ? `translateX(-${EXT_W - TAB_W}px)` : "none",
-        transition: "width 200ms ease-out, transform 200ms ease-out",
+        transition: "width var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast), transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast)",
         zIndex: getPinZ(pin.id) ?? (pin.z || 0), // 与卡片共用层级,贴纸/卡片层叠顺序一致
       }}
       data-pin-id={pin.id}

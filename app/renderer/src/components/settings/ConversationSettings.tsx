@@ -180,7 +180,7 @@ export function CollaborationSettings(): JSX.Element {
     <label className="block shrink-0"><span className={labelClass}>{uiText("ui.AgentTemplateSettings.name")}</span><input disabled={saving} required maxLength={40} className={inputClass} placeholder={uiText("collaboration.modeNamePlaceholder")} value={modeDisplay(draft, "name")} onChange={event => editField({ name: event.target.value })} /></label>
     <label className="block shrink-0"><span className={labelClass}>{uiText("collaboration.scenario")}</span><input disabled={saving} maxLength={200} className={inputClass} placeholder={uiText("collaboration.scenarioPlaceholder")} value={modeDisplay(draft, "scenario")} onChange={event => editField({ scenario: event.target.value })} /></label>
     <label className="flex flex-col flex-1 min-h-40"><span className={labelClass}>{uiText("collaboration.rules")}</span><textarea disabled={saving} required className={`${inputClass} em-content-input flex-1 min-h-0`} placeholder={uiText("collaboration.modeRulesPlaceholder")} value={draft.prompt} onChange={event => editField({ prompt: event.target.value })} /></label>
-    <div className="flex items-center gap-2 text-xs text-text-secondary shrink-0 cursor-pointer"
+    <div data-state-layer="" className="flex items-center gap-2 text-xs text-text-secondary shrink-0 cursor-pointer"
       onClick={() => { if (!saving) editField({ defaultEnabled: !draft.defaultEnabled }); }}>
       <Checkbox checked={draft.defaultEnabled} disabled={saving} ariaLabel={uiText("collaboration.defaultEnabled")}
         onChange={checked => editField({ defaultEnabled: checked })} />

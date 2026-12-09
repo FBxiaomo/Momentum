@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChatMessage, mapSessionMessages, followDecision, USER_INPUT_WINDOW_MS } from "./chat-utils";
 import { useDelegationStore } from "../stores/delegation-store";
 import { Modal } from "./ui/Modal";
+import { useContainerTransform, type ContainerOrigin } from "../lib/container-transform";
 import { DialogCloseButton } from "./ui/DialogCloseButton";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { applySubagentEvent, mergeSubagentHistory, updateSubagentActivity, type SubagentActivity } from "./subagent-transcript";
@@ -19,15 +20,19 @@ export function SubagentProcessView({
   index,
   title,
   running,
+  transformOrigin,
   onClose,
 }: {
   delegationId: string;
   index: number;
   title: string;
   running: boolean;
+  transformOrigin?: ContainerOrigin;
   onClose: () => void;
 }): JSX.Element {
   useUiLocale();
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const requestClose = useContainerTransform(overlayRef, transformOrigin, onClose);
   const sessionFile = useDelegationStore((s) => s.sessionFiles[`${delegationId}:${index}`]);
   const [msgs, setMsgs] = useState<ChatMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -136,9 +141,12 @@ export function SubagentProcessView({
   // Modal 经 createPortal 挂 body:弹窗渲染在输入卡片内,空态时气泡锚点容器有 transform
   // (translateY(-200px)) 会劫持 fixed 定位——弹窗被推到窗口底部被遮挡(对齐 LogOverlay 的处理)
   return (
-    <Modal overlayClassName="bg-black/40" onClose={onClose}>
+    <Modal overlayClassName="bg-black/40" onClose={requestClose} overlayRef={overlayRef} returnFocusTo={transformOrigin?.focusTarget}>
       <div
         className="relative flex flex-col w-[80vw] h-[80vh] rounded-[var(--radius-lg)] bg-[var(--modal-fill)] shadow-2xl overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title || uiText("ui.SubagentProcessView.aiAssistant")}
       >
         {/* 头部:spinner + 标题 + 状态 + 关闭（与内容/底部同为面板面，不设色块分区——对齐输出窗口与其他弹窗） */}
         <div className="flex items-center gap-2 px-4 py-2.5 bg-[var(--color-surface-alt)]">
@@ -151,7 +159,7 @@ export function SubagentProcessView({
             {running && <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />}
             {running ? uiText("ui.OutputWindow.running") : uiText("ui.OutputWindow.finished")}
           </span>
-          <DialogCloseButton onClick={onClose} />
+          <DialogCloseButton onClick={requestClose} />
         </div>
 
         {/* 消息区：复用主会话的分段、实时状态与完成折叠 */}

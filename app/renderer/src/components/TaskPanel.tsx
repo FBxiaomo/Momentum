@@ -36,7 +36,7 @@ function TaskRow({ task, runningExec }: { task: { id: string; title: string; des
       <Row
         type={hasDesc ? "button" : undefined}
         aria-expanded={hasDesc ? expanded : undefined}
-        aria-controls={hasDesc && expanded ? descriptionId : undefined}
+        aria-controls={hasDesc ? descriptionId : undefined}
         className={`flex w-full items-center gap-2.5 rounded-[var(--radius-lg)] px-2.5 py-2 text-left ${hasDesc ? "cursor-pointer focus-visible:outline-accent focus-visible:-outline-offset-2" : "cursor-default"}`}
         onClick={hasDesc ? () => setExpanded(value => !value) : undefined}
       >
@@ -51,14 +51,16 @@ function TaskRow({ task, runningExec }: { task: { id: string; title: string; des
         </span>
         {hasDesc && (
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
-            className={`w-3 h-3 shrink-0 text-text-muted transition-transform duration-200 ${expanded ? "rotate-180" : ""}`}>
+            className={`w-3 h-3 shrink-0 text-text-muted transition-transform duration-200 ${expanded ? "rotate-180 ease-out" : "ease-in"}`}>
             <path d="M4 6l4 4 4-4" />
           </svg>
         )}
       </Row>
-      {expanded && hasDesc && (
-        <div id={descriptionId} className="px-2.5 pb-2 pl-8">
-          <p className="text-[length:var(--text-2xs)] text-text-secondary leading-relaxed">{task.description}</p>
+      {hasDesc && (
+        <div id={descriptionId} className="md-fold" inert={!expanded} aria-hidden={!expanded}>
+          <div>
+            <p className="px-2.5 pb-2 pl-8 text-[length:var(--text-2xs)] text-text-secondary leading-relaxed">{task.description}</p>
+          </div>
         </div>
       )}
     </div>

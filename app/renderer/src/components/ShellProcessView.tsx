@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { OutputWindow } from "./OutputWindow";
+import type { ContainerOrigin } from "../lib/container-transform";
 
 /**
  * 后台命令输出查看弹层 — OutputWindow 薄封装（整块内容模式 + 日志路径）。
@@ -13,12 +14,14 @@ export function ShellProcessView({
   command,
   logPath,
   running,
+  transformOrigin,
   onClose,
 }: {
   id: string;
   command: string;
   logPath: string;
   running: boolean;
+  transformOrigin?: ContainerOrigin;
   onClose: () => void;
 }): JSX.Element {
   const [content, setContent] = useState("");
@@ -55,6 +58,7 @@ export function ShellProcessView({
       content={content}
       logPath={logPath}
       truncated={truncated}
+      transformOrigin={transformOrigin}
       onClose={onClose}
     />
   );

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { animateSharedAxis, motionAllowed } from "../../lib/material-motion";
 
 /** Visited steps retain their forms and preview state. Only the active pane accepts input. */
 export function CreationStepViewport({ step, pages, onTransitionChange }: {
@@ -23,30 +24,28 @@ export function CreationStepViewport({ step, pages, onTransitionChange }: {
     const focusHeading = () => {
       if (restoreFocus) incoming.closest('.creation-wizard-main')?.querySelector<HTMLElement>('.creation-wizard-step-title')?.focus({ preventScroll: true });
     };
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !incoming.animate) {
+    if (!motionAllowed(incoming)) {
       outgoing.hidden = true;
       focusHeading();
       return;
     }
     onTransitionChange?.(true);
     outgoing.hidden = false;
-    const direction = step > from ? 1 : -1;
-    const timing = { duration: 260, easing: 'cubic-bezier(.22,.8,.2,1)', fill: 'both' as const };
-    const exit = outgoing.animate([{ opacity: 1, transform: 'translateX(0)' }, { opacity: 0, transform: `translateX(${-direction * 14}px)` }], { ...timing, duration: 150 });
-    const enter = incoming.animate([{ opacity: 0, transform: `translateX(${direction * 18}px)` }, { opacity: 1, transform: 'translateX(0)' }], timing);
     let cancelled = false;
-    void Promise.allSettled([exit.finished, enter.finished]).then(() => {
-      if (cancelled) return;
-      outgoing.hidden = true;
-      exit.cancel(); enter.cancel();
-      focusHeading();
-      onTransitionChange?.(false);
+    const stop = animateSharedAxis({
+      viewport: incoming.parentElement!,
+      outgoing,
+      incoming,
+      direction: step > from ? 1 : -1,
+      onSettled: () => {
+        outgoing.hidden = Number(outgoing.dataset.step) !== current.current;
+        if (!cancelled) focusHeading();
+        onTransitionChange?.(false);
+      },
     });
     return () => {
       cancelled = true;
-      exit.cancel(); enter.cancel();
-      outgoing.hidden = Number(outgoing.dataset.step) !== current.current;
-      onTransitionChange?.(false);
+      stop?.();
     };
   }, [step, onTransitionChange]);
 

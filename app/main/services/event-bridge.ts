@@ -195,6 +195,7 @@ export interface MessageEntryTracker {
 export function createMessageEntryTracker(opts: {
   getSession: () => { sessionManager: SessionManager } | null;
   emit: (event: PiChatEvent) => void;
+  onPersistedMessage?: (entry: SessionMessageEntry) => boolean;
 }): MessageEntryTracker {
   const pending: unknown[] = [];
   let scheduled = false;
@@ -205,10 +206,11 @@ export function createMessageEntryTracker(opts: {
     const entries = opts.getSession()?.sessionManager.getEntries() ?? [];
     // 正序遍历:发出的顺序 = 消息落盘顺序(前端 user 气泡按发送队列 FIFO 配对,依赖这个顺序)
     for (let i = 0; i < pending.length; ) {
-      const entry = entries.find((e) => e.type === "message" && e.message === pending[i]);
+      const entry = entries.find((e): e is SessionMessageEntry => e.type === "message" && e.message === pending[i]);
       // 还没落盘(SDK 的持久化在本事件的派发之后)→ 留着等下一个事件再查,不丢
       if (!entry) { i++; continue; }
       pending.splice(i, 1);
+      if (opts.onPersistedMessage?.(entry)) continue;
       const ev = entryAppendedEvent(entry);
       if (ev) opts.emit(ev);
     }

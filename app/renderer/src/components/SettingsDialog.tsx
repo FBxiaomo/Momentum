@@ -23,7 +23,6 @@ const GROUPS = [
 ] as const;
 
 export type SettingsTab = (typeof GROUPS)[number]["pages"][number];
-const PAGE_ORDER: readonly SettingsTab[] = GROUPS.flatMap(group => [...group.pages]);
 
 interface SettingsDialogProps {
   open: boolean;
@@ -63,8 +62,10 @@ function SettingsPanel({ onClose, initialTab, projectPath, environmentTarget, up
   const { t } = useTranslation();
   const titleId = useId();
   const pageId = useId();
-  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? (environmentTarget ? "maintenance" : "general"));
-  const [navDirection, setNavDirection] = useState<"none" | "forward" | "backward">("none");
+  const [{ activeTab, hasNavigated }, setPage] = useState<{ activeTab: SettingsTab; hasNavigated: boolean }>({
+    activeTab: initialTab ?? (environmentTarget ? "maintenance" : "general"),
+    hasNavigated: false,
+  });
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [roleFooter, setRoleFooter] = useState<HTMLDivElement | null>(null);
@@ -81,8 +82,7 @@ function SettingsPanel({ onClose, initialTab, projectPath, environmentTarget, up
   const selectPage = async (page: SettingsTab) => {
     if (page === activeTab || saving || !(await confirmDiscard())) return;
     setDirty(false);
-    setNavDirection(PAGE_ORDER.indexOf(page) > PAGE_ORDER.indexOf(activeTab) ? "forward" : "backward");
-    setActiveTab(page);
+    setPage({ activeTab: page, hasNavigated: true });
   };
   const requestClose = async () => {
     if (saving || !(await confirmDiscard())) return;
@@ -138,7 +138,7 @@ function SettingsPanel({ onClose, initialTab, projectPath, environmentTarget, up
         </nav>
         <section className="settings-content" aria-labelledby={pageId}>
           <h2 className="settings-page-heading" id={pageId}>{pageLabel(activeTab)}</h2>
-          <div className="settings-body settings-page-body" key={activeTab} data-nav-direction={navDirection}>
+          <div className={`settings-body settings-page-body${hasNavigated ? " settings-page-enter" : ""}`} key={activeTab}>
             {pages[activeTab]()}
           </div>
           <div className="settings-footer" ref={setRoleFooter} />

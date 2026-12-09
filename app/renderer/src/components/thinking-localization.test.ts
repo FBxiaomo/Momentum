@@ -14,6 +14,7 @@ const { ConversationTab } = await import("./settings/ProvidersTab");
 function props(level: string): ComponentProps<typeof ChatInput> {
   return {
     projectPath: "/project", sessionId: "test-session", busy: false,
+    draftKey: "session:test-session", newConversationDraftKey: "project:test",
     attaches: [], setAttaches: vi.fn(), onSend: vi.fn(), onStop: vi.fn(), onPaste: vi.fn(),
     imgInputRef: createRef<HTMLInputElement>(), docInputRef: createRef<HTMLInputElement>(),
     onImgChange: vi.fn(), onDocChange: vi.fn(), permissionMode: "standard",

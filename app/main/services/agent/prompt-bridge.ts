@@ -1,4 +1,4 @@
-import { broadcast, broadcastEvent } from "../ipc-broadcast";
+import { broadcast, broadcastDesktop, broadcastEvent } from "../ipc-broadcast";
 import { bridgeSessionEvents, createMessageEntryTracker, type PiChatEvent } from "../event-bridge";
 import type { AgentSession, AgentSessionEvent } from "../pi-sdk";
 import type { MemoryService, MemorySessionContext } from "../memory/service";
@@ -7,6 +7,8 @@ import { contextImageEntries } from "../../../shared/image-context";
 import type { SystemMessagePayload } from "../../../shared/prompts";
 import { hasCustomTitle, renameSession } from "../session-service";
 import type { ActiveChat } from "./session-types";
+import type { SessionMessageEntry } from "@earendil-works/pi-coding-agent";
+import { beginTurnFileChanges } from "../turn-file-changes";
 
 export interface AgentPromptBridgeHost {
   activePromptSessions: Set<string>;
@@ -18,6 +20,9 @@ export interface AgentPromptBridgeHost {
   refreshActiveSessionsModel(): Promise<void>;
   broadcastPostCompactionUsage(chat: ActiveChat, estimatedAfter?: number): void;
   assertAcceptingWork(): void;
+  onPromptSettled(chat: ActiveChat, completed: boolean): void;
+  onPersistedMessage(chat: ActiveChat, entry: SessionMessageEntry): boolean;
+  isTrackedProject(projectPath: string): boolean;
 }
 
 export class PromptBridgeController {
@@ -32,7 +37,7 @@ export class PromptBridgeController {
     chat?: ActiveChat,
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
     systemPayload?: SystemMessagePayload,
-  ): Promise<void> {
+  ): Promise<boolean> {
     let pendingResult: PiChatEvent | null = null;
     const promptAbortSignal = chat?.abortController.signal;
     this.host.activePromptSessions.add(sessionId);
@@ -68,7 +73,45 @@ export class PromptBridgeController {
       this.host.bufferEvent(sessionId, ev, sent.sequence);
       reportCtxThrottled();
     };
-    const entryTracker = createMessageEntryTracker({ getSession: () => session, emit: emitEvent });
+    const projectPath = chat?.projectPath;
+    const startFileChanges = () => {
+      if (!projectPath) return;
+      try {
+        if (this.host.isTrackedProject(projectPath)) {
+          return beginTurnFileChanges(session.sessionManager, projectPath, () => {
+            broadcastDesktop("turn-file-changes:changed", { projectPath, sessionId });
+          });
+        }
+      } catch (error) {
+        console.warn("[turn-file-changes] 无法开始记录本轮变更", error);
+      }
+    };
+    let changeRun = startFileChanges();
+    let changeAnchor: string | undefined;
+    const changeWrites: Promise<void>[] = [];
+    const finishFileChanges = () => {
+      if (!changeRun) return;
+      changeWrites.push(changeRun.finish(changeAnchor).catch(error => {
+        console.warn("[turn-file-changes] 无法保存本轮变更", error);
+      }));
+      changeRun = undefined;
+      changeAnchor = undefined;
+    };
+    const entryTracker = createMessageEntryTracker({
+      getSession: () => session,
+      emit: emitEvent,
+      onPersistedMessage: chat ? entry => {
+        if (entry.message.role === "user" && changeAnchor) {
+          // 提前发送的消息可能在同一个 SDK 运行中进入会话，文件记录仍按实际对话回合归属。
+          finishFileChanges();
+          changeRun = startFileChanges();
+        } else if (changeRun && entry.message.role === "assistant" && entry.message.content.some(block =>
+          block.type === "toolCall" || (block.type === "text" && block.text) || (block.type === "thinking" && block.thinking))) {
+          changeAnchor = entry.id;
+        }
+        return this.host.onPersistedMessage(chat, entry);
+      } : undefined,
+    });
 
     const unsub = session.subscribe((event: AgentSessionEvent) => {
       try {
@@ -171,6 +214,7 @@ export class PromptBridgeController {
       } else {
         broadcast("agent:exit", { runId: chatId, sessionId, code: 0 });
       }
+      return pr?.outcome === "completed" && !promptAbortSignal?.aborted;
     } catch (err: unknown) {
       const msg = normalizeApiError(err);
       const raw = err instanceof Error ? err.message : String(err);
@@ -204,8 +248,12 @@ export class PromptBridgeController {
           });
         }
       }, 500);
+      return false;
     } finally {
       unsub();
+      entryTracker.flush();
+      finishFileChanges();
+      if (changeWrites.length > 0) await Promise.all(changeWrites);
       if (chat) chat.waitingForUser = false;
       this.host.activePromptSessions.delete(sessionId);
       this.host.memory.frontIdle();
@@ -230,7 +278,7 @@ export class PromptBridgeController {
       chat.leafBeforePrompt = session.sessionManager?.getLeafId?.() ?? null;
       chat.abortController = new AbortController();
     }
-    const promptDone = this.promptAndBridge(session, sessionId, chatId, text, chat, images, systemPayload).catch((err: unknown) => {
+    const execution = this.promptAndBridge(session, sessionId, chatId, text, chat, images, systemPayload).catch((err: unknown) => {
       const raw = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       console.error(`[agent] 回合启动失败(未预期) chatId=${chatId} sessionId=${sessionId}:`, raw);
       this.host.activePromptSessions.delete(sessionId);
@@ -244,10 +292,13 @@ export class PromptBridgeController {
         this.host.bufferEvent(sessionId, event, sent.sequence);
       }
       broadcast("agent:exit", { runId: chatId, sessionId, code: -1 });
+      return false;
     });
-    if (chat) {
-      chat.promptDone = promptDone;
-      void promptDone.finally(() => { if (chat.promptDone === promptDone) chat.promptDone = undefined; });
-    }
+    const promptDone = execution.then(completed => {
+      if (!chat || chat.promptDone !== promptDone) return;
+      chat.promptDone = undefined;
+      this.host.onPromptSettled(chat, completed && !chat.abortController.signal.aborted);
+    });
+    if (chat) chat.promptDone = promptDone;
   }
 }

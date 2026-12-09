@@ -20,12 +20,18 @@ import { toolMessageForUi } from "../../shared/tool-presentation";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, readdirSync, rmdirSync, lstatSync } from "node:fs";
 import path from "node:path";
 import { resolveHome, emHome } from "../utils/paths";
-import { deleteCache } from "./session-cache";
+import { deleteCache, readCache, writeCache } from "./session-cache";
+import { createComposerDraftStore } from "./composer-drafts";
 import { isSafeSessionId } from "../../shared/session-id";
-import { CONVERSATION_SETTINGS_MESSAGE_TYPE } from "../../shared/collaboration";
+import type { SessionForkResult } from "../../shared/session-fork";
+import type { ContextEditEntry } from "@earendil-works/pi-coding-agent";
+import { CONVERSATION_SETTINGS_MESSAGE_TYPE, UI_DESIGN_MODE_ID } from "../../shared/collaboration";
 import { listPiSessions, getPiSessionDir, tryGetPiSessionDir } from "./pi-session";
 import { ensureSessionManagerClass, isEmptyDirShell } from "./pi-session-dir";
-import { getSessionManagerClass, type AgentSession } from "./pi-sdk";
+import { getSessionDataHelpers, getSessionManagerClass, type AgentSession } from "./pi-sdk";
+import { normalizePermissionMode } from "./permission/execution-context";
+import { sessionAgentTypes, saveSessionTypes } from "./agent/session-types";
+import { atomicWrite } from "./native-config-storage";
 import { droppedContextIds, imageStrippedContextIds } from "./context-edit";
 import { broadcast } from "./ipc-broadcast";
 import { compactionSummaryNotice } from "../../shared/prompts";
@@ -208,6 +214,91 @@ export async function getSessionMessages(
   } catch {
     return [];
   }
+}
+
+/** Open only a session that the SDK lists for this project. */
+export async function openProjectSessionManager(sessionId: string, projectPath: string) {
+  if (!isSafeSessionId(sessionId)) return;
+  const resolved = path.resolve(resolveHome(projectPath));
+  const info = (await listPiSessions(resolved)).find(session => session.id === sessionId);
+  if (!info || !lstatSync(info.path, { throwIfNoEntry: false })?.isFile()) return;
+  const Manager = await ensureSessionManagerClass();
+  return Manager.open(info.path, getPiSessionDir(resolved), resolved);
+}
+
+/** 从磁盘快照派生独立会话，旧格式迁移也只在内存中进行。 */
+export async function forkSession(
+  sourceId: string,
+  entryId: string,
+  projectPath: string,
+  formatTitle: (sourceTitle: string) => string,
+  defaultPermissionMode?: string,
+): Promise<SessionForkResult> {
+  if (!isSafeSessionId(sourceId)) return { ok: false, reason: "source-unavailable" };
+  const cwd = path.resolve(resolveHome(projectPath));
+  const [SM, { parseSessionEntries }] = await Promise.all([ensureSessionManagerClass(), getSessionDataHelpers()]);
+  const dir = getPiSessionDir(cwd);
+  const sourceFile = SM.findById(cwd, sourceId, dir);
+  if (!sourceFile || !lstatSync(sourceFile, { throwIfNoEntry: false })?.isFile()) {
+    return { ok: false, reason: "source-unavailable" };
+  }
+  const entries = parseSessionEntries(readFileSync(sourceFile, "utf-8"));
+  const sourceHeader = entries[0];
+  if (sourceHeader?.type !== "session" || sourceHeader.id !== sourceId) {
+    return { ok: false, reason: "source-unavailable" };
+  }
+  const manager = SM.inMemory(cwd, undefined, entries);
+  const branch = manager.getBranch();
+  const index = branch.findIndex(entry => entry.id === entryId);
+  const point = branch[index];
+  if (point?.type !== "message") return { ok: false, reason: "invalid-point" };
+  const message = point.message;
+  if (message.role !== "user" && (message.role !== "assistant" ||
+    ["aborted", "error", "toolUse"].includes(message.stopReason) ||
+    message.content.some(block => block.type === "toolCall"))) {
+    return { ok: false, reason: "invalid-point" };
+  }
+
+  // 保留对截点之前消息的最新上下文编辑，避免重新带入已摘掉的文字或图片。
+  const inherited = new Set(branch.slice(0, index + 1).map(entry => entry.id));
+  const edits = new Map<string, ContextEditEntry>();
+  for (const entry of branch.slice(index + 1)) {
+    if (entry.type === "context_edit" && inherited.has(entry.targetId)) edits.set(entry.targetId, entry);
+  }
+  const fallbackTitle = readTitles()[sourceId];
+  const sourceTitle = typeof fallbackTitle === "string" ? fallbackTitle : (manager.getSessionName() ?? "");
+  const title = formatTitle(Array.from(sourceTitle).slice(0, 64).join(""));
+
+  manager.createBranchedSession(entryId);
+  for (const edit of edits.values()) manager.appendContextEdit(edit.targetId, edit.replacement);
+  manager.appendSessionInfo(title);
+  const header = manager.getHeader()!;
+  const sessionId = header.id;
+  const file = path.join(dir, `${header.timestamp.replace(/[:.]/g, "-")}_${sessionId}.jsonl`);
+  const transcript = [{ ...header, parentSession: sourceFile }, ...manager.getEntries()]
+    .map(entry => JSON.stringify(entry)).join("\n") + "\n";
+
+  const originalCache = readCache(sourceId);
+  const isDesigner = sessionAgentTypes.get(sourceId) === "designer";
+  writeCache(sessionId, {
+    permissionMode: normalizePermissionMode(originalCache?.permissionMode ?? defaultPermissionMode) === "readonly" ? "readonly" : "standard",
+    model: originalCache?.model,
+    thinkingLevel: originalCache?.thinkingLevel,
+    memoryMode: originalCache?.memoryMode,
+    collaborationModeIds: originalCache?.collaborationModeIds ?? (isDesigner ? [UI_DESIGN_MODE_ID] : []),
+    collaborationModesLocked: true,
+  });
+  try {
+    atomicWrite(file, transcript);
+  } catch (error) {
+    try { deleteCache(sessionId); } catch (cleanupError) { console.warn("[session] 清理未完成分支的缓存失败:", cleanupError); }
+    throw error;
+  }
+  if (isDesigner) {
+    sessionAgentTypes.set(sessionId, "designer");
+    saveSessionTypes(sessionAgentTypes);
+  }
+  return { ok: true, sessionId, title, isDesigner };
 }
 
 /** 磁盘消息块归一化:Pi 磁盘 jsonl 的 toolCall+arguments → 统一 tool_use+input(保留 id/name/thinking)。
@@ -482,6 +573,7 @@ export async function deleteSession(
     writeTitles(titles);
     // 清理缓存
     deleteCache(sessionId);
+    createComposerDraftStore().save(`session:${sessionId}`, "");
     // 清理本会话的执行步骤清单（.momentum/session-todos/<id>.json）——否则会话删了、清单永远留着
     deleteSessionTodos(resolved, sessionId);
   }

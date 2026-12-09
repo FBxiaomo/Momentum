@@ -137,7 +137,7 @@ export function AskUserCard({ request }: Props): JSX.Element | null {
 
   return (
     <div
-      className="rounded-[var(--radius-lg)] shadow-lg animate-[card-in_160ms_ease-out] overflow-hidden"
+      className="rounded-[var(--radius-lg)] shadow-lg animate-[card-in_160ms_var(--md-motion-ease-enter)] overflow-hidden"
       style={{
         background: "color-mix(in oklab, var(--color-surface-elevated) 65%, transparent)",
         backdropFilter: "blur(20px)",

@@ -1,4 +1,6 @@
 import type { UiLanguageState } from "../shared/i18n/locale";
+import type { SessionForkResult } from "../shared/session-fork";
+import type { TurnFileChangesApi } from "../shared/turn-file-changes";
 import type { ConversationConfig, MainChatProfile, CollaborationMode } from "../shared/collaboration";
 import { contextBridge, ipcRenderer } from "electron";
 
@@ -106,6 +108,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     listDesign: (projectPath: string) => ipcRenderer.invoke("conv:listDesign", { projectPath }) as Promise<Array<{ sessionId: string; title: string; createdAt: number; updatedAt: number; pinnedAt?: number; archivedAt?: number }>>,
     get: (id: string, projectPath: string) => ipcRenderer.invoke("conv:get", { id, projectPath }),
     messages: (id: string, projectPath: string) => ipcRenderer.invoke("conv:messages", { id, projectPath }),
+    fork: (id: string, entryId: string) => ipcRenderer.invoke("conv:fork", { id, entryId }) as Promise<SessionForkResult>,
     rename: (id: string, title: string, projectPath: string) => ipcRenderer.invoke("conv:rename", { id, title, projectPath }),
     designSessions: () => ipcRenderer.invoke("conv:design-sessions") as Promise<string[]>,
     delete: (id: string, projectPath: string, clearMemories = false) => ipcRenderer.invoke("conv:delete", { id, projectPath, clearMemories }),
@@ -134,6 +137,20 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.on("win:maximized-changed", listener);
       return () => ipcRenderer.removeListener("win:maximized-changed", listener);
     },
+  },
+  turnFileChanges: {
+    list: (project, sessionId) => ipcRenderer.invoke("turn-file-changes:list", { project, sessionId }),
+    details: (project, sessionId, id) => ipcRenderer.invoke("turn-file-changes:details", { project, sessionId, id }),
+    onChange: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, change: { projectPath: string; sessionId: string }) => callback(change);
+      ipcRenderer.on("turn-file-changes:changed", listener);
+      return () => ipcRenderer.removeListener("turn-file-changes:changed", listener);
+    },
+  } satisfies TurnFileChangesApi,
+  composerDrafts: {
+    read: (key: string) => ipcRenderer.invoke("composer-draft:read", key) as Promise<string>,
+    save: (key: string, text: string) => ipcRenderer.invoke("composer-draft:save", { key, text }) as Promise<void>,
+    move: (from: string, to: string) => ipcRenderer.invoke("composer-draft:move", { from, to }) as Promise<string>,
   },
   sessionCache: {
     read: (sessionId: string) => ipcRenderer.invoke("session-cache:read", { sessionId }),
@@ -391,6 +408,17 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.invoke("agent:stop-shell", { shellId }),
     followUp: (sessionId: string, text: string) =>
       ipcRenderer.invoke("agent:followUp", { sessionId, text }),
+    queueMessage: (sessionId: string, draft: import("../shared/chat-message-queue").ChatQueueSubmission) =>
+      ipcRenderer.invoke("agent:queue-message", { sessionId, draft }) as Promise<boolean>,
+    readChatQueue: (sessionId: string) =>
+      ipcRenderer.invoke("agent:read-chat-queue", sessionId) as Promise<import("../shared/chat-message-queue").ChatQueueItem[]>,
+    actOnChatQueue: (sessionId: string, id: string, action: import("../shared/chat-message-queue").ChatQueueAction) =>
+      ipcRenderer.invoke("agent:chat-queue-action", { sessionId, id, action }) as Promise<import("../shared/chat-message-queue").ChatQueueDraft | boolean>,
+    onChatQueue: (callback: (snapshot: import("../shared/chat-message-queue").ChatQueueSnapshot) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, snapshot: import("../shared/chat-message-queue").ChatQueueSnapshot) => callback(snapshot);
+      ipcRenderer.on("agent:chat-queue", listener);
+      return () => ipcRenderer.removeListener("agent:chat-queue", listener);
+    },
     compact: (sessionId: string, instructions?: string) =>
       ipcRenderer.invoke("agent:compact", { sessionId, instructions }),
     activate: (sessionId: string, projectPath: string) =>

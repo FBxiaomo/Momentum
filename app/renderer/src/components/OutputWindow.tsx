@@ -3,6 +3,7 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { ansiToHtml } from "../lib/ansi-colors";
 import type { LogLine } from "../stores/process-store";
 import { Modal } from "./ui/Modal";
+import { useContainerTransform, type ContainerOrigin } from "../lib/container-transform";
 import { DialogCloseButton } from "./ui/DialogCloseButton";
 
 /**
@@ -52,11 +53,14 @@ interface OutputWindowProps {
   truncated?: boolean;
   /** 底部附加区（如「让 Mint 修复」按钮——共用组件向后兼容的可选扩展） */
   footer?: ReactNode;
+  transformOrigin?: ContainerOrigin;
   onClose: () => void;
 }
 
-export function OutputWindow({ command, label, running, logs, content, onStop, logPath, truncated, footer, onClose }: OutputWindowProps): JSX.Element {
+export function OutputWindow({ command, label, running, logs, content, onStop, logPath, truncated, footer, transformOrigin, onClose }: OutputWindowProps): JSX.Element {
   useUiLocale();
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const requestClose = useContainerTransform(overlayRef, transformOrigin, onClose);
   const outputRef = useRef<HTMLDivElement>(null);
   // 自动贴底跟随:用户滚离底部(dist>8)停止,回底按钮恢复
   const autoScrollRef = useRef(true);
@@ -116,11 +120,16 @@ export function OutputWindow({ command, label, running, logs, content, onStop, l
     <Modal
       overlayClose="press-release"
       overlayClassName="bg-black/40"
-      onClose={onClose}
+      overlayRef={overlayRef}
+      returnFocusTo={transformOrigin?.focusTarget}
+      onClose={requestClose}
     >
       <div
         className="output-window relative flex flex-col w-[80vw] h-[80vh] rounded-[var(--radius-lg)] bg-[var(--modal-fill)] shadow-2xl overflow-hidden"
         tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label || command}
         // Cmd/Ctrl+A 只全选输出区内容(不选整个页面)
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
@@ -168,7 +177,7 @@ export function OutputWindow({ command, label, running, logs, content, onStop, l
               className="shrink-0 px-2.5 py-1 rounded-[var(--radius-lg)] bg-danger-soft text-danger text-xs hover:bg-danger-bg transition-colors whitespace-nowrap"
             >{uiText("ui.OutputWindow.stopProcess")}</button>
           )}
-          <DialogCloseButton onClick={onClose} />
+          <DialogCloseButton onClick={requestClose} />
         </div>
 
         {/* 输出区(可选中复制;ANSI 转彩色渲染;自动换行) */}

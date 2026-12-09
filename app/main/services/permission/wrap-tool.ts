@@ -1,6 +1,7 @@
 import path from "node:path";
 import {markProjectRuleChanged} from "../project-rule-files";
 import { permissionErrorText } from "../../../shared/tool-presentation";
+import { observeToolFileChanges } from "../turn-file-changes";
 /**
  * wrapToolWithPermission — 在每个工具 execute 前做权限拦截
  *
@@ -15,6 +16,7 @@ export const EXECUTION_POLICY = Symbol("momentum.executionPolicy");
 export const EXECUTION_START_CHECK = Symbol("momentum.executionStartCheck");
 
 export interface ToolWrapOptions {
+  changeOwner?: string;
   canUseTool?: (
     toolName: string,
     input: Record<string, unknown>,
@@ -74,9 +76,26 @@ export function wrapToolWithPermission<T extends { name: string; label?: string;
         });
         Object.defineProperty(finalParams, EXECUTION_START_CHECK, { value: permission.assertExecutionCanStart });
       }
-      const result=await originalExecute.call(definition,toolCallId,finalParams,signal,onUpdate,ctx);
+      const cwd = permission.executionPolicy?.workspaceRealPath ?? ctx?.cwd;
+      let finishChange: ReturnType<typeof observeToolFileChanges>;
+      if (typeof cwd === "string") {
+        try {
+          finishChange = observeToolFileChanges(ctx?.sessionManager?.getSessionId?.(), options.changeOwner, cwd, definition.name, finalParams);
+        } catch (error) {
+          console.warn("[turn-file-changes] 无法开始记录工具写入", error);
+        }
+      }
+      let result;
+      let succeeded = false;
+      try {
+        result = await originalExecute.call(definition, toolCallId, finalParams, signal, onUpdate, ctx);
+        succeeded = !result?.isError && !signal?.aborted;
+      } finally {
+        try { finishChange?.(succeeded); }
+        catch (error) { console.warn("[turn-file-changes] 无法记录工具写入", error); }
+      }
       if(["write","edit","read"].includes(definition.name.toLowerCase())&&!result?.isError){
-        const file=finalParams.path ?? finalParams.file_path,cwd=permission.executionPolicy?.workspaceRealPath ?? ctx?.cwd;
+        const file=finalParams.path ?? finalParams.file_path;
         if(typeof file==="string"&&(path.isAbsolute(file)||typeof cwd==="string"))markProjectRuleChanged(path.resolve(typeof cwd==="string"?cwd:".",file));
       }
       return result;
