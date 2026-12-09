@@ -82,27 +82,34 @@ function EditBubbleBtn({ disabledReason, onClick }: { disabledReason?: string; o
   </button>;
 }
 
-/** 气泡操作容器：复制 + 钉住 + （仅 assistant 气泡）重新生成按钮以无边框图标按钮统一展示；
-    默认隐藏，由消息 hover 状态驱动显隐（visible），隐藏时不可交互 */
-export function BubbleActions({ text, onPin, sid, visible, regenerate, edit, metadata, inline = false }: {
+/** 按消息类型提供操作，悬停或键盘聚焦时显示。 */
+export function BubbleActions({ text, pin, visible, regenerate, edit, fork, metadata, inline = false }: {
   text: string;
-  onPin: (text: string) => void;
-  sid: string;
   visible: boolean;
+  pin?: { sid: string; onPin: (text: string) => void };
   metadata?: ReactNode;
   /** 重新生成入口：只有 assistant 气泡传（undefined = 不渲染该按钮）；不可用时置灰 + title 说明原因 */
   regenerate?: { disabledReason?: string; onClick: () => void };
   edit?: { disabledReason?: string; onClick: () => void };
-  /** 用户气泡的复制、钉住、编辑共用一行；其它气泡在正文下方独占操作行。 */
+  fork?: () => void;
+  /** 用户气泡的复制、编辑共用一行；其它气泡在正文下方独占操作行。 */
   inline?: boolean;
 }): JSX.Element {
   return (
     <div inert={!visible} className={`${inline ? "shrink-0" : "mt-1"} flex items-center ${metadata ? "bubble-actions-with-meta" : ""} transition-opacity duration-150 ${visible ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
       <div className="flex items-center shrink-0">
         <CopyBubbleBtn text={text} />
-        <PinBubbleBtn text={text} onPin={onPin} sid={sid} />
+        {pin && <PinBubbleBtn text={text} {...pin} />}
         {edit && <EditBubbleBtn disabledReason={edit.disabledReason} onClick={edit.onClick} />}
         {regenerate && <RegenerateBubbleBtn disabledReason={regenerate.disabledReason} onClick={regenerate.onClick} />}
+        {fork && <button type="button" onClick={fork}
+          title={uiText("ui.ChatPanel.branchFromHere")} aria-label={uiText("ui.ChatPanel.branchFromHere")}
+          className="flex items-center justify-center w-6 h-6 rounded-[var(--radius-lg)] text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <circle cx="6" cy="5" r="2.5" /><circle cx="6" cy="19" r="2.5" /><circle cx="18" cy="5" r="2.5" />
+            <path d="M6 7.5v9M18 7.5A6 6 0 0 1 12 13H6" />
+          </svg>
+        </button>}
       </div>
       {metadata}
     </div>

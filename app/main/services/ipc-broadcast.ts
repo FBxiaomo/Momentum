@@ -15,9 +15,15 @@ export function broadcast(channel: string, data: unknown): void {
 }
 
 /** 需要将广播事件序号写入快照缓冲的调用点使用此入口。 */
-export function broadcastEvent(channel: string, data: unknown): AppEvent {
+export function broadcastEvent(channel: string, data: unknown, desktopData = data): AppEvent {
   // 主进程事件先进入统一总线。Electron 窗口和后续手机终端都消费同一份权威事件。
   const event = appEventBus.publish(channel, data);
+  broadcastDesktop(channel, desktopData);
+  return event;
+}
+
+/** Composer state and local preview data can stay on the desktop. */
+export function broadcastDesktop(channel: string, data: unknown): void {
   BrowserWindow.getAllWindows().forEach((win) => {
     // ⚠ isDestroyed() 只判断**窗口对象**，判断不了**渲染帧**：页面重载或渲染进程退出后，
     // 窗口对象还在、帧已经没了，此时 send 会抛
@@ -31,7 +37,6 @@ export function broadcastEvent(channel: string, data: unknown): AppEvent {
       reportDeadFrame(win.webContents.id, channel, error);
     }
   });
-  return event;
 }
 
 /** 同一个窗口只报一次：帧一旦销毁就会持续失败，逐事件打印只会把控制台刷满（曾把 dev 日志刷了几万行） */

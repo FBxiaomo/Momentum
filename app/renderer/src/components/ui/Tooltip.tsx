@@ -81,7 +81,9 @@ export const Tooltip = memo(function Tooltip({ tip, children, side = "top", dela
             color: "var(--color-tooltip-text)",
             pointerEvents: "none",
             opacity: shown ? 1 : 0,
-            transition: "opacity 180ms ease",
+            transition: shown
+              ? "opacity var(--md-motion-duration-state) var(--md-motion-ease-enter)"
+              : "opacity var(--md-motion-duration-exit) var(--md-motion-ease-exit)",
           }}
         >
           {tip}

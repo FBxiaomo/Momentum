@@ -47,7 +47,7 @@ export function GlowGroupManager({ groups, activeId, onChangeGroups, onChangeAct
           <span
             key={g.id}
             onClick={() => onChangeActive(g.id)}
-            className={`group/g relative px-1.5 py-0.5 rounded-[var(--radius-lg)] text-[length:var(--text-11)] cursor-pointer transition-all ${
+            data-state-layer="" className={`group/g relative px-1.5 py-0.5 rounded-[var(--radius-lg)] text-[length:var(--text-11)] cursor-pointer transition-all ${
               activeGroup?.id === g.id
                 ? "bg-accent-soft text-accent font-medium"
                 : "bg-surface text-text-secondary em-hover-control"

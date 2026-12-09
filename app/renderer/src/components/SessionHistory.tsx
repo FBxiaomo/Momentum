@@ -328,7 +328,7 @@ function SessionItemRow({ session, active, editingId, editTitle, onSelect, onCon
   const isArchived = !!session.archivedAt;
 
   return (
-    <div
+    <button type="button"
       className={`sb-item session-item ${active ? "active" : ""} ${isArchived ? "opacity-70" : ""}`}
       onClick={() => onSelect?.(session.sessionId)}
       onContextMenu={(e) => onContextMenu(e, session)}
@@ -340,7 +340,7 @@ function SessionItemRow({ session, active, editingId, editTitle, onSelect, onCon
       )}
       <span className="flex-1 min-w-0 truncate">{session.title}</span>
       <span className="sb-item-meta">{fmtDate(session.updatedAt)}</span>
-    </div>
+    </button>
   );
 }
 

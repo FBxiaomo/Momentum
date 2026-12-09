@@ -28,19 +28,19 @@ export function CloseToTrayPrompt():JSX.Element|null {
   };
   if(!request)return null;
   return <Modal tier="modal" overlayClassName="bg-black/40 backdrop-blur-sm" onClose={()=>{if(!submitting.current)respond(false);}}>
-    <div role="dialog" aria-modal="true" aria-labelledby="tray-close-title" className="bg-[var(--modal-fill)] rounded-[var(--radius-lg)] p-5 max-w-md w-full shadow-2xl mx-4">
-      <h2 id="tray-close-title" className="text-sm font-medium text-text-primary mb-1.5">{uiText(isMac ? "tray.closeTitleMac" : "tray.closeTitle")}</h2>
-      <p className="text-xs text-text-secondary leading-relaxed">{uiText(helpKey)}</p>
-      <div className="flex items-center gap-2 mt-4 text-xs text-text-secondary">
+    <div role="dialog" aria-modal="true" aria-labelledby="tray-close-title" className="bg-[var(--modal-fill)] rounded-[var(--radius-lg)] p-6 max-w-lg w-full shadow-2xl mx-4">
+      <h2 id="tray-close-title" className="text-base font-medium text-text-primary mb-2">{uiText(isMac ? "tray.closeTitleMac" : "tray.closeTitle")}</h2>
+      <p className="text-sm text-text-secondary leading-relaxed">{uiText(helpKey)}</p>
+      <div className="flex items-center gap-2.5 mt-5 text-sm text-text-secondary">
         <Checkbox checked={dontRemind} disabled={busy} onChange={setDontRemind} ariaLabel={uiText("tray.dontRemind")} />
         <span onClick={()=>{if(!busy)setDontRemind(value=>!value);}}>{uiText("tray.dontRemind")}</span>
       </div>
-      {error && <p role="alert" className="text-xs text-danger break-words mt-2">{error}</p>}
-      <div className="flex gap-2 justify-between mt-4">
-        <button type="button" disabled={busy} className="px-4 py-1.5 text-xs rounded-[var(--radius-lg)] bg-surface-alt text-text-secondary hover:text-text-primary disabled:opacity-50" onClick={()=>respond(false)}>{uiText("common.cancel")}</button>
+      {error && <p role="alert" className="text-sm text-danger break-words mt-2">{error}</p>}
+      <div className="flex gap-2 justify-between mt-5">
+        <button type="button" disabled={busy} className="px-5 py-2 text-sm rounded-[var(--radius-lg)] bg-surface-alt text-text-secondary hover:text-text-primary disabled:opacity-50" onClick={()=>respond(false)}>{uiText("common.cancel")}</button>
         <div className="flex gap-2">
-          <button type="button" disabled={busy} className="px-4 py-1.5 text-xs rounded-[var(--radius-lg)] bg-surface-alt text-text-secondary hover:text-text-primary disabled:opacity-50" onClick={()=>respond(false,true)}>{uiText("tray.exit")}</button>
-          <button type="button" disabled={busy} className="btn-accent px-4 py-1.5 text-xs rounded-[var(--radius-lg)] disabled:opacity-50" onClick={()=>respond(true)}>{uiText(isMac ? "tray.hideMac" : "tray.hide")}</button>
+          <button type="button" disabled={busy} className="px-5 py-2 text-sm rounded-[var(--radius-lg)] bg-surface-alt text-text-secondary hover:text-text-primary disabled:opacity-50" onClick={()=>respond(false,true)}>{uiText("tray.exit")}</button>
+          <button type="button" disabled={busy} className="btn-accent px-5 py-2 text-sm rounded-[var(--radius-lg)] disabled:opacity-50" onClick={()=>respond(true)}>{uiText(isMac ? "tray.hideMac" : "tray.hide")}</button>
         </div>
       </div>
     </div>

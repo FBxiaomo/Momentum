@@ -25,7 +25,7 @@ function buildShimmerStyle(durationSec: number): CSSProperties {
     backgroundSize: "300% 100%",
     WebkitBackgroundClip: "text",
     WebkitTextFillColor: "transparent",
-    animation: `shimmerSweep ${durationSec}s linear infinite`,
+    animation: `shimmerSweep ${durationSec}s var(--md-motion-ease-standard) infinite`,
   };
 }
 

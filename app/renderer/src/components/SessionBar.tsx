@@ -105,7 +105,7 @@ export function SessionBar(props: SessionBarProps): JSX.Element {
             archived.map((s) => (
               <div
                 key={s.sessionId}
-                className="group flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--radius-lg)] hover:bg-surface-hover transition-colors cursor-pointer"
+                data-state-layer="" className="group flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--radius-lg)] hover:bg-surface-hover transition-colors cursor-pointer"
                 onClick={() => { onSessionClick?.(s.sessionId); setShowArchive(false); }}
                
               >

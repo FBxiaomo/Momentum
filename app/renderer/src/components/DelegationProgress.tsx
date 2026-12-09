@@ -152,8 +152,8 @@ function TitleRow({ task }: { task: DelegationTaskUi }): JSX.Element {
   const detail = task.detail || task.task;
   return (
     <div className="group rounded-[var(--radius-lg)] transition-colors">
-      <div
-        className="flex items-center gap-2 px-3 py-1.5 cursor-pointer"
+      <button type="button" aria-expanded={expanded}
+        className="flex w-full items-center gap-2 px-3 py-1.5 rounded-[var(--radius-lg)] cursor-pointer text-left"
         onClick={() => setExpanded(!expanded)}
         
       >
@@ -165,12 +165,12 @@ function TitleRow({ task }: { task: DelegationTaskUi }): JSX.Element {
           className={`w-3 h-3 shrink-0 text-text-muted transition-transform duration-200 ${expanded ? "rotate-180" : ""}`}>
           <path d="M4 6l4 4 4-4" />
         </svg>
-      </div>
-      {expanded && (
-        <div className="px-3 pb-2 pl-8">
-          <p className="text-xs text-text-secondary leading-relaxed whitespace-pre-wrap break-words">{detail}</p>
+      </button>
+      <div className="md-fold" inert={!expanded} aria-hidden={!expanded}>
+        <div>
+          <p className="px-3 pb-2 pl-8 text-xs text-text-secondary leading-relaxed whitespace-pre-wrap break-words">{detail}</p>
         </div>
-      )}
+      </div>
     </div>
   );
 }

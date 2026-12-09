@@ -11,6 +11,7 @@ import { getDefineToolFn } from "../pi-sdk";
 import { Store } from "../store";
 import { listTemplates } from "../agent-templates";
 import { runSubagents } from "./executor";
+import { beginDelegatedFileChanges, finishDelegatedFileChanges } from "../turn-file-changes";
 import { createDelegation, resolveParentSessionId, getRunningSummary, setTaskStatus } from "./registry";
 import { writeTaskStatus } from "./task-file";
 import { broadcast } from "../ipc-broadcast";
@@ -222,6 +223,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
         ctx.parentSessionId,
         ctx.cwd,
       );
+      beginDelegatedFileChanges(record.parentSessionId, record.delegationId);
 
       // 委派创建即广播任务清单(全部任务,含并发排队中未启动的):
       // 前端进度卡片按此初始化全部行(pending),后续 progress 按 index 更新状态——
@@ -314,7 +316,8 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
         captureKnowledge:ctx.captureKnowledge?context=>ctx.captureKnowledge!(context,_toolCallId):undefined,
         createKnowledgeTools:ctx.createKnowledgeTools?getContext=>ctx.createKnowledgeTools!(getContext,_toolCallId):undefined,
         onProgress: broadcastProgress,
-      }).catch(() => {});
+      }).finally(() => finishDelegatedFileChanges(record.delegationId))
+        .catch(error => console.warn("[turn-file-changes] 委派执行或文件变更记录失败", error));
 
       // 完成回调：结果注入主会话(不阻塞本工具)
       record.completion.then((result) => {

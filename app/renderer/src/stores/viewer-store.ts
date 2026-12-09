@@ -2,6 +2,7 @@ import { uiText } from "../lib/i18n";
 import { create } from "zustand";
 import type { ImageViewerState } from "../components/ImageViewer";
 import { toast } from "../components/ui/Toast";
+import { captureContainerOrigin } from "../lib/container-transform";
 
 /**
  * 图片查看器状态（全局唯一）。
@@ -12,7 +13,7 @@ import { toast } from "../components/ui/Toast";
  */
 interface ViewerState {
   image: ImageViewerState | null;
-  openImage: (src: string, name?: string) => void;
+  openImage: (src: string, name?: string, source?: HTMLElement) => void;
   closeImage: () => void;
   openImageFile: (path: string) => Promise<void>;
 }
@@ -25,7 +26,7 @@ export function baseName(p: string): string {
 
 export const useViewerStore = create<ViewerState>((set) => ({
   image: null,
-  openImage: (src, name) => set({ image: { src, name } }),
+  openImage: (src, name, source) => set({ image: { src, name, origin: source ? captureContainerOrigin(source) : undefined } }),
   closeImage: () => set({ image: null }),
   // 磁盘图片必须先经主进程读成 dataUrl：dev 下页面源是 http，Chromium 会拦 file:// 资源。
   // 读不到（非图片 / 不在项目内 / 文件不存在 / 过大）时给可见反馈并退回，用户点了没反应等于功能坏了。

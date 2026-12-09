@@ -1,6 +1,8 @@
 import type { MemoryMode } from "@shared/memory";
+import type { ChatQueueAction, ChatQueueDraft, ChatQueueSnapshot } from "@shared/chat-message-queue";
 import { useProcessDisclosure } from "./chat-process-disclosure";
 import { useSandboxDraftPrewarm } from "./use-sandbox-draft-prewarm";
+import { TurnFileChangesCard, turnFileChangeRows, useTurnFileChanges } from "./TurnFileChanges";
 import { acceptSandboxPreparation, type ActiveSandboxPreparation } from "./sandbox-preparation-status";
 import { buildTurnPresentations, buildFinalAnswerEntries, buildTurnTimings, runningTurnPosition, executionLabel } from "./chat-turn-presentation";
 import { applyPiRunStatus, clearPiRunSignals, restorePiRunStatus } from "../lib/pi-run-status";
@@ -8,6 +10,7 @@ import { formatTokenCount } from "../lib/token-format";
 import { uiText, useUiLocale, appText, appMessage } from "../lib/i18n";
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, memo } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { motionAllowed, motionTiming } from "../lib/material-motion";
 import { AttachItem, ChatMessage, PendingUserBubble, displayCompactionSummary, piBlocksToEntries, mergeConsecutiveText, piEventToEntries, displayToolAction, applyNestedToolEvent, toolResultEntry, mapSessionMessages, getMsgCopyText, acceptStreamEvent, claimEntryBubble, needsEditConfirm, rewindUnavailableReason, contextEditAction, retryStatusText, BUSY_PROBE_INTERVAL_MS, BUSY_PROBE_CLEAR_STREAK, stepBusyProbe, stopTarget, needsDeferredStop, shouldSteerSend, resolveSendSessionId } from "./chat-utils";
 import { confirmDialog } from "./ui/ConfirmDialog";
 import { toast } from "./ui/Toast";
@@ -16,6 +19,7 @@ import { resolveThinkingLevel } from "@shared/thinking-levels";
 import { sessionOverrides } from "@shared/session-resume-policy";
 import { useSettingsStore } from "../stores/settings-store";
 import { useTabStore } from "../stores/tab-store";
+import { sessionListActions } from "../stores/session-list-actions";
 import { useChatStore, type FlowErrorCard } from "../stores/chat-store";
 import { MARKDOWN_PROSE_CLASS, renderMarkdownToHtml } from "../lib/markdown";
 
@@ -52,12 +56,14 @@ import { CompletedExecution } from "./CompletedExecution";
 import { RunningAssistantContent } from "./RunningAssistantContent";
 import { startsMessageIdentity } from "./chat-message-presentation";
 import { UserMessageText } from "./UserMessageText";
+import { MessageEditComposer, type MessageEditOrigin } from "./MessageEditComposer";
 import { ImageRecoveryDialog } from "./ImageRecoveryDialog";
 import { IMAGE_PARTIAL_PATH_NOTE, IMAGE_PATH_ONLY_NOTE, encodeAttachedImages, pendingImageBase64Bytes, type ContextImageEntry } from "@shared/image-context";
 
 
 interface ChatPanelProps {
   projectPath: string;
+  projectId?: string;
   active?: boolean;
   deferSandboxPrewarm?: boolean;
   sessionId?: string;
@@ -187,12 +193,30 @@ function FlowErrorCardView({ card, onRetry, onRecoverImages, onDismiss }: {
 /** 压缩弹窗「写交接提示词」:让 Mint 总结当前会话,输出可复制的交接内容(不压缩) */
 const HANDOFF_PROMPT = "请总结当前会话的全部内容，并写一份交接提示词（包含项目状态、已完成的工作、当前进度、遇到的问题、下一步计划），以便在新会话中继续工作。请直接输出交接提示词内容，使用用户所用的语言。";
 
-export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, isDesigner, onSessionCreated, onActivity }: ChatPanelProps): JSX.Element {
+export function ChatPanel({ projectPath, projectId, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, isDesigner, onSessionCreated, onActivity }: ChatPanelProps): JSX.Element {
   const locale = useUiLocale();
+  const newConversationDraftKey = projectId ? `project:${projectId}` : "workspace";
   const tempSidRef = useRef<string | null>(null);
   if (!existingSid && !tempSidRef.current) tempSidRef.current = `__new_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const initialSid = existingSid ?? tempSidRef.current!;
   const [sid, setSid] = useState<string>(initialSid);
+  const [chatQueue, setChatQueue] = useState<ChatQueueSnapshot>();
+  useEffect(() => {
+    if (sid.startsWith("__new_")) return;
+    const agent = window.electronAPI.agent;
+    let live = true;
+    let received = false;
+    const unsubscribe = agent.onChatQueue?.(snapshot => {
+      if (!live || snapshot.sessionId !== sid) return;
+      received = true;
+      setChatQueue(snapshot);
+      if (snapshot.failed) toast(uiText("ui.ChatInput.queueDispatchFailed"));
+    });
+    void agent.readChatQueue?.(sid).then(items => {
+      if (live && !received) setChatQueue({ sessionId: sid, items });
+    }).catch(error => console.warn("[chat] 无法读取待发消息", error));
+    return () => { live = false; unsubscribe?.(); };
+  }, [sid]);
   const memoryModeRef = useRef<MemoryMode>("record");
   const memoryModeRevisionRef = useRef(0);
   const memoryHydration = useRef<Promise<void>>(Promise.resolve());
@@ -277,7 +301,7 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
   const [attaches, setAttaches] = useState<AttachItem[]>([]);
   const pendingImageBytes = useMemo(() => attaches.reduce((total, attachment) => total + pendingImageBase64Bytes(attachment.dataUrl), 0), [attaches]);
   // 点附件缩略图看原图：与聊天文件链接、文件树图片共用同一个查看器（状态在 viewer-store，查看器挂在 ProjectPage）
-  const openViewer = useCallback((src: string, name: string) => useViewerStore.getState().openImage(src, name), []);
+  const openViewer = useCallback((src: string, name: string, source?: HTMLElement) => useViewerStore.getState().openImage(src, name, source), []);
   // 权限模式:新会话默认取全局持久化值(输入条切换即更新全局——用户不需要每次重选);
   // 只读一次作初始值,不订阅全局变化(会话内以手动切换为准)
   const globalPermissionMode = useSettingsStore((s) => s.chatPermissionMode);
@@ -341,20 +365,10 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
     beforeInputTop.current = null;
     const el = inputWrapRef.current;
     const card = el?.querySelector<HTMLElement>(".input-card");
-    if (!el || !card || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!el || !card || !motionAllowed(el)) return;
     const dy = firstTop - card.getBoundingClientRect().top;
     if (Math.abs(dy) < 1) return;
-    // 绘制前设反位移(FLIP 起点),下一帧动画滑到 0
-    el.style.willChange = "transform";
-    el.style.transform = `translateY(${dy}px)`;
-    requestAnimationFrame(() => {
-      // fill: forwards 关键——动画结束后保持终点 transform,onfinish 清理时无跳变
-      const anim = el.animate(
-        [{ transform: `translateY(${dy}px)` }, { transform: "translateY(0px)" }],
-        { duration: 700, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "forwards" },
-      );
-      anim.onfinish = () => { el.style.willChange = ""; el.style.transform = ""; };
-    });
+    el.animate([{ translate: `0px ${dy}px` }, { translate: "0px 0px" }], motionTiming(el).spring);
   });
 
   // 可选内容容器清单:与 index.css 的 user-select:text 白名单一致,新增内容型区域两边同步。
@@ -706,6 +720,8 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
   // A cancelled/failed run stops its identity clock before the busy flag settles.
   const activeTurnFirst = busy ? Array.from(turnTimings.values()).find(timing => timing.active)?.first : undefined;
   const turnPresentations = useMemo(() => buildTurnPresentations(messages, executionBusy), [messages, executionBusy]);
+  const fileChanges = useTurnFileChanges(projectPath, sid, active);
+  const fileChangeCards = useMemo(() => turnFileChangeRows(messages, turnPresentations, fileChanges), [messages, turnPresentations, fileChanges]);
   const finalAnswerEntries = useMemo(() => buildFinalAnswerEntries(messages, executionBusy), [messages, executionBusy]);
   const runningSlices = useMemo(() => buildRunningProcessSlices(messages, turnPresentations), [messages, turnPresentations]);
   // Supplemental cards retain their source row when its live disclosure moves to the tail.
@@ -733,7 +749,7 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
   }, [turnPresentations, sid, closeProcess]);
   const hasSupplementalCard = (index: number): boolean => {
     const message = messages[index];
-    return !!message && (errorsByAnchor.has(message.id) || delegationList.length > 0 &&
+    return !!message && (fileChangeCards.has(index) || errorsByAnchor.has(message.id) || delegationList.length > 0 &&
       (anchorMsgId === message.id || anchorMsgId === undefined && index === messages.length - 1 && message.role === "ai"));
   };
   const isProcessHidden = (index: number): boolean => {
@@ -1448,18 +1464,33 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
       if (event.type === "user_message" && event.sessionId === sidRef.current) {
         runStatusRevisionRef.current++;
         statusRevisionRef.current++;
-        if (event.details?.sourceTabId === tabId) return;
+        if (typeof event.details?.sourceTabId === "string" && event.details.sourceTabId === tabId) return;
         const messageId = typeof event.details?.messageId === "string" ? event.details.messageId : undefined;
         const existing = useChatStore.getState().messagesBySession[sidRef.current] || [];
         if (messageId && existing.some((message) => message.sourceMessageId === messageId)) return;
-        useChatStore.getState().insertUserMsgAt(sidRef.current, {
+        const queued = event.details?.queuedDraft as Pick<ChatQueueDraft, "attaches"> | undefined;
+        const entryId = event.entryId;
+        if (entryId && existing.some(message => message.entryId === entryId)) return;
+        const timestamp = event.timestamp ?? Date.now();
+        const id = useChatStore.getState().insertUserMsgAt(sidRef.current, {
           role: "user",
           text: event.text ?? "",
-          timestamp: event.timestamp ?? Date.now(),
+          attaches: queued?.attaches,
+          timestamp,
           streaming: true,
           sourceMessageId: messageId,
-        }, event.timestamp ?? Date.now());
-        latestAiIdRef.current = 0;
+          entryId,
+        }, timestamp);
+        if (queued) {
+          if (!entryId) pendingUserBubbleRef.current.push({ id, ts: timestamp });
+          if (event.chatId) {
+            currentChatRef.current = event.chatId;
+            setCurrentRunId(event.chatId);
+          }
+          stoppedRef.current = false;
+        }
+        // 队列投递不决定输出身份，下一条 SDK turn_start / message_start 才会切换助手段落。
+        if (!queued) latestAiIdRef.current = 0;
         busyRef.current = true;
         setBusy(true);
         useStatusStore.getState().pushSignal(sidRef.current, "request", uiText("ui.ChatPanel.waitingForModel"));
@@ -2177,7 +2208,17 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
     }
   }, [projectPath]);
 
-  const sendText = useCallback(async (text: string, opts?: { skipAppend?: boolean; sourceMsgId?: number; afterRewind?: boolean; forceNewTurn?: boolean; omitImages?: boolean }) => {
+  const dismissTurnPrompts = useCallback((sessionId: string) => {
+    setCompactDialog(null);
+    for (const [id, ask] of Object.entries(useAskStore.getState().asks)) {
+      if (ask.sessionId === sessionId) {
+        window.electronAPI.agent.respondAsk(id, null);
+        useAskStore.getState().clearAsk(id);
+      }
+    }
+  }, []);
+
+  const sendText = useCallback(async (text: string, opts?: { skipAppend?: boolean; sourceMsgId?: number; afterRewind?: boolean; forceNewTurn?: boolean; omitImages?: boolean; onAccepted?: () => void; queueWhenBusy?: boolean }) => {
     // 上一次发送尚未拿到 chatId（或正补发停止）时先排队；回包后按实时 busyRef 决定插话/新回合。
     // 直接 return 会吞掉用户刚发的消息。
     const previousPending = pendingSendRef.current;
@@ -2201,23 +2242,6 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
     const msg = (retryMsg ? (retryMsg.text ?? "") : text).trim();
     const activeAttaches = retryMsg ? (retryMsg.attaches ?? []) : attaches;
     if (!msg && activeAttaches.length === 0) return;
-    // 用户发新消息 → 关闭压缩询问(继续对话 = 弹窗作废;选项 1/4 会 abort 新回合,不能误打断)。
-    // 关闭动作放发送入口而非 turn_start——turn_start 回合内每工具批次都发,会误关 Mint 输出中
-    // 刚弹出的自动压缩弹窗(一闪即逝)
-    setCompactDialog(null);
-    // 用户发新消息 → 取消当前会话挂起的 ask_user（对齐 cc：发消息 = 转向，提问等待无意义）
-    const asks = useAskStore.getState().asks;
-    for (const k in asks) {
-      if (asks[k]!.sessionId === sidRef.current) {
-        window.electronAPI.agent.respondAsk(k, null);
-        useAskStore.getState().clearAsk(k);
-      }
-    }
-    // learn 已改为模型自主入库（无审阅卡片），发新消息不再需要取消挂起
-    // 重入保护:新会话首条消息在途(onChatSession 绑定真实 sid 前)时再发送 → 丢弃。
-    // 否则会再建第二个会话、首回合回复丢失;已有会话时走下方 steer 插话分支,不受影响
-    if (busyRef.current && !sendSessionId) return;
-
     // 只有成功编码的图片才作为图像传给模型；其余图片保留路径并明确提示模型按需读取。
     // SVG 的 image/svg+xml 不符合当前图像编码格式，不能只显示路径标签却漏掉读取提示。
     const { images, imageCount } = encodeAttachedImages(activeAttaches, opts?.omitImages);
@@ -2235,11 +2259,33 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
     if (msg) parts.push(msg);
     const agentText = parts.join("\n");
 
+    if (opts?.queueWhenBusy) {
+      try {
+        if (busyRef.current && sendSessionId && await window.electronAPI.agent.queueMessage(sendSessionId, {
+          text, prompt: agentText, attaches: activeAttaches, images: images.length ? images : undefined,
+        })) {
+          if (sidRef.current === sendSessionId || sidRef.current === initialSid) {
+            setAttaches(current => current.filter(file => !activeAttaches.includes(file)));
+          }
+          opts.onAccepted?.();
+          return;
+        }
+      } catch (error) {
+        console.warn("[chat] 无法加入待发消息", error);
+      }
+      toast(uiText("ui.ChatInput.queueSendFailed"));
+      return;
+    }
+    // 新会话已在发送首条消息时，只允许同一会话接收后续消息。
+    if (busyRef.current && !sendSessionId) return;
+    dismissTurnPrompts(sidRef.current);
+
     const ts = Date.now();
     // 编辑重发/错误重试(skipAppend):气泡已存在,不再 append 新气泡
     let sentMsgId: number | null = null;
     if (!opts?.skipAppend) {
       sentMsgId = useChatStore.getState().appendUserMsg(sidRef.current, { role: "user", text: msg || undefined, attaches: [...activeAttaches], timestamp: ts });
+      opts?.onAccepted?.();
     } else if (retryMsg) {
       sentMsgId = retryMsg.id;
     }
@@ -2350,7 +2396,15 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
       // 不说这一句的话用户只看到「发送失败」，不知道上下文已经被截断了
       if (sentMsgId != null) showFlowError("send", errText, { sourceMsgId: sentMsgId, anchorMsgId: sentMsgId, tone: "warn", ...(opts?.afterRewind ? { hint: uiText("ui.ChatPanel.thisMessageHasLeftTheContextSelect"), afterRewind: true } : {}) });
     }
-  }, [busy, attaches, projectPath, permissionMode, thinkingLevel, chatModel, collaboration.getIds, collaboration.cancelCreation, tabId, applyStopRewind]);
+  }, [busy, attaches, existingSid, projectPath, permissionMode, thinkingLevel, chatModel, collaboration.getIds, collaboration.cancelCreation, tabId, applyStopRewind, dismissTurnPrompts]);
+
+  const handleQueueAction = useCallback(async (id: string, action: ChatQueueAction) => {
+    const sessionId = sidRef.current;
+    const result = await window.electronAPI.agent.actOnChatQueue(sessionId, id, action);
+    if (sidRef.current !== sessionId) return false;
+    if (action === "guide" && result === true) dismissTurnPrompts(sessionId);
+    return result;
+  }, [dismissTurnPrompts]);
 
   // ── 消息流错误卡片操作(3.5) ──────────────────────────
   const handleDismissError = useCallback((card: FlowErrorCard) => {
@@ -2451,7 +2505,9 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
   const startEdit = useCallback((msg: ChatMessage) => {
     setEditingMsg({ id: msg.id, draft: msg.text ?? "" });
   }, []);
-  const cancelEdit = useCallback(() => setEditingMsg(null), []);
+  const cancelEdit = useCallback((id: number) => {
+    setEditingMsg(current => current?.id === id ? null : current);
+  }, []);
   /** 气泡级动作失败的统一出口（撤回链路与「移出/恢复上下文」共用）：状态栏提示 + 锚在操作位置的错误
    *  卡片，hint 说明「这一步没生效」的后果——四个动作都是「改上下文失败」，失败可见性完全同构。 */
   const reportMsgActionFailure = useCallback((msg: ChatMessage, action: MsgAction, detail: string) => {
@@ -2530,7 +2586,7 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
    */
   const handleEditSubmit = useCallback(async (msg: ChatMessage, newText: string) => {
     const entryId = msg.entryId;
-    if (!entryId) return; // 入口已置灰,兜底
+    if (!entryId || busyRef.current) return; // 入口已置灰,兜底
     setEditingMsg(null);
     const stored = useChatStore.getState().messagesBySession[sidRef.current] || [];
     if (needsEditConfirm(stored, msg.id)) {
@@ -2624,9 +2680,9 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
         draft={isEditingThis ? editingMsg!.draft : undefined}
         onStartEdit={() => startEdit(msg)}
         onDraftChange={(v) => setEditingMsg((cur) => (cur ? { ...cur, draft: v } : cur))}
-        onCommit={() => { const d = editingMsg?.draft.trim(); if (d) void handleEditSubmit(msg, d); }}
-        onCancel={cancelEdit}
-        onViewImage={(src, name) => openViewer(src, name)}
+        onCommit={text => { void handleEditSubmit(msg, text); }}
+        onCancel={() => cancelEdit(msg.id)}
+        onViewImage={openViewer}
         actions={actions}
       />
     );
@@ -2644,6 +2700,34 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
     setPinToast(text);
     setTimeout(() => setPinToast(null), 2000);
   }, []);
+
+  const forkInProgress = useRef(false);
+  const forkFromMessage = useCallback(async (entryId: string) => {
+    if (forkInProgress.current) return;
+    const sourceId = sidRef.current;
+    forkInProgress.current = true;
+    try {
+      const result = await window.electronAPI.conv.fork(sourceId, entryId);
+      if (!result.ok) {
+        toast(result.reason === "invalid-point"
+          ? uiText("sessions.branchPointUnavailable")
+          : uiText("sessions.branchSourceUnavailable"));
+        return;
+      }
+      sessionListActions.refresh();
+      const tabs = useTabStore.getState();
+      if (tabs.activeTabId === tabId && tabs.tabs.some(tab => tab.id === tabId && tab.sessionId === sourceId)) {
+        tabs.openTab({ id: "", type: "chat", sessionId: result.sessionId, title: result.title, isDesigner: result.isDesigner });
+      } else {
+        toast(uiText("sessions.branchCreated"));
+      }
+    } catch (error) {
+      console.error("[chat] 派生会话失败", error);
+      toast(uiText("sessions.branchFailed"));
+    } finally {
+      forkInProgress.current = false;
+    }
+  }, [tabId]);
 
   // 消息右键菜单：有选区时复制/钉住选区（markdown 还原），无选区时复制/钉住全文
   const handleMsgContextMenu = useCallback((msg: ChatMessage, e: React.MouseEvent) => {
@@ -2683,6 +2767,10 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
         if (!ok) showPinToast(uiText("ui.ChatPanel.thisContentIsAlreadyPinned"));
       } },
     ] : [];
+    const forkPoint = forkPointForMessage(msg);
+    if (textActions && forkPoint) {
+      items.push({ label: uiText("ui.ChatPanel.branchFromHere"), onClick: () => { void forkFromMessage(forkPoint); } });
+    }
     // 轻档入口（与「修改」的级联重推同级不同档）：只把这一条从模型视野里拿掉，它之后的对话照旧——
     // 文案必须点明这条差别，否则与铅笔的「修改」看着是一件事而实际差很多（那个会把后面的对话全部重来）。
     // 已摘掉的给「恢复」：再追加一条带原内容的编辑（见 main 的 setEntryInContext），等于撤销。
@@ -2697,7 +2785,7 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
       items.push({ label: uiText("ui.ChatPanel.restoreOriginalImageToContext"), onClick: () => { void setEntryInContext(msg, true); } });
     }
     if (items.length) setCtxMenu({ x: e.clientX, y: e.clientY, items });
-  }, [setEntryInContext]);
+  }, [forkFromMessage, setEntryInContext]);
 
   // 输入卡片(空态与非空态共用同一实例,仅外层容器不同)——包裹层做 FLIP 位移测量
   const inputWrapRef = useRef<HTMLDivElement>(null);
@@ -2731,10 +2819,15 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
       <ChatInput
         active={active}
         projectPath={projectPath}
+        draftKey={existingSid ? `session:${existingSid}` : newConversationDraftKey}
+        newConversationDraftKey={newConversationDraftKey}
         busy={busy}
         attaches={attaches}
         setAttaches={setAttaches}
-        onSend={sendText}
+        onSend={(text, onAccepted) => sendText(text, { onAccepted })}
+        onQueue={(text, onAccepted) => sendText(text, { onAccepted, queueWhenBusy: true })}
+        queueItems={chatQueue?.sessionId === sid ? chatQueue.items : undefined}
+        onQueueAction={handleQueueAction}
         onStop={() => {
           runStatusRevisionRef.current++;
           statusRevisionRef.current++;
@@ -2915,10 +3008,14 @@ export function ChatPanel({ projectPath, active = true, deferSandboxPrewarm = fa
                       userBubble={userBubble}
                       onPin={handlePin}
                       onRegenerate={handleRegenerate}
+                      onFork={forkFromMessage}
                       busy={busy}
                       onContextMenu={handleMsgContextMenu}
                       sid={sid}
                     />}
+                    {fileChangeCards.get(vi.index)?.map(record => (
+                      <TurnFileChangesCard key={record.id} root={projectPath} sessionId={sid} record={record} />
+                    ))}
                     {/* 委派进度卡片：任意时刻最多一张(跨批次合并,含所有委派的任务行),
                         固定在「最新 triggerMsgId」对应消息下方(左对齐气泡)；全部委派缺
                         triggerMsgId(委派由 Mint 主动发起,消息未落盘时捕获不到)时
@@ -3097,6 +3194,16 @@ export function AssistantIdentity({ msg, live }: { msg: ChatMessage; live: boole
 
 // ── Memo message item: avoids re-rendering all messages on each stream event ──
 
+function forkPointForMessage(msg: ChatMessage): string | undefined {
+  if (msg.customType || (msg.outOfContext && !msg.contextDropped)) return undefined;
+  if (msg.role === "ai" && (
+    msg.turnOutcome === "cancelled" || msg.turnOutcome === "failed" ||
+    ["aborted", "error", "toolUse"].includes(msg.stopReason ?? "") ||
+    msg.entries?.some(entry => entry.kind === "tool_use")
+  )) return undefined;
+  return msg.entryId;
+}
+
 interface MemoChatMessageProps {
   msg: ChatMessage;
   runningSlices?: RunningProcessSlice[];
@@ -3113,11 +3220,12 @@ interface MemoChatMessageProps {
   onPin: (text: string) => void;
   /** 重新生成这条回答（撤回它的提问后用原文重发） */
   onRegenerate: (msg: ChatMessage) => void;
+  onFork?: (entryId: string) => void;
   onContextMenu: (msg: ChatMessage, e: React.MouseEvent) => void;
   sid: string;
 }
 
-export const MemoChatMessage = memo(function MemoChatMessage({ msg, runningSlices, omitProcessKey, onInspectProcess, processActive, processInterrupted, conclusions, streaming, busy, userBubble, onPin, onRegenerate, onContextMenu, sid }: MemoChatMessageProps) {
+export const MemoChatMessage = memo(function MemoChatMessage({ msg, runningSlices, omitProcessKey, onInspectProcess, processActive, processInterrupted, conclusions, streaming, busy, userBubble, onPin, onRegenerate, onFork, onContextMenu, sid }: MemoChatMessageProps) {
   useUiLocale();
   const mainNickname = useConversationStore(state => state.config?.main.nickname ?? "xMo");
   // 指令型系统消息的展开/收起（事件型不折叠——无此 state 参与）
@@ -3330,8 +3438,8 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg, runningSlice
         <div className="flex justify-end">
           {/* shrink-0：flex 子项不被压缩（中文 min-content 是单字，压缩会逐字换行）；
              max-w-[60%]：超长文本钳制宽度后由内部 overflow-wrap 换行 */}
-          <div className="relative shrink-0 max-w-[60%] min-w-0" {...actionFocusProps} onMouseEnter={showActions} onMouseLeave={scheduleHideActions}>
-            {userBubble(msg, { text: copyText, onPin, sid, visible: actionsVisible || actionsFocused })}
+          <div className="user-message-frame relative shrink-0 max-w-[60%] min-w-0" {...actionFocusProps} onMouseEnter={showActions} onMouseLeave={scheduleHideActions}>
+            {userBubble(msg, { text: copyText, visible: actionsVisible || actionsFocused })}
           </div>
         </div>
       </div>
@@ -3340,6 +3448,8 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg, runningSlice
 
   if (visible.length === 0) return null;
 
+  const forkPoint = streaming ? undefined : forkPointForMessage(msg);
+  const fork = forkPoint && onFork ? () => onFork(forkPoint) : undefined;
   // 群聊消息:按 agentRole 标注角色(头像首字符 + 角色名 + 转发来源标记)
   const role = msg.agentRole;
   const displayName = role ?? mainNickname;
@@ -3353,9 +3463,9 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg, runningSlice
             actionEvents={{ ...actionFocusProps, onMouseEnter: showActions, onMouseLeave: scheduleHideActions }}
             actions={hasConclusion && <BubbleActions
             text={copyText}
-            onPin={onPin}
-            sid={sid}
+            pin={{ onPin, sid }}
             visible={actionsVisible || actionsFocused}
+            fork={fork}
             metadata={(msg.durationMs !== undefined || msg.usage) && (
               <div className="msg-output-meta flex flex-wrap items-center gap-x-2 text-[length:var(--text-2xs)] text-text-muted tabular-nums">
                 {msg.durationMs !== undefined && <span>{(msg.durationMs / 1000).toFixed(1)}s</span>}
@@ -3384,8 +3494,6 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg, runningSlice
 // 用户消息气泡(模块级稳定组件——嵌套定义每次渲染重建类型会致整棵 remount,输入/按钮事件丢失)
 interface UserBubbleActionProps {
   text: string;
-  onPin: (text: string) => void;
-  sid: string;
   visible: boolean;
 }
 
@@ -3393,92 +3501,85 @@ function UserBubble({ msg, editing, draft, editDisabledReason, onStartEdit, onDr
   msg: ChatMessage;
   /** 有值 = 编辑入口置灰（原因为 title，如回合进行中 / 气泡未认领到条目 id） */
   editDisabledReason?: string;
-  editing?: boolean;
+  editing: boolean;
   draft?: string;
-  onStartEdit?: () => void;
-  onDraftChange?: (v: string) => void;
-  onCommit?: () => void;
-  onCancel?: () => void;
-  onViewImage?: (src: string, name: string) => void;
+  onStartEdit: () => void;
+  onDraftChange: (v: string) => void;
+  onCommit: (text: string) => void;
+  onCancel: () => void;
+  onViewImage?: (src: string, name: string, source?: HTMLElement) => void;
   actions: UserBubbleActionProps;
 }): JSX.Element {
   useUiLocale();
-  const isEditing = !!editing;
-  const curDraft = draft ?? "";
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLElement | null>(null);
+  const editOrigin = useRef<MessageEditOrigin>(undefined);
+  const startEditAtBubble = () => {
+    const bubble = bubbleRef.current;
+    frameRef.current = bubble?.closest<HTMLElement>(".user-message-frame") ?? null;
+    editOrigin.current = undefined;
+    if (bubble && motionAllowed(bubble)) {
+      const { width, height } = bubble.getBoundingClientRect();
+      const { borderRadius, backgroundColor } = getComputedStyle(bubble);
+      editOrigin.current = { width, height, borderRadius, backgroundColor };
+    }
+    onStartEdit();
+  };
+  const attachmentSurface = editing ? "bg-surface-alt" : "bg-white/10";
+  const attachments = msg.attaches && msg.attaches.length > 0 && (
+    <div className="flex gap-1.5 mb-2 flex-wrap">
+      {msg.attaches.map((a, i) => (
+        a.kind === "image" ? (
+          a.dataUrl ? (
+            /* max-w 必须是**固定长度**：写成 min(260px,100%) 会让「百分比依赖气泡宽度、气泡宽度又取决于图片」
+               形成循环依赖——算固有宽度时百分比按 auto 处理，图片按原始宽度撑气泡（宽图把气泡顶到外层
+               60% 上限，图片自己却仍被压回 260px，右边空一大块）。min-w-0 保证窄窗口下仍能被 flex 收缩 */
+            <button key={`img-${i}`} type="button" disabled={!onViewImage}
+              className="md-transform-origin min-w-0 cursor-zoom-in overflow-hidden"
+              onClick={event => onViewImage?.(a.dataUrl!, a.name, event.currentTarget)}>
+              <img src={a.dataUrl} alt={a.name} className="max-w-[260px] max-h-[220px] object-contain" />
+            </button>
+          ) : (
+            <div key={`doc-${i}`} className={`flex items-center gap-1.5 px-2 py-1 rounded-[var(--radius-lg)] max-w-[200px] ${attachmentSurface}`}>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" className="w-4 h-4 shrink-0"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><circle cx="5" cy="6" r="1.3"/><path d="M1.5 11l3.5-3.5 2.5 2.5 3-4 4 5"/></svg>
+              <span className="text-[length:var(--text-11)] truncate">{a.name}</span>
+            </div>
+          )
+        ) : (
+          <div key={`udoc-${i}`} className={`flex items-center gap-1.5 px-2 py-1 rounded-[var(--radius-lg)] max-w-[200px] ${attachmentSurface}`}>
+            <DocIcon name={a.name} />
+            <span className="text-[length:var(--text-11)] truncate">{a.name}</span>
+          </div>
+        )
+      ))}
+    </div>
+  );
+  if (editing) {
+    const cancelEditAtBubble = () => {
+      const frame = frameRef.current;
+      if (frame?.contains(document.activeElement)) frame.focus({ preventScroll: true });
+      onCancel();
+    };
+    return (
+      <MessageEditComposer draft={draft ?? ""} onDraftChange={onDraftChange} onSubmit={onCommit}
+        onCancel={cancelEditAtBubble} disabledReason={editDisabledReason} origin={editOrigin.current}>
+        {attachments}
+      </MessageEditComposer>
+    );
+  }
+
   return (
-    /* 宽度钳制由外层 relative（shrink-0 max-w-[60%]）负责；
-       此处不再设 max-w/w-fit，避免相对 fit-content 层的循环依赖导致短文本被压窄 */
     <div className="flex gap-4 items-start">
       <div className="min-w-0">
-        <div className="msg-bubble-user rounded-[var(--radius-lg)] rounded-br-[4px] px-[14px] py-1.5 leading-[1.55] overflow-hidden min-w-0 [overflow-wrap:anywhere]">
-        {msg.attaches && msg.attaches.length > 0 && (
-          /* 编辑态也显示附件：编辑只改文本，重发会带上它们（sendText 以气泡为准） */
-          <div className="flex gap-1.5 mb-2 flex-wrap">
-            {msg.attaches.map((a, i) => (
-              a.kind === "image" ? (
-                a.dataUrl ? (
-                  /* max-w 必须是**固定长度**：写成 min(260px,100%) 会让「百分比依赖气泡宽度、气泡宽度又取决于图片」
-                     形成循环依赖——算固有宽度时百分比按 auto 处理，图片按原始宽度撑气泡（宽图把气泡顶到外层
-                     60% 上限，图片自己却仍被压回 260px，右边空一大块）。min-w-0 保证窄窗口下仍能被 flex 收缩 */
-                  <img key={`img-${i}`} src={a.dataUrl} alt={a.name} className="max-w-[260px] min-w-0 max-h-[220px] rounded-[var(--radius-lg)] object-contain cursor-zoom-in hover:opacity-90 transition-opacity" onClick={() => { if (a.dataUrl) onViewImage?.(a.dataUrl, a.name); }} />
-                ) : (
-                  <div key={`doc-${i}`} className="flex items-center gap-1.5 px-2 py-1 rounded-[var(--radius-lg)] bg-white/10 max-w-[200px]">
-                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" className="w-4 h-4 shrink-0"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><circle cx="5" cy="6" r="1.3"/><path d="M1.5 11l3.5-3.5 2.5 2.5 3-4 4 5"/></svg>
-                    <span className="text-[length:var(--text-11)] truncate">{a.name}</span>
-                  </div>
-                )
-              ) : (
-                <div key={`udoc-${i}`} className="flex items-center gap-1.5 px-2 py-1 rounded-[var(--radius-lg)] bg-white/10 max-w-[200px]">
-                  <DocIcon name={a.name} />
-                  <span className="text-[length:var(--text-11)] truncate">{a.name}</span>
-                </div>
-              )
-            ))}
-          </div>
-        )}
-        {isEditing ? (
-          /* 编辑框宽高都跟文字走：field-sizing:content 让 textarea 按内容自撑（宽短则窄、高按实际行数），
-             max-w-full 受外层 60% 钳制，高度封顶 12 行与展示态 UserMessageText 同规格 */
-          <textarea
-            autoFocus
-            value={curDraft}
-            onChange={(e) => onDraftChange?.(e.target.value)}
-            onKeyDown={(e) => {
-              // 中文输入法组合中回车的 keydown 不带 isComposing 保护会误提交/漏提交——组合确认键跳过
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onCommit?.(); }
-              else if (e.key === "Escape") { e.preventDefault(); onCancel?.(); }
-            }}
-            onBlur={onCancel}
-            rows={1}
-            placeholder={uiText("ui.ChatPanel.editMessage")}
-            className="user-message-scroll block max-w-full min-w-[3ch] bg-transparent outline-none resize-none overflow-y-auto overscroll-contain max-h-[calc(12lh+0.5px)] [field-sizing:content]"
-          />
-        ) : (
-          /* 封顶规格见 UserMessageText（主聊天与子 Agent 过程视图共用，避免两份实现） */
-          msg.text ? <UserMessageText text={msg.text} /> : null
-        )}
+        <div ref={bubbleRef} className="msg-bubble-user rounded-[var(--radius-lg)] rounded-br-[4px] px-[14px] py-1.5 leading-[1.55] overflow-hidden min-w-0 [overflow-wrap:anywhere]">
+          {attachments}
+          {msg.text ? <UserMessageText text={msg.text} /> : null}
         </div>
-        {/* 用户操作按钮统一随 hover 显隐；编辑态的发送入口保持可见。 */}
         <div className="flex items-center justify-between gap-1 mt-0.5 min-h-6">
-          <BubbleActions text={actions.text} onPin={actions.onPin} sid={actions.sid} visible={actions.visible && !isEditing} edit={{ disabledReason: editDisabledReason, onClick: () => onStartEdit?.() }} inline />
-          {/* 单条移出上下文后仍显示气泡，编辑态不显示标记（即将重发它）。 */}
-          {!isEditing && msg.outOfContext ? <OutOfContextTag /> : null}
-          {!isEditing && msg.imageStripped && !msg.outOfContext ? <ImageStrippedTag /> : null}
-          {!isEditing && msg.imagesPathOnly ? <ImagePathOnlyTag /> : null}
-          {isEditing ? (
-            /* 发送按钮占编辑按钮原位（气泡下方右侧）。提交放 onMouseDown 而非 onClick：
-               click 前 textarea 先 blur → onBlur 取消编辑 → 节点卸载 → click 丢失(点击无效)。
-               mousedown 先于 blur 触发,提交在取消竞态前完成;preventDefault 兜底拦默认焦点转移 */
-            <button
-              type="button"
-              title={uiText("ui.AskUserCard.send")}
-              aria-label={uiText("ui.ChatPanel.sendEditedMessage")}
-              onMouseDown={(e) => { e.preventDefault(); onCommit?.(); }}
-              className="p-[3px] text-text-muted hover:text-text-primary transition-colors"
-            >
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>
-            </button>
-          ) : null}
+          <BubbleActions text={actions.text} visible={actions.visible} edit={{ disabledReason: editDisabledReason, onClick: startEditAtBubble }} inline />
+          {msg.outOfContext ? <OutOfContextTag /> : null}
+          {msg.imageStripped && !msg.outOfContext ? <ImageStrippedTag /> : null}
+          {msg.imagesPathOnly ? <ImagePathOnlyTag /> : null}
         </div>
       </div>
     </div>

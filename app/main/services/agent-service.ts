@@ -3,6 +3,8 @@ import path from "node:path";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { BrowserWindow } from "electron";
+import type { UserMessage } from "@earendil-works/pi-ai";
+import type { SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 import { AUTO_MODEL_ID } from "../../shared/native-ai";
 import { UI_DESIGN_MODE_ID } from "../../shared/collaboration";
 import {
@@ -12,14 +14,16 @@ import {
   type SystemMessagePayload,
 } from "../../shared/prompts";
 import type { ContextImageEntry } from "../../shared/image-context";
+import type { ChatQueueAction, ChatQueueDraft, ChatQueueSubmission } from "../../shared/chat-message-queue";
 import { resolveHome, emHome } from "../utils/paths";
-import { broadcast, broadcastEvent } from "./ipc-broadcast";
+import { broadcast, broadcastDesktop, broadcastEvent } from "./ipc-broadcast";
+import { ChatMessageQueue, type QueuedChatMessage } from "./chat-message-queue";
 import { Store } from "./store";
 import { creationSessionReady, finishCreationOwnership, releaseCreationOwnership } from "./project-service";
 import { waitForAbortSettlement, settleSessionIdle } from "./abort-settlement";
 import { getConversationConfig, conversationPromptBlocks } from "./system-prompt-manager";
 import { getNativeConfig } from "./native-config";
-import { createPiSession, resumePiSession, listPiSessions, disposePiSession } from "./pi-session";
+import { createPiSession, resumePiSession, listPiSessions, disposePiSession, steerWithReceipt } from "./pi-session";
 import { createWithPermissionGate, withSessionCreationLock } from "./session-permission-gate";
 import { waitForSessionPermissionTransition } from "./session-permission-transition";
 import { ensureDesignerTemplates } from "./designer-seed";
@@ -168,6 +172,9 @@ export class AgentService {
       refreshActiveSessionsModel: () => this.refreshActiveSessionsModel(),
       broadcastPostCompactionUsage: (chat, estimatedAfter) => this.modelControl.broadcastPostCompactionUsage(chat, estimatedAfter),
       assertAcceptingWork: () => this.assertAcceptingWork(),
+      onPromptSettled: (chat, completed) => this.settleChatQueueAfterPrompt(chat, completed),
+      onPersistedMessage: (chat, entry) => this.confirmGuidedDelivery(chat, entry),
+      isTrackedProject: projectPath => this.store.getProjects?.().some(project => path.resolve(resolveHome(project.path)) === projectPath) ?? false,
     });
     void this.memory.initialize().catch(error => console.warn("[memory] 初始化未完成:", (error as Error).message));
   }
@@ -196,6 +203,9 @@ export class AgentService {
   private shutdownPromise: Promise<void> | undefined;
   /** EM 侧正在进行的回合（promptAndBridge 进行中）——steer 区分真运行 vs isStreaming 残留 */
   private activePromptSessions: Set<string> = new Set();
+  private readonly chatQueue = new ChatMessageQueue();
+  private readonly pendingQueueGuidance = new WeakMap<ActiveChat, ReturnType<AgentSession["steer"]>>();
+  private readonly guidedDrafts = new WeakMap<ActiveChat, { item: QueuedChatMessage; message?: UserMessage }>();
   private runCounter = 0;
   private chatCounter = 0;
   onWorkerComplete: ((projectPath: string) => void) | null = null;
@@ -371,7 +381,10 @@ export class AgentService {
     let dropped: string[] = [];
     if (opts?.clearQueue) {
       const cleared = chat.session?.clearQueue?.();
-      dropped = [...(cleared?.steering ?? []), ...(cleared?.followUp ?? [])]
+      const queued = this.chatQueue.clear(chat.sessionId);
+      this.guidedDrafts.delete(chat);
+      if (queued.length > 0) this.publishChatQueue(chat.sessionId);
+      dropped = [...(cleared?.steering ?? []), ...(cleared?.followUp ?? []), ...queued]
         .filter((t): t is string => typeof t === "string" && t.trim().length > 0);
     }
     if (dropped.length > 0) {
@@ -385,8 +398,10 @@ export class AgentService {
     // session.abort() 在 SDK 异步预处理期间会把 idle 误当成已停；promptDone 等到
     // 预处理后补打断、消息落盘和回合退出都完成。若请求挂死，停止须按时返回，
     // 且不能在 SDK 仍可能写入时撤回分支。
+    const guidance = this.pendingQueueGuidance.get(chat);
+    const pending = guidance ? Promise.allSettled([chat.promptDone, guidance]) : chat.promptDone;
     const settled = await waitForAbortSettlement(
-      chat.session?.abort() ?? Promise.resolve(), chat.promptDone, ABORT_SETTLEMENT_TIMEOUT_MS,
+      chat.session?.abort() ?? Promise.resolve(), pending, ABORT_SETTLEMENT_TIMEOUT_MS,
     );
     if (!settled || this.activePromptSessions.has(chat.sessionId)) {
       console.warn(`[agent] 停止未在 ${ABORT_SETTLEMENT_TIMEOUT_MS}ms 内确认完成，跳过撤回：session=${chat.sessionId}`);
@@ -506,7 +521,7 @@ export class AgentService {
     message: string,
     resumeSessionId: string | null,
     permissionMode: string | undefined,
-    _mainWindow: BrowserWindow,
+    _mainWindow: BrowserWindow | undefined,
     model?: string,
     isDesigner?: boolean,
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
@@ -520,9 +535,11 @@ export class AgentService {
     onSessionReady?:()=>void,
     sandboxDraftKey?: string,
     sandboxStatusToOrigin?: (data: { sessionId: string; tabId?: string; state: import("./sandbox/windows-session-prewarm").WindowsPreparationStatus; error?: string; preparationId: string }) => void,
+    queuedDelivery?: QueuedChatMessage,
   ): Promise<{ chatId: string; sessionId: string }> {
     if (resumeSessionId) await waitForSessionPermissionTransition(resumeSessionId);
     this.assertAcceptingWork();
+    if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
     const resolvedPath = path.resolve(resolveHome(projectPath));
     if (resumeSessionId) {
       if (this.startingSessions.has(resumeSessionId) || this.mutatingSessions.has(resumeSessionId)) {
@@ -552,6 +569,11 @@ export class AgentService {
         await this.activationPromises.get(resumeSessionId)?.catch(() => null);
         this.assertAcceptingWork();
         const inFlight = this.findActiveChat(resumeSessionId);
+        const guidance = inFlight && this.pendingQueueGuidance.get(inFlight);
+        if (guidance && inFlight?.abortController.signal.aborted) {
+          const settled = await waitForAbortSettlement(Promise.resolve(), guidance, ABORT_SETTLEMENT_TIMEOUT_MS);
+          if (!settled) throw new Error("上一轮仍未结束，请稍后重试");
+        }
         if (inFlight?.promptDone && this.activePromptSessions.has(resumeSessionId)) {
           // sendMessage 是新回合入口；运行中的插话走单独的 steer IPC。
           // 等上轮完整结算（含预处理期的补中止），避免两个 prompt 抢同一会话。
@@ -607,7 +629,9 @@ export class AgentService {
           }
           this.assertAcceptingWork();
           if (fixedModes?.includes(UI_DESIGN_MODE_ID) && normalizePermissionMode(readCache(resumeSessionId)?.permissionMode ?? permissionMode) !== "readonly") ensureDesignerTemplates(resolvedPath);
+          if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
           handoff();
+          if (queuedDelivery) this.publishQueuedDelivery(existing, queuedDelivery);
           this.launchPrompt(existing.session, resumeSessionId, existing.chatId, message, existing, images, systemPayload);
           return { chatId: existing.chatId, sessionId: existing.sessionId };
         }
@@ -820,7 +844,11 @@ export class AgentService {
       });
       const session = chat.session as AgentSession; // 锁内刚创建并登记，必不为空
 
-      try{this.assertAcceptingWork();handoff();}
+      try{
+        this.assertAcceptingWork();
+        if (queuedDelivery) this.checkQueuedDelivery(chat.sessionId, queuedDelivery);
+        handoff();
+      }
       catch(error){
         try{await this.killChat(chatId);}
         finally{if(!resumeSessionId){deleteCache(newSessionId);if(chat.sessionId!==newSessionId)deleteCache(chat.sessionId);}}
@@ -858,6 +886,7 @@ export class AgentService {
       }
 
       // 发起第一轮对话
+      if (queuedDelivery) this.publishQueuedDelivery(chat, queuedDelivery);
       this.launchPrompt(session, chat.sessionId, chatId, message, chat, images, systemPayload);
 
       return { chatId, sessionId: chat.sessionId };
@@ -1034,7 +1063,7 @@ export class AgentService {
     const busy = this.isSessionRunning(sessionId) || !!chat.promptDone || !!chat.session?.isCompacting
       || getRunningDelegations(sessionId).length > 0
       || backgroundShellRegistry.list().some(shell => !!shell.sessionId && owned.has(shell.sessionId));
-    if (busy) {
+    if (busy || this.chatQueue.has(sessionId) || this.pendingQueueGuidance.has(chat)) {
       this.reclaims.set(sessionId, setTimeout(() => this.finishReclaim(sessionId), 5_000));
       return;
     }
@@ -1120,6 +1149,9 @@ export class AgentService {
     const chat = this.findActiveChat(sessionId);
     if (!chat?.session) return;
     if (this.closingChats.has(chat.chatId)) throw new Error("会话正在关闭，请稍后重试");
+    if (chat.abortController.signal.aborted && this.pendingQueueGuidance.has(chat)) {
+      throw new Error("上一轮仍未结束，请稍后重试");
+    }
     // 会话实际空闲时 steer 只入队不落盘(Pi agent core 的 steering 队列仅在回合循环内消费,
     // 空闲入队永不投递→"消息发出去了但 SDK 没落盘没响应")→ 改走正常发送路径
     if (!chat.session.isStreaming) {
@@ -1209,6 +1241,137 @@ export class AgentService {
   async followUp(sessionId: string, text: string): Promise<void> {
     const chat = this.findActiveChat(sessionId);
     await chat?.session?.followUp(text);
+  }
+
+  getChatQueue(sessionId: string) {
+    return this.chatQueue.list(sessionId);
+  }
+
+  private publishChatQueue(sessionId: string, failed = false): void {
+    broadcastDesktop("agent:chat-queue", { sessionId, items: this.getChatQueue(sessionId), failed });
+  }
+
+  enqueueChatMessage(sessionId: string, message: ChatQueueSubmission): boolean {
+    const chat = this.findActiveChat(sessionId);
+    if (!chat?.session || this.shuttingDown || this.closingChats.has(chat.chatId)
+      || chat.abortController.signal.aborted || !this.activePromptSessions.has(chat.sessionId)) return false;
+    this.chatQueue.add(chat.sessionId, chat.projectPath, message);
+    this.publishChatQueue(chat.sessionId);
+    return true;
+  }
+
+  async actOnQueuedMessage(sessionId: string, id: string, action: ChatQueueAction): Promise<ChatQueueDraft | boolean> {
+    if (action === "guide") {
+      const item = this.chatQueue.reserve(sessionId, id);
+      return item ? this.dispatchQueuedMessage(sessionId, item, true) : false;
+    }
+    const item = this.chatQueue.take(sessionId, id);
+    if (!item) return false;
+    this.publishChatQueue(sessionId);
+    return action === "edit" ? { text: item.text, attaches: item.attaches } : true;
+  }
+
+  private advanceChatQueue(sessionId: string): void {
+    if (this.shuttingDown) return;
+    const item = this.chatQueue.reserve(sessionId);
+    if (item) void this.dispatchQueuedMessage(sessionId, item, false);
+  }
+
+  private settleChatQueueAfterPrompt(chat: ActiveChat, completed: boolean): void {
+    const submitting = this.pendingQueueGuidance.get(chat);
+    if (submitting) {
+      // 扩展仍在处理输入时，等 SDK 确认是否接纳插话，再检查队列归属。
+      const settle = () => {
+        if (!chat.promptDone) this.settleChatQueueAfterPrompt(chat, completed);
+      };
+      void submitting.then(settle, settle);
+      return;
+    }
+    const guided = this.guidedDrafts.get(chat);
+    if (guided) {
+      // SDK 仍持有消息时不能重发，否则下一轮可能收到两份。
+      if (guided.message && chat.session?.agent.hasQueuedMessages()) return;
+      this.guidedDrafts.delete(chat);
+      if (this.chatQueue.settle(chat.sessionId, guided.item, false)) {
+        this.publishChatQueue(chat.sessionId, true);
+        return;
+      }
+    }
+    if (completed && !chat.abortController.signal.aborted) this.advanceChatQueue(chat.sessionId);
+  }
+
+  private checkQueuedDelivery(sessionId: string | null, item: QueuedChatMessage): void {
+    if (!sessionId || !this.chatQueue.owns(sessionId, item)) throw new Error("待发消息已移出队列");
+  }
+
+  private confirmGuidedDelivery(chat: ActiveChat, entry: SessionMessageEntry): boolean {
+    const guided = this.guidedDrafts.get(chat);
+    if (!guided?.message || guided.message !== entry.message) return false;
+    this.guidedDrafts.delete(chat);
+    return this.publishQueuedDelivery(chat, guided.item, entry.id);
+  }
+
+  private publishQueuedDelivery(chat: ActiveChat, item: QueuedChatMessage, entryId?: string): boolean {
+    if (!this.chatQueue.settle(chat.sessionId, item, true)) return false;
+    const { sessionId, chatId } = chat;
+    const details = { messageId: item.id, queuedDraft: { attaches: item.attaches } };
+    const event = {
+      type: "user_message", sessionId, chatId, entryId, text: item.text.trim(), timestamp: Date.now(),
+      details: { ...details, queuedDraft: { attaches: item.attaches.map(({ dataUrl: _dataUrl, ...file }) => file) } },
+    };
+    broadcastEvent("agent:stream", event, { ...event, details });
+    this.publishChatQueue(sessionId);
+    return true;
+  }
+
+  private async dispatchQueuedMessage(sessionId: string, item: QueuedChatMessage, guide: boolean): Promise<boolean> {
+    this.publishChatQueue(sessionId);
+    try {
+      await waitForSessionPermissionTransition(sessionId);
+      this.assertAcceptingWork();
+      this.checkQueuedDelivery(sessionId, item);
+      const chat = this.findActiveChat(sessionId);
+      if (!chat || chat.projectPath !== item.projectPath || this.closingChats.has(chat.chatId)) {
+        throw new Error("待发消息所属的会话已关闭");
+      }
+      if (guide && chat.session?.isStreaming && this.activePromptSessions.has(sessionId)) {
+        const controller = chat.abortController;
+        if (controller.signal.aborted) throw new Error("当前回合正在停止");
+        const session = chat.session;
+        const guided: { item: QueuedChatMessage; message?: UserMessage } = { item };
+        this.guidedDrafts.set(chat, guided);
+        const guidance = steerWithReceipt(session, item.prompt, item.images, message => { guided.message = message; }).finally(() => {
+          // SDK 输入钩子可能在停止后才返回。清掉迟到的插话，再允许新回合启动。
+          if (controller.signal.aborted && chat.abortController === controller && !this.chatQueue.owns(sessionId, item)) {
+            session.clearQueue();
+          }
+          this.pendingQueueGuidance.delete(chat);
+        });
+        this.pendingQueueGuidance.set(chat, guidance);
+        try {
+          const disposition = await guidance;
+          if (disposition === "handled" && this.guidedDrafts.get(chat) === guided) {
+            this.guidedDrafts.delete(chat);
+            if (this.chatQueue.settle(sessionId, item, true)) this.publishChatQueue(sessionId);
+          }
+          return !controller.signal.aborted;
+        } catch (error) {
+          if (this.guidedDrafts.get(chat) === guided) this.guidedDrafts.delete(chat);
+          throw error;
+        }
+      }
+      await this.sendMessage(
+        item.projectPath, item.prompt, sessionId, undefined, undefined, undefined, undefined, item.images,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, item,
+      );
+      return true;
+    } catch (error) {
+      if (this.chatQueue.settle(sessionId, item, false)) {
+        console.warn("[agent] 待发消息投递失败:", error);
+        this.publishChatQueue(sessionId, true);
+      }
+      return false;
+    }
   }
 
   /** 按需恢复会话为活跃 chat（重启后未发过消息的会话不在 activeChats——压缩/撤回等操作需要）。

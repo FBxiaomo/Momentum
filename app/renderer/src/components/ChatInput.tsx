@@ -19,16 +19,25 @@ import { ActivityGlow } from "./ActivityGlow";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { ModelGlyph } from "./ModelGlyph";
 import { formatTokenWindow } from "../lib/token-format";
+import { useComposerDraft } from "../lib/use-composer-draft";
+import { QueuedChatMessages } from "./QueuedChatMessages";
+import { toast } from "./ui/Toast";
+import type { ChatQueueAction, ChatQueueDraft, ChatQueueItem } from "@shared/chat-message-queue";
 
 interface AttachItem { name: string; path: string; dataUrl?: string; kind: "image" | "doc"; }
 
 interface ChatInputProps {
   projectPath: string;
+  draftKey: string;
+  newConversationDraftKey: string;
   active?: boolean;
   busy: boolean;
   attaches: AttachItem[];
   setAttaches: (a: AttachItem[] | ((prev: AttachItem[]) => AttachItem[])) => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, onAccepted: () => void) => Promise<void>;
+  onQueue?: ChatInputProps["onSend"];
+  queueItems?: ChatQueueItem[];
+  onQueueAction?: (id: string, action: ChatQueueAction) => Promise<ChatQueueDraft | boolean>;
   onStop: () => void;
   onPaste: (e: React.ClipboardEvent) => void;
   imgInputRef: React.RefObject<HTMLInputElement | null>;
@@ -36,7 +45,7 @@ interface ChatInputProps {
   onImgChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onDocChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   /** 点击附件缩略图查看原图(ImageViewer 挂载在页面层，状态在 viewer-store) */
-  onPreviewImage?: (src: string, name: string) => void;
+  onPreviewImage?: (src: string, name: string, source?: HTMLElement) => void;
   permissionMode: PermissionMode;
   onPermissionModeChange: (v: PermissionMode) => void;
   chatModel: string;
@@ -290,41 +299,38 @@ function ModelThinkingPicker({
 
   return (
     <div className="shrink-0 max-w-full min-w-0">
-      <Tooltip tip={summaryText} className="max-w-full">
-        <button
-          ref={triggerRef}
-          type="button"
-          className="model-thinking-trigger"
-          disabled={!active}
-          aria-label={summaryText}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          aria-controls={open ? panelId : undefined}
-          onClick={() => setExpanded((v) => !v)}
+      <button
+        ref={triggerRef}
+        type="button"
+        className="model-thinking-trigger"
+        disabled={!active}
+        aria-label={summaryText}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span className="model-thinking-model">{currentModelLabel}</span>
+        <span className="model-thinking-sep" aria-hidden="true" />
+        <span className={`model-thinking-badge ${thinkingEnabled ? "is-active" : ""}`}>
+          <ThinkingIcon className="model-thinking-brain" />
+          <span>{currentThinkingLabel}</span>
+        </span>
+        <svg
+          className={`permission-mode-chevron ${open ? "rotate-180" : ""}`}
+          width="11"
+          height="11"
+          viewBox="0 0 12 12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
         >
-          <ModelGlyph size={14} className="model-thinking-glyph" />
-          <span className="model-thinking-model">{currentModelLabel}</span>
-          <span className="model-thinking-sep" aria-hidden="true" />
-          <span className={`model-thinking-badge ${thinkingEnabled ? "is-active" : ""}`}>
-            <ThinkingIcon className="model-thinking-brain" />
-            <span>{currentThinkingLabel}</span>
-          </span>
-          <svg
-            className={`permission-mode-chevron ${open ? "rotate-180" : ""}`}
-            width="11"
-            height="11"
-            viewBox="0 0 12 12"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M3 4.5 6 7.5 9 4.5" />
-          </svg>
-        </button>
-      </Tooltip>
+          <path d="M3 4.5 6 7.5 9 4.5" />
+        </svg>
+      </button>
       {open && (
         <ComposerPopover
           anchor={triggerRef}
@@ -423,7 +429,7 @@ interface AttachPreviewProps {
   attaches: AttachItem[];
   setAttaches: (a: AttachItem[] | ((prev: AttachItem[]) => AttachItem[])) => void;
   /** 点击图片缩略图查看原图(自实现 ImageViewer,非系统预览);不传则缩略图不可点 */
-  onPreview?: (src: string, name: string) => void;
+  onPreview?: (src: string, name: string, source?: HTMLElement) => void;
 }
 
 function AttachPreview_({ attaches, setAttaches, onPreview }: AttachPreviewProps): JSX.Element {
@@ -438,14 +444,17 @@ function AttachPreview_({ attaches, setAttaches, onPreview }: AttachPreviewProps
         // 纵横比保持),删除按钮贴容器右上角;点击缩略图(✕ 除外)查看原图
         <div
           key={i}
-          className={`group relative shrink-0 w-16 h-16 rounded-[var(--radius-lg)] bg-surface-alt overflow-hidden ${onPreview ? "cursor-zoom-in" : ""}`}
-          
-          onClick={() => { if (onPreview && a.dataUrl) onPreview(a.dataUrl, a.name); }}
+          className="relative shrink-0 w-16 h-16 rounded-[var(--radius-lg)] bg-surface-alt overflow-hidden"
         >
-          <img src={a.dataUrl} className="w-full h-full object-contain transition-opacity group-hover:opacity-85" alt={a.name} />
+          {onPreview ? (
+            <button type="button" className="md-transform-origin absolute inset-0 cursor-zoom-in"
+              onClick={event => onPreview(a.dataUrl!, a.name, event.currentTarget)}>
+              <img src={a.dataUrl} className="w-full h-full object-contain" alt={a.name} />
+            </button>
+          ) : <img src={a.dataUrl} className="w-full h-full object-contain" alt={a.name} />}
           <button
             type="button"
-            className="absolute top-0 right-0 w-5 h-5 rounded-tr-[var(--radius-lg)] bg-surface-alt/95 text-text-secondary hover:text-danger transition-colors flex items-center justify-center text-[length:var(--text-11)] leading-none"
+            className="absolute top-0 right-0 z-[2] w-5 h-5 rounded-tr-[var(--radius-lg)] bg-surface-alt/95 text-text-secondary hover:text-danger transition-colors flex items-center justify-center text-[length:var(--text-11)] leading-none"
             onClick={(e) => removeAttach(i, e)}
           >✕</button>
         </div>
@@ -474,14 +483,14 @@ function ctxTip(pct: number | null, windowTokens: number | null): string {
 }
 
 export const ChatInput = memo(function ChatInput({
-  projectPath, active = true, busy, attaches, setAttaches, onSend, onStop, onPaste,
+  projectPath, draftKey, newConversationDraftKey, active = true, busy, attaches, setAttaches, onSend, onQueue, queueItems, onQueueAction, onStop, onPaste,
   imgInputRef, docInputRef, onImgChange, onDocChange, onPreviewImage,
   permissionMode, onPermissionModeChange, chatModel, onModelChange,
   thinkingLevel, thinkingCapped, thinkingLevels, onThinkingLevelChange,
   sessionId, onStatsClick,
 }: ChatInputProps & { sessionId: string; onStatsClick: () => void }): JSX.Element {
   useUiLocale();
-  const [input, setInput] = useState("");
+  const [input, setInput, captureForSend] = useComposerDraft(draftKey, newConversationDraftKey);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const uiFontScale = useSettingsStore((s) => s.uiFontScale);
 
@@ -582,10 +591,56 @@ export const ChatInput = memo(function ChatInput({
   );
   const historyPosRef = useRef(-1);
   const savedInputRef = useRef("");
+  const pendingSubmit = useRef(false);
+  const pendingQueueActions = useRef(new Set<string>());
+  const queueModifier = window.electronAPI?.platform === "darwin" ? "⌘" : "Ctrl";
 
-  const handleInputChange = useCallback((value: string) => {
-    setInput(value);
-  }, []);
+  useIsomorphicLayoutEffect(() => {
+    historyPosRef.current = -1;
+    savedInputRef.current = "";
+  }, [draftKey]);
+
+  const submit = useCallback((recordHistory: boolean, queue = false) => {
+    if (inputDisabled || pendingSubmit.current) return;
+    const { text, clear } = captureForSend();
+    const msg = text.trim();
+    if (!msg && attaches.length === 0) return;
+
+    pendingSubmit.current = true;
+    let accepted = false;
+    const send = queue && onQueue ? onQueue : onSend;
+    void send(text, () => {
+      accepted = true;
+      pendingSubmit.current = false;
+      clear();
+      if (recordHistory && msg) {
+        const hist = inputHistoryRef.current;
+        if (msg !== hist[0]) { hist.unshift(msg); if (hist.length > 100) hist.pop(); }
+        try { localStorage.setItem(HISTORY_KEY, JSON.stringify(hist)); } catch { /* 输入历史不可用 */ }
+        historyPosRef.current = -1;
+      }
+    }).catch(error => console.error("[chat] 输入消息未提交", error)).finally(() => {
+      if (!accepted) pendingSubmit.current = false;
+    });
+    textareaRef.current?.focus();
+  }, [inputDisabled, captureForSend, attaches.length, onSend, onQueue]);
+
+  const actOnQueue = useCallback(async (id: string, action: ChatQueueAction) => {
+    if (!onQueueAction || pendingQueueActions.current.has(id)) return;
+    pendingQueueActions.current.add(id);
+    try {
+      const result = await onQueueAction(id, action);
+      if (action === "edit" && typeof result === "object") {
+        setInput(current => [current, result.text].filter(Boolean).join("\n\n"));
+        setAttaches(current => [...current, ...result.attaches.filter(file => !current.some(item => item.path === file.path))]);
+        textareaRef.current?.focus({ preventScroll: true });
+      }
+    } catch {
+      toast(uiText("ui.ChatInput.queueActionFailed"));
+    } finally {
+      pendingQueueActions.current.delete(id);
+    }
+  }, [onQueueAction, setInput, setAttaches]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // ↑↓ 历史导航
@@ -611,24 +666,14 @@ export const ChatInput = memo(function ChatInput({
       }
     } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      // busy 时允许发送 = 插话打断（走 steer,对齐 cc interrupt 语义）；仅 inputDisabled 拦截
-      if (inputDisabled) return;
-      if (input.trim() || attaches.length > 0) {
-        // 存历史
-        const msg = input.trim();
-        if (msg) {
-          const hist = inputHistoryRef.current;
-          if (msg !== hist[0]) { hist.unshift(msg); if (hist.length > 100) hist.pop(); }
-          try { localStorage.setItem(HISTORY_KEY, JSON.stringify(hist)); } catch { /* */ }
-          historyPosRef.current = -1;
-        }
-        onSend(input); setInput(""); textareaRef.current?.focus();
-      }
+      const modifier = queueModifier === "⌘" ? e.metaKey : e.ctrlKey;
+      submit(true, busy && modifier && !e.altKey);
     }
-  }, [input, attaches, onSend, busy, inputDisabled]);
+  }, [input, setInput, submit, busy, queueModifier]);
 
   return (
     <div className="input-card">
+      {queueItems && queueItems.length > 0 && <QueuedChatMessages items={queueItems} onAction={actOnQueue} />}
       {/* 状态指示光效(活跃=bussy||agentActive||shellActive):三预设全 canvas 绘制,组件挂载即动画;
           参数固定(粗细/速度/拖尾为组件内部常量,仅颜色可改) */}
       {glowActive && glowEffect !== "off" && <ActivityGlow preset={glowEffect} colors={glowColors} />}
@@ -648,7 +693,7 @@ export const ChatInput = memo(function ChatInput({
           <textarea
             ref={textareaRef}
             value={input}
-            onChange={(e) => handleInputChange(e.target.value)}
+            onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             onPaste={onPaste}
             placeholder={compacting ? undefined : instructionPlaceholder}
@@ -750,6 +795,11 @@ export const ChatInput = memo(function ChatInput({
             </svg>
           </button>
         </Tooltip>
+        {busy && !inputDisabled && onQueue && (input.trim() || attaches.length > 0) && (
+          <button type="button" className="chat-queued-action chat-queue-submit"
+            title={uiText("ui.ChatInput.queueShortcut", { v0: queueModifier })}
+            onClick={() => submit(true, true)}>{uiText("ui.ChatInput.queueSubmit")}</button>
+        )}
         {!inputDisabled && busy && !input.trim() && attaches.length === 0 ? (
           // 忙碌且无输入 → 打断按钮；有输入 → 发送按钮（插话打断）
           <button type="button" onClick={onStop} className="stop-btn" aria-label={uiText("ui.AgentBar.stop")} title={uiText("ui.AgentBar.stop")}><svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1"/></svg></button>
@@ -760,7 +810,7 @@ export const ChatInput = memo(function ChatInput({
             aria-label={uiText("ui.AskUserCard.send")}
             title={uiText("ui.AskUserCard.send")}
             disabled={inputDisabled || (!input.trim() && attaches.length === 0)}
-            onClick={() => { onSend(input); setInput(""); textareaRef.current?.focus(); }}
+            onClick={() => submit(false)}
           ><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1 1l14 7-14 7 4-7-4-7z"/></svg></button>
         )}
       </div>

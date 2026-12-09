@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { ColorPickerPanel, type ColorPickerAnchor } from "../ColorPicker";
+import { motionAllowed, motionTiming } from "../../lib/material-motion";
 
 interface ColorFlowEditorProps {
   /** 当前色彩组合(有序) */
@@ -21,12 +22,31 @@ export function ColorFlowEditor({ colors, onChange, addColor = "#22c55e", readon
   // 取色状态:被点色块 index + 点击瞬间的视口矩形(面板 fixed 锚定此矩形,渲染后测超出翻)
   const [picking, setPicking] = useState<{ idx: number; rect: ColorPickerAnchor } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const reorderOrigin = useRef<DOMRect[] | null>(null);
   // 拖拽中隐藏过的按钮(组件卸载兜底恢复,防 inline opacity 残留)
   const hiddenBtnsRef = useRef<HTMLElement[]>([]);
   useEffect(() => () => {
     hiddenBtnsRef.current.forEach((b) => { b.style.opacity = ""; });
     hiddenBtnsRef.current = [];
   }, []);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const origins = reorderOrigin.current;
+    reorderOrigin.current = null;
+    if (!container || !origins || !motionAllowed(container)) return;
+    const { spring } = motionTiming(container);
+    const animations = Array.from(container.querySelectorAll<HTMLElement>("[data-cidx]")).flatMap((swatch, index) => {
+      const origin = origins[index];
+      if (!origin) return [];
+      const current = swatch.getBoundingClientRect();
+      const x = origin.left - current.left;
+      const y = origin.top - current.top;
+      if (!x && !y) return [];
+      return [swatch.animate([{ translate: `${x}px ${y}px` }, { translate: "0px 0px" }], spring)];
+    });
+    return () => animations.forEach(animation => animation.cancel());
+  }, [colors]);
 
   /** 面板打开期间该位颜色被移除(如拖拽排序) → 关闭面板防越界写 */
   useEffect(() => {
@@ -52,6 +72,15 @@ export function ColorFlowEditor({ colors, onChange, addColor = "#22c55e", readon
 
   const handleDrop = (targetIdx: number): void => {
     if (dragIdx === null || dragIdx === targetIdx) return;
+    const container = containerRef.current;
+    if (container && motionAllowed(container)) {
+      const positions = Array.from(container.querySelectorAll("[data-cidx]"), swatch => swatch.getBoundingClientRect());
+      const [origin] = positions.splice(dragIdx, 1);
+      if (origin) {
+        positions.splice(targetIdx, 0, origin);
+        reorderOrigin.current = positions;
+      }
+    }
     const next = [...colors];
     const [moved] = next.splice(dragIdx, 1);
     next.splice(targetIdx, 0, moved!);
@@ -129,20 +158,24 @@ export function ColorFlowEditor({ colors, onChange, addColor = "#22c55e", readon
           onDragStart={(e: DragEvent) => handleDragStart(e, i)}
           onDragOver={(e: DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }}
           onDragEnd={(e: DragEvent) => handleDragEnd(e)}
-          onDrop={() => handleDrop(i)}
-          onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPicking({ idx: i, rect: { left: r.left, top: r.top, width: r.width, height: r.height } }); }}
+          onDrop={event => { event.stopPropagation(); handleDrop(i); }}
           className={`group relative w-8 h-8 rounded-[var(--radius-lg)] cursor-grab border border-border shadow-sm transition-transform ${
             dragIdx === i ? "opacity-50 scale-90" : "hover:scale-105"
           }`}
           style={{ background: c }}
          
         >
+          <button type="button" aria-label={c} className="absolute inset-0 rounded-[inherit] cursor-grab"
+            onClick={event => {
+              const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
+              setPicking({ idx: i, rect: { left, top, width, height } });
+            }} />
           {/* 复制色块(左上角,Lucide Copy):克隆当前色块插入右侧;拖拽中不显示 */}
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); handleDuplicate(i); }}
             className={`absolute -top-1.5 -left-1.5 w-4 h-4 rounded-full bg-surface border border-border text-text-muted hover:text-accent flex items-center justify-center opacity-0 transition-opacity ${
-              dragIdx === i ? "" : "group-hover:opacity-100"
+              dragIdx === i ? "" : "group-hover:opacity-100 focus-visible:opacity-100"
             }`}
            
           >
@@ -153,7 +186,7 @@ export function ColorFlowEditor({ colors, onChange, addColor = "#22c55e", readon
             type="button"
             onClick={(e) => { e.stopPropagation(); setPicking(null); onChange(colors.filter((_, j) => j !== i)); }}
             className={`absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-surface border border-border text-text-muted hover:text-danger flex items-center justify-center opacity-0 transition-opacity ${
-              dragIdx === i ? "" : "group-hover:opacity-100"
+              dragIdx === i ? "" : "group-hover:opacity-100 focus-visible:opacity-100"
             }`}
            
           >

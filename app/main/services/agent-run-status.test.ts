@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { AgentSessionEvent } from "./pi-sdk";
+import type { UserMessage } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { AgentService } from "./agent-service";
 import type { Store } from "./store";
@@ -11,6 +15,7 @@ const sent = vi.hoisted(() => ({ events: [] as Array<{ channel: string; data: un
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => "/tmp" }, BrowserWindow: { getAllWindows: () => [] } }));
 vi.mock("./ipc-broadcast", () => ({
   broadcast: (channel: string, data: unknown) => { sent.events.push({ channel, data }); },
+  broadcastDesktop: (channel: string, data: unknown) => { sent.events.push({ channel, data }); },
   broadcastEvent: (channel: string, data: unknown) => { sent.events.push({ channel, data }); return { sequence: sent.events.length }; },
 }));
 vi.mock("./pi-session", async importOriginal => ({ ...await importOriginal<typeof import("./pi-session")>(), disposePiSession: sent.dispose }));
@@ -19,20 +24,183 @@ afterEach(() => { sent.events.length = 0; sent.dispose.mockClear(); resetRegistr
 function setup(run: (emit: (event: AgentSessionEvent) => void) => Promise<void>) {
   const listeners = new Set<(event: AgentSessionEvent) => void>();
   const emit = (event: AgentSessionEvent) => { for (const listener of listeners) listener(event); };
+  const steering: UserMessage[] = [];
+  const agent = {
+    steer: vi.fn((message: UserMessage) => { steering.push(message); }),
+    hasQueuedMessages: () => steering.length > 0,
+  };
   const session = {
     sessionManager: SessionManager.inMemory("/tmp"), messages: [{ role: "assistant", stopReason: "stop" }],
     isIdle: true, isStreaming: false, isCompacting: false,
-    abort: vi.fn(async () => {}), clearQueue: () => ({ steering: [], followUp: [] }),
+    abort: vi.fn(async () => {}),
+    clearQueue: () => ({
+      steering: steering.splice(0).flatMap(message => typeof message.content === "string" ? [message.content] : []),
+      followUp: [],
+    }),
     subscribe: (listener: (event: AgentSessionEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
-    sendCustomMessage: vi.fn(() => run(emit)), getContextUsage: () => undefined, getLastAssistantText: () => "",
+    sendCustomMessage: vi.fn(() => run(emit)), prompt: vi.fn((_text: string) => run(emit)),
+    agent,
+    steer: vi.fn(async (text: string, _images?: unknown): Promise<"queued" | "handled"> => {
+      agent.steer({ role: "user", content: text, timestamp: Date.now() });
+      return "queued";
+    }),
+    getContextUsage: () => undefined, getLastAssistantText: () => "",
   };
   const chat = { chatId: "chat", sessionId: "session", session, abortController: new AbortController(),
-    firstUserMessage: "", promptDone: undefined as Promise<void> | undefined };
-  const service = new AgentService({} as Store);
+    projectPath: process.cwd(), firstUserMessage: "", promptDone: undefined as Promise<void> | undefined };
+  const service = new AgentService({ getProjects: () => [] } as unknown as Store);
   (service as unknown as { activeChats: Map<string, object> }).activeChats.set("chat", chat);
-  return { service, chat, session, listeners };
+  return { service, chat, session, listeners, emit, steering };
 }
 const stream = () => sent.events.filter(event => event.channel === "agent:stream").map(event => event.data as { type: string; outcome?: string });
+
+describe("desktop message queue", () => {
+  it("launches one ordinary prompt per completed turn in queue order", async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "momentum-queue-"));
+    vi.stubEnv("MOMENTUM_HOME", home);
+    const gates: (() => void)[] = [];
+    const { service, chat, session } = setup(async emit => {
+      await new Promise<void>(resolve => gates.push(resolve));
+      emit({ type: "agent_settled", aborted: false });
+    });
+    vi.spyOn(service as unknown as { rebindToCurrentProvider(): Promise<void> }, "rebindToCurrentProvider").mockResolvedValue();
+    try {
+      service.injectSystemMessage("session", "starting", "delegation", { triggerTurn: true });
+      for (const text of ["first", "second"]) {
+        expect(service.enqueueChatMessage("session", { text, prompt: text, attaches: [] })).toBe(true);
+      }
+      expect(session.prompt).not.toHaveBeenCalled();
+      gates.shift()!();
+      await vi.waitFor(() => expect(session.prompt).toHaveBeenCalledTimes(1));
+      expect(session.prompt.mock.calls[0]?.[0]).toBe("first");
+      expect(service.getChatQueue("session").map(item => item.text)).toEqual(["second"]);
+      gates.shift()!();
+      await vi.waitFor(() => expect(session.prompt).toHaveBeenCalledTimes(2));
+      expect(session.prompt.mock.calls[1]?.[0]).toBe("second");
+      expect(service.getChatQueue("session")).toEqual([]);
+      expect(stream().filter(event => event.type === "user_message")).toEqual([
+        expect.objectContaining({ sessionId: "session", text: "first" }),
+        expect.objectContaining({ sessionId: "session", text: "second" }),
+      ]);
+      gates.shift()!();
+      await chat.promptDone;
+    } finally {
+      gates.splice(0).forEach(release => release());
+      await chat.promptDone;
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes a selected guide after the old assistant's final frame and before the next reply", async () => {
+    let finish!: () => void;
+    const { service, chat, session, emit, steering } = setup(async emit => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      emit({ type: "agent_settled", aborted: false });
+    });
+    service.injectSystemMessage("session", "starting", "delegation", { triggerTurn: true });
+    session.isStreaming = true;
+    try {
+      for (const text of ["edit", "remove", "guide"]) {
+        expect(service.enqueueChatMessage("session", { text, prompt: text, attaches: [] })).toBe(true);
+      }
+      const [edit, remove, guide] = service.getChatQueue("session");
+      expect(await service.actOnQueuedMessage("other", edit!.id, "edit")).toBe(false);
+      expect(await service.actOnQueuedMessage("session", edit!.id, "edit")).toEqual({ text: "edit", attaches: [] });
+      expect(await service.actOnQueuedMessage("session", remove!.id, "delete")).toBe(true);
+      session.steer.mockImplementationOnce(async text => {
+        await Promise.resolve();
+        session.agent.steer({ role: "user", content: `expanded ${text}`, timestamp: Date.now() });
+        return "queued";
+      });
+      expect(await service.actOnQueuedMessage("session", guide!.id, "guide")).toBe(true);
+      expect(session.steer).toHaveBeenCalledExactlyOnceWith("guide", undefined);
+      expect(stream().some(event => event.type === "user_message")).toBe(false);
+
+      const oldReply = {
+        role: "assistant", stopReason: "stop", timestamp: Date.now(),
+        content: [{ type: "text", text: "previous assistant final frame" }],
+      };
+      emit({ type: "message_end", message: oldReply } as AgentSessionEvent);
+      session.sessionManager.appendMessage(oldReply as Parameters<SessionManager["appendMessage"]>[0]);
+
+      const delivered = steering.shift()!;
+      const unrelated = { ...delivered };
+      emit({ type: "message_end", message: unrelated });
+      session.sessionManager.appendMessage(unrelated);
+      emit({ type: "message_start", message: delivered });
+      expect(stream().some(event => event.type === "user_message")).toBe(false);
+      emit({ type: "message_end", message: delivered });
+      const entryId = session.sessionManager.appendMessage(delivered);
+      emit({ type: "message_start", message: {
+        ...oldReply, timestamp: Date.now(), content: [{ type: "text", text: "new assistant reply" }],
+      } } as AgentSessionEvent);
+
+      expect(stream().filter(event => ["message", "user_message", "message_start"].includes(event.type))).toEqual([
+        expect.objectContaining({ type: "message", blocks: [expect.objectContaining({ text: "previous assistant final frame" })] }),
+        expect.objectContaining({ type: "user_message", text: "guide", entryId, details: expect.objectContaining({ messageId: guide!.id }) }),
+        expect.objectContaining({ type: "message_start", blocks: [expect.objectContaining({ text: "new assistant reply" })] }),
+      ]);
+      expect(stream().filter(event => event.type === "entry_appended")).not.toContainEqual(expect.objectContaining({ entryId }));
+    } finally {
+      finish();
+      await chat.promptDone;
+    }
+  });
+
+  it("clears delayed steering when stop overtakes an in-flight queue action", async () => {
+    let finish!: () => void;
+    let finishSteer!: () => void;
+    const { service, chat, session } = setup(async emit => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      emit({ type: "agent_settled", aborted: true });
+    });
+    session.steer.mockImplementationOnce(text => new Promise(resolve => {
+      finishSteer = () => {
+        session.agent.steer({ role: "user", content: text, timestamp: Date.now() });
+        resolve("queued");
+      };
+    }));
+    const clear = vi.spyOn(session, "clearQueue");
+    service.injectSystemMessage("session", "starting", "delegation", { triggerTurn: true });
+    session.isStreaming = true;
+    service.enqueueChatMessage("session", { text: "guide", prompt: "guide", attaches: [] });
+    const dispatch = service.actOnQueuedMessage("session", service.getChatQueue("session")[0]!.id, "guide");
+    await vi.waitFor(() => expect(session.steer).toHaveBeenCalledOnce());
+    const stopped = service.abort("chat", { clearQueue: true });
+    finish();
+    finishSteer();
+    expect(await dispatch).toBe(false);
+    expect(await stopped).toEqual({ rewound: false });
+    expect(clear).toHaveBeenCalledTimes(2);
+    expect(service.getChatQueue("session")).toEqual([]);
+    expect(stream().some(event => event.type === "user_message")).toBe(false);
+    expect(stream().find(event => event.type === "queue_dropped")).toMatchObject({ queueDropped: ["guide"] });
+    await chat.promptDone;
+  });
+
+  it("restores the queued item after dispatch fails before a prompt can launch", async () => {
+    let finish!: () => void;
+    const { service, chat } = setup(async emit => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      emit({ type: "agent_settled", aborted: false });
+    });
+    const dispatch = vi.spyOn(service, "sendMessage").mockRejectedValueOnce(new Error("model unavailable"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    service.injectSystemMessage("session", "starting", "delegation", { triggerTurn: true });
+    service.enqueueChatMessage("session", { text: "recover me", prompt: "recover me", attaches: [] });
+    const id = service.getChatQueue("session")[0]!.id;
+    finish();
+    await chat.promptDone;
+    await vi.waitFor(() => expect(sent.events).toContainEqual({
+      channel: "agent:chat-queue",
+      data: expect.objectContaining({ sessionId: "session", failed: true }),
+    }));
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(service.getChatQueue("session")).toEqual([{ id, text: "recover me", filenames: [] }]);
+    expect(stream().some(event => event.type === "user_message")).toBe(false);
+  });
+});
 
 describe("host run status ownership", () => {
   it("keeps a closed tab's running session until it finishes", async () => {

@@ -295,6 +295,10 @@ interface ElectronAPI {
     }>;
     stopShell: (shellId: string) => Promise<void>;
     followUp: (sessionId: string, text: string) => Promise<void>;
+    queueMessage: (sessionId: string, draft: import("@shared/chat-message-queue").ChatQueueSubmission) => Promise<boolean>;
+    readChatQueue: (sessionId: string) => Promise<import("@shared/chat-message-queue").ChatQueueItem[]>;
+    actOnChatQueue: (sessionId: string, id: string, action: import("@shared/chat-message-queue").ChatQueueAction) => Promise<import("@shared/chat-message-queue").ChatQueueDraft | boolean>;
+    onChatQueue: (callback: (snapshot: import("@shared/chat-message-queue").ChatQueueSnapshot) => void) => () => void;
     compact: (sessionId: string, instructions?: string) => Promise<void>;
     activate: (sessionId: string, projectPath: string) => Promise<string | null>;
     setThinkingLevel: (sessionId: string, level: string) => Promise<void>;
@@ -560,6 +564,7 @@ interface ElectronAPI {
 	    listDesign: (projectPath: string) => Promise<{ sessionId: string; title: string; createdAt: number; updatedAt: number; pinnedAt?: number }[]>;
     get: (id: string, projectPath: string) => Promise<{ sessionId: string; title: string; createdAt: number; updatedAt: number; pinnedAt?: number } | null>;
     messages: (id: string, projectPath: string) => Promise<{ type: string; uuid: string; session_id: string; message: unknown; parent_tool_use_id: string | null; out_of_context?: boolean; image_stripped?: boolean }[]>;
+    fork: (id: string, entryId: string) => Promise<import("../shared/session-fork").SessionForkResult>;
     rename: (id: string, title: string, projectPath: string) => Promise<void>;
     designSessions: () => Promise<string[]>;
     delete: (id: string, projectPath: string, clearMemories?: boolean) => Promise<void>;
@@ -586,6 +591,12 @@ interface ElectronAPI {
     resume: (sessionId: string) => void;
     create: (projectId: string, title: string) => Promise<Session>;
     delete: (projectId: string, sessionId: string) => Promise<void>;
+  };
+  turnFileChanges?: import("../shared/turn-file-changes").TurnFileChangesApi;
+  composerDrafts?: {
+    read: (key: string) => Promise<string>;
+    save: (key: string, text: string) => Promise<void>;
+    move: (from: string, to: string) => Promise<string>;
   };
   sessionCache: {
     read: (sessionId: string) => Promise<{ permissionMode: string; model?: string; thinkingLevel?: string; collaborationModeIds?: string[]; contextUsage: number | null; updatedAt: number } | null>;

@@ -18,7 +18,7 @@ SIZE = 1024
 SUPERSAMPLE = 3
 DOCK_SCALE = 0.84
 DARK_THEME_MARK = "#f2f2f2"
-SYSTEM_MARK = "#6f6f6f"
+SYSTEM_MARK = "#000000"
 # 保留 Windows 系统常用尺寸，避免任务栏和快捷方式临时缩放。
 ICO_SIZES = [(size, size) for size in (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)]
 ICNS_SIZES = (32, 64, 128, 256, 512, 1024)

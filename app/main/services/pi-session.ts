@@ -11,6 +11,7 @@ import type {
   SessionManager,
 } from "./pi-sdk";
 import type { ExtensionError, InlineExtension } from "@earendil-works/pi-coding-agent";
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import {projectRuleRevision} from "./project-rule-files";
 import path from "node:path";
@@ -29,7 +30,7 @@ import { createEnhancedReadTool } from "./enhanced-read";
 import type { BackgroundShell } from "./background-shell/registry";
 import type { HumanAction } from "./background-shell/human-action";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { Model } from "@earendil-works/pi-ai";
+import type { ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
 import { getSettingsManager, getModelRuntime } from "./pi-init";
 import { Store } from "./store";
 import { wrapToolWithPermission } from "./permission/wrap-tool";
@@ -48,6 +49,39 @@ import { startWindowsSessionPrewarm, stopWindowsSessionPrewarm } from "./sandbox
 import { abandonWindowsDraftPrewarm, adoptWindowsDraftPrewarm, commitWindowsDraftPrewarm } from "./sandbox/windows-draft-prewarm";
 
 const routingReleases = new WeakMap<AgentSession, () => void>();
+const observedSteering = new WeakSet<AgentSession["agent"]>();
+const steeringReceipt = new AsyncLocalStorage<{
+  agent: AgentSession["agent"];
+  capture?: (message: UserMessage) => void;
+}>();
+
+export async function steerWithReceipt(
+  session: AgentSession,
+  text: string,
+  images: ImageContent[] | undefined,
+  capture: (message: UserMessage) => void,
+): ReturnType<AgentSession["steer"]> {
+  const { agent } = session;
+  if (!observedSteering.has(agent)) {
+    const steer = agent.steer.bind(agent);
+    agent.steer = message => {
+      steer(message);
+      const receipt = steeringReceipt.getStore();
+      // Pi 创建的对象随后原样进入 message_end 和会话条目。扩展可改写正文，相同文本也可多次送入。
+      if (receipt?.agent === agent && message.role === "user") {
+        receipt.capture?.(message);
+        receipt.capture = undefined;
+      }
+    };
+    observedSteering.add(agent);
+  }
+  const receipt: NonNullable<ReturnType<typeof steeringReceipt.getStore>> = { agent, capture };
+  try {
+    return await steeringReceipt.run(receipt, () => session.steer(text, images));
+  } finally {
+    receipt.capture = undefined;
+  }
+}
 
 // 目录工具再导出：既有调用点（project-service / session-service / migration-service /
 // task/executor / agent-service）仍从本模块引用，避免无谓的 import 面改动。
@@ -87,6 +121,7 @@ export interface PiSessionOptions {
   permissionMode?: string;
   getPermissionMode?: () => string | undefined;
   executionOwner?: string;
+  changeOwner?: string;
   sandboxDraftKey?: string;
   onSandboxPreparation?: (sessionId: string, state: import("./sandbox/windows-session-prewarm").WindowsPreparationStatus, error: string | undefined, preparationId: string) => void;
 }
@@ -146,7 +181,7 @@ async function buildSession(
   const enhancedPowerShell = process.platform === "win32" ? await createEnhancedPowerShellTool(opts.cwd) : undefined;
   // 统一权限包装：extraTools 与基础 coding 工具、额外内置工具全部生效
   const wrapAll = (tools: ToolDefinition[]): ToolDefinition[] =>
-    opts.canUseTool ? tools.map((t) => wrapToolWithPermission(t, { canUseTool: opts.canUseTool })) : tools;
+    opts.canUseTool ? tools.map((t) => wrapToolWithPermission(t, { canUseTool: opts.canUseTool, changeOwner: opts.changeOwner })) : tools;
   const tools = [
     ...wrapAll(opts.extraTools ?? []),
     ...wrapAll(codingToolsReplaced),

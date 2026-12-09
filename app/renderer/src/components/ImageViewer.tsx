@@ -1,14 +1,15 @@
 import { uiText, useUiLocale } from "../lib/i18n";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { useContainerTransform, type ContainerOrigin } from "../lib/container-transform";
 
-export interface ImageViewerState { src: string; name?: string; path?: string; }
+export interface ImageViewerState { src: string; name?: string; path?: string; origin?: ContainerOrigin; }
 
 // 缩放界限:下限可缩小看全貌,上限够看清长图细节;双击在「适应窗口 ↔ 原始像素」间切换
 const MIN_SCALE = 0.2;
 const MAX_SCALE = 12;
 // 平滑过渡(双击/复位);滚轮与拖拽要求即时跟手,不带 transform 过渡
-const SMOOTH_TRANSITION = "transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease";
-const INSTANT_TRANSITION = "opacity 150ms ease";
+const INSTANT_TRANSITION = "opacity var(--md-motion-duration-state) var(--md-motion-ease-enter)";
+const SMOOTH_TRANSITION = `transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast), ${INSTANT_TRANSITION}`;
 
 // 自实现图片浏览器(不走系统预览渠道):磨砂遮罩 + 滚轮朝光标缩放 + 拖拽平移 +
 // 双击适应/1:1 切换;Esc / 点击空白 / ✕ 关闭。遮罩与悬浮件全部走设计 token,随 data-theme 亮暗换肤。
@@ -27,6 +28,12 @@ function ImageViewer_({ view, onClose, onOpenSource }: { view: ImageViewerState 
   const [dragging, setDragging] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const requestClose = useContainerTransform(rootRef, view?.origin, onClose, {
+    enabled: !!view,
+    ready: loaded,
+    key: view,
+  });
   // Ref 为准(State 仅供渲染):滚轮高频事件下避免闭包取到过期值
   const scaleRef = useRef(1);
   const offsetRef = useRef({ x: 0, y: 0 });
@@ -69,12 +76,30 @@ function ImageViewer_({ view, onClose, onOpenSource }: { view: ImageViewerState 
   // Esc 关闭:capture 捕获,查看器为顶层模态时优先于下层弹窗的 Escape 处理
   useEffect(() => {
     if (!view) return;
+    const focused = view.origin?.focusTarget ?? document.activeElement;
+    closeButtonRef.current?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.stopPropagation(); onClose(); }
+      if (e.key === "Escape") {
+        e.stopImmediatePropagation();
+        requestClose();
+      } else if (e.key === "Tab") {
+        const buttons = rootRef.current?.querySelectorAll("button:not(:disabled)");
+        if (!buttons?.length) return;
+        const first = buttons[0] as HTMLButtonElement;
+        const last = buttons[buttons.length - 1] as HTMLButtonElement;
+        const active = document.activeElement;
+        if (!rootRef.current?.contains(active) || active === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus({ preventScroll: true });
+        }
+      }
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [view, onClose]);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      if (focused instanceof HTMLElement && focused.isConnected) focused.focus({ preventScroll: true });
+    };
+  }, [view, requestClose]);
 
   // 滚轮缩放(朝光标):React 的 wheel 为 passive,须原生监听才能 preventDefault
   useEffect(() => {
@@ -114,6 +139,11 @@ function ImageViewer_({ view, onClose, onOpenSource }: { view: ImageViewerState 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
     const d = dragRef.current;
     if (!d) return;
+    if (e.buttons === 0) {
+      dragRef.current = null;
+      setDragging(false);
+      return;
+    }
     commit(scaleRef.current, clampOffset({ x: d.ox + e.clientX - d.px, y: d.oy + e.clientY - d.py }, scaleRef.current));
   }, [commit, clampOffset]);
   const onPointerUp = useCallback(() => {
@@ -127,9 +157,12 @@ function ImageViewer_({ view, onClose, onOpenSource }: { view: ImageViewerState 
     <div
       ref={rootRef}
       // no-drag:遮罩盖住顶部 TabBar 拖拽区(40px),否则关闭按钮上半段与遮罩顶部点击会被拖窗口拦截(参考 QuestionHistory 抽屉同款处理)
-      className="no-drag fixed inset-0 z-top flex items-center justify-center bg-surface/70 backdrop-blur-[2px] modal-overlay"
+      className="no-drag fixed inset-0 z-top flex items-center justify-center overflow-clip bg-surface/70 backdrop-blur-[2px] modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={view.name ?? uiText("ui.ImageViewer.imagePreview")}
       onMouseDown={(e) => { overlayDownRef.current = e.target === e.currentTarget; }}
-      onClick={(e) => { if (e.target === e.currentTarget && overlayDownRef.current) onClose(); }}
+      onClick={(e) => { if (e.target === e.currentTarget && overlayDownRef.current) requestClose(); }}
     >
       <img
         ref={imgRef}
@@ -164,10 +197,12 @@ function ImageViewer_({ view, onClose, onOpenSource }: { view: ImageViewerState 
           {uiText("ui.ImageViewer.viewSource")}</button>
       )}
       <button
+        ref={closeButtonRef}
         type="button"
+        aria-label={uiText("common.close")}
        
         className="absolute top-4 right-4 w-9 h-9 rounded-full bg-surface-elevated/90 border border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover shadow-lg transition-colors flex items-center justify-center"
-        onClick={(e) => { e.stopPropagation(); onClose(); }}
+        onClick={(e) => { e.stopPropagation(); requestClose(); }}
       >
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M4 4l8 8M12 4L4 12"/></svg>
       </button>

@@ -1,6 +1,6 @@
 import { DialogCloseButton } from "../components/ui/DialogCloseButton";
 import { appText,uiText, useUiLocale } from "../lib/i18n";
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { Sidebar } from "../components/Sidebar";
 import { TabBar } from "../components/TabBar";
@@ -20,6 +20,7 @@ import { useViewerStore, baseName } from "../stores/viewer-store";
 import { useTaskStore, type TaskStatus } from "../stores/task-store";
 import { useProjectStatusStore } from "../stores/project-status-store";
 import { getWorkspaceDir } from "../lib/getWorkspaceDir";
+import { animateSharedAxis } from "../lib/material-motion";
 
 /**
  * 编辑器按需加载：EditorPanel 静态依赖 monaco 内核（4.4MB chunk）。以前它挂在 ProjectPage
@@ -117,6 +118,21 @@ export function ProjectPage(): JSX.Element {
 
   const tabs = useTabStore((s) => s.tabs);
   const activeTabId = useTabStore((s) => s.activeTabId);
+  const tabViewport = useRef<HTMLDivElement>(null);
+  const previousTab = useRef({ id: activeTabId, index: -1 });
+  const activeTabIndex = tabs.findIndex(tab => tab.id === activeTabId);
+  useLayoutEffect(() => {
+    const previous = previousTab.current;
+    previousTab.current = { id: activeTabId, index: activeTabIndex };
+    const viewport = tabViewport.current;
+    if (!viewport || !previous.id || previous.id === activeTabId) return;
+    const panes = Array.from(viewport.querySelectorAll<HTMLElement>(":scope > [data-workspace-tab]"));
+    const incoming = panes.find(pane => pane.dataset.workspaceTab === activeTabId);
+    const outgoing = panes.find(pane => pane.dataset.workspaceTab === previous.id);
+    if (!incoming) return;
+    // A removed tab's replacement may take over its exact index.
+    return animateSharedAxis({ viewport, incoming, outgoing, direction: activeTabIndex >= previous.index ? 1 : -1 });
+  }, [activeTabId, activeTabIndex, projectExists]);
   const openTab = useTabStore((s) => s.openTab);
   const closeTab = useTabStore((s) => s.closeTab);
   // 图片查看器挂在这一层（全局唯一）：文件树与聊天里的图片入口都要能打开它，
@@ -411,10 +427,11 @@ export function ProjectPage(): JSX.Element {
           const isActive = tab.id === activeTabId;
           if (tab.type === "chat") {
             return (
-              <div key={tab.id} className="absolute inset-0 transition-opacity duration-200" style={{ opacity: isActive ? 1 : 0, pointerEvents: isActive ? "auto" : "none" }}>
+              <div key={tab.id} className="md-workspace-pane absolute inset-0" data-workspace-tab={tab.id} inert={!isActive} aria-hidden={!isActive}>
                 <ChatPanel
                   active={isActive}
                   projectPath={projectPath}
+                  projectId={projectId}
                   deferSandboxPrewarm={deferSandboxPrewarm}
                   sessionId={tab.sessionId}
                   tabId={tab.id}
@@ -431,7 +448,7 @@ export function ProjectPage(): JSX.Element {
           }
           if (tab.type === "file") {
             return (
-              <div key={tab.id} className="absolute inset-0 transition-opacity duration-200" style={{ opacity: isActive ? 1 : 0, pointerEvents: isActive ? "auto" : "none" }}>
+              <div key={tab.id} className="md-workspace-pane absolute inset-0" data-workspace-tab={tab.id} inert={!isActive} aria-hidden={!isActive}>
                 {/* 编辑器 chunk 加载期间留白（不是空态提示）：首次打开文件才有一次几十 ms 的空白 */}
                 <React.Suspense fallback={<div className="absolute inset-0" />}>
                   <EditorPanel filePath={tab.filePath} fileName={tab.title} />
@@ -479,7 +496,7 @@ export function ProjectPage(): JSX.Element {
         <TabBar />
 
         {/* tab 内容全部保持挂载、按 activeTabId 切显隐(不卸载)：卸载会丢会话/编辑器的组件内状态(输入框草稿、滚动位置) */}
-        <div className="flex-1 min-h-0 relative">
+        <div className="md-shared-axis-viewport flex-1 min-h-0" ref={tabViewport}>
           {renderTabContent()}
           {/* 空项目引导：三行文案分三级（见 index.css .creation-welcome），按钮独立成第四行。
               不放进 ChatPanel 的居中空态组：那组的居中位移是围绕「角色选择 + 输入卡片」调的，
