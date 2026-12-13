@@ -38,7 +38,8 @@ export function useSandboxDraftPrewarm(options: DraftOptions): void {
       const cache = existingSid ? await window.electronAPI.sessionCache.read(existingSid) : null;
       const raw = cache?.permissionMode ?? settings.chatPermissionMode ?? "standard";
       const saved = raw === "full" || raw === "bypassPermissions" ? "full"
-        : raw === "readonly" || raw === "restricted" || raw === "sandbox" ? "readonly" : "standard";
+        : raw === "auto-review" || raw === "auto_review" ? "auto-review"
+          : raw === "readonly" || raw === "restricted" || raw === "sandbox" ? "readonly" : "standard";
       if (cancelled || pendingFirstTurnRef.current || permissionChangePendingRef?.current || saved !== "standard" || permissionModeRef.current !== "standard") return;
       sandboxDraftTokenRef.current = token;
       useStatusStore.getState().pushSignal(statusSid, statusKey, uiText("ui.ChatPanel.preparingSandbox"));

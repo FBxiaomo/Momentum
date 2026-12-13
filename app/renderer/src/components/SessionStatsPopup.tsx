@@ -1,3 +1,4 @@
+import type { ContextComposition } from "@shared/context-composition";
 import { DialogCloseButton } from "./ui/DialogCloseButton";
 import { useChatStore } from "../stores/chat-store";
 import { formatNumber } from "../lib/locale-format";
@@ -22,8 +23,14 @@ interface SessionStats {
   toolCalls: number;
   totalMessages: number;
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+  contextComposition?: ContextComposition;
   contextUsage?: { percent: number; tokens: number; contextWindow: number };
 }
+
+const contextBuckets = [
+  ["rules", "bg-accent"], ["conversation", "bg-success"], ["toolResults", "bg-warning"],
+  ["memory", "bg-link"], ["summary", "bg-text-muted"],
+] as const;
 
 /** 一行「名称 —— 数值」：没有值就只留名称（空会话的形态） */
 function Row({ label, value, title }: { label: string; value?: string; title?: string }): JSX.Element {
@@ -115,6 +122,24 @@ export function SessionStatsPopup({ sessionId, projectPath, onClose, onCompress 
             </div>
           )}
 
+          {stats?.contextComposition && Object.values(stats.contextComposition).some(Boolean) && (
+            <div className="border-t border-border pt-3 space-y-1">
+              <p className="text-text-secondary">{uiText("context.parts")}</p>
+              <p className="text-text-muted">{uiText("context.estimate")}</p>
+              {contextBuckets.some(([key]) => stats.contextComposition![key] > 0) && (
+                <div className="flex h-1.5 w-full overflow-hidden rounded-full" aria-hidden="true">
+                  {contextBuckets.map(([key, color]) => {
+                    const value = stats.contextComposition![key];
+                    return value ? <span key={key} className={color} style={{ flex: value }} /> : null;
+                  })}
+                </div>
+              )}
+              {([...contextBuckets.map(([key]) => key), "images"] as const).map(key => {
+                const value = stats.contextComposition![key];
+                return value ? <Row key={key} label={uiText("context." + key)} value={key === "images" ? count(value) : tokens(value)} /> : null;
+              })}
+            </div>
+          )}
           <div className="border-t border-border pt-3">
             <Row
               label={uiText("ui.ChatInput.averageCacheHitRate").trim()}

@@ -1,0 +1,76 @@
+{
+  "scheme": "material-3-expressive",
+  "source": "https://m3.material.io/styles/motion",
+  "geometry": {
+    "pressScale": 0.98,
+    "axisDistancePx": 30
+  },
+  "stateLayers": {
+    "hoverOpacity": 0.08,
+    "focusOpacity": 0.1,
+    "pressedOpacity": 0.1
+  },
+  "springs": {
+    "spatialFast": {
+      "category": "spatial",
+      "damping": 0.6,
+      "stiffness": 800,
+      "durationMs": 420,
+      "samples": 28,
+      "description": "M3 Expressive Fast Spatial：开关滑块、按钮按压回弹、圆角形变与小幅位移"
+    },
+    "spatialTrack": {
+      "category": "spatial",
+      "damping": 0.72,
+      "stiffness": 560,
+      "durationMs": 420,
+      "samples": 26,
+      "description": "M3 Spatial Track：侧栏与分段控件的轨道滑块，长距离跨组滑动克制不越界"
+    },
+    "spatialDefault": {
+      "category": "spatial",
+      "damping": 0.8,
+      "stiffness": 380,
+      "durationMs": 460,
+      "samples": 24,
+      "description": "M3 Expressive Default Spatial：弹窗容器、共享轴切页、抽屉与折叠面板"
+    },
+    "spatialSlow": {
+      "category": "spatial",
+      "damping": 0.8,
+      "stiffness": 200,
+      "durationMs": 640,
+      "samples": 26,
+      "description": "M3 Expressive Slow Spatial：大面积或全屏级布局空间变换"
+    },
+    "effectsFast": {
+      "category": "effects",
+      "damping": 1.0,
+      "stiffness": 3800,
+      "durationMs": 150,
+      "bezier": "cubic-bezier(0.31, 0.94, 0.34, 1)",
+      "description": "M3 Fast Effects：悬停底色、文字颜色、边框、阴影与状态层透明度（零过冲）"
+    },
+    "effectsDefault": {
+      "category": "effects",
+      "damping": 1.0,
+      "stiffness": 1600,
+      "durationMs": 200,
+      "bezier": "cubic-bezier(0.34, 0.8, 0.34, 1)",
+      "description": "M3 Default Effects：遮罩背景、页面内容淡入淡出与中等区域色彩切换（零过冲）"
+    },
+    "effectsSlow": {
+      "category": "effects",
+      "damping": 1.0,
+      "stiffness": 800,
+      "durationMs": 300,
+      "bezier": "cubic-bezier(0.34, 0.88, 0.34, 1)",
+      "description": "M3 Slow Effects：大面积遮罩或背景渐变切换（零过冲）"
+    }
+  },
+  "exit": {
+    "durationMs": 180,
+    "bezier": "cubic-bezier(0.3, 0, 0.8, 0.15)",
+    "description": "M3 退场加速曲线：收起折叠区、关闭浮层与切页离场（快速收尾、零过冲）"
+  }
+}

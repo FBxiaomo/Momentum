@@ -1,4 +1,5 @@
 import { uiText, useUiLocale } from "../../lib/i18n";
+import { WebProviderSettings } from "./WebProviderSettings";
 /**
  * 联网能力配置体（**引导页与设置页共用同一份**）。
  *
@@ -46,7 +47,13 @@ export interface WebCapabilityConfigProps {
  * 联网能力的全部配置项：**一个 Tavily Key**。填了就能用，清了就停用。
  * 存储与合并约定见文件头。
  */
-export function WebCapabilityConfig({ showQuotaHints = false }: WebCapabilityConfigProps): JSX.Element {
+export function WebCapabilityConfig(props: WebCapabilityConfigProps): JSX.Element {
+  useUiLocale();
+  const api = window.electronAPI.webAccess;
+  return api ? <WebProviderSettings api={api} /> : <LegacyTavilyConfig {...props} />;
+}
+
+function LegacyTavilyConfig({ showQuotaHints = false }: WebCapabilityConfigProps): JSX.Element {
   useUiLocale();
   const [value, setValue] = useState("");
   const [loaded, setLoaded] = useState(false);

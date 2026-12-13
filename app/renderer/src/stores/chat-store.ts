@@ -284,18 +284,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   replaceAiEntriesById: (sessionId: string, msgId: number, entries: Record<string, any>[]) => {
     const msgs = get().messagesBySession[sessionId] || [];
-    const target = msgs.find((m) => m.id === msgId);
-    if (target && target.role === "ai") {
-      set((s) => ({
-        messagesBySession: {
-          ...s.messagesBySession,
-          [sessionId]: (s.messagesBySession[sessionId] || []).map((m) =>
-            // 流式写入 = 这条气泡是新回答的载体 → 抹掉「已退出上下文」（编辑/重新生成后新回答
-            // 可能落在被撤回的那条旧气泡上，标记留着会把当前回答误标成已退出上下文）
-            m.id === msgId ? { ...asLive(m), entries } : m
-          ),
-        },
-      }));
+    const index = msgs.at(-1)?.id === msgId ? msgs.length - 1 : msgs.findIndex(m => m.id === msgId);
+    const target = msgs[index];
+    if (target?.role === "ai") {
+      // A streaming replacement revives a previously withdrawn bubble.
+      const next = msgs.slice();
+      next[index] = { ...asLive(target), entries };
+      set(s => ({ messagesBySession: { ...s.messagesBySession, [sessionId]: next } }));
       return msgId;
     }
     // 消息不存在（会话重载等竞态）→ 回退：替换最后一条 AI 或新建

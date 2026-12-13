@@ -420,13 +420,45 @@ export class ProjectService {
   }
 
   /** 导入已有目录为项目（不复制 template，目录已存在） */
-  import_(dirPath: string): (Project & { exists: boolean; isNew: boolean; warning?:string }) {
-    const resolved = path.resolve(dirPath);
+  import_(dirPath: string, options: { seedRules?: boolean } = {}): (Project & { exists: boolean; isNew: boolean; warning?:string }) {
+    const raw = dirPath.trim();
+    if (!raw) throw new Error("项目文件夹路径不能为空");
+    const resolved = path.resolve(resolveHome(raw));
+    const stat = fs.statSync(resolved, { throwIfNoEntry: false });
+    if (!stat?.isDirectory()) {
+      throw new Error(`目标路径不存在或不是文件夹：${resolved}`);
+    }
 
-    // 已有记录的：更新 lastOpenedAt 并返回
-    const existing = this.store.getProjects().find(
-      (p) => path.resolve(p.path) === resolved
-    );
+    let canonical = resolved;
+    try {
+      canonical = fs.realpathSync.native(resolved);
+    } catch {
+      canonical = resolved;
+    }
+
+    const pathKey = (value: string): string => {
+      const abs = path.resolve(value);
+      return process.platform === "win32" ? abs.toLowerCase() : abs;
+    };
+
+    // 禁止直接导入系统内部 workspace 目录（与 list() 的过滤口径保持一致）
+    const settings = this.store.getSettings();
+    const base = resolveHome(settings.defaultProjectDir || "~/MomentumProject");
+    const workspaceDir = path.resolve(base, "workspace");
+    if (pathKey(canonical) === pathKey(workspaceDir) || pathKey(resolved) === pathKey(workspaceDir)) {
+      throw new Error("不能直接打开系统内部 workspace 目录");
+    }
+
+    const targetKeys = new Set([pathKey(resolved), pathKey(canonical)]);
+    // 已有记录的：更新 lastOpenedAt 并返回（Windows 忽略大小写避免重复登记）
+    const existing = this.store.getProjects().find((p) => {
+      if (targetKeys.has(pathKey(p.path))) return true;
+      try {
+        return targetKeys.has(pathKey(fs.realpathSync.native(p.path)));
+      } catch {
+        return false;
+      }
+    });
     if (existing) {
       const updated = this.store.updateProject(existing.id, {});
       return { ...updated!, exists: true, isNew: false };
@@ -435,8 +467,8 @@ export class ProjectService {
     // 新目录：创建项目记录（不建目录、不复制模板）
     const project: Project = {
       id: randomUUID(),
-      name: path.basename(resolved),
-      path: resolved,
+      name: path.basename(canonical) || canonical,
+      path: canonical,
       createdAt: new Date().toISOString(),
       lastOpenedAt: new Date().toISOString(),
       status: "setup",
@@ -446,7 +478,8 @@ export class ProjectService {
     projects.push(project);
     this.store.saveProjects(projects);
     let warning:string|undefined;
-    try{const existing=discoverProjectRules(resolved);if(!existing.hasExisting)warning=initializeProjectRules(resolved,fs.readFileSync(path.join(this.templateDir,"AGENTS.md"),"utf8"),project.name);else warning=existing.warnings.join("\n") || undefined;}
+    if (options.seedRules === false) return { ...project, exists: true, isNew: true };
+    try{const existingRules=discoverProjectRules(canonical);if(!existingRules.hasExisting)warning=initializeProjectRules(canonical,fs.readFileSync(path.join(this.templateDir,"AGENTS.md"),"utf8"),project.name);else warning=existingRules.warnings.join("\n") || undefined;}
     catch(error){warning=`项目已登记，默认规则未创建：${(error as Error).message}`;}
     if(warning)console.warn(warning);
     return { ...project, exists: true, isNew: true,...(warning?{warning}:{}) };

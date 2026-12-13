@@ -166,7 +166,7 @@ export function DevicePanel({ open, onClose }: DevicePanelProps): JSX.Element | 
     <div className="no-drag fixed inset-0 z-dialog flex items-start justify-end bg-black/40" onMouseDown={onClose}>
       <div
         ref={ref}
-        className="em-glass w-[340px] h-full flex flex-col rounded-l-[var(--radius-lg)] shadow-2xl animate-[drawer-in_200ms_var(--md-motion-ease-enter)] overflow-hidden"
+        className="em-glass w-[340px] h-full flex flex-col rounded-l-[var(--radius-lg)] shadow-2xl motion-drawer-in overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -216,7 +216,7 @@ export function DevicePanel({ open, onClose }: DevicePanelProps): JSX.Element | 
                 className={`w-9 h-5 rounded-full transition-colors relative ${pairMode ? "bg-accent" : "bg-border"}`}
                 
               >
-                <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all ${pairMode ? "left-4" : "left-0.5"}`} />
+                <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-[left] duration-spatial-fast ease-spatial-fast ${pairMode ? "left-4" : "left-0.5"}`} />
               </button>
             </div>
             {pairMode && pairCountdown !== null && (

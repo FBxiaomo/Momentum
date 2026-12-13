@@ -1,6 +1,31 @@
 import { appText } from "../lib/i18n";
 import { uiText, useUiLocale } from "../lib/i18n";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, type ReactNode } from "react";
+import { useFoldBody } from "./ui/useFoldBody";
+
+/** 文件树目录的 M3 弹簧折叠容器：按需挂载子树，展开走 Default Spatial 弹簧，收起走 Exit 退场 */
+function FileTreeFold({ open, children }: { open: boolean; children: ReactNode }): JSX.Element | null {
+  const { bodyMounted } = useFoldBody(open, () => {});
+  const [animOpen, setAnimOpen] = useState(open);
+  useEffect(() => {
+    if (!open) {
+      setAnimOpen(false);
+      return;
+    }
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setAnimOpen(true);
+      return;
+    }
+    const id = requestAnimationFrame(() => setAnimOpen(true));
+    return () => cancelAnimationFrame(id);
+  }, [open, bodyMounted]);
+  if (!bodyMounted) return null;
+  return (
+    <div className="md-fold pt-sessions-fold" inert={!animOpen} aria-hidden={!animOpen}>
+      <div className="pt-sessions-fold-inner">{children}</div>
+    </div>
+  );
+}
 
 interface FileTreePanelProps {
   projectPath: string;
@@ -113,7 +138,11 @@ export function FileTreePanel({ projectPath, onFileClick, collapseAllKey, refres
             <span className="truncate">{node.name}</span>
             {node.modified && <span className="text-accent text-[length:var(--text-2xs)] font-medium shrink-0 ml-0.5">M</span>}
           </button>
-          {node.isDirectory && isExpanded && node.children && renderTree(node.children, depth + 1)}
+          {node.isDirectory && node.children && (
+            <FileTreeFold open={isExpanded}>
+              {renderTree(node.children, depth + 1)}
+            </FileTreeFold>
+          )}
         </div>
       );
     });

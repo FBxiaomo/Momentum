@@ -1,2 +1,2 @@
-/** Windows ACL sandbox is paused until recovery and a reliable isolation backend are available. */
+/** Legacy ACL worker switch. With it off, standard and auto-review use MXC. */
 export const WINDOWS_SANDBOX_ENABLED: boolean = false;

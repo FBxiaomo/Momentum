@@ -71,7 +71,7 @@ function CacheManagementSection(): JSX.Element {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                className="settings-action"
+                className="settings-action" data-tone="warning"
                 onClick={handleClear}
                 disabled={clearing}
               >
@@ -184,9 +184,12 @@ export function GeneralTab(): JSX.Element {
 }
 
 export function MaintenanceTab({ environmentTarget }: { environmentTarget?: string }): JSX.Element {
+  return <EnvPanel focusId={environmentTarget} />;
+}
+
+export function DataTab(): JSX.Element {
   return (
     <div className="space-y-6">
-      <EnvPanel focusId={environmentTarget} />
       <CacheManagementSection />
       <PiImportSection />
     </div>

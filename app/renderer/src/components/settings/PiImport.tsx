@@ -132,7 +132,7 @@ export function PiImportCard({ onImported }: { onImported?: () => void }): JSX.E
         <div className="flex gap-2 shrink-0">
           <button
             type="button"
-            className="text-xs text-text-secondary em-hover-control transition-all"
+            className="text-xs text-text-secondary em-hover-control motion-effects-fast"
             disabled={busy}
             onClick={() => void run(true)}
           >

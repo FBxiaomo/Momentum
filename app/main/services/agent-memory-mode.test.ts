@@ -19,7 +19,7 @@ it("keeps first-turn memory off across the temporary SDK identity and does not o
   vi.spyOn(sessions,"disposePiSession").mockResolvedValue();
   const store=new Store(root);service=new AgentService(store);
   vi.spyOn(service,"getModel").mockResolvedValue(model);vi.spyOn(service,"buildExtraTools").mockResolvedValue({tools:[],canUseTool:async()=>({behavior:"allow"}),memoryInstalled:false});
-  vi.spyOn(service,"launchPrompt").mockImplementation(()=>{});vi.spyOn(service,"rebindToCurrentProvider").mockResolvedValue(undefined);
+  vi.spyOn(service,"launchPrompt").mockImplementation(()=>{});vi.spyOn(service,"ensureSessionModel").mockResolvedValue(undefined);
   const first=await service.sendMessage(root,"first",null,"standard",{} as never,undefined,false,undefined,"off",undefined,undefined,[],"off");
   expect(first.sessionId).toBe(session.sessionId);
   expect(cache.readCache(session.sessionId)?.memoryMode).toBe("off");

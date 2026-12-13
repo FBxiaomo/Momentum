@@ -38,15 +38,15 @@ export function MessageEditComposer({ draft, onDraftChange, onSubmit, onCancel, 
     const content = contentRef.current;
     closing.current = false;
     if (surface && content && origin?.width && origin.height && motionAllowed(surface)) {
-      const { spring, enter } = motionTiming(surface);
+      const { spatialFast, effectsDefault } = motionTiming(surface);
       const { borderRadius, backgroundColor, borderColor } = getComputedStyle(surface);
       const bubble = bubbleFrames(origin);
-      // 表面沿右上角展开，内容使用同一组边界，以原来的字号排版。
+      // 表面沿右上角展开：空间形变走 Fast Spatial 弹簧，底色与透明度走 Default Effects（零过冲）。
       animations.current = [
-        surface.animate([bubble.shape, { inlineSize: "100%", blockSize: "100%", borderRadius }], spring),
-        surface.animate([bubble.color, { backgroundColor, borderColor }], enter),
-        content.animate([{ clipPath: bubble.clipPath }, { clipPath: `inset(0 0 0 0 round ${borderRadius})` }], spring),
-        content.animate([{ opacity: 0.45 }, { opacity: 1 }], enter),
+        surface.animate([bubble.shape, { inlineSize: "100%", blockSize: "100%", borderRadius }], spatialFast),
+        surface.animate([bubble.color, { backgroundColor, borderColor }], effectsDefault),
+        content.animate([{ clipPath: bubble.clipPath }, { clipPath: `inset(0 0 0 0 round ${borderRadius})` }], spatialFast),
+        content.animate([{ opacity: 0.45 }, { opacity: 1 }], effectsDefault),
       ];
     }
     return () => {

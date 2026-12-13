@@ -51,7 +51,7 @@ it("sends every cancellation and frozen-PID TERM/KILL before a slow memory close
  expect(start).toBeGreaterThan(0);expect(end).toBeGreaterThan(start);
  const cleanup=ts.transpileModule(source.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
  const stopProcesses=vi.fn((signal:string)=>note("process-"+signal)),stopTracked=vi.fn((signal:string)=>note("tracked-"+signal));
- const bindings={app,desktopTray:undefined,backgroundShellRegistry,snapshotProcessPids:()=>[...liveProcesses],snapshotTrackedChildren:()=>[...liveTracked],closeAllMcpClients:async()=>note("mcp-close"),shutdownWindowsExecutionWorkers:async()=>note("windows-worker-shutdown"),sharedServices:{agentService:service,remoteTerminalService:{close:()=>note("remote-close")}},closeAssetPreviews:async()=>note("asset-close"),stopMobileWebService:async()=>note("mobile-close"),stopAllProcesses:stopProcesses,signalTrackedChildren:stopTracked,releaseSandbox:async()=>note("sandbox-release")};
+ const bindings={app,composerDrafts:{flush:async()=>note("draft-flush")}, desktopTray:undefined,backgroundShellRegistry,snapshotProcessPids:()=>[...liveProcesses],snapshotTrackedChildren:()=>[...liveTracked],closeAllMcpClients:async()=>note("mcp-close"),shutdownWindowsExecutionWorkers:async()=>note("windows-worker-shutdown"),sharedServices:{agentService:service,remoteTerminalService:{close:()=>note("remote-close")}},closeAssetPreviews:async()=>note("asset-close"),stopMobileWebService:async()=>note("mobile-close"),mlinController:{dispose:()=>note("mlin-dispose")},wechatController:{dispose:async()=>note("wechat-dispose")},stopAllProcesses:stopProcesses,signalTrackedChildren:stopTracked,releaseSandbox:async()=>note("sandbox-release")};
  new Function(...Object.keys(bindings),cleanup)(...Object.values(bindings));
  app.quit();const shutdown=service.shutdown();expect(service.shutdown()).toBe(shutdown);
  expect(chatController.signal.aborted).toBe(true);expect(workerController.signal.aborted).toBe(true);expect(delegation.taskAbortControllers[0]!.signal.aborted).toBe(true);expect(stopShells).toHaveBeenCalledOnce();
@@ -62,7 +62,7 @@ it("sends every cancellation and frozen-PID TERM/KILL before a slow memory close
  expect(events).toContainEqual({name:"shell-KILL",at:300});expect(settled).toBe(false);
  await vi.advanceTimersByTimeAsync(2699);expect(events.some(event=>event.name==="app-exit")).toBe(false);
  await vi.advanceTimersByTimeAsync(1);expect(events).toContainEqual({name:"app-exit",at:3000});expect(settled).toBe(false);
- for(const name of ["chat-sdk-abort","worker-sdk-abort","delegated-task-abort","shell-TERM","process-SIGTERM","tracked-SIGTERM"])expect(events).toContainEqual({name,at:0});
+ for(const name of ["draft-flush","chat-sdk-abort","worker-sdk-abort","delegated-task-abort","shell-TERM","process-SIGTERM","tracked-SIGTERM"])expect(events).toContainEqual({name,at:0});
  await vi.advanceTimersByTimeAsync(2000);await shutdown;expect(settled).toBe(true);expect(events).toContainEqual({name:"memory-worker-terminate",at:5000});
  release();await pump;await memory.close();vi.clearAllTimers();
 });

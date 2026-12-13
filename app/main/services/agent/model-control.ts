@@ -1,11 +1,10 @@
 
-import { AUTO_MODEL_ID } from "../../../shared/native-ai";
 import { resolveThinkingLevel } from "../../../shared/thinking-levels";
 import type { Model } from "@earendil-works/pi-ai";
 import { broadcast } from "../ipc-broadcast";
 import { getNativeConfig } from "../native-config";
 import { getActiveModel } from "../pi-init";
-import { writeCache } from "../session-cache";
+import { readCache, writeCache } from "../session-cache";
 import type { Store } from "../store";
 import type { ActiveChat } from "./session-types";
 
@@ -20,14 +19,14 @@ export interface AgentModelHost {
 export class ModelController {
   constructor(private store: Store, private host: AgentModelHost) {}
 
-  /**
-   * 解析会话要用的模型对象。
-   *
-   * **供应商恒由全局当前供应商决定**；`preferredModel` 只表达「这个会话用哪个模型」。
-   * 模型在当前供应商下解析不到时退回它的默认模型——绝不跨供应商回落。
-   */
-  async getModel(preferredModel?: string): Promise<Model<any> | null> {
+  /** 已绑定会话严格匹配供应商和模型，只有新会话和无供应商的旧缓存使用全局默认。 */
+  async getModel(preferredModel?: string, provider?: string): Promise<Model<any> | null> {
     const providers = this.store.getSettings().apiProviders;
+    if (provider !== undefined) {
+      const id = preferredModel ?? providers?.configs[provider]?.model;
+      if (!id || !provider) return null;
+      return this.resolveModelByName(id, provider);
+    }
     const current = providers?.current ?? undefined;
     const currentModel = current ? providers?.configs?.[current]?.model : undefined;
     if (preferredModel) {
@@ -62,7 +61,7 @@ export class ModelController {
     this.host.frontActivity();
     chat.currentModel = modelName;
     chat.provider = model.provider;
-    writeCache(chat.sessionId, { model: modelName });
+    writeCache(chat.sessionId, { model: modelName, provider: model.provider });
     broadcast("agent:model-changed", { sessionId: chat.sessionId, model: modelName, provider: model.provider });
     // SDK 切模型时已按全局默认推导过等级；用本会话用户选过的等级恢复，并回传实际生效值
     if (chat.thinkingLevel) this.applyThinkingLevel(chat, chat.thinkingLevel);
@@ -90,20 +89,11 @@ export class ModelController {
     const { getModelRuntime } = await import("../pi-init");
     await getModelRuntime(this.store);
     const providers = this.store.getSettings().apiProviders;
-    const activeId = providers?.current;
-    const activeCfg = activeId ? providers?.configs?.[activeId] : undefined;
-    const fallbackModel = activeCfg?.model ?? "";
-
     for (const chat of this.host.getActiveChats()) {
-      const modelName = chat.currentModel || fallbackModel;
-      const providerId = activeId ?? undefined;
-      if (!modelName) {
-        console.log(`[agent] 刷新会话模型跳过 chat=${chat.chatId}（无模型可解析）`);
-        continue;
-      }
-      let model = await this.resolveModelByName(modelName, providerId);
-      if (!model && fallbackModel && modelName !== fallbackModel) model = await this.resolveModelByName(fallbackModel, providerId);
-      if (!model && modelName === AUTO_MODEL_ID) model = await getActiveModel(this.store);
+      const providerId = chat.provider ?? chat.session?.model?.provider ?? providers?.current ?? undefined;
+      const modelName = chat.currentModel ?? chat.session?.model?.id;
+      if (!modelName || !providerId || chat.minimal) continue;
+      const model = await this.getModel(modelName, providerId);
       if (!model) {
         console.log(`[agent] 刷新会话模型失败: 运行时查不到 ${modelName}`);
         continue;
@@ -171,13 +161,17 @@ export class ModelController {
     } catch { /* 读取失败不阻塞 */ }
   }
 
-  async getModelThinkingSupport(modelId: string): Promise<string[] | null> {
+  async getModelThinkingSupport(modelId: string, provider?: string): Promise<string[] | null> {
     if (!modelId) return null;
     try {
       const { getModelRuntime } = await import("../pi-init");
       const { supportedThinkingLevelsOfSpec, getStaticModelSpec } = await import("../pi-init-static");
       const runtime = await getModelRuntime(this.store);
       const providers = this.store.getSettings().apiProviders;
+      if (provider) {
+        const model = runtime.getModel(provider, modelId);
+        return model ? supportedThinkingLevelsOfSpec(model as unknown as Record<string, any>) : null;
+      }
       const entries = Object.entries(providers?.configs ?? {});
       const ordered = providers?.current
         ? [...entries.filter(([id]) => id === providers.current), ...entries.filter(([id]) => id !== providers.current)]
@@ -202,24 +196,28 @@ export class ModelController {
     } catch { return null; }
   }
 
-  /** 会话仍绑着别的供应商时，按当前供应商重绑。 */
-  async rebindToCurrentProvider(chat: ActiveChat): Promise<void> {
-    const current = this.store.getSettings().apiProviders?.current ?? undefined;
-    const bound = (chat.session as unknown as { model?: { provider?: string } } | null)?.model?.provider;
-    if (!current || !bound || bound === current) return;
-    const model = await this.getModel(chat.currentModel);
-    if (!model) throw new Error(`当前供应商 ${current} 没有可用模型，请先在设置里配置`);
-    await this.applySessionModel(chat, model, model.id);
-    console.log(`[agent] 重绑会话 ${chat.chatId}：${bound} → ${current}/${model.id}`);
+  /** 发送前校验原绑定，防止缺失配置时同名模型被路由到其他厂商。 */
+  async ensureSessionModel(chat: ActiveChat, name?: string, provider?: string): Promise<void> {
+    const bound = chat.session?.model;
+    const target = provider ?? chat.provider ?? bound?.provider;
+    const id = name ?? chat.currentModel ?? bound?.id;
+    if (!target && !id) return;
+    const model = await this.getModel(id, target);
+    if (!model) throw new Error("本会话的供应商或模型不可用，请重新选择模型");
+    if (bound?.provider !== model.provider || bound.id !== model.id) {
+      await this.applySessionModel(chat, model, model.id);
+    }
   }
 
-  async setModel(sessionId: string, modelName: string): Promise<void> {
-    const current = this.store.getSettings().apiProviders?.current ?? undefined;
-    const model = await this.resolveModelByName(modelName, current);
-    if (!model) throw new Error(`模型不可用：${modelName}，请检查供应商配置`);
+  async setModel(sessionId: string, modelName: string, provider?: string): Promise<void> {
     const chat = this.host.findActiveChat(sessionId);
+    const target = provider ?? chat?.provider ?? chat?.session?.model?.provider ?? readCache(sessionId)?.provider;
+    const model = await this.resolveModelByName(modelName, target);
+    if (!model) throw new Error(`模型不可用：${modelName}，请检查供应商配置`);
     if (!chat?.session) {
-      writeCache(sessionId, { model: modelName });
+      const choice = { model: modelName, provider: model.provider };
+      writeCache(sessionId, choice);
+      broadcast("agent:model-changed", { sessionId, ...choice });
       this.host.frontActivity();
       return;
     }
@@ -230,7 +228,7 @@ export class ModelController {
   async switchModelForSkill(sessionId: string, modelName: string): Promise<boolean> {
     const chat = this.host.findActiveChat(sessionId);
     if (!chat?.session) return false;
-    const model = await this.resolveModelByName(modelName);
+    const model = await this.resolveModelByName(modelName, chat.provider ?? chat.session.model?.provider);
     if (!model) return false;
     await this.applySessionModel(chat, model, modelName);
     return true;
@@ -247,16 +245,12 @@ export class ModelController {
     const result = await chat.session.cycleModel(direction);
     if (result) {
       chat.currentModel = result.model.id;
-      broadcast("agent:model-changed", { sessionId, model: this.toEmModelName(result.model.id) });
+      chat.provider = result.model.provider;
+      const choice = { model: result.model.id, provider: result.model.provider };
+      writeCache(sessionId, choice);
+      broadcast("agent:model-changed", { sessionId, ...choice });
+      this.broadcastThinkingLevel(chat);
+      this.broadcastContextUsage(chat, result.model.contextWindow);
     }
-  }
-
-  /** SDK 模型 id → EM 注册名（activeCfg.models 反向匹配；无匹配原样返回） */
-  private toEmModelName(sdkId: string): string {
-    const providers = this.store.getSettings().apiProviders;
-    const activeCfg = providers?.current ? providers.configs?.[providers.current] : undefined;
-    const models = activeCfg?.models ?? [];
-    if (models.includes(sdkId)) return sdkId;
-    return models.find((m) => sdkId.endsWith(m) || sdkId.includes(m)) ?? sdkId;
   }
 }

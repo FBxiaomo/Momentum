@@ -54,7 +54,7 @@ function NestedRow({ call, pending }: { call: DisplayNestedCall; pending: boolea
       : typeof call.arguments?.path === 'string' ? basename(String(call.arguments.path)) : '';
   return (
     <div className="nested-item">
-      <button type="button" className="nested-row" onClick={() => setOpen((value) => !value)}>
+      <button type="button" className="nested-row" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <span className="nested-line">
           {intent || call.name} · {status}{call.durationMs !== undefined ? ` · ${call.durationMs}ms` : ''}
         </span>
@@ -118,7 +118,7 @@ export function ToolCard({ tool, live = true }: { tool: DisplayToolBlock; live?:
 
   return (
     <div className="tool-card">
-      <button type="button" className="tool-row" disabled={!hasBody} onClick={() => setOpen((value) => !value)}>
+      <button type="button" className="tool-row" aria-expanded={hasBody ? open : undefined} disabled={!hasBody} onClick={() => setOpen((value) => !value)}>
         <div className="tool-title-row">
           <ToolIcon name={tool.name} />
           <span className="tool-label">{label}</span>

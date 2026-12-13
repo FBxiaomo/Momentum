@@ -18,8 +18,12 @@ export class MemoryFileStore {
   resolve(file:string):string {
     if(!this.root)throw new Error("虚拟记忆没有磁盘路径");
     const parts=file.split("/");
-    const main=file==="MEMORY.md",deep=/^deep\/\d{4}-\d{2}-\d{2}\/MEMORY\.md$/u.test(file);
-    const experience=/^\.\.\/experiences\/(?:history\/)?[\p{L}\p{N}_!-][^/\\\0]*\.md$/u.test(file);
+    const safeProject="[A-Za-z0-9][A-Za-z0-9._-]{0,127}";
+    const main=file==="MEMORY.md" || new RegExp(`^projects/${safeProject}/MEMORY\\.md$`,"u").test(file);
+    const deep=/^deep\/\d{4}-\d{2}-\d{2}\/MEMORY\.md$/u.test(file)
+      || new RegExp(`^projects/${safeProject}/deep/\\d{4}-\\d{2}-\\d{2}/MEMORY\\.md$`,"u").test(file);
+    const experience=/^\.\.\/experiences\/(?:history\/)?[\p{L}\p{N}_!-][^/\\\0]*\.md$/u.test(file)
+      || new RegExp(`^\\.\\./experiences/projects/${safeProject}/(?:history/)?[\\p{L}\\p{N}_!-][^/\\\\\\0]*\\.md$`,"u").test(file);
     if(!main&&!deep&&!experience)throw new Error("记忆正文位置无效");
     const base=experience?path.resolve(this.root,"..","experiences"):this.root;
     const relative=experience?parts.slice(2):parts;
@@ -34,7 +38,8 @@ export class MemoryFileStore {
   }
   read(file:string):string|null {
     const staged=this.staged.get(file);if(staged)return staged.after;
-    return this.root?readDocument(this.resolve(file)):this.virtual.get(file) ?? (file==="MEMORY.md"?DOCUMENT_SEED:null);
+    const isMain=file==="MEMORY.md" || /^projects\/[^/]+\/MEMORY\.md$/u.test(file);
+    return this.root?readDocument(this.resolve(file)):this.virtual.get(file) ?? (isMain?DOCUMENT_SEED:null);
   }
   stage(file:string,text:string|null):void {
     if(text!==null && Buffer.byteLength(text,"utf8")>DOCUMENT_MAX_BYTES)throw new Error("记忆正文超出安全文件大小");

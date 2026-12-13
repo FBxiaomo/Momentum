@@ -1,3 +1,5 @@
+import { RequestPolicySettings } from "./RequestPolicySettings";
+import { requestPolicy, type RequestPolicy } from "@shared/request-policy";
 import { DialogCloseButton } from "../ui/DialogCloseButton";
 import { ProviderUsagePreview } from "./ProviderUsagePreview";
 import { uiText, useUiLocale, appText } from "../../lib/i18n";
@@ -12,7 +14,9 @@ import { BRAND_BY_PI_ID, providerSelectOptions } from "../../lib/provider-brands
 import { authModeView } from "../../lib/auth-mode";
 import { toast } from "../ui/Toast";
 import { confirmDialog } from "../ui/ConfirmDialog";
-import { ModelManager, type OfficialModelInfo } from "./ModelManager";
+import "./provider-layout.css";
+import { ModelImport } from "./ModelImport";
+import { ModelManager, type ModelEdits, type OfficialModelInfo } from "./ModelManager";
 import { ACCOUNT_LOGIN_HINTS, ProviderAccountAuth, useProviderAuthStatus } from "./ProviderAccountAuth";
 import { SelectionIndicator } from "../ui/SelectionIndicator";
 import { useDiscardChanges } from "./useDiscardChanges";
@@ -30,6 +34,7 @@ export interface ProviderFormProps {
   bare?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
+  onImportChange?: (busy: boolean) => void;
 }
 
 /** 认证方式分段（只对支持账号登录的供应商渲染） */
@@ -53,7 +58,7 @@ function apiTypeLabel(api: string): string {
 }
 
 export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
-  function ProviderForm({ onSave, onCancel, initial, bare, onDirtyChange, onSavingChange }: ProviderFormProps, ref) {
+  function ProviderForm({ onSave, onCancel, initial, bare, onDirtyChange, onSavingChange, onImportChange }: ProviderFormProps, ref) {
   useUiLocale();
   const fieldId = useId();
   const [saving, setSaving] = useState(false);
@@ -66,6 +71,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
   const [name, setName] = useState(initial?.name || "");
   const nameEdited = useRef(Boolean(initial?.name));
   const [apiKey, setApiKey] = useState(initial?.apiKey || "");
+  const [policy, setPolicy] = useState(() => requestPolicy(initial?.requestPolicy));
   const [model, setModel] = useState(initial?.model || "");
   // 认证方式：**只显示该供应商真正支持的那一种**（判据见 lib/auth-mode.ts）。
   // 两种都支持 → 给分段；只支持账号登录（OpenAI Codex）→ 不给分段、直接进登录界面；
@@ -105,11 +111,25 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
   });
   // 官方模型的参数覆盖不再有 UI 写入点(管理区不可编辑官方模型);存量值保存时原样透传
   // 自定义供应商字段
-  const [baseUrl, setBaseUrl] = useState<string>((initial as any)?.baseUrl || "");
-  const [apiType, setApiType] = useState<string>((initial as any)?.apiType || "anthropic-messages");
+  const [baseUrl, setBaseUrl] = useState<string>(initial?.baseUrl || "");
+  const [apiType, setApiType] = useState<string>(initial?.apiType || (initial ? "anthropic-messages" : "openai-completions"));
   const [showKey, setShowKey] = useState(false);
-  // 已拉过官方目录的供应商(时序值:只影响加载去重,不进渲染)
-  const loadedProviderRef = useRef<string>("");
+  const editor = useRef<() => ModelEdits | undefined>(null);
+  const [editing, setEditing] = useState(false);
+  const [found, setFound] = useState<ExtraModelCapability[] | null>(null);
+  const [fetching, setFetching] = useState(false);
+  const [notice, setNotice] = useState("");
+  const request = useRef(0);
+  const keyEdited = useRef(false);
+  const autoRequested = useRef(false);
+  useEffect(() => { onImportChange?.(fetching || !!found); }, [fetching, found, onImportChange]);
+  const invalidate = () => {
+    request.current++;
+    autoRequested.current = false;
+    setFound(null);
+    setFetching(false);
+    setNotice("");
+  };
   // 可选的模型列表(值 = SDK 请求标识):内置供应商 = 官方目录 + 自添加;自定义 = 自添加
   const extraEntries = normalizeExtraModels(extraModels);
   const extraSdkIds = extraEntries.map((n) => n.id);
@@ -117,68 +137,83 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
   const availableModels = isCustom
     ? Array.from(new Set(extraSdkIds))
     : Array.from(new Set([...officialIds, ...extraSdkIds]));
-  // 显示名一律取 name:自添加模型用其声明的名称,官方模型用官方目录的展示名(与聊天输入条同口径)
-  const labelOf = (modelId: string): string => {
-    const extra = extraEntries.find((n) => n.id === modelId);
-    if (extra) return extra.name;
-    return officialModels?.find((m) => m.id === modelId)?.name ?? modelId;
-  };
-
-  // 每个模型支持的思考等级(静态模型规格查表,经 agent:getModelThinkingSupport);
-  // 值 undefined = 未拉到,null = 规格未知 → 下拉按全部档位展示(与聊天页行为一致)
-  const [modelSupports, setModelSupports] = useState<Record<string, string[] | null>>({});
-  const modelListKey = availableModels.join("\n");
+  const drafts = useRef(new Map<string, {
+    name: string; named: boolean; apiKey: string; model: string; authType: ProviderAuthType;
+    policy: RequestPolicy; baseUrl: string; apiType: string; extraModels: Array<string | ExtraModelCapability>;
+  }>());
   useEffect(() => {
-    if (!modelListKey) return;
-    let cancelled = false;
-    Promise.all(
-      modelListKey.split("\n").filter(Boolean).map(async (id) =>
-        [id, await window.electronAPI.agent.getModelThinkingSupport(id).catch(() => null)] as const
-      )
-    ).then((pairs) => {
-      if (cancelled) return;
-      setModelSupports((prev) => {
-        const next = { ...prev };
-        for (const [id, levels] of pairs) next[id] = levels;
-        return next;
-      });
-    });
-    return () => { cancelled = true; };
-  }, [modelListKey]);
-
-  // 初始化：编辑已有供应商时自动加载官方模型列表
-  useEffect(() => {
-    if (presetId && presetId !== loadedProviderRef.current && presetId !== "custom") {
-      loadedProviderRef.current = presetId;
-      loadModels(presetId);
-    }
-  }, [presetId]);
-
-  const handlePresetSelect = async (id: string) => {
-    markDirty();
-    setProbe(null);
-    setPresetId(id);
-    // 认证方式随供应商走：换供应商就回默认，避免把上一个供应商的选择带过去
-    setAuthType("api_key");
-    if (!nameEdited.current) setName(BRAND_BY_PI_ID.get(id)?.name ?? "");
-    if (id === "custom") return;  // 自定义供应商不拉官方目录
-    loadModels(id);
-  };
-
-  const loadModels = async (providerId: string) => {
-    try {
-      const piModels: OfficialModelInfo[] = [...await window.electronAPI.agent.getPiModels(providerId)];
+    if (presetId === "custom") return;
+    let alive = true;
+    void window.electronAPI.agent.getPiModels(presetId).then(list => {
+      if (!alive) return;
       const declared = new Set(normalizeExtraModels(initial?.extraModels).map(m => m.id));
-      setOfficialModels(piModels.filter(m => !declared.has(m.id)));
-      const first = piModels[0]?.id;
-      if (!model && first) setModel(first);
-    } catch (e) { console.error("[ProviderForm] loadModels failed:", e); }
-    // 连接信息(SDK 预设)与模型目录并行拉取
-    window.electronAPI.agent.getPiProviderInfo(providerId).then(setProviderInfo).catch(() => {});
+      setOfficialModels(list.filter(m => !declared.has(m.id)));
+      setModel(previous => previous || list[0]?.id || "");
+    }).catch(() => { if (alive) setOfficialModels(null); });
+    void window.electronAPI.agent.getPiProviderInfo(presetId).then(info => {
+      if (alive) setProviderInfo(info);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [presetId, initial]);
+
+  const handlePresetSelect = (id: string) => {
+    if (id === presetId) return;
+    if (editing) { toast(uiText("ui.catalog.pending")); return; }
+    markDirty();
+    invalidate();
+    setProbe(null);
+    drafts.current.set(presetId, { policy, name, named: nameEdited.current, apiKey, model, authType, baseUrl, apiType, extraModels });
+    const draft = drafts.current.get(id);
+    setPresetId(id);
+    setPolicy(requestPolicy(draft?.policy));
+    setAuthType(draft?.authType ?? "api_key");
+    setApiKey(draft?.apiKey ?? "");
+    setShowKey(false);
+    setBaseUrl(draft?.baseUrl ?? "");
+    setApiType(draft?.apiType ?? "openai-completions");
+    setProviderInfo(null);
+    setOfficialModels(null);
+    setExtraModels(draft?.extraModels ?? []);
+    setModel(draft?.model ?? "");
+    keyEdited.current = false;
+    nameEdited.current = draft?.named ?? false;
+    setName(draft?.name ?? (id === "custom" ? "" : BRAND_BY_PI_ID.get(id)?.name ?? getPreset(id)?.label ?? ""));
   };
 
   /** 测试接口:只做连通(GET base,0 token,无需 Key/模型)——任何 HTTP 状态都算连通 */
   const endpoint = (isCustom ? baseUrl : providerInfo?.baseUrl ?? "").trim();
+  const discover = async () => {
+    if (fetching || editing || !endpoint) return;
+    if (initial && initial.baseUrl?.trim() !== endpoint && apiKey && apiKey === initial.apiKey && !keyEdited.current) {
+      setNotice(uiText("ui.catalog.changed"));
+      return;
+    }
+    autoRequested.current = true;
+    const token = ++request.current;
+    setFetching(true);
+    setFound(null);
+    setNotice("");
+    try {
+      const result = await window.electronAPI.settings.discoverModels({ baseUrl: endpoint, apiKey, apiType });
+      if (token !== request.current) return;
+      if ("error" in result) {
+        const errors = {
+          url: uiText("ui.catalog.url"), key: uiText("ui.catalog.key"), unsupported: uiText("ui.catalog.unsupported"),
+          network: uiText("ui.catalog.network"), large: uiText("ui.catalog.large"),
+        };
+        setNotice(errors[result.error]);
+        return;
+      }
+      const known = new Set(availableModels);
+      const fresh = result.models.filter(item => !known.has(item.id));
+      if (fresh.length) setFound(fresh);
+      else setNotice(uiText(result.models.length ? "ui.catalog.known" : "ui.catalog.emptyResult"));
+    } catch {
+      if (request.current === token) setNotice(uiText("ui.catalog.network"));
+    } finally {
+      if (request.current === token) setFetching(false);
+    }
+  };
   const probe = probeResult?.url === endpoint ? probeResult : null;
   const runTest = async () => {
     if (testing) return;
@@ -208,18 +243,23 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
     }
     // 空 API Key 只在新建时拦：编辑态的凭据可能已在 auth.json，由主进程的事实决定，重复保存不该被拦
     if (!usesAccountLogin && !initial && !apiKey.trim()) { toast(uiText("ui.ProviderSettings.enterAnApiKey")); return false; }
-    if (isCustom && !initial && !baseUrl.trim()) { toast(uiText("ui.ProviderSettings.customProvidersRequireABaseUrl")); return false; }
+    if (isCustom && !baseUrl.trim() && (!initial || initial.baseUrl)) { toast(uiText("ui.ProviderSettings.customProvidersRequireABaseUrl")); return false; }
+    if (fetching) { toast(uiText("ui.catalog.loading")); return false; }
+    if (found) { toast(uiText("ui.catalog.finish")); return false; }
+    const resolved = editor.current?.() ?? (editing ? undefined : { extraModels, model });
+    if (!resolved) return false;
+    const savedExtras = resolved.extraModels;
     // 自添加模型必须显式声明参数:数据层不推断,SDK 兜底(128K/16K)与 EM 兜底都可能与实际不符,
     // 1M 窗口的模型会过早触发压缩——从入口拦住比事后排查便宜
-    const pending = normalizeExtraModels(extraModels)
+    const pending = normalizeExtraModels(savedExtras)
       .find((n) => !n.entry?.contextWindow || !n.entry?.maxTokens);
     if (pending) { toast(uiText("ui.ProviderSettings.modelHasNoParametersSelectItBelow", { v0: pending.id })); return false; }
     // 模型清单 = SDK 请求标识(id):聊天页切换与主进程解析都按它找模型
-    const modelList = isCustom
-      ? Array.from(new Set(extraSdkIds))
-      : Array.from(new Set([...officialIds, ...extraSdkIds]));
+    const modelList = [...new Set([...(isCustom ? [] : officialIds), ...normalizeExtraModels(savedExtras).map(m => m.id)])];
+    if (!modelList.length) { toast(uiText("ui.catalog.choose")); return false; }
     const cfg: ProviderConfig = {
       nativeRevision: initial?.nativeRevision,
+      requestPolicy: policy,
       id: initial?.id || (isCustom ? `custom-${Date.now()}` : presetId),
       presetId: isCustom ? "custom" : presetId,
       name: name.trim(),
@@ -228,9 +268,9 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
       // 存的是**生效档位**而非表单里的旧选择：只支持账号登录的供应商（OpenAI Codex）必须落 "oauth"，
       // 否则运行时按 api_key 取凭据（那里根本没有 key，表现为发消息无响应）
       authType: oauthSupported ? effectiveAuthType : undefined,
-      model: model || (modelList[0] ?? ""),
+      model: modelList.includes(resolved.model) ? resolved.model : modelList[0]!,
       models: modelList,
-      extraModels: extraModels.length > 0 ? extraModels : undefined,
+      extraModels: savedExtras.length > 0 ? savedExtras : undefined,
       modelOverrides: initial?.modelOverrides,
       createdAt: initial?.createdAt || Date.now(),
       baseUrl: isCustom ? baseUrl.trim() || undefined : initial?.baseUrl,
@@ -256,7 +296,10 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
 
   return (
     <div className="space-y-4">
-      <fieldset disabled={saving} className="min-w-0 space-y-4" onChange={markDirty}>
+      <fieldset disabled={saving} className="provider-form">
+      <div className="provider-connect" onChange={markDirty}>
+      <h3 className="catalog-heading"><span>01</span>{uiText("ui.catalog.connection")}</h3>
+      <div className="provider-identity">
       {/* 平台选择:仅添加时可选;编辑态固定(供应商身份不可改,换平台=删了重建) */}
       <div>
         <label htmlFor={`${fieldId}-platform`} className="text-xs text-text-secondary block mb-1.5">{uiText("ui.ProviderSettings.choosePlatform")}</label>
@@ -284,6 +327,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
           }} />
       </label>
 
+      </div>
       {/* 接入信息:Base URL / API 协议 —— 单一模板。自定义=可编辑;内置=SDK 预设只读。
           测试按钮在值右端(两页一致);下方为结果区与「验证密钥」可选项 */}
       <div>
@@ -296,7 +340,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
               
               placeholder="https://api.example.com/v1"
               value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
+              onChange={(e) => { invalidate(); keyEdited.current = false; setBaseUrl(e.target.value); }}
             />
           ) : (
             <input
@@ -328,7 +372,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
             block
             className="[&>button]:h-8 [&>button]:text-xs"
             value={apiType}
-            onChange={value => { markDirty(); setApiType(value); }}
+            onChange={value => { markDirty(); invalidate(); setApiType(value); }}
             options={[
               { value: "anthropic-messages", label: "Anthropic Messages" },
               { value: "openai-completions", label: "OpenAI Completions" },
@@ -380,7 +424,11 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
             <input id={`${fieldId}-key`} type={showKey ? "text" : "password"}
               className="em-input em-input-compact w-full h-8 px-2.5 pr-9 text-text-primary text-xs transition-colors"
               placeholder={preset?.keyPlaceholder || "sk-..."} value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)} />
+              onChange={(e) => { invalidate(); keyEdited.current = true; setApiKey(e.target.value); }}
+              onKeyDown={e => { if (isCustom && e.key === "Enter") { e.preventDefault(); void discover(); } }}
+              onBlur={e => {
+                if (isCustom && keyEdited.current && !autoRequested.current && apiKey.trim() && endpoint && !e.relatedTarget?.closest("button:not([aria-label])") && !found) void discover();
+              }} />
             <button type="button" aria-label={uiText(showKey ? "settings.hideApiKey" : "settings.showApiKey")} className="absolute right-1 top-1/2 -translate-y-1/2 grid size-7 place-items-center rounded text-text-secondary hover:bg-surface-hover hover:text-text-primary"
               onClick={() => setShowKey(!showKey)}>
               {showKey ? (
@@ -393,31 +441,39 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
         </div>
       )}
 
-      {/* 默认模型:这个供应商用哪个模型。子 Agent 的模型与思考等级跟随主会话,不在此配置 */}
-      <div>
-        <label htmlFor={`${fieldId}-model`} className="text-xs text-text-secondary block mb-1.5">{uiText("ui.ProviderSettings.defaultModel")}</label>
-        <Select
-          id={`${fieldId}-model`}
-          block
-          className="[&>button]:h-8 [&>button]:text-xs"
-          placeholder={!isCustom && officialModels === null ? uiText("ui.EditorPanel.loading") : (availableModels.length === 0 ? uiText("ui.ProviderSettings.noModelsAvailable") : uiText("ui.ProviderSettings.chooseModel"))}
-          value={model}
-          onChange={value => { markDirty(); setModel(value); }}
-          options={availableModels.map((m) => ({ value: m, label: labelOf(m) }))}
-        />
+      {isCustom && <p className="catalog-note">{uiText("ui.catalog.auto")}</p>}
+      <RequestPolicySettings key={presetId} value={policy} onChange={next => { markDirty(); setPolicy(next); }} />
       </div>
-      {availableModels.length > 0 && <p className="text-[length:var(--text-2xs)] text-text-muted -mt-2">{uiText("counts.modelsAvailable", { count: availableModels.length })}</p>}
-
-      {/* 模型管理:自添加模型(输入框添加 + 行选中编辑);官方模型不可编辑,只在上面下拉里可选 */}
-      <ModelManager
+      <div className="provider-catalog" aria-busy={fetching}>
+        <div className="catalog-title">
+          <h3 className="catalog-heading"><span>02</span>{uiText("ui.catalog.models")} · {availableModels.length}</h3>
+          {isCustom && !found && !editing && <button type="button" className="settings-action settings-action--compact" data-tone="accent"
+            disabled={fetching || !endpoint} onClick={() => void discover()}>{uiText(fetching ? "ui.catalog.loading" : "ui.catalog.fetch")}</button>}
+        </div>
+        {notice && <p role="status" className="catalog-note">{notice}</p>}
+        {found ? <>
+          <p className="catalog-note">{uiText("ui.catalog.review")} · {found.length}　{uiText("ui.catalog.spec")}</p>
+          <ModelImport models={found} onCancel={() => setFound(null)} onAdd={items => {
+            markDirty();
+            setExtraModels(prev => [...prev, ...items]);
+            setModel(prev => prev || items[0]?.id || "");
+            setFound(null);
+          }} />
+        </> : <ModelManager
+        key={presetId}
+        resolveRef={editor}
+        onDirty={markDirty}
+        onEditing={value => { if (value) invalidate(); setEditing(value); }}
+        fallbackIds={initial?.models ?? []}
         isCustom={isCustom}
         officialModels={officialModels}
         defaultModel={model}
         extraModels={extraModels}
-        modelSupports={modelSupports}
+        providerId={initial?.id ?? presetId}
         onDefaultModelChange={setModel}
         onChange={(next) => { markDirty(); setExtraModels(next.extraModels); }}
-      />
+      />}
+      </div>
       </fieldset>
 
       {/* 保存/取消条(仅非 bare 宿主,如 Onboarding 内联场景):sticky 底部始终可见。
@@ -432,7 +488,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
           {onCancel && (
             <button type="button" onClick={onCancel} disabled={saving} className="settings-action" data-tone="quiet">{uiText("ui.ProviderSettings.cancelSetup")}</button>
           )}
-          <button type="button" onClick={handleSave} disabled={saving} className="settings-action btn-accent">
+          <button type="button" onClick={handleSave} disabled={saving || fetching || !!found} className="settings-action btn-accent">
             {uiText(saving ? "settings.saving" : "ui.ProviderSettings.saveProvider")}</button>
         </div>
       )}
@@ -459,6 +515,7 @@ export function ProviderFormDialog({ initial, onSave, onClose }: {
   const titleId = useId();
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [importing, setImporting] = useState(false);
   const confirmDiscard = useDiscardChanges(dirty);
   const requestClose = async () => {
     if (!saving && await confirmDiscard()) onClose();
@@ -467,22 +524,22 @@ export function ProviderFormDialog({ initial, onSave, onClose }: {
   return (
     <Modal overlayClassName="bg-black/40 p-4" overlayClose={false} onClose={() => void requestClose()}>
       <section role="dialog" aria-modal="true" aria-labelledby={titleId}
-        className="settings-form-modal bg-[var(--modal-fill)] rounded-[var(--radius-lg)] shadow-2xl flex flex-col overflow-hidden w-[580px] max-w-full"
-        style={{ height: "min(640px, calc(100vh - 40px))" }}>
+        className="settings-form-modal bg-[var(--modal-fill)] rounded-[var(--radius-lg)] shadow-2xl flex flex-col overflow-hidden provider-dialog max-w-full"
+        style={{ height: "min(590px, calc(100vh - 40px))" }}>
         <header className="flex items-center gap-2 px-4 py-2 shrink-0">
           <h2 id={titleId} className="text-sm font-semibold text-text-primary truncate flex-1 min-w-0">
             {initial ? uiText("ui.ProviderSettings.editProvider", { v0: initial.name ? ` · ${initial.name}` : "" }) : uiText("ui.ProviderSettings.addProvider")}
           </h2>
           <DialogCloseButton disabled={saving} onClick={() => void requestClose()} />
         </header>
-        <div className="settings-body flex-1 min-h-0 overflow-y-auto px-5 py-4">
-          <ProviderForm ref={saveRef} bare initial={initial} onSave={onSave} onDirtyChange={setDirty} onSavingChange={setSaving} />
+        <div className="settings-body flex-1 min-h-0 overflow-y-auto px-5 py-3">
+          <ProviderForm ref={saveRef} bare initial={initial} onSave={onSave} onDirtyChange={setDirty} onSavingChange={setSaving} onImportChange={setImporting} />
         </div>
         <footer className="settings-footer">
           {dirty && <span role="status" className="mr-auto text-xs text-text-secondary">{uiText("settings.unsaved.title")}</span>}
           <button type="button" disabled={saving} onClick={() => void requestClose()}
             className="settings-action" data-tone="quiet">{uiText("common.cancel")}</button>
-          <button type="button" disabled={saving} onClick={() => void saveRef.current?.save()}
+          <button type="button" disabled={saving || importing} onClick={() => void saveRef.current?.save()}
             className="settings-action btn-accent">{uiText(saving ? "settings.saving" : "ui.ProviderSettings.saveProvider")}</button>
         </footer>
       </section>
@@ -549,6 +606,10 @@ export function ProvidersManager() {
   // null = 未打开;{ mode: "add" } = 新增;{ mode: "edit", cfg } = 编辑
   const [dialog, setDialog] = useState<{ mode: "add" } | { mode: "edit"; cfg: ProviderConfig } | null>(null);
   const configs = Object.values(apiProviders?.configs ?? {});
+  const defaultId = useId();
+  const [search, setSearch] = useState("");
+  const [switching, setSwitching] = useState(false);
+  const visible = configs.length <= 5 ? configs : configs.filter(c => [c.name, ...c.models, ...normalizeExtraModels(c.extraModels).map(m => m.name)].some(v => v.toLowerCase().includes(search.trim().toLowerCase())));
 
   // 关弹窗一律重取一次配置：账号登录（OAuth）会在**弹窗开着的时候**就往 auth.json 写凭据，
   // 主进程的投影随之把该供应商列进来 —— 列表用的 store 快照还是旧的，不重取就要等下次
@@ -577,7 +638,7 @@ export function ProvidersManager() {
     if (!ok) return;
     const next = { ...(apiProviders?.configs ?? {}) };
     delete next[id];
-    const current: string | null = apiProviders?.current === id ? (Object.keys(next)[0] ?? null) : (apiProviders?.current ?? null);
+    const current: string | null = apiProviders?.current === id ? (Object.values(next).find(c => c.models.length)?.id ?? null) : (apiProviders?.current ?? null);
     await setApiProviders({ ...apiProviders!, current, configs: next });
   };
 
@@ -589,31 +650,40 @@ export function ProvidersManager() {
           className="settings-action" data-tone="accent">
           {uiText("ui.ProviderSettings.addProvider2")}</button>
       </div>
+      {configs.length > 0 && <div className="provider-default">
+        <div><label className="font-semibold" htmlFor={defaultId}>{uiText("ui.catalog.defaultProvider")}</label><p>{uiText("ui.catalog.defaultHint")}</p></div>
+        <Select block disabled={switching} value={apiProviders?.current ?? ""} id={defaultId}
+          options={configs.filter(c => c.models.length).map(c => ({ value: c.id, label: c.name, icon: BRAND_BY_PI_ID.get(c.presetId)?.icon }))}
+          onChange={async id => {
+            if (!apiProviders || id === apiProviders.current || switching) return;
+            setSwitching(true);
+            try { await setApiProviders({ ...apiProviders, current: id }); } finally { setSwitching(false); }
+          }} />
+      </div>}
+      {configs.length > 5 && <input type="search" className="em-input em-input-compact w-full" value={search}
+        onChange={e => setSearch(e.target.value)} placeholder={uiText("ui.catalog.search")} aria-label={uiText("ui.catalog.search")} />}
+      {configs.length > 0 && !visible.length && <p className="catalog-note">{uiText("ui.ChatInput.noMatches")}</p>}
       {configs.length === 0 ? (
         <p className="text-xs text-text-secondary">{uiText("ui.ProviderSettings.noProvidersUseTheButtonAboveTo")}</p>
       ) : (
-        configs.map((cfg) => {
+        visible.map((cfg) => {
           const isActive = apiProviders?.current === cfg.id;
           const brand = BRAND_BY_PI_ID.get(cfg.presetId);
           return (
-            <div key={cfg.id} className={`group flex items-center gap-3 p-3 rounded-[var(--radius-lg)] transition-all ${isActive ? "bg-accent-soft" : "bg-surface-alt em-hover-control"}`}>
+            <div key={cfg.id} className="provider-card">
               {/* 品牌图标 */}
-              {brand?.icon && <img src={brand.icon} className="w-5 h-5 rounded-[var(--radius-lg)] shrink-0 object-contain" alt="" />}
+              <span className="provider-avatar">{brand?.icon ? <img src={brand.icon} alt="" /> : cfg.name.slice(0, 1).toUpperCase()}</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium text-text-primary truncate">{cfg.name}</span>
-                  {isActive && <span className="text-[length:var(--text-3xs)] px-1.5 py-0.5 rounded-full bg-accent text-text-inverse shrink-0">{uiText("ui.ProviderSettings.current")}</span>}
+                  {isActive && <span className="text-[length:var(--text-3xs)] px-1.5 py-0.5 rounded-full bg-accent text-text-inverse shrink-0">{uiText("ui.catalog.badge")}</span>}
                 </div>
                 <div className="text-[length:var(--text-11)] text-text-secondary mt-0.5 truncate">
-                  <span className="font-mono">{cfg.model}</span>
+                  {uiText("counts.modelsAvailable", { count: cfg.models.length })} · {normalizeExtraModels(cfg.extraModels).find(m => m.id === cfg.model)?.name ?? cfg.model}
                 </div>
                 <ProviderUsagePreview config={cfg} />
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {!isActive && (
-                  <button onClick={() => setApiProviders({ ...apiProviders!, current: cfg.id, configs: apiProviders!.configs })}
-                    className="settings-action settings-action--compact" data-tone="accent">{uiText("ui.ProviderSettings.enable")}</button>
-                )}
                 <button onClick={() => setDialog({ mode: "edit", cfg })}
                   className="settings-action settings-action--compact">{uiText("menu.edit")}</button>
                 <button onClick={() => handleDelete(cfg.id)}

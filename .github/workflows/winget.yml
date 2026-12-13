@@ -22,7 +22,12 @@ concurrency:
 
 jobs:
   submit-manifest:
-    if: ${{ (github.event_name == 'release' && !github.event.release.prerelease) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v')) || github.event_name == 'workflow_dispatch' }}
+    # Automatic external manifest PRs require the repository owner to opt in.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (vars.WINGET_PUBLISH == 'on' &&
+        ((github.event_name == 'release' && !github.event.release.prerelease) ||
+         (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))))
     runs-on: ubuntu-latest
     steps:
       - name: Check published release

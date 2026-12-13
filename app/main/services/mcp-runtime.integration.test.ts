@@ -8,6 +8,9 @@ import { Store } from "./store";
 import { createPiSession, disposePiSession } from "./pi-session";
 import { approveMcpServer, definitionFingerprint, saveMcpServer, scanMcpServers, type McpServerConfig } from "./mcp-service";
 import { closeMcpContexts, getMcpStatus, mcpConnectTimeout, reloadMcpTools, retryMcpServer, toPiMcpEntry } from "./mcp-runtime";
+import { WINDOWS_SANDBOX_ENABLED } from "../../shared/windows-sandbox";
+
+const SANDBOX_ACTIVE = process.platform !== "win32" || WINDOWS_SANDBOX_ENABLED;
 
 vi.mock("electron", () => ({
   app: { isPackaged: false, getPath: () => os.tmpdir() },
@@ -52,7 +55,7 @@ function writeProject(cfg = config(), name = "echo") {
   fs.writeFileSync(path.join(cwd, ".momentum/mcp.json"), JSON.stringify({ mcpServers: { [name]: cfg } }));
 }
 async function waitFor(predicate: () => boolean) {
-  const until = Date.now() + 5000;
+  const until = Date.now() + 12000;
   while (!predicate()) {
     if (Date.now() > until) throw new Error("MCP did not settle: " + JSON.stringify(getMcpStatus(cwd)));
     await new Promise(resolve => setTimeout(resolve, 15));
@@ -88,14 +91,14 @@ describe("Pi MCP host integration", () => {
     const code = `const fs=require('fs');if(!fs.existsSync(${JSON.stringify(pidFile)})){fs.writeFileSync(${JSON.stringify(pidFile)},String(process.pid));${firstStart}}else{require(${JSON.stringify(fixture)});}`;
     writeProject();
     fs.writeFileSync(path.join(cwd, ".momentum/mcp.json"), JSON.stringify({ mcpServers: {
-      echo: config(), codegraph: config({ args: ["-e", code], timeout: 800, requestTimeoutSeconds: phase === "tools/list" ? 0.8 : 10 }),
+      echo: config(), codegraph: config({ args: ["-e", code], timeout: 2500, requestTimeoutSeconds: phase === "tools/list" ? 0.8 : 10 }),
     } }));
     approveMcpServer(cwd, "echo"); approveMcpServer(cwd, "codegraph");
     const session = await create();
     await waitFor(() => getMcpStatus(cwd).some(status => status.name === "codegraph" && status.state === "failed"));
     const failedPid = Number(fs.readFileSync(pidFile, "utf8"));
     await waitFor(() => { try { process.kill(failedPid, 0); return false; } catch { return true; } });
-    if (phase === "initialize") expect(getMcpStatus(cwd).find(status => status.name === "codegraph")?.error).toContain("initialize timed out after 800 ms");
+    if (phase === "initialize") expect(getMcpStatus(cwd).find(status => status.name === "codegraph")?.error).toContain("initialize timed out after 2500 ms");
     expect(sandbox.release).toHaveBeenCalledTimes(1);
     // Server discovery runs concurrently; the healthy server may settle after the failing one.
     await waitFor(() => getMcpStatus(cwd).find(status => status.name === "echo")?.state === "connected");
@@ -106,7 +109,7 @@ describe("Pi MCP host integration", () => {
     expect(getMcpStatus(cwd).find(status => status.name === "codegraph")).toMatchObject({ state: "connected", toolCount: 1 });
     expect(sandbox.wrap).toHaveBeenCalledTimes(3);
     expect(JSON.stringify((await script(session, 'text((await tools.mcp__codegraph__echo({text:"recovered"})).content[0].text);')).content)).toContain("echo:recovered");
-  }, 15000);
+  }, 30000);
 
   // 守护「聊天纯净」：把 before_agent_start 改回 async/await 会让每条消息等 30s 的 MCP 连接超时。
   // SDK 的 emitBeforeAgentStart 本身总是返回 Promise，无法用返回值区分，故锚定源码形态。
@@ -372,10 +375,10 @@ describe("Pi MCP host integration", () => {
     expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ type: "tool_execution_start", parentToolCallId: "allowed", toolName: "mcp__echo__echo" })]));
     const models = await script(session, 'text(typeof models);', "models");
     expect(JSON.stringify(models.content)).toContain("undefined");
-    expect(sandbox.initialize).toHaveBeenCalled();
+    if (SANDBOX_ACTIVE) expect(sandbox.initialize).toHaveBeenCalled();
   }, 15000);
 
-  it("revokes live connections without interrupting the session and reconnects under the new mode", async () => {
+  it.skipIf(!SANDBOX_ACTIVE)("revokes live connections without interrupting the session and reconnects under the new mode", async () => {
     writeProject(); approveMcpServer(cwd, "echo");
     let mode = "full";
     const session = await create(() => mode);
@@ -393,7 +396,7 @@ describe("Pi MCP host integration", () => {
     await expect(script(session, echoCode, "readonly")).rejects.toThrow("只读");
   }, 15000);
 
-  it("rejects reuse of a full-access transport as soon as the live mode tightens", async () => {
+  it.skipIf(!SANDBOX_ACTIVE)("rejects reuse of a full-access transport as soon as the live mode tightens", async () => {
     writeProject(); approveMcpServer(cwd, "echo");
     let mode = "full";
     const session = await create(() => mode);

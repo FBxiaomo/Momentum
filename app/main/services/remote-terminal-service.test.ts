@@ -182,6 +182,28 @@ describe("RemoteTerminalService", () => {
     connection.socket.close();
   });
 
+  it("reauthorizes private document requests even when a paired client repeats a request ID", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mlin-remote-"));
+    let allowed = true;
+    const handler = vi.fn(async () => {
+      if (!allowed) throw Error("Grant revoked");
+      return [{ path: "report.md", text: "fixture", truncated: false }];
+    });
+    const service = new RemoteTerminalService(handler, { port: 0, pairedFile: path.join(dir, "paired.json") });
+    service.on("error", () => {});
+    cleanup.push(() => { service.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    const connection = await connectPhone(service, await service.createPairingOffer());
+    const request = {
+      version: 1, sentAt: Date.now(), kind: "command", requestId: "repeat-id", projectId: "demo",
+      payload: { command: "mlin.documents.read", data: { paths: ["report.md"] } },
+    };
+    expect((await sendCommand(connection, 1, request)).payload).toMatchObject({ ok: true });
+    allowed = false;
+    expect((await sendCommand(connection, 2, request)).payload).toMatchObject({ ok: false, error: { message: "Grant revoked" } });
+    expect(handler).toHaveBeenCalledTimes(2);
+    connection.socket.close();
+  });
+
   it("压缩状态事件随会话下发（载荷缺 sessionId 会被订阅过滤丢弃）", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-terminal-"));
     const service = new RemoteTerminalService(vi.fn(), { port: 0, pairedFile: path.join(dir, "paired.json") });

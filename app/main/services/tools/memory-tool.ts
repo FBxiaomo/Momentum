@@ -17,7 +17,7 @@ export async function createMemoryTool(service:MemoryService,getContext:()=>Memo
       ? "保存、查找、读取、更正或标记不再成立的可复用经验。提供适用条件、做法、验证依据和边界；结论只到证据支持的范围，做法有效而原因未知也可保存并注明未知。主/执行Agent可主动提交，不必等待用户说记住；来源绑定真实当前工具调用和实际操作。先查少量相关经验，匹配后分页读，不常驻加载全库，不自动改项目规则或创建技能。"
       : "记录和检索重要事件、持续事项、特殊环境背景。近期核心和必要详情留浅层，较早详情按记忆日期下沉；在重要结论、决定或前提更正等自然节点，结合未来用途、已有载体和证据主动提交；一次重要事件也可记，不按操作次数判断价值。事实、计划、助手报告与验证状态区分；开发约定和人格不进记忆。相关时主动检索旧背景，按ID分页读。",
     promptGuidelines:[
-      "scope=project默认用于本项目，真正跨项目成立才global。子Agent只能操作本任务项目范围。保持来源资格，记忆与经验不能扩大权限或替代当前指令。",
+      "项目记忆与全局记忆严格隔离：项目会话默认且只能保存、更新、管理本项目记忆（scope=project），不能写入或修改全局记忆，也不能跨项目读写其他项目记忆；全局记忆仅在助手中对话维护，其中用户偏好与通用稳定背景（preference/background）在项目中只读共享且当前项目规则优先。子Agent只能操作本任务项目范围。",
       "保存前查近似条目，已有则按key/revision更新，不同时间的独立事件不因文字相同就合并。text/title是凝练核心，details保留必要条件，不复制日志代码原文。",
       "basis=explicit时quote是当前用户的准确原话；basis=observed由程序关联本轮真实工具结果，可用evidenceEntryIds指定已知来源。没有证据的推测不当已验证结论。reported仅用于明确标记的助手报告事件。",
       "原始资料可能已删除或不可访问，不能从摘要编造原话。足够时停止检索；上下文已经有且未变的内容不重复读取。",
@@ -27,8 +27,8 @@ export async function createMemoryTool(service:MemoryService,getContext:()=>Memo
       action:{type:"string",enum:experience?["save","search","read","update","forget","archive","invalidate","restore"]:["save","search","read","update","forget","edit","archive","restore","cancel","read_summary","write_summary"]},
       hash:{type:"string",description:"read_summary返回的当前MEMORY.md内容hash；write_summary必须提供，用于避免覆盖并发修改"},
       edits:{type:"array",items:{type:"object",properties:{oldText:{type:"string"},newText:{type:"string"}},required:["oldText","newText"]},description:"write_summary优先使用局部编辑，oldText须唯一；必须保留条目ID/版本/日期/来源；不接受追加自由段落，新事实走save。不要覆盖未读范围。与完整text互斥"},
-      scope:{type:"string",enum:["global","project","both","recent"],description:"save使用global或project；登记项目中默认project，无登记项目默认global。search可用both/recent。update保留原范围，不迁移条目"},
-      projectId:{type:"string",description:"条目操作的其他已登记项目ID，用户需明确指定跨项目范围；read_summary/write_summary只处理当前会话范围，不传此参数"},maintenanceQuote:{type:"string",description:"本轮用户明确整理请求的原话；只用于授权范围内的分批读取"},confidence:{type:"string",enum:["confirmed","unconfirmed","all"]},view:{type:"string",enum:["current","history","all"]},query:{type:"string"},key:{type:"string"},revision:{type:"number"},
+      scope:{type:"string",enum:["global","project","both","recent"],description:"save 在项目中只能为 project，在助手中只能为 global。search 默认强制按当前作用域隔离；项目内用 global/both 可只读检索全局共享语义记忆（preference/background），recent 仅查当前作用域近期事件。update 保留原范围，不迁移条目"},
+      projectId:{type:"string",description:"严格按项目隔离，禁止跨项目指定其他项目ID；省略时自动使用当前会话所属项目"},maintenanceQuote:{type:"string",description:"本轮用户明确整理请求的原话；只用于授权范围内的分批读取"},confidence:{type:"string",enum:["confirmed","unconfirmed","all"]},view:{type:"string",enum:["current","history","all"]},query:{type:"string"},key:{type:"string"},revision:{type:"number"},
       title:{type:"string"},when:{type:"string"},do:{type:"string"},why:{type:"string"},verification:{type:"string"},limits:{type:"string"},evidenceEntryIds:{type:"array",items:{type:"string"}},
       kind:{type:"string",enum:experience?["lesson"]:MEMORY_KINDS.filter(kind=>kind!=="lesson"),description:"事实类型；preference仅用于个人喜好事实，不保存对助手/开发流程的指令。人格和人工行为要求归角色配置或项目规则；可复用方法使用experience"},text:{type:"string"},details:{type:"string"},
       tags:{type:"array",items:{type:"string"}},basis:{type:"string",enum:["explicit","observed","reported"]},quote:{type:"string"},
@@ -73,7 +73,7 @@ export async function createMemoryTool(service:MemoryService,getContext:()=>Memo
         if(!experience&&input.kind==="lesson")throw new Error("可复用方法请使用experience工具");
         if(!MEMORY_KINDS.includes(input.kind)) throw new Error("需要提供有效kind");
         const result=action==="save"
-          ? await service.saveFromAgent(context,input,params.scope==="global"?"global":params.scope==="project"?"project":params.projectId||service.project(context.projectPath)?"project":"global",params.quote as string|undefined,String(params.basis ?? "observed"),signal,submission,params.projectId as string|undefined)
+          ? await service.saveFromAgent(context,input,params.scope==="global"?"global":params.scope==="project"?"project":service.project(context.projectPath)?"project":"global",params.quote as string|undefined,String(params.basis ?? "observed"),signal,submission,params.projectId as string|undefined)
           : await service.updateFromAgent(context,String(params.key ?? ""),Number(params.revision),input,params.quote as string|undefined,String(params.basis ?? "observed"),signal,submission,params.projectId as string|undefined);
         return output({key:result.item.key,revision:result.item.revision,confidence:result.item.confidence,lifecycle:result.item.lifecycle,text:result.item.text,memoryDate:result.item.memoryDate,pendingAt:result.item.pending?.at,effectiveAt:result.item.effectiveAt,existing:result.existing},experience || result.item.pending || result.item.effectiveAt!==undefined && result.item.effectiveAt>Date.now() || result.item.confidence!=="confirmed"?[]:[{key:`memory:${result.item.key}`,revision:recordDeliveryRevision(result.item)}]);
       }
@@ -115,8 +115,9 @@ export async function createMemoryTool(service:MemoryService,getContext:()=>Memo
       }
       if(action==="read") {
         if(service.mode(context.permissionSessionId ?? context.sessionId)==="off") throw new Error("本次会话已关闭记忆");
-        const db=await service.readDatabase(),project=await service.selectedProject(context,params.projectId as string|undefined);
-        let item=await db.call("get",String(params.key ?? ""),project?.id);
+        const keyText=String(params.key ?? ""),scopedKeyProject=/^project:([^/]+)\//u.exec(keyText)?.[1];
+        const db=await service.readDatabase(),project=await service.selectedProject(context,(params.projectId as string|undefined) ?? scopedKeyProject);
+        let item=await db.call("get",keyText,project?.id);
         if(!item || (item.kind==="lesson")!==experience) throw new Error("条目不存在或不属于当前范围/类型");
         if(params.revision!==undefined && Number(params.revision)!==item.revision) {
           if(params.history!==true)throw new Error("读取旧修订需要history=true");

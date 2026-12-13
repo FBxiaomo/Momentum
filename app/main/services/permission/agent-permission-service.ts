@@ -1,3 +1,4 @@
+import { usesWindowsMxc } from "../sandbox/windows-mxc-mode";
 import type { PermissionBlock } from "../../../shared/tool-presentation";
 /**
  * Agent 权限服务。
@@ -18,12 +19,14 @@ import {
   isStandardWritableTarget,
   pathHitsAny,
   protectedCredentialPaths,
+  privateMlinControlPaths,
   protectedTargetsForMode,
   type PermissionMode,
 } from "./access-policy";
 import runtimeManifest from "../../../shared/windows-runtime.json";
 import { emHome } from "../../utils/paths";
 import { bindExecutionOwner, createExecutionContext, effectiveWindowsExecutionMode, isPermissionModeTightening, normalizePermissionMode, type ExecutionContext } from "./execution-context";
+import { autoReviewService, reviewBudgetExhausted } from "./auto-review";
 
 type PermissionBehavior = "allow" | "deny";
 type PermissionUpdateDestination = "userSettings" | "projectSettings" | "localSettings" | "session" | "cliArg";
@@ -83,7 +86,9 @@ export class AgentPermissionService {
   ): (toolName: string, input: Record<string, unknown>, options: CanUseToolOptions) => Promise<PermissionResult> {
     return async (toolName, input) => {
       const sid = resolveSessionId ? resolveSessionId(sessionId) : sessionId;
-      const mode = effectiveWindowsExecutionMode(normalizeMode(readCache(sid)?.permissionMode || "auto"));
+      const nominal = normalizeMode(readCache(sid)?.permissionMode || "auto");
+      const mode = effectiveWindowsExecutionMode(nominal);
+      const executionMode = mode;
       const allow = (executionPolicy?: ExecutionContext): PermissionResult => ({
         behavior: "allow",
         updatedInput: input,
@@ -96,10 +101,10 @@ export class AgentPermissionService {
       });
       const deny = (rule: string, operation: string, target: string, detail: string): PermissionResult => ({
         behavior: "deny",
-        block: { kind: "permission_denied", rule, mode, operation, target, detail },
+        block: { kind: "permission_denied", rule, mode: nominal, operation, target, detail },
         message: [
           `操作被阻止：${detail}`,
-          `模式：${permissionModeLabel(mode)}`,
+          `模式：${permissionModeLabel(nominal)}`,
           `操作：${operation}`,
           `目标：${target}`,
           `规则：${rule}`,
@@ -107,8 +112,48 @@ export class AgentPermissionService {
         ].join("\n"),
       });
 
+      /**
+       * 「可放开类」规则的统一出口。
+       * - 标准/只读/完全访问：保持原样直接拒绝（行为不变）。
+       * - 自动审查：先送审；批准返回 null（调用方继续走原 allow 路径），拒绝则返回带更强指令的 deny。
+       */
+      const escalate = async (rule: string, operation: string, target: string, detail: string): Promise<PermissionResult | null> => {
+        if (nominal !== "auto-review") return deny(rule, operation, target, detail);
+        const decision = await autoReviewService.decide({
+          sessionId: sid, toolName, rule, operation, target, detail, input, cwd, mode: nominal,
+        });
+        if (decision.allow) return null;
+        const exhausted = reviewBudgetExhausted(sid);
+        const tail = decision.unavailable
+          ? "审查服务不可用，本次操作未获批准。请用户检查审查模型配置，或自行切换权限档。"
+          : exhausted
+            ? "本轮审查拒绝次数已达上限，本轮终止。"
+            : "不得通过变通手段、间接执行或绕过策略来达到同一目的；只有找到安全性明显更高的替代方案才能继续，否则停止并询问用户。";
+        return {
+          behavior: "deny",
+          message: [
+            `自动审查未放行：${decision.reason || "未给出理由"}`,
+            `操作：${operation}`,
+            `目标：${target}`,
+            `规则：${rule}`,
+            tail,
+            "阶段：执行前",
+          ].join("\n"),
+          block: {
+            kind: "permission_denied", rule, mode: nominal, operation, target,
+            detail: `自动审查拒绝：${decision.reason || "未给出理由"}`,
+          },
+          interrupt: exhausted,
+        };
+      };
+
       const name = toolName.toLowerCase();
       const explicitPaths = extractExplicitPaths(input);
+      // A project session's permission mode is not authority over the private approval store.
+      const privateRoots=privateMlinControlPaths();
+      for(const p of explicitPaths) {
+        if(pathHitsAny(p,privateRoots,cwd)) return deny("core.credential_read","read",p,"Mlin 私人任务和审批记录不向项目工具开放。");
+      }
 
       // 只读档使用纯读白名单，未知工具默认拒绝；不能靠“新增危险工具时记得补黑名单”。
       // 高敏凭据仍禁止读取：工具结果会进入远程模型上下文，模型 API 本身就是外发通道。
@@ -130,7 +175,8 @@ export class AgentPermissionService {
         if (mode !== "full") {
           for (const requested of explicitPaths) {
             if (pathHitsAny(requested, protectedCredentialPaths(), cwd)) {
-              return deny("core.credential_read", "read", requested, "读取高度敏感凭据（标准模式限制，切完全访问可放开）");
+              const gate = await escalate("core.credential_read", "read", requested, "读取高度敏感凭据（标准模式限制，切完全访问可放开）");
+              if (gate) return gate;
             }
           }
         }
@@ -145,24 +191,30 @@ export class AgentPermissionService {
             return deny("core.protected_write", "write", target, "修改系统核心、原始设备或持久化执行配置（完全访问也不允许）");
           }
           if (mode !== "full" && !isStandardWritableTarget(cwd, target)) {
-            return deny("standard.write_scope", "write", target, "写入工作区外文件");
+            const gate = await escalate("standard.write_scope", "write", target, "写入工作区外文件");
+            if (gate) return gate;
           }
         }
         return allow();
       }
 
       if (name === "install_dependency") {
-        if (!isSandboxBypassedForMode(mode)) {
-          const sandbox = await ensureSandbox(cwd, mode);
+        if (!usesWindowsMxc(process.platform, executionMode) && !isSandboxBypassedForMode(executionMode)) {
+          const sandbox = await ensureSandbox(cwd, executionMode);
           if (!sandbox.ok) {
             return deny("backend.sandbox_unavailable", "execute", "install_dependency", `安全执行后端不可用：${sandbox.reason}`);
           }
         }
-        return allow(bindExecutionOwner(createExecutionContext(cwd, mode), sid));
+        return allow(bindExecutionOwner(createExecutionContext(cwd, executionMode), sid));
       }
 
       if (isShellTool(name)) {
         const command = String(input.command || "");
+        const targets=collectCommandTargets(command);
+        for(const raw of [...targets.reads,...targets.writes,...targets.destructive]) {
+          const token=cleanTarget(raw);
+          if(token && pathHitsAny(canonicalCommandPath(token,cwd),privateRoots,cwd)) return deny("core.credential_read","execute",token,"Mlin 私人任务和审批记录不向项目工具开放。");
+        }
         if (!command.trim()) return allow();
         if (isSystemMutationCommand(command)) {
           return deny("core.privileged_operation", "execute", firstCommand(command), "执行提权或系统控制命令（完全访问也不允许）");
@@ -182,19 +234,21 @@ export class AgentPermissionService {
         }
         const outOfScope = mode !== "full" ? findOutOfScopeWriteTarget(command, cwd) : null;
         if (outOfScope) {
-          return deny("standard.write_scope", "write", outOfScope, "写入工作区与开发运行区之外（切完全访问可放开）");
+          const gate = await escalate("standard.write_scope", "write", outOfScope, "写入工作区与开发运行区之外（切完全访问可放开）");
+          if (gate) return gate;
         }
         const secretRead = mode !== "full" ? findProtectedReadTarget(command, cwd) : null;
         if (secretRead) {
-          return deny("core.credential_read", "read", secretRead, "读取高度敏感凭据（标准模式限制，切完全访问可放开）");
+          const gate = await escalate("core.credential_read", "read", secretRead, "读取高度敏感凭据（标准模式限制，切完全访问可放开）");
+          if (gate) return gate;
         }
-        if (!isSandboxBypassedForMode(mode)) {
-          const sandbox = await ensureSandbox(cwd, mode);
+        if (!usesWindowsMxc(process.platform, executionMode) && !isSandboxBypassedForMode(executionMode)) {
+          const sandbox = await ensureSandbox(cwd, executionMode);
           if (!sandbox.ok) {
             return deny("backend.sandbox_unavailable", "execute", firstCommand(command), `安全执行后端不可用：${sandbox.reason}`);
           }
         }
-        return allow(bindExecutionOwner(createExecutionContext(cwd, mode), sid));
+        return allow(bindExecutionOwner(createExecutionContext(cwd, executionMode), sid));
       }
 
       if ((name.startsWith("mcp__") || name === "read_mcp_resource") && explicitPaths.length > 0) {
@@ -204,13 +258,15 @@ export class AgentPermissionService {
         for (const requested of explicitPaths) {
           const target = canonicalPolicyPath(requested, cwd);
           if (readLike && mode !== "full" && pathHitsAny(target, protectedCredentialPaths(), cwd)) {
-            return deny("core.credential_read", "read", target, "读取高度敏感凭据（标准模式限制，切完全访问可放开）");
+            const gate = await escalate("core.credential_read", "read", target, "读取高度敏感凭据（标准模式限制，切完全访问可放开）");
+            if (gate) return gate;
           }
           if (writeLike && pathHitsAny(target, protectedTargets, cwd)) {
             return deny("core.protected_write", "write", target, "修改系统核心、原始设备或持久化执行配置（完全访问也不允许）");
           }
           if (writeLike && mode !== "full" && !isStandardWritableTarget(cwd, target)) {
-            return deny("standard.write_scope", "write", target, "写入工作区外文件");
+            const gate = await escalate("standard.write_scope", "write", target, "写入工作区外文件");
+            if (gate) return gate;
           }
         }
       }
@@ -227,6 +283,7 @@ const normalizeMode = normalizePermissionMode;
 export function permissionModeLabel(mode: PermissionMode): string {
   if (mode === "full") return "完全访问";
   if (mode === "readonly") return "只读";
+  if (mode === "auto-review") return "自动审查";
   return "标准";
 }
 

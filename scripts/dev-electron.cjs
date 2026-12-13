@@ -7,14 +7,41 @@
  * 本脚本用 esbuild JS API 构建 + electron cli 启动,全链路无 cmd 批处理层。
  */
 const { spawn } = require("node:child_process");
+const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
 const esbuild = require("esbuild");
-const { mainOptions, preloadOptions, windowsSandboxWorkerOptions, memoryWorkerOptions, reportBundle } = require("./build.cjs");
+const { mainOptions, preloadOptions, windowsSandboxWorkerOptions, windowsMxcWorkerOptions, memoryWorkerOptions, chatDiagramWorkerOptions, reportBundle } = require("./build.cjs");
 
 const root = path.join(__dirname, "..");
 const node = process.execPath;
 const electronCli = path.join(root, "node_modules", "electron", "cli.js");
+const callerCwd = process.cwd();
+
+/** 透传额外 CLI 参数，并把基于调用方工作目录的相对路径转为绝对路径，避免 spawn(cwd: root) 后错位 */
+function buildForwardArgs(rawArgs) {
+  const forwarded = [];
+  for (let i = 0; i < rawArgs.length; i++) {
+    const arg = rawArgs[i];
+    if (arg === "--open" && rawArgs[i + 1]) {
+      forwarded.push("--open", path.resolve(callerCwd, rawArgs[++i]));
+      continue;
+    }
+    if (arg.startsWith("--open=")) {
+      forwarded.push(`--open=${path.resolve(callerCwd, arg.slice("--open=".length))}`);
+      continue;
+    }
+    if (!arg.startsWith("-")) {
+      const resolved = path.resolve(callerCwd, arg);
+      if (fs.statSync(resolved, { throwIfNoEntry: false })?.isDirectory()) {
+        forwarded.push("--open", resolved);
+        continue;
+      }
+    }
+    forwarded.push(arg);
+  }
+  return forwarded;
+}
 
 async function waitForRenderer() {
   const deadline = Date.now() + 120_000;
@@ -38,15 +65,18 @@ async function main() {
   const results = await Promise.all([
     esbuild.build(mainOptions({ logLevel: "info", metafile: true })),
     esbuild.build(preloadOptions({ logLevel: "info", metafile: true })),
+    esbuild.build(windowsMxcWorkerOptions({ logLevel: "info" })),
     esbuild.build(windowsSandboxWorkerOptions({ logLevel: "info", metafile: true })),
     esbuild.build(memoryWorkerOptions({ logLevel: "info", metafile: true })),
+    esbuild.build(chatDiagramWorkerOptions({ logLevel: "info", metafile: true })),
   ]);
   // 产物 ≥1MiB 时补一行"谁贡献的"（esbuild 的 ⚠️ 只说大小，不说来源）
   reportBundle(results);
 
   // ── 3. 启动 electron(cli.js 内部解析真实二进制并 spawn) ──
   await waitForRenderer();
-  const child = spawn(node, [electronCli, "."], { stdio: "inherit", cwd: root });
+  const forwardArgs = buildForwardArgs(process.argv.slice(2));
+  const child = spawn(node, [electronCli, ".", ...forwardArgs], { stdio: "inherit", cwd: root });
   child.on("exit", (code) => process.exit(code ?? 0));
 }
 

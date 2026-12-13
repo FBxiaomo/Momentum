@@ -4,8 +4,13 @@
  * 消除 agent-service.ts 和 builtin-mcp.ts 中的重复定义。
  */
 
-import { BrowserWindow } from "electron";
+import { BrowserWindow, type WebContents } from "electron";
+import { desktopAudience } from "./session-visibility";
+import { desktopCodec, type DesktopFrame } from "../../shared/desktop-stream";
+
 import { appEventBus, type AppEvent } from "./app-event-bus";
+
+const streams = new WeakMap<WebContents, ReturnType<typeof desktopCodec>>();
 
 /** 已经报过「渲染帧不可用」的 webContents id，避免每个事件都刷一遍同样的日志 */
 const reportedDeadFrames = new Set<number>();
@@ -24,6 +29,8 @@ export function broadcastEvent(channel: string, data: unknown, desktopData = dat
 
 /** Composer state and local preview data can stay on the desktop. */
 export function broadcastDesktop(channel: string, data: unknown): void {
+  const frame = channel === "agent:stream" ? data as DesktopFrame : undefined;
+  const viewers = frame?.partial ? desktopAudience(frame.sessionId) : undefined;
   BrowserWindow.getAllWindows().forEach((win) => {
     // ⚠ isDestroyed() 只判断**窗口对象**，判断不了**渲染帧**：页面重载或渲染进程退出后，
     // 窗口对象还在、帧已经没了，此时 send 会抛
@@ -32,8 +39,19 @@ export function broadcastDesktop(channel: string, data: unknown): void {
     // 不兜的话异常会打断 forEach，排在后面的窗口也一起收不到事件。
     if (win.isDestroyed() || win.webContents.isDestroyed()) return;
     try {
-      win.webContents.send(channel, data);
+      const wc = win.webContents;
+      if (viewers?.size && !viewers.has(wc.id)) return;
+      if (!frame) { wc.send(channel, data); return; }
+      let codec = streams.get(wc);
+      if (!codec) {
+        codec = desktopCodec();
+        streams.set(wc, codec);
+        wc.on("did-start-loading", codec.clear);
+        wc.once("destroyed", () => reportedDeadFrames.delete(wc.id));
+      }
+      wc.send(channel, codec.encode(frame));
     } catch (error) {
+      streams.get(win.webContents)?.clear();
       reportDeadFrame(win.webContents.id, channel, error);
     }
   });

@@ -28,16 +28,44 @@ afterEach(async () => {
 });
 
 describe("localized tab placeholders", () => {
-  it("updates the real tab bar without translating identically named user sessions or files", async () => {
+  it("shows Mlin independently and restores the project prefix for a chat with the same name", () => {
+    const header = () => renderToStaticMarkup(createElement(TabBar, { projectName: "默认" }));
+    const store = useTabStore.getState();
+    store.openTab({ id: "chat", type: "chat", title: "Mlin", sessionId: "regular" });
+    store.openTab({ id: "assistant", type: "chat", title: "Mlin", isMlin: true });
+    expect(header()).toContain(">Mlin</span>");
+    expect(header()).not.toContain("tabbar-project-name");
+
+    store.updateTab("assistant", { sessionId: "primary", title: "小麦" });
+    const assistant = header();
+    expect(assistant).toContain(">小麦</span>");
+    expect(assistant).not.toContain("默认");
+    expect(assistant).not.toContain("tabbar-title-sep");
+
+    store.setActiveTab("chat");
+    const chat = header();
+    expect(chat).toContain(">默认</span>");
+    expect(chat).toContain("tabbar-title-sep");
+    expect(chat).toContain(">Mlin</span>");
+  });
+
+  it("updates the active header title without translating identically named user sessions or files", async () => {
     useTabStore.getState().openTab({ id: "default", type: "chat", title: "新会话", titleKey: "ui.App.newSession", sessionId: "default-session" });
     useTabStore.getState().openSession("user-session", "新会话");
+    const userSessionTabId = useTabStore.getState().tabs.find((tab) => tab.sessionId === "user-session")!.id;
     useTabStore.getState().openTab({ id: "file", type: "file", title: "中文.ts", filePath: "/中文.ts" });
     for (const locale of ["en", "zh-CN", "en"]) {
       await uiI18n.changeLanguage(locale);
-      const html = renderToStaticMarkup(createElement(TabBar));
-      expect(html).toContain(locale === "en" ? ">New session</span>" : ">新会话</span>");
-      expect(html).toContain(">新会话</span>");
-      expect(html).toContain(">中文.ts</span>");
+      useTabStore.getState().setActiveTab("default");
+      const defaultHtml = renderToStaticMarkup(createElement(TabBar, { projectName: "Momentum" }));
+      expect(defaultHtml).toContain(">Momentum</span>");
+      expect(defaultHtml).toContain(locale === "en" ? ">New session</span>" : ">新会话</span>");
+
+      useTabStore.getState().setActiveTab(userSessionTabId);
+      expect(renderToStaticMarkup(createElement(TabBar))).toContain(">新会话</span>");
+
+      useTabStore.getState().setActiveTab("file");
+      expect(renderToStaticMarkup(createElement(TabBar))).toContain(">中文.ts</span>");
     }
   });
 

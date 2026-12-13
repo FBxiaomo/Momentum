@@ -9,6 +9,8 @@
 
 import { readFileSync, existsSync, mkdirSync, unlinkSync, readdirSync, statSync, lstatSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { readdir } from "node:fs/promises";
+import { setImmediate as yieldToMain } from "node:timers/promises";
 import path from "node:path";
 import { emHome } from "../utils/paths";
 import { isSafeSessionId } from "../../shared/session-id";
@@ -19,7 +21,8 @@ const CACHE_DIR = path.join(emHome(), "session-cache");
 
 export interface SessionCache {
   permissionMode: string;
-  /** 会话级模型名（供应商恒为全局当前供应商，2026-10-29 起不再记录 provider） */
+  /** 会话模型由供应商和模型 ID 共同确定。旧缓存可能只有模型 ID。 */
+  provider?: string;
   model?: string;
   /** 本会话用户选过的思考等级——持久化后重开会话不再被全局设置覆盖 */
   thinkingLevel?: string;
@@ -145,8 +148,10 @@ export async function cleanupOrphanCaches(): Promise<number> {
   // Only pre-existing, unchanged files can be removed after asynchronous discovery.
   // Date.now and filesystem mtime are not a reliable shared clock/precision boundary.
   const snapshot = new Map<string, string>();
-  for (const file of readdirSync(CACHE_DIR)) {
+  let scanned = 0;
+  for (const file of await readdir(CACHE_DIR)) {
     if (!file.endsWith(".json") || file.startsWith("__new_")) continue;
+    if (++scanned % 16 === 0) await yieldToMain();
     const fingerprint = cacheFingerprint(path.join(CACHE_DIR, file));
     if (fingerprint) snapshot.set(file, fingerprint);
   }
@@ -154,9 +159,9 @@ export async function cleanupOrphanCaches(): Promise<number> {
   const valid = new Set<string>();
   let complete = true;
   const directories: Array<{ dir: string; files: number }> = [];
-  const walk = (d: string): void => {
+  const walk = async (d: string): Promise<void> => {
     let entries;
-    try { entries = readdirSync(d, { withFileTypes: true }); }
+    try { entries = await readdir(d, { withFileTypes: true }); }
     catch (error) {
       complete = false;
       console.warn(`[session-cache] Session scan incomplete; retaining caches (${(error as NodeJS.ErrnoException).code ?? "unknown"}): ${d}`);
@@ -165,12 +170,12 @@ export async function cleanupOrphanCaches(): Promise<number> {
     let files = 0;
     for (const e of entries) {
       const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p);
+      if (e.isDirectory()) await walk(p);
       else if (e.name.endsWith(".jsonl")) files++;
     }
     if (files) directories.push({ dir: d, files });
   };
-  walk(sessionsRoot);
+  await walk(sessionsRoot);
   if (!complete) return 0;
   // The SDK identifies sessions from headers, including imported/custom IDs and
   // renamed transcript files. Filename guesses cannot prove a cache is orphaned.
@@ -185,7 +190,18 @@ export async function cleanupOrphanCaches(): Promise<number> {
       for (const session of sessions) valid.add(session.id);
     }
   }
-  return purgeOrphanedCaches(valid, true, snapshot);
+  let removed = 0;
+  for (const [name, fingerprint] of snapshot) {
+    if (valid.has(name.slice(0, -5))) continue;
+    if (++scanned % 16 === 0) await yieldToMain();
+    const file = path.join(CACHE_DIR, name);
+    // No asynchronous gap between the final check and deletion.
+    if (existsSync(file) && cacheFingerprint(file) === fingerprint) {
+      unlinkSync(file);
+      removed++;
+    }
+  }
+  return removed;
 }
 
 /**

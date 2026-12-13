@@ -1,0 +1,154 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { uiText, useUiLocale } from "../lib/i18n";
+import { BRAND_BY_PI_ID } from "../lib/provider-brands";
+import { extraModelLabels, officialModelLabels, useSettingsStore } from "../stores/settings-store";
+import { ModelGlyph } from "./ModelGlyph";
+import { navigateMenu } from "./ui/menu";
+
+export type ChooseModel = (model: string, provider?: string) => void | Promise<void>;
+
+function ProviderMark({ preset }: { preset: string }) {
+  const icon = BRAND_BY_PI_ID.get(preset)?.icon;
+  return <span className="provider-mark" aria-hidden="true">
+    {icon ? <img src={icon} alt="" /> : <ModelGlyph size={15} />}
+  </span>;
+}
+
+function Arrow({ direction }: { direction: "back" | "next" | "down" }) {
+  return <svg className="shrink-0" width="15" height="15" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={direction === "back" ? "m15 6-6 6 6 6" : direction === "next" ? "m9 6 6 6-6 6" : "m6 9 6 6 6-6"} />
+  </svg>;
+}
+
+/** 全局目录仅对应默认厂商，独立会话使用自己的官方名称和自定义别名。 */
+export function useProviderLabels(id?: string) {
+  const data = useSettingsStore(s => s.apiProviders);
+  const defaults = useSettingsStore(s => s.modelLabels);
+  const config = id && id !== data?.current ? data?.configs[id] : undefined;
+  const [catalog, setCatalog] = useState<{ id: string; labels: Record<string, string> }>();
+  useEffect(() => {
+    if (!config) return;
+    let alive = true;
+    void officialModelLabels(config).then(labels => {
+      if (alive) setCatalog({ id: config.id, labels });
+    });
+    return () => { alive = false; };
+  }, [config]);
+  if (!id || id === data?.current) return defaults;
+  return { ...(catalog?.id === id ? catalog.labels : {}), ...extraModelLabels(config) };
+}
+
+/** 浏览供应商只改弹层内的状态。选定模型后才由会话执行切换。 */
+export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelChange, onReselect, children }: {
+  chatModel: string;
+  providerId?: string;
+  modelLabels?: Record<string, string>;
+  onModelChange: ChooseModel;
+  onReselect: () => void;
+  children: ReactNode;
+}) {
+  useUiLocale();
+  const data = useSettingsStore(s => s.apiProviders);
+  const available = useSettingsStore(s => s.availableModels);
+  const [preview, setPreview] = useState<string>();
+  const [directory, setDirectory] = useState(false);
+  const [query, setQuery] = useState("");
+  const [pending, setPending] = useState(false);
+  const section = useRef<HTMLDivElement>(null);
+  const providers = Object.values(data?.configs ?? {});
+  const current = providerId ?? data?.current ?? undefined;
+  const provider = (preview && data?.configs[preview]) || (current && data?.configs[current]) || providers[0];
+  const browsing = !!provider && provider.id !== current;
+  const models = provider?.models ?? available;
+  const previewLabels = useProviderLabels(browsing || !modelLabels ? provider?.id : undefined);
+  const names = browsing || !modelLabels ? previewLabels : modelLabels;
+  const title = uiText("ui.ChatInput.providers");
+  const search = uiText(directory ? "ui.ChatInput.filterProviders" : "ui.ChatInput.filterModels");
+  const filter = query.trim().toLowerCase();
+  const matches = (name: string, id: string) => !filter || name.toLowerCase().includes(filter) || id.toLowerCase().includes(filter);
+  const rows = directory ? providers.filter(p => matches(p.name, p.id)) : [];
+  const options = directory ? [] : models.filter(id => matches(names[id] ?? id, id));
+
+  useEffect(() => {
+    const panel = section.current;
+    if (!panel || pending) return;
+    const target = panel.querySelector<HTMLElement>('[aria-selected="true"], [aria-current="true"]')
+      ?? panel.querySelector<HTMLElement>(".model-thinking-list button") ?? panel.querySelector("button");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "nearest" });
+  }, [directory, provider?.id, pending]);
+
+  function showDirectory(show: boolean) {
+    setQuery("");
+    setDirectory(show);
+  }
+
+  async function select(id: string) {
+    if (pending) return;
+    if (!browsing && id === chatModel) return onReselect();
+    setPending(true);
+    try {
+      await onModelChange(id, provider?.id);
+      setQuery("");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <>
+    <div ref={section} className="model-thinking-section" aria-busy={pending} onKeyDown={event => {
+      if (event.key === "Escape" && (query || directory || browsing)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (query) setQuery("");
+        else if (directory) showDirectory(false);
+        else setPreview(undefined);
+      }
+    }}>
+      {provider && <button type="button" className="md-menu-item provider-switch" disabled={pending}
+        aria-label={directory ? uiText("common.back") : title + " · " + provider.name}
+        title={directory ? uiText("common.back") : provider.name} onClick={() => showDirectory(!directory)}>
+        {directory ? <Arrow direction="back" /> : <ProviderMark preset={provider.presetId} />}
+        <span className="truncate flex-1">{directory ? title : provider.name}</span>
+        <span className="provider-count">{directory ? providers.length : models.length}</span>
+        {!directory && <Arrow direction="down" />}
+      </button>}
+      {(directory ? providers.length : models.length) > 7 && <input type="search" className="provider-search"
+        placeholder={search} aria-label={search} value={query} disabled={pending}
+        onChange={event => setQuery(event.target.value)} onKeyDown={event => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          const buttons = section.current?.querySelectorAll<HTMLButtonElement>(".model-thinking-list button");
+          buttons?.[event.key === "ArrowDown" ? 0 : buttons.length - 1]?.focus();
+        }} />}
+      <div key={directory ? "providers" : "models-" + provider?.id} className="model-thinking-list"
+        role={directory ? "group" : "listbox"} onKeyDown={navigateMenu} aria-label={directory ? title : uiText("settings.providers")}>
+        {rows.map(p => <button key={p.id} type="button" className="md-menu-item provider-row" title={p.name}
+          aria-current={p.id === provider?.id} onClick={() => { setPreview(p.id); showDirectory(false); }}>
+          <ProviderMark preset={p.presetId} />
+          <span className="truncate flex-1">{p.name}</span>
+          {p.id === current && <span className="provider-current">{uiText("ui.ProviderSettings.current")}</span>}
+          <span className="provider-count">{p.models.length}</span>
+          <Arrow direction="next" />
+        </button>)}
+        {options.map(id => {
+          const selected = !browsing && id === chatModel;
+          return <button key={id} type="button" role="option" aria-selected={selected} disabled={pending}
+            title={names[id] ?? id} className="md-menu-item model-thinking-option" onClick={() => void select(id)}>
+            <span className="truncate">{names[id] ?? id}</span>
+            {selected && <svg className="shrink-0 text-accent" width="14" height="14" viewBox="0 0 24 24"
+              fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"
+              aria-label={uiText("ui.ChatInput.selected")}><path d="m5 12 4 4L19 6" /></svg>}
+          </button>;
+        })}
+        {!rows.length && !options.length && <div className="model-thinking-empty" role="status">
+          {uiText(filter ? "ui.ChatInput.noMatches" : "ui.ChatInput.noModelsAvailable")}
+        </div>}
+      </div>
+    </div>
+    {!directory && (browsing
+      ? models.length > 0 && <div className="provider-hint">{uiText("ui.ChatInput.providerHint")}</div>
+      : children)}
+  </>;
+}

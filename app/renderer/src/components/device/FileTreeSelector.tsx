@@ -99,7 +99,7 @@ function ChevronIcon({ expanded }: { expanded: boolean }): JSX.Element {
       strokeWidth="2.5"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className={`shrink-0 text-text-muted transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
+      className={`shrink-0 text-text-muted transition-transform duration-spatial-fast ease-spatial-fast ${expanded ? "rotate-90" : ""}`}
     >
       <polyline points="9 6 15 12 9 18" />
     </svg>

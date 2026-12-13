@@ -33,7 +33,7 @@ export function SystemCard({ message }: { message: DisplayMessage }): React.Reac
 
   return (
     <div className="system-card">
-      <button type="button" className="system-head" disabled={!collapsible}
+      <button type="button" className="system-head" aria-expanded={collapsible ? open : undefined} disabled={!collapsible}
         onClick={() => setOpen((value) => !value)}>
         <SystemKindIcon kind={kind} color={isError ? (message.systemTone === 'warn' ? 'var(--warning)' : 'var(--danger)') : undefined} />
         {!!status && <span className={`system-status-dot ${toneClass}`} aria-hidden="true" />}

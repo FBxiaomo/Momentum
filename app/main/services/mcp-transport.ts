@@ -1,3 +1,4 @@
+import { usesWindowsMxc } from "./sandbox/windows-mxc-mode";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
@@ -5,6 +6,7 @@ import type { AuthProvider, JsonRpcMessage, McpTransport } from "@earendil-works
 import type { McpServerEntry } from "@earendil-works/pi-coding-agent";
 import { ensureSandbox, isSandboxBypassedForMode, wrapForSandbox } from "./sandbox/manager";
 import { bindExecutionOwner, createExecutionContext, type PermissionMode } from "./permission/execution-context";
+import { sanitizeInheritedEnvironment } from "./permission/env-sanitizer";
 import { codegraphEnvironment, codegraphInvocation } from "../utils/codegraph-command";
 import { isPlaywrightMcpInvocation, playwrightMcpArgs } from "../utils/playwright-mcp";
 
@@ -103,9 +105,10 @@ export class ProtectedMcpTransport implements McpTransport {
           context.environment.PWTEST_SOCKETS_DIR = context.environment.TMPDIR;
         }
         const isCodegraph = /^(codegraph|codegraph\.cmd)$/i.test(config.command);
+        const hostEnv = sanitizeInheritedEnvironment(process.env, { scope: mode === "full" ? "provider" : "strict" });
         // Preserve managed/runtime PATH entries, but locate host installations before the
         // sandbox's APPDATA/LOCALAPPDATA redirection takes effect.
-        const resolvedEnv = isCodegraph ? codegraphEnvironment({ ...process.env, ...config.env, PATH: context.environment.PATH }) : undefined;
+        const resolvedEnv = isCodegraph ? codegraphEnvironment({ ...hostEnv, ...config.env, PATH: context.environment.PATH }) : undefined;
         if (resolvedEnv) context.environment.PATH = resolvedEnv.PATH;
         const createBrowserProfile = process.platform === "win32" ? () => {
           // Chrome remote debugging requires an explicit non-default profile.
@@ -114,20 +117,36 @@ export class ProtectedMcpTransport implements McpTransport {
         } : undefined;
         const invocation = isCodegraph ? codegraphInvocation(config.command, config.args ?? [], resolvedEnv!) : {
           command: config.command,
-          args: playwrightMcpArgs(config.command, config.args, { ...process.env, ...config.env }, createBrowserProfile),
+          args: playwrightMcpArgs(config.command, config.args, { ...hostEnv, ...config.env }, createBrowserProfile),
           shellCommand: undefined,
         };
-        if (!isSandboxBypassedForMode(mode)) {
+        if (!usesWindowsMxc(process.platform, mode) && !isSandboxBypassedForMode(mode)) {
           const initialized = await ensureSandbox(this.options.cwd, mode);
           if (!initialized.ok) throw new Error(`MCP 安全执行后端不可用：${initialized.reason}`);
         }
         this.check(mode);
         const spec = await wrapForSandbox([invocation.shellCommand ?? invocation.command, ...(invocation.args ?? [])].map(shellQuote).join(" "), { context, signal: this.preparation.signal,
+          ...(process.platform === "win32" && mode !== "full" ? { windowsArgv: [invocation.command, ...(invocation.args ?? [])] as [string, ...string[]] } : {}),
           approvedBrowserMcp: !!this.options.validate && isPlaywrightMcpInvocation(config.command, config.args),
         });
         this.release = spec.release;
         this.check(mode);
-        this.inner = new StdioTransport({
+        if (spec.kind === "managed") {
+          const { PipeTransport } = await import("@earendil-works/pi-mcp");
+          this.inner = new PipeTransport({
+            open: async ({ onStdout, onStderr }) => {
+              const check = () => this.check(mode);
+              check();
+              const child = await spec.start(spec.env, path.resolve(this.options.cwd, config.cwd ?? "."), this.preparation.signal, check);
+              child.stdout?.on("data", onStdout);
+              child.stderr?.on("data", onStderr);
+              child.stdin?.on("error", () => {});
+              const close = () => { child.kill(); };
+              try { check(); } catch (error) { close(); throw error; }
+              return { write: data => { child.stdin?.write(data); }, closeStdin: () => child.stdin?.end(), close, exited: child.exited };
+            },
+          });
+        } else this.inner = new StdioTransport({
           command: spec.kind === "argv" ? spec.argv[0]! : "/bin/sh",
           args: spec.kind === "argv" ? spec.argv.slice(1) : ["-c", spec.command],
           env: spec.env as Record<string, string>, inheritEnv: false,

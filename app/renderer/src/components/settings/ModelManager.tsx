@@ -1,18 +1,8 @@
 import { thinkingLevelLabel } from "../../lib/thinking-options";
 import { uiText, useUiLocale } from "../../lib/i18n";
-/**
- * 自添加模型管理区（供应商表单内）——输入框添加 + 列表行选中编辑。
- *
- * 数据落点：
- *   自添加模型 → ProviderConfig.extraModels（string = 仅 ID 待补参数；对象 = 显式声明，窗口/输出必填）
- *   官方目录模型不进管理区（不可编辑），只在默认/子 Agent 下拉里可选；
- *   modelOverrides 不再有 UI 写入点，存量值由 ProviderSettings 原样透传。
- *
- * id / name 与 SDK Model 一一对应(2026-09-09 语义反转后):id = 请求标识、name = 显示名、
- *   无别名。界面显示一律 name(官方模型显示目录 name);请求只发 id。
- */
+/** 官方目录与自定义模型共用搜索和默认选择。仅自定义模型可编辑参数。 */
 
-import { useState } from "react";
+import { useEffect, useImperativeHandle, useState, type Ref } from "react";
 import { normalizeExtraModels } from "@shared/platform-presets";
 import type { ExtraModelCapability } from "@shared/platform-presets";
 import { THINKING_ORDER, type ThinkingLevelValue } from "@shared/thinking-levels";
@@ -60,7 +50,7 @@ function presetOf(value: number, presets: SelectOption[]): { sel: string; custom
 function resolveTokens(selected: string, custom: string): number | undefined {
   if (!selected) return undefined;
   const value = Number(selected === "custom" ? custom : selected);
-  return Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
+  return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
 /** 勾选的档位 → thinkingLevelMap（未勾选写 null = 该档不可用；已勾选沿用原有标识，缺省用档位名） */
@@ -106,33 +96,44 @@ interface Draft {
   levelsTouched: boolean;
 }
 
+export type ModelEdits = { extraModels: Array<string | ExtraModelCapability>; model: string };
 export interface ModelManagerProps {
+  resolveRef: Ref<() => ModelEdits | undefined>;
+  onEditing: (editing: boolean) => void;
+  onDirty: () => void;
+  fallbackIds: string[];
   isCustom: boolean;
   /** 官方目录（内置供应商）；null = 尚未加载。用于添加时重名拦截 */
   officialModels: OfficialModelInfo[] | null;
-  /** 当前默认模型（SDK id）——仅用于改名/删除时的默认选择联动（数据层），列表展示不与它联动 */
+  /** 供应商的默认模型 ID。 */
   defaultModel: string;
   extraModels: Array<string | ExtraModelCapability>;
-  /** 每行模型支持的思考档位（agent:getModelThinkingSupport）；null = 未知 */
-  modelSupports: Record<string, string[] | null>;
+  providerId: string;
   onDefaultModelChange: (sdkId: string) => void;
   onChange: (next: { extraModels: Array<string | ExtraModelCapability> }) => void;
 }
 
 export function ModelManager({
-  isCustom, officialModels, defaultModel, extraModels, modelSupports,
+  isCustom, officialModels, defaultModel, extraModels, providerId, resolveRef, onEditing, onDirty, fallbackIds,
   onDefaultModelChange, onChange,
 }: ModelManagerProps): JSX.Element {
   useUiLocale();
-  const [newId, setNewId] = useState("");
-  const [newName, setNewName] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [original, setOriginal] = useState<Draft | null>(null);
 
   const officialById = new Map((officialModels ?? []).map((m) => [m.id, m]));
-  /** 该模型支持的档位（未知 → null，表单按全部档位展示） */
-  const supportOf = (sdkId: string): string[] | null =>
-    (modelSupports[sdkId] ?? null)?.filter((l) => l !== "off") ?? null;
+  const editingId = draft?.editingId;
+  useEffect(() => {
+    if (!editingId) return;
+    let alive = true;
+    void window.electronAPI.agent.getModelThinkingSupport(editingId, providerId).then(levels => {
+      if (!alive || !levels) return;
+      setDraft(prev => prev && prev.editingId === editingId && !prev.levelsTouched
+        ? { ...prev, levels: levels.filter(level => level !== "off") } : prev);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [editingId, providerId]);
 
   const rows: ModelRow[] = normalizeExtraModels(extraModels).map((n) => ({
     id: n.id, name: n.name, entry: n.entry, raw: n.raw, legacy: !n.entry,
@@ -151,44 +152,26 @@ export function ModelManager({
       // 未声明档位时 SDK 默认全档可用（标识即档位名），按此回填
       levels: entry?.thinkingLevelMap
         ? Object.entries(entry.thinkingLevelMap).filter(([, v]) => v !== null).map(([k]) => k)
-        : (supportOf(row.id) ?? [...LEVELS]),
-      levelsTouched: false,
+        : [...LEVELS],
+      levelsTouched: !!entry?.thinkingLevelMap,
     };
   };
 
-  /** 添加：一次一个（ID 与名称都必填）。追加 { id, name } 对象——名称当场持久化
-   *  （参数/档位由编辑表单补填，未补填前保存供应商会被必填校验拦截） */
-  const addModel = () => {
-    const id = newId.trim();
-    if (!id) { toast(uiText("ui.ModelManager.enterAModelId")); return; }
-    const nm = newName.trim();
-    if (!nm) { toast(uiText("ui.ModelManager.enterAModelName")); return; }
-    if (rows.some((r) => r.id === id)) { toast(uiText("ui.ModelManager.modelIdAlreadyExists", { v0: id })); return; }
-    if (!isCustom && officialById.has(id)) { toast(uiText("ui.ModelManager.isAnOfficialModelNoNeedTo", { v0: id })); return; }
-    // 同一对象既进数组又作 row.raw——删除时按引用匹配(e === raw)
-    const entry: ExtraModelCapability = { id, name: nm };
-    const row: ModelRow = { id, name: nm, raw: entry, legacy: false };
-    onChange({ extraModels: [...extraModels, entry] });
-    setEditingId(id);
-    setDraft(draftOf(row));
-    setNewId("");
-    setNewName("");
-  };
-
   const selectRow = (row: ModelRow) => {
-    setEditingId(row.id);
-    setDraft(draftOf(row));
+    onEditing(true);
+    const next = draftOf(row);
+    setOriginal(next);
+    setDraft(next);
   };
-
-  const closeEdit = () => { setEditingId(null); setDraft(null); };
-
-  /** 保存：string 条目替换为显式对象条目（ID / 名称 / 窗口 / 输出必填，数据层不推断） */
-  const saveDraft = () => {
-    if (!draft) return;
+  const closeEdit = () => { onEditing(false); setDraft(null); };
+  const resolveDraft = (): ModelEdits | undefined => {
+    if (!draft || (draft.editingId && original && draft.id === original.id && draft.name === original.name
+        && draft.ctx === original.ctx && draft.ctxCustom === original.ctxCustom && draft.maxOut === original.maxOut
+        && draft.maxOutCustom === original.maxOutCustom && draft.reasoning === original.reasoning && draft.vision === original.vision
+        && (!draft.levelsTouched || draft.levels === original.levels))) return { extraModels, model: defaultModel };
     const id = draft.id.trim();
-    const name = draft.name.trim();
+    const name = draft.name.trim() || id;
     if (!id) { toast(uiText("ui.ModelManager.enterAModelId")); return; }
-    if (!name) { toast(uiText("ui.ModelManager.enterAModelName")); return; }
     const ctx = resolveTokens(draft.ctx, draft.ctxCustom);
     const maxOut = resolveTokens(draft.maxOut, draft.maxOutCustom);
     if (!ctx) { toast(uiText("ui.ModelManager.enterTheContextWindowSize")); return; }
@@ -216,12 +199,21 @@ export function ModelManager({
     if (draft.levelsTouched || prevEntry?.thinkingLevelMap) {
       entry.thinkingLevelMap = buildLevelMap(draft.levels, prevEntry?.thinkingLevelMap);
     }
-    onChange({
+    return {
       extraModels: editingRow
-        ? extraModels.map((e) => (e === editingRow.raw ? entry : e))
+        ? extraModels.map(e => e === editingRow.raw ? entry : e)
         : [...extraModels, entry],
-    });
-    if (defaultModel === draft.editingId) onDefaultModelChange(id);
+      model: !defaultModel || defaultModel === draft.editingId ? id : defaultModel,
+    };
+  };
+
+  useImperativeHandle(resolveRef, () => resolveDraft);
+  const saveDraft = () => {
+    const next = resolveDraft();
+    if (!next) return;
+    onChange(next);
+    onDefaultModelChange(next.model);
+    setFilter("");
     closeEdit();
   };
 
@@ -231,64 +223,59 @@ export function ModelManager({
     if (removeRaws.size === 0) { closeEdit(); return; }
     onChange({ extraModels: extraModels.filter((e) => !removeRaws.has(e)) });
     const row = rows.find((r) => r.id === draft.editingId);
-    if (row && defaultModel === row.id) onDefaultModelChange("");
+    if (row && defaultModel === row.id) onDefaultModelChange(choices.find(item => item.id !== row.id)?.id ?? "");
     closeEdit();
   };
 
   const reasoningOff = draft ? draft.reasoning === false : false;
 
+  const official = isCustom ? [] : officialModels ?? fallbackIds.map(id => ({ id, name: id, contextWindow: 0 }));
+  const customIds = new Set(rows.map(row => row.id));
+  const choices = [
+    ...rows.map(row => ({ id: row.id, name: row.name, row, contextWindow: row.entry?.contextWindow })),
+    ...official.filter(item => !customIds.has(item.id)).map(item => ({ ...item, row: undefined })),
+  ];
+  const visible = choices.filter(item => (item.name + " " + item.id).toLowerCase().includes(filter.trim().toLowerCase()));
+  const current = choices.find(item => item.id === defaultModel);
   return (
-    <div className="space-y-2">
-      <label className="text-xs text-text-secondary block">{uiText("ui.ModelManager.customModels")}</label>
-
-      {/* 添加：唯一入口，一次一个，追加到列表（也出现在默认模型下拉里） */}
-      <div className="flex items-end gap-2">
-        <label className="flex-1 min-w-0">
-          <span className="text-[length:var(--text-2xs)] text-text-secondary block mb-1">{uiText("ui.ModelManager.modelId")}</span>
-          <input
-            className="em-input em-input-compact w-full h-8 px-2.5 text-xs text-text-primary"
-            placeholder={uiText("ui.ModelManager.eGDeepseekV4Flash")}
-            value={newId}
-            onChange={(e) => setNewId(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addModel(); } }}
-          />
-        </label>
-        <label className="flex-1 min-w-0">
-          <span className="text-[length:var(--text-2xs)] text-text-secondary block mb-1">{uiText("ui.ModelManager.modelName")}</span>
-          <input
-            className="em-input em-input-compact w-full h-8 px-2.5 text-xs text-text-primary"
-            placeholder={uiText("ui.ModelManager.eGDeepseekV4")}
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addModel(); } }}
-          />
-        </label>
-        <button
-          type="button"
-          className="settings-action"
-          onClick={addModel}
-        >{uiText("ui.TodoButton.add")}</button>
-      </div>
-
-      {/* 编辑模型选择:下拉列出全部自添加模型,选中即在下方展示参数;与默认模型选择互不联动 */}
-      {rows.length > 0 && (
-        <Select
-          block
-          className="[&>button]:h-8 [&>button]:text-xs"
-          placeholder={uiText("ui.ModelManager.chooseAModelToEdit")}
-          value={editingId ?? ""}
-          onChange={(v: string) => {
-            const row = rows.find((r) => r.id === v);
-            if (row) selectRow(row); else closeEdit();
-          }}
-          options={rows.map((r) => ({ value: r.id, label: r.name }))}
-        />
-      )}
+    <div className="catalog-manager">
+      {!draft && <>
+        {current && <div className="catalog-default"><span>{uiText("ui.ProviderSettings.defaultModel")}</span>
+          <strong className="truncate" title={current.id}>{current.name}</strong></div>}
+        <div className="catalog-actions">
+          {choices.length > 0 && <input type="search" className="em-input em-input-compact flex-1 min-w-0"
+            value={filter} placeholder={uiText("ui.ChatInput.filterModels")} aria-label={uiText("ui.ChatInput.filterModels")}
+            onChange={e => setFilter(e.target.value)} />}
+          <button className="settings-action" type="button"
+            onClick={() => selectRow({ id: "", name: "", raw: "", legacy: false })}>＋ {uiText("ui.catalog.manual")}</button>
+        </div>
+        {choices.length === 0 ? <div className="catalog-empty">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+            <path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5" />
+          </svg>
+          <strong>{uiText("ui.ProviderSettings.noModelsAvailable")}</strong>
+          <p>{uiText("ui.catalog.empty")}</p>
+        </div> : <div className="catalog-list">
+          {visible.map(item => <div className="catalog-line" key={item.id} data-selected={item.id === defaultModel}>
+            <button type="button" className="catalog-name" aria-pressed={item.id === defaultModel}
+              title={uiText("ui.catalog.makeDefault") + " · " + item.id}
+              onClick={() => { onDirty(); onDefaultModelChange(item.id); }}>
+              <strong>{item.name}</strong>
+              {item.name !== item.id && <small>{item.id}</small>}
+            </button>
+            <small>{item.contextWindow ? Math.round(item.contextWindow / 1000) + "K" : uiText("ui.catalog.missing")}</small>
+            {item.row && <button type="button" className="settings-action settings-action--compact" data-tone="quiet"
+              onClick={() => selectRow(item.row!)}>{uiText("menu.edit")}</button>}
+          </div>)}
+          {!visible.length && <p className="catalog-note">{uiText("ui.ChatInput.noMatches")}</p>}
+        </div>}
+        {choices.length > 0 && <p className="catalog-note">{uiText("ui.catalog.makeDefault")}</p>}
+      </>}
 
       {/* 参数编辑表单：唯一编辑入口（保存 / 取消 / 删除） */}
       {draft && (
-        <div className="space-y-2 px-0.5 pt-1">
-          <span className="text-[length:var(--text-2xs)] font-medium text-text-secondary">{uiText("ui.ModelManager.editModel")}</span>
+        <div className="catalog-editor" onChange={onDirty} onClickCapture={event => { if ((event.target as Element).closest('[role="checkbox"], label.cursor-pointer')) onDirty(); }}>
+          <strong>{uiText(draft.editingId ? "ui.ModelManager.editModel" : "ui.catalog.manual")}</strong>
 
           <div className="grid grid-cols-2 gap-2">
             <div>
@@ -302,10 +289,10 @@ export function ModelManager({
               <p className="text-[length:var(--text-2xs)] text-text-muted mt-1">{uiText("ui.ModelManager.identifierSentToTheProvider")}</p>
             </div>
             <div>
-              <label className="text-[length:var(--text-2xs)] text-text-secondary block mb-1 em-required">{uiText("ui.ModelManager.modelName")}</label>
+              <label className="text-[length:var(--text-2xs)] text-text-secondary block mb-1">{uiText("ui.ModelManager.modelName")}</label>
               <input
                 className="em-input em-input-compact w-full h-8 px-2.5 text-xs text-text-primary"
-                placeholder={uiText("ui.ModelManager.eGDeepseekV4")}
+                placeholder={draft.id || uiText("ui.catalog.optional")}
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />
@@ -321,7 +308,7 @@ export function ModelManager({
                   className="shrink-0 [&>button]:h-8 [&>button]:text-xs"
                   placeholder={uiText("ui.ModelManager.choose")}
                   value={draft.ctx}
-                  onChange={(v: string) => setDraft({ ...draft, ctx: v })}
+                  onChange={(v: string) => { onDirty(); setDraft({ ...draft, ctx: v }); }}
                   options={CTX_PRESETS}
                 />
                 {draft.ctx === "custom" && (
@@ -341,7 +328,7 @@ export function ModelManager({
                   className="shrink-0 [&>button]:h-8 [&>button]:text-xs"
                   placeholder={uiText("ui.ModelManager.choose")}
                   value={draft.maxOut}
-                  onChange={(v: string) => setDraft({ ...draft, maxOut: v })}
+                  onChange={(v: string) => { onDirty(); setDraft({ ...draft, maxOut: v }); }}
                   options={MAX_OUT_PRESETS}
                 />
                 {draft.maxOut === "custom" && (
@@ -416,7 +403,7 @@ export function ModelManager({
             <button
               type="button"
               className="settings-action" data-tone="danger"
-              onClick={deleteModel}
+              style={{ visibility: draft.editingId ? "visible" : "hidden" }} onClick={deleteModel}
             >{uiText("ui.AgentTemplateSettings.delete")}</button>
             <div className="flex gap-2">
               <button
@@ -426,9 +413,9 @@ export function ModelManager({
               >{uiText("common.cancel")}</button>
               <button
                 type="button"
-                className="settings-action btn-accent"
+                className="settings-action" data-tone="accent"
                 onClick={saveDraft}
-              >{uiText("ui.AgentTemplateSettings.save")}</button>
+              >{uiText("ui.catalog.apply")}</button>
             </div>
           </div>
         </div>

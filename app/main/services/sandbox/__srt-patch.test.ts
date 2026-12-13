@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -28,10 +27,10 @@ describe("sandbox-runtime 补丁", () => {
   });
 
   it("修复未改变具体目录的语义（标准模式那一侧不能被带坏）", () => {
-    const within = compileIsWithinAllowedWrite(["/workspace", path.join(os.tmpdir(), "rt")]);
+    const within = compileIsWithinAllowedWrite(["/workspace", "/tmp/em-rt"]);
     expect(within("/workspace/a/b")).toBe(true);
     expect(within("/workspace")).toBe(true);
-    expect(within(path.join(os.tmpdir(), "rt", "home"))).toBe(true);
+    expect(within("/tmp/em-rt/home")).toBe(true);
     expect(within("/etc/passwd")).toBe(false);
     // 前缀相似但不是子路径：不能误判为"在内"
     expect(within("/workspacex/a")).toBe(false);

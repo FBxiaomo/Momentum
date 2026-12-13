@@ -62,7 +62,7 @@ export function CollaborationModePicker({ modes, selected, onChange, disabled, a
       {names.length > 1 && <span className="shrink-0">+{names.length - 1}</span>}
       <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor"
         strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
-        className="block shrink-0 text-text-secondary"><path d="M2 3.5l3 3 3-3" /></svg>
+        className="md-select-arrow block shrink-0 text-text-secondary"><path d="M2 3.5l3 3 3-3" /></svg>
     </button>
     {open && <ComposerPopover anchor={trigger} panel={panel} onDismiss={dismiss} id={panelId} aria-label={uiText("collaboration.title")}
       className="w-max p-1.5"
@@ -84,7 +84,7 @@ export function CollaborationModePicker({ modes, selected, onChange, disabled, a
         const name = modeDisplay(mode, "name"), scenario = modeDisplay(mode, "scenario");
         return <button type="button" key={mode.id} data-mode-id={mode.id} role="checkbox" aria-checked={checked}
           aria-label={name} aria-description={scenario || undefined} disabled={disabled} onClick={toggle}
-          className={`composer-option flex w-full min-w-0 items-center gap-2.5 rounded-[var(--radius-md)] px-2.5 py-2 text-left whitespace-nowrap transition-colors hover:bg-surface-hover ${checked ? "bg-accent-subtle" : ""}`}>
+          className="md-menu-item composer-option min-w-0 whitespace-nowrap">
           <span className={`flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border ${checked ? "border-accent bg-accent text-text-inverse" : "border-border bg-surface"}`} aria-hidden="true">
             {checked && <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M1.8 5.2l2.1 2.1L8.2 2.9" /></svg>}
           </span>

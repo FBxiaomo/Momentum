@@ -1,6 +1,13 @@
 /** Memory contracts shared by the host, tools and settings. */
 export const MEMORY_KINDS = ["background", "preference", "attention", "activity", "decision", "lesson"] as const;
 export type MemoryKind = typeof MEMORY_KINDS[number];
+/** 允许从全局记忆只读共享给项目的全局语义记忆类型（用户偏好、通用背景/低敏稳定事实）。 */
+export const GLOBAL_SHARED_SEMANTIC_KINDS = ["preference", "background"] as const;
+/** 情景记忆类型：严格按作用域/项目隔离，绝不跨项目，也绝不从全局泄漏到项目。 */
+export const EPISODIC_MEMORY_KINDS = ["activity", "attention"] as const;
+export function isGlobalSharedSemanticKind(kind: MemoryKind): boolean {
+  return kind === "preference" || kind === "background";
+}
 export type MemoryConfidence = "confirmed" | "unconfirmed";
 export type MemoryLifecycle = "active" | "archived";
 export type MemoryMode = "record" | "use" | "off";
@@ -148,10 +155,22 @@ export interface MemoryStatus {
 
 export interface MemoryDocument {file:string;content:string;hash:string}
 export interface MemoryView { settings:MemorySettings; status:MemoryStatus; projectId?:string; ready?:boolean; }
+export interface KnowledgeRevision {
+  revision: number;
+  text: string;
+  details?: string;
+  updatedAt: number;
+  sources: Array<Pick<MemorySource, "type" | "sessionId" | "entryId" | "deleted">>;
+}
+
 export interface MemoryApi {
+  searchKnowledge(input: { query: string; projectId?: string; history?: boolean; offset?: number }): Promise<MemoryPage>;
+  knowledgeRevisions(key: string, projectId?: string): Promise<KnowledgeRevision[]>;
   onChanged(callback:(settings?:MemorySettings,session?:{sessionId:string;mode:MemoryMode})=>void):()=>void;
   state(projectPath?:string):Promise<MemoryView>;
   configure(patch:Partial<Pick<MemorySettings,"enabled"|"background">>):Promise<MemorySettings>;
-  readDocument():Promise<MemoryDocument>;
+  readDocument(projectId?:string):Promise<MemoryDocument>;
+  readEditableDocument(projectId?:string): Promise<MemoryDocument>;
+  saveDocument(content: string, hash: string, projectId?: string): Promise<MemoryDocument>;
   sessionMode(sessionId:string,mode?:MemoryMode):Promise<MemoryMode>;
 }

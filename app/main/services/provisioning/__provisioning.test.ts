@@ -329,7 +329,7 @@ describe("Windows 环境探测（平台注入 + srt 打桩）", () => {
   it("状态探测带上 srtWin；手动命令是单行、钉住包内版本", async () => {
     srtHarness.exe = packagedSrtFixture("9.9.9");
 
-    const report = await probeEnvironment({ platform: "win32" });
+    const report = await probeEnvironment({ legacyWindowsSandbox: true, platform: "win32" });
     const item = report.items.find((i) => i.id === "winSandbox");
 
     // ① 调用形态（漏传 srtWin 时这里会变成 [{}]，真机上则直接抛）
@@ -346,7 +346,7 @@ describe("Windows 环境探测（平台注入 + srt 打桩）", () => {
 describe("Windows portable command runtime", () => {
   it.each(["ready", "missing", "broken"] as const)("reports actual runtime state %s with an offline repair action", async status => {
     const runtimeProbe = vi.fn(async () => ({ status, detail: "runtime check", version: "git version fixture" }));
-    const report = await probeEnvironment({ platform: "win32", runtimeProbe });
+    const report = await probeEnvironment({ legacyWindowsSandbox: true, platform: "win32", runtimeProbe });
     const runtime = report.items.find(item => item.id === "windowsRuntime");
     expect(runtimeProbe).toHaveBeenCalledOnce();
     expect(runtime?.required).toBe(true);

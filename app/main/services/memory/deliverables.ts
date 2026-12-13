@@ -16,8 +16,10 @@ import { describeEvidence, type ProjectEvidence } from "./project-evidence";
 import { renderSessionFallback, worthRemembering, type SessionDigest } from "./session-digest";
 
 export interface DeliverableInput {
-  /** 已按范围/资格筛选的主 MEMORY.md；不可传用户界面的原始全文，缺文件传 null。 */
+  /** 已按范围/资格筛选的当前作用域主 MEMORY.md（项目内仅含本项目记忆，助手内仅含全局记忆）。 */
   memory?: string | null;
+  /** 项目会话附带的只读全局语义记忆（仅 preference / background，绝不含全局情景记忆）。 */
+  globalSemanticMemory?: string | null;
   projectName?: string;
   /** 项目内 `开发记录.md` 全文；不存在传 null。 */
   developLog?: string | null;
@@ -41,8 +43,15 @@ export const KEY_MACHINE = "machine";
 
 export function recordDeliveryRevision(item:Pick<MemoryRecord,"text"|"details"|"summary"|"memoryDate">):string {return indexedDeliveryRevision(hashText(JSON.stringify([item.text,item.details ?? null,item.summary ?? null])),item.memoryDate);}
 export function indexedDeliveryRevision(bodyHash:string,memoryDate?:string):string {return entryRevision(`${bodyHash}|${memoryDate ?? ""}`);}
-export function memoryDeliverables(memory:string|null|undefined):Deliverable[] {
- return parseEntries(memory ?? "").filter(entry=>!entry.pending).map(entry=>({key:`memory:${entry.key}`,revision:entryRevision(JSON.stringify([entry.text,entry.details ?? null,entry.memoryDate ?? null])),text:`记忆[memory:${entry.key}]${entry.memoryDate?`（${entry.memoryDate}）`:""}：${entry.text}${entry.details?`\n${entry.details}`:""}`,priority:1}));
+export function memoryDeliverables(memory:string|null|undefined, opts?: { readonlyGlobalSemantic?: boolean }):Deliverable[] {
+ return parseEntries(memory ?? "").filter(entry=>!entry.pending).map(entry=>({
+  key:`memory:${entry.key}`,
+  revision:entryRevision(JSON.stringify([entry.text,entry.details ?? null,entry.memoryDate ?? null])),
+  text:opts?.readonlyGlobalSemantic
+   ? `全局语义记忆（只读偏好/通用背景，当前项目规则与项目记忆优先）[memory:${entry.key}]${entry.memoryDate?`（${entry.memoryDate}）`:""}：${entry.text}${entry.details?`\n${entry.details}`:""}`
+   : `记忆[memory:${entry.key}]${entry.memoryDate?`（${entry.memoryDate}）`:""}：${entry.text}${entry.details?`\n${entry.details}`:""}`,
+  priority:opts?.readonlyGlobalSemantic?2:1,
+ }));
 }
 export function rulesDeliverable(memory:string|null|undefined):Deliverable|undefined {
  const items=memoryDeliverables(memory);if(!items.length)return;
@@ -101,6 +110,7 @@ export function machineDeliverable(machine: DeliverableInput["machine"]): Delive
 
 export function buildDeliverables(input:DeliverableInput):Deliverable[] {
  const result=memoryDeliverables(input.memory);
+ if(input.globalSemanticMemory)result.push(...memoryDeliverables(input.globalSemanticMemory,{readonlyGlobalSemantic:true}));
  const progress=progressDeliverable(input),machine=machineDeliverable(input.machine);
  if(progress)result.push(progress);if(machine)result.push(machine);
  if(input.toolHint)result.push({key:"runtime:other_sessions",revision:entryRevision(input.toolHint),text:input.toolHint,priority:4});

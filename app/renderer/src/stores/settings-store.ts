@@ -31,20 +31,20 @@ export function newGlowGroupId(): string {
 
 /** 内置默认光效组(代码常量,不落盘;原状态栏流光配色,光效功能前方案) */
 export const BUILTIN_GLOW_GROUPS = {
-  light: { id: BUILTIN_GLOW_GROUP_LIGHT_ID, name: "默认", colors: ["#16a34a", "#22c55e", "#eab308", "#facc15", "#4ade80"], isBuiltin: true },
-  dark: { id: BUILTIN_GLOW_GROUP_DARK_ID, name: "默认", colors: ["#818cf8", "#a78bfa", "#f472b6", "#c084fc", "#6366f1"], isBuiltin: true },
+  light: { id: BUILTIN_GLOW_GROUP_LIGHT_ID, name: "默认", colors: ["#7e5bef", "#9b7df4", "#b794f6", "#c084fc", "#df5a74"], isBuiltin: true },
+  dark: { id: BUILTIN_GLOW_GROUP_DARK_ID, name: "默认", colors: ["#a78bfa", "#b8a1fc", "#c084fc", "#8b5cf6", "#f472b6"], isBuiltin: true },
 } as const satisfies Record<string, GlowColorGroup>;
 
 /** 内置默认状态流光组(代码常量,不落盘) */
 export const BUILTIN_STATUS_GROUPS = {
-  light: { id: BUILTIN_STATUS_GROUP_LIGHT_ID, name: "默认", colors: ["#16a34a", "#22c55e", "#eab308", "#facc15", "#4ade80"], isBuiltin: true },
-  dark: { id: BUILTIN_STATUS_GROUP_DARK_ID, name: "默认", colors: ["#818cf8", "#a78bfa", "#f472b6", "#c084fc", "#6366f1"], isBuiltin: true },
+  light: { id: BUILTIN_STATUS_GROUP_LIGHT_ID, name: "默认", colors: ["#7e5bef", "#9b7df4", "#b794f6", "#c084fc", "#df5a74"], isBuiltin: true },
+  dark: { id: BUILTIN_STATUS_GROUP_DARK_ID, name: "默认", colors: ["#a78bfa", "#b8a1fc", "#c084fc", "#8b5cf6", "#f472b6"], isBuiltin: true },
 } as const satisfies Record<string, GlowColorGroup>;
 
-/** 第一版环绕流光配色(自定义 1 预置组):亮=主题绿 #16a34a / 暗=浅灰 #cccccc(旧暗色 accent,黑灰科技感) */
+/** 第一版环绕流光配色(自定义 1 预置组):亮=品牌紫 #7e5bef / 暗=柔和紫 #a78bfa */
 export const V1_GLOW_GROUPS = {
-  light: { id: "glow-custom-v1", name: "自定义 1", colors: ["#16a34a"] },
-  dark: { id: "glow-custom-v1-dark", name: "自定义 1", colors: ["#cccccc"] },
+  light: { id: "glow-custom-v1", name: "自定义 1", colors: ["#7e5bef"] },
+  dark: { id: "glow-custom-v1-dark", name: "自定义 1", colors: ["#a78bfa"] },
 } as const satisfies Record<string, GlowColorGroup>;
 
 /** 旧版聊天字号级别(1-6)→ 百分比缩放(相对 14px 基准),仅用于老用户迁移 */
@@ -68,7 +68,7 @@ function applyUiScale(scale: number): void {
 }
 
 /** 自添加模型的显示名映射(键 = 请求标识)——界面一律显示 name,请求标识只用于发请求 */
-function extraModelLabels(cfg?: ProviderConfig | null): Record<string, string> {
+export function extraModelLabels(cfg?: ProviderConfig | null): Record<string, string> {
   const map: Record<string, string> = {};
   for (const n of normalizeExtraModels(cfg?.extraModels)) map[n.id] = n.name;
   return map;
@@ -78,7 +78,7 @@ function extraModelLabels(cfg?: ProviderConfig | null): Record<string, string> {
  * 官方目录模型的显示名映射(键 = 请求标识)——官方模型也显示 name,与自添加模型同口径。
  * 目录按供应商拉取(内置供应商才有);自定义供应商返回空表。
  */
-async function officialModelLabels(cfg?: ProviderConfig | null): Promise<Record<string, string>> {
+export async function officialModelLabels(cfg?: ProviderConfig | null): Promise<Record<string, string>> {
   const presetId = cfg?.presetId;
   if (!presetId || presetId === "custom") return {};
   try {
@@ -105,7 +105,7 @@ interface SettingsState {
   /** 全局聊天思考等级(新聊天会话初始默认,不控制 agent/task) */
   chatThinkingLevel: string;
   /** 全局默认权限模式(新聊天会话初始默认;输入条可临时切换,切换即更新默认) */
-  chatPermissionMode: "readonly" | "standard" | "full";
+  chatPermissionMode: "readonly" | "standard" | "auto-review" | "full";
   /** Linux 兜底：关闭沙盒运行（系统依赖装不上时的逃生通道，仅 Linux 生效） */
   sandboxDisabled: boolean;
   /** 手机浏览器访问开关（默认关闭，C5）；真值同步见 mobileWeb:get-status */
@@ -153,7 +153,7 @@ interface SettingsState {
   setModel: (model: string) => void;
   setContextThreshold: (pct: number) => Promise<void>;
   setChatThinkingLevel: (level: string) => void;
-  setChatPermissionMode: (mode: "readonly" | "standard" | "full") => void;
+  setChatPermissionMode: (mode: "readonly" | "standard" | "auto-review" | "full") => void;
   setSandboxDisabled: (disabled: boolean) => void;
   setChatFontScale: (scale: number) => void;
   setUiFontScale: (scale: number) => void;
@@ -205,14 +205,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   chatWidth: "compact",
   glowEffect: "orbit",
   glowColorMode: "multi",
-  glowColorLight: "#16a34a",
+  glowColorLight: "#7e5bef",
   glowColorDark: "#4ade80",
   glowGroupsLight: [BUILTIN_GLOW_GROUPS.light, V1_GLOW_GROUPS.light],
   glowGroupsDark: [BUILTIN_GLOW_GROUPS.dark, V1_GLOW_GROUPS.dark],
   activeGlowGroupLight: BUILTIN_GLOW_GROUP_LIGHT_ID,
   activeGlowGroupDark: BUILTIN_GLOW_GROUP_DARK_ID,
   statusTextStyle: "shimmer",
-  statusColorLight: "#16a34a",
+  statusColorLight: "#7e5bef",
   statusColorDark: "#4ade80",
   statusTextGroupsLight: [BUILTIN_STATUS_GROUPS.light],
   statusTextGroupsDark: [BUILTIN_STATUS_GROUPS.dark],
@@ -241,7 +241,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       void get().loadFromElectron();
     });
   },
-  setChatPermissionMode: (mode: "readonly" | "standard" | "full") => {
+  setChatPermissionMode: (mode: "readonly" | "standard" | "auto-review" | "full") => {
     set({ chatPermissionMode: mode });
     window.electronAPI?.settings?.set?.("chatPermissionMode", mode);
   },
@@ -308,7 +308,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           availableModels: settings.availableModels ?? [],
           contextThreshold: settings.contextThreshold ?? 75,
           chatThinkingLevel: settings.chatThinkingLevel ?? "medium",
-          chatPermissionMode: (settings.chatPermissionMode as "readonly" | "standard" | "full") ?? "standard",
+          chatPermissionMode: (settings.chatPermissionMode as "readonly" | "standard" | "auto-review" | "full") ?? "standard",
           sandboxDisabled: Boolean(settings.sandboxDisabled),
           mobileWebEnabled: Boolean(settings.mobileWebEnabled),
           mobileWebPort: settings.mobileWebPort ?? 47779,
@@ -317,7 +317,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           chatWidth: settings.chatWidth === "wide" ? "wide" : "compact",
           glowEffect: readGlowEffect(settings.glowEffect),
           glowColorMode: (settings.glowColorMode as "solid" | "multi") ?? "multi",
-          glowColorLight: settings.glowColorLight ?? "#16a34a",
+          glowColorLight: settings.glowColorLight ?? "#7e5bef",
           glowColorDark: settings.glowColorDark ?? "#4ade80",
           // 分组由主进程合并(内置常量 + 文件自定义组),空则用内置兜底
           glowGroupsLight: settings.glowGroupsLight?.length ? settings.glowGroupsLight : [BUILTIN_GLOW_GROUPS.light, V1_GLOW_GROUPS.light],
@@ -325,7 +325,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           activeGlowGroupLight: settings.activeGlowGroupLight ?? BUILTIN_GLOW_GROUP_LIGHT_ID,
           activeGlowGroupDark: settings.activeGlowGroupDark ?? BUILTIN_GLOW_GROUP_DARK_ID,
           statusTextStyle: (settings.statusTextStyle as "solid" | "shimmer") ?? "shimmer",
-          statusColorLight: settings.statusColorLight ?? "#16a34a",
+          statusColorLight: settings.statusColorLight ?? "#7e5bef",
           statusColorDark: settings.statusColorDark ?? "#4ade80",
           // 分组由主进程合并(内置常量 + 文件自定义组),空则用内置兜底
           statusTextGroupsLight: settings.statusTextGroupsLight?.length ? settings.statusTextGroupsLight : [BUILTIN_STATUS_GROUPS.light],
@@ -340,7 +340,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         const activeCfg = providers?.current ? providers.configs?.[providers.current] : undefined;
         if (activeCfg) {
           void officialModelLabels(activeCfg).then((official) => {
-            if (Object.keys(official).length === 0) return;
+            if (get().apiProviders !== providers || Object.keys(official).length === 0) return;
             set({ modelLabels: { ...official, ...get().modelLabels } });
           });
         }

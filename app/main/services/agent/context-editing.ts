@@ -542,7 +542,10 @@ export class ContextEditingController {
       }
       console.log(`[compact] 调用 SDK compact（chatId=${chat.chatId}）…`);
       await Promise.race([
-        chat.session.compact(instructions),
+        chat.session.compact([
+          "保留用户原始目标、最新确认的约束和决定、当前阶段、复核证据、尚待处理的事项与相关文件路径。区分用户确认与推测。",
+          instructions,
+        ].filter(Boolean).join("\n\n")),
         new Promise((_, reject) => { compactTimer = setTimeout(() => {
           chat.session!.abortCompaction();
           reject(new Error("Compaction timed out (120s)"));

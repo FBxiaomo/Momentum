@@ -129,7 +129,7 @@ function SkillRow({ s, stat, onToggle, onDelete }: {
             >
               {uiText("ui.AgentTemplateSettings.delete")}</button>
           )}
-          <Toggle checked={s.enabled} onChange={onToggle} />
+          <Toggle ariaLabel={s.name} checked={s.enabled} onChange={onToggle} />
         </div>
       </div>
       {showBody ? (
@@ -319,19 +319,18 @@ function SkillsTab({ projectPath }: { projectPath?: string }): JSX.Element {
     .filter((x): x is { name: string; text: string } => x !== null);
 
   return (
-    <div className="px-6 py-4 overflow-y-auto space-y-4">
+    <div className="skills-pane px-6 pt-4">
       {loadError && <p className="text-danger text-xs">{appText(loadError)}</p>}
 
-      {/* Tab buttons — pill style */}
-      <div className="inline-flex rounded-[var(--radius-lg)] overflow-hidden">
-        {(["builtin", "global", "managed"] as const).map((t, i) => (
+      <div className="inline-flex self-start rounded-[var(--radius-lg)] overflow-hidden" role="group" aria-label="Skills">
+        {(["builtin", "global", "managed"] as const).map(t => (
           <button
             key={t}
+            type="button"
             className={`px-4 py-1.5 text-xs font-medium transition-colors ${
-              i > 0 ? "" : ""
-            } ${
               tab === t ? "bg-[color-mix(in_oklab,var(--color-accent)_15%,transparent)] text-accent" : "text-text-secondary hover:bg-surface-hover"
             }`}
+            aria-pressed={tab === t}
             onClick={() => setTab(t)}
           >
             {t === "builtin" ? uiText("ui.PluginsTab.builtIn") : t === "global" ? uiText("settings.general") : uiText("ui.PluginsTab.aiManaged")}
@@ -346,7 +345,7 @@ function SkillsTab({ projectPath }: { projectPath?: string }): JSX.Element {
           <p className="text-[length:var(--text-11)] text-text-secondary mt-0.5">
             {uiText("ui.PluginsTab.discoverSkillsFromClaudeCodeCodexGithub")}</p>
         </div>
-        <Toggle checked={importExternal} onChange={saveImportExternal} />
+        <Toggle ariaLabel={uiText("ui.PluginsTab.discoverExternalSkills")} checked={importExternal} onChange={saveImportExternal} />
       </div>
 
       {/* Skill 导入（粘贴 GitHub 链接或本地目录路径） */}
@@ -464,62 +463,63 @@ function SkillsTab({ projectPath }: { projectPath?: string }): JSX.Element {
         </div>
       )}
 
-      {/* Skill list */}
-      <div className="bg-surface-alt rounded-[var(--radius-lg)] overflow-hidden max-h-[220px] overflow-y-auto">
-        {visibleSkills.length > 0 ? (
-          visibleSkills.map((s) => (
-            <SkillRow
-              key={s.path}
-              s={s}
-              stat={stats[s.name]}
-              onToggle={() => handleToggle(s.name, !s.enabled)}
-              // imported 为外部生态只读发现，deleteSkill 会拒绝——不给删除入口
-              onDelete={s.source === "builtin" || s.source === "imported" ? undefined : () => handleDelete(s)}
-            />
-          ))
-        ) : (
-          <p className="text-text-muted text-xs text-center py-6">
-            {tab === "builtin" ? uiText("ui.PluginsTab.noBuiltInSkills") : tab === "global" ? uiText("ui.PluginsTab.noGeneralSkills") : uiText("ui.PluginsTab.noAiManagedSkills")}
-          </p>
-        )}
-      </div>
-
-      {/* 优化建议（AI 管理页；有建议才显示） */}
-      {tab === "managed" && suggestions.length > 0 && (
-        <div>
-          <h4 className="text-xs font-medium text-text-secondary mb-2">{uiText("ui.PluginsTab.suggestions")}</h4>
-          <div className="bg-surface-alt rounded-[var(--radius-lg)] px-3 py-2 space-y-1">
-            {suggestions.map((sug) => (
-              <p key={sug.name} className="text-[length:var(--text-11)] text-text-secondary leading-relaxed">
-                <span className="text-text-primary font-mono">{sug.name}</span>：{appText(sug.text)}
-              </p>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Project skills */}
-      {projectSkills.length > 0 && (
-        <div>
-          <h4 className="text-xs font-medium text-text-secondary mb-2">{uiText("ui.PluginsTab.projectScope")}</h4>
-          <div className="bg-surface-alt rounded-[var(--radius-lg)] overflow-hidden max-h-[220px] overflow-y-auto">
-            {projectSkills.map((s) => (
+      <div className="skills-scroll" key={tab}>
+        <div className="bg-surface-alt rounded-[var(--radius-lg)] overflow-hidden">
+          {visibleSkills.length > 0 ? (
+            visibleSkills.map((s) => (
               <SkillRow
                 key={s.path}
                 s={s}
                 stat={stats[s.name]}
                 onToggle={() => handleToggle(s.name, !s.enabled)}
-                onDelete={s.source === "imported" ? undefined : () => handleDelete(s)}
+                // imported 为外部生态只读发现，deleteSkill 会拒绝——不给删除入口
+                onDelete={s.source === "builtin" || s.source === "imported" ? undefined : () => handleDelete(s)}
               />
-            ))}
-          </div>
+            ))
+          ) : (
+            <p className="text-text-muted text-xs text-center py-6">
+              {tab === "builtin" ? uiText("ui.PluginsTab.noBuiltInSkills") : tab === "global" ? uiText("ui.PluginsTab.noGeneralSkills") : uiText("ui.PluginsTab.noAiManagedSkills")}
+            </p>
+          )}
         </div>
-      )}
 
-      {skills.length === 0 && (
-        <p className="text-text-secondary text-xs text-center py-8">
-          {uiText("ui.PluginsTab.noSkillsPlaceASkillInMomentum")}</p>
-      )}
+        {/* 优化建议（AI 管理页；有建议才显示） */}
+        {tab === "managed" && suggestions.length > 0 && (
+          <div>
+            <h4 className="text-xs font-medium text-text-secondary mb-2">{uiText("ui.PluginsTab.suggestions")}</h4>
+            <div className="bg-surface-alt rounded-[var(--radius-lg)] px-3 py-2 space-y-1">
+              {suggestions.map((sug) => (
+                <p key={sug.name} className="text-[length:var(--text-11)] text-text-secondary leading-relaxed">
+                  <span className="text-text-primary font-mono">{sug.name}</span>：{appText(sug.text)}
+                </p>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Project skills */}
+        {projectSkills.length > 0 && (
+          <div>
+            <h4 className="text-xs font-medium text-text-secondary mb-2">{uiText("ui.PluginsTab.projectScope")}</h4>
+            <div className="bg-surface-alt rounded-[var(--radius-lg)] overflow-hidden">
+              {projectSkills.map((s) => (
+                <SkillRow
+                  key={s.path}
+                  s={s}
+                  stat={stats[s.name]}
+                  onToggle={() => handleToggle(s.name, !s.enabled)}
+                  onDelete={s.source === "imported" ? undefined : () => handleDelete(s)}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {skills.length === 0 && (
+          <p className="text-text-secondary text-xs text-center py-8">
+            {uiText("ui.PluginsTab.noSkillsPlaceASkillInMomentum")}</p>
+        )}
+      </div>
     </div>
   );
 }
@@ -890,7 +890,7 @@ function McpTab({ projectPath: projectPathProp }: { projectPath?: string }): JSX
   }
 
   return (
-    <div className="px-6 py-4 overflow-y-auto space-y-5">
+    <div className="px-6 py-4 space-y-5">
       {loadError && <p className="text-danger text-xs">{appText(loadError)}</p>}
 
       {Array.from(allKeys.entries()).filter(([k]) => k !== "VISION_API_KEY" && k !== "TAVILY_API_KEY").length > 0 && (
@@ -995,7 +995,7 @@ function McpTab({ projectPath: projectPathProp }: { projectPath?: string }): JSX
           <p className="text-text-secondary text-xs text-center py-8">
             {uiText("ui.PluginsTab.noMcpServersAddOneUsingThe")}</p>
         ) : (
-          <div className="bg-surface-alt rounded-[var(--radius-lg)] overflow-hidden max-h-[260px] overflow-y-auto">
+          <div className="bg-surface-alt rounded-[var(--radius-lg)] overflow-hidden">
             {servers.map((s) => {
               const badge = statusBadge(s.name, s.enabled);
               return (
@@ -1151,8 +1151,8 @@ export function PluginsTab({ projectPath }: { projectPath?: string }): JSX.Eleme
   useUiLocale();
   const [tab, setTab] = useState<"skills" | "mcp" | "extensions">("skills");
   return (
-    <div className="space-y-1.5">
-      <div className="settings-segments mb-3" role="group" aria-label={uiText("settings.navigation.plugins")}>
+    <div className="plugins-page">
+      <div className="settings-segments" role="group" aria-label={uiText("settings.navigation.plugins")}>
           <SelectionIndicator value={tab} className="settings-segment-indicator" />
           {([["skills", "Skills"], ["mcp", "MCP"], ["extensions", uiText("ui.PluginsTab.extensions")]] as const).map(([id, label]) => (
             <button

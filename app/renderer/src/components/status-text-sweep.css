@@ -1,0 +1,26 @@
+/* A single neutral highlight passes through the glyphs; inactive states keep their existing styling. */
+.status-text-sweep {
+  --status-sweep-base: color-mix(in srgb, var(--color-text-secondary) 82%, var(--color-text-primary));
+  --status-sweep-highlight: var(--color-text-primary);
+  display: inline-block;
+  color: var(--color-text-secondary);
+}
+
+@supports (background-clip: text) and (color: color-mix(in srgb, black, white)) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .status-text-sweep {
+      background-image: linear-gradient(105deg, var(--status-sweep-base) 36%, var(--status-sweep-highlight) 50%, var(--status-sweep-base) 64%);
+      background-size: 240% 100%;
+      background-repeat: no-repeat;
+      background-position: 100% 50%;
+      background-clip: text;
+      color: transparent;
+      animation: status-text-glyph-sweep 2.6s linear infinite; /* motion-allow: continuous quiet status sweep */
+    }
+  }
+}
+
+@keyframes status-text-glyph-sweep {
+  0%, 14% { background-position: 100% 50%; }
+  84%, 100% { background-position: 0% 50%; }
+}

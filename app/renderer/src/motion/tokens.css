@@ -1,0 +1,73 @@
+/* GENERATED FILE — 请勿手改！修改参数请编辑 app/renderer/src/motion/specs.json 后运行 node scripts/gen-motion-tokens.mjs */
+/* Material Design 3 Expressive Motion Physics (https://m3.material.io/styles/motion)
+   - Spatial springs（位移 / 尺寸 / 缩放 / 圆角）：欠阻尼物理弹簧，允许自然过冲并可随时打断重定位
+   - Effects springs（颜色 / 透明度 / 阴影）：临界阻尼（damping = 1.0），严格零过冲 */
+
+:root {
+  /* Spatial Springs */
+  /* M3 Expressive Fast Spatial：开关滑块、按钮按压回弹、圆角形变与小幅位移 (damping 0.6, stiffness 800) */
+  --md-spring-spatial-fast: linear(0, 0.0754, 0.2492, 0.458, 0.6588, 0.8269, 0.952, 1.0338, 1.0783, 1.0942, 1.0906, 1.0759, 1.0565, 1.037, 1.0201, 1.0072, 0.9984, 0.9934, 0.9912, 0.9912, 0.9924, 0.9942, 0.996, 0.9977, 0.999, 1, 1.0005, 1.0008, 1);
+  --md-spring-spatial-fast-dur: 420ms;
+
+  /* M3 Spatial Track：侧栏与分段控件的轨道滑块，长距离跨组滑动克制不越界 (damping 0.72, stiffness 560) */
+  --md-spring-spatial-track: linear(0, 0.0606, 0.1998, 0.369, 0.5366, 0.6847, 0.8051, 0.8962, 0.9602, 1.0016, 1.0252, 1.0361, 1.0383, 1.0354, 1.0297, 1.0232, 1.0168, 1.0113, 1.0069, 1.0035, 1.0012, 0.9998, 0.9989, 0.9986, 0.9985, 0.9987, 1);
+  --md-spring-spatial-track-dur: 420ms;
+
+  /* M3 Expressive Default Spatial：弹窗容器、共享轴切页、抽屉与折叠面板 (damping 0.8, stiffness 380) */
+  --md-spring-spatial-default: linear(0, 0.0571, 0.1864, 0.3421, 0.496, 0.6331, 0.7465, 0.8353, 0.9012, 0.9477, 0.9787, 0.998, 1.0088, 1.0138, 1.0152, 1.0143, 1.0124, 1.01, 1.0077, 1.0056, 1.0039, 1.0025, 1.0015, 1.0008, 1);
+  --md-spring-spatial-default-dur: 460ms;
+
+  /* M3 Expressive Slow Spatial：大面积或全屏级布局空间变换 (damping 0.8, stiffness 200) */
+  --md-spring-spatial-slow: linear(0, 0.0503, 0.1664, 0.3096, 0.4552, 0.5887, 0.7031, 0.7959, 0.8678, 0.9212, 0.959, 0.9845, 1.0005, 1.0096, 1.014, 1.0152, 1.0145, 1.0127, 1.0106, 1.0083, 1.0063, 1.0046, 1.0031, 1.002, 1.0012, 1.0006, 1);
+  --md-spring-spatial-slow-dur: 640ms;
+
+  /* Effects Springs（临界阻尼，无弹跳） */
+  /* M3 Fast Effects：悬停底色、文字颜色、边框、阴影与状态层透明度（零过冲） */
+  --md-spring-effects-fast: cubic-bezier(0.31, 0.94, 0.34, 1);
+  --md-spring-effects-fast-dur: 150ms;
+
+  /* M3 Default Effects：遮罩背景、页面内容淡入淡出与中等区域色彩切换（零过冲） */
+  --md-spring-effects-default: cubic-bezier(0.34, 0.8, 0.34, 1);
+  --md-spring-effects-default-dur: 200ms;
+
+  /* M3 Slow Effects：大面积遮罩或背景渐变切换（零过冲） */
+  --md-spring-effects-slow: cubic-bezier(0.34, 0.88, 0.34, 1);
+  --md-spring-effects-slow-dur: 300ms;
+
+  /* 退场曲线与空间常量 */
+  --md-motion-ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --md-motion-duration-exit: 180ms;
+  --md-motion-press-scale: 0.98;
+  --md-motion-axis-distance: 30px;
+
+  /* 语义别名（映射到 M3 Physics Token，确保 Web Animations 与存量样式同源） */
+  --md-motion-ease-enter: var(--md-spring-effects-default);
+  --md-motion-ease-standard: var(--md-spring-effects-fast);
+  --md-motion-duration-state: var(--md-spring-effects-fast-dur);
+  --md-motion-duration-enter: var(--md-spring-effects-default-dur);
+  --md-motion-duration-transform: var(--md-spring-spatial-default-dur);
+
+  /* M3 State Layer 透明度与前景锚点 */
+  --md-color-on-surface: var(--color-text-primary);
+  --md-color-on-primary: var(--color-text-inverse);
+  --md-state-hover-opacity: 0.08;
+  --md-state-focus-opacity: 0.1;
+  --md-state-pressed-opacity: 0.1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --md-motion-press-scale: 1;
+    --md-spring-spatial-fast-dur: 0ms;
+    --md-spring-spatial-track-dur: 0ms;
+    --md-spring-spatial-default-dur: 0ms;
+    --md-spring-spatial-slow-dur: 0ms;
+    --md-spring-effects-fast-dur: 0ms;
+    --md-spring-effects-default-dur: 0ms;
+    --md-spring-effects-slow-dur: 0ms;
+    --md-motion-duration-exit: 0ms;
+    --animate-spin: none;
+    --animate-pulse: none;
+    --animate-bounce: none;
+  }
+}

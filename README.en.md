@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/FBxiaomo/Momentum/releases"><img src="https://img.shields.io/github/v/release/FBxiaomo/Momentum?style=flat-square&color=16a34a" alt="Version" /></a>
-  <img src="https://img.shields.io/badge/Pi%20Coding%20Agent-1.5.0-blue?style=flat-square" alt="Pi Coding Agent" />
+  <img src="https://img.shields.io/badge/Pi%20Coding%20Agent-1.8.0-blue?style=flat-square" alt="Pi Coding Agent" />
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" />
 </p>
 
@@ -243,6 +243,10 @@ When enabled in settings (off by default), Mint can retain useful lessons from c
 
 Presets include **Anthropic, OpenAI, OpenAI Codex, GitHub Copilot, OpenRouter, DeepSeek, Zhipu GLM (Z.AI), Kimi, MiniMax, Qwen, Xiaomi MiMo, xAI, Google Gemini, and OpenCode**. Custom OpenAI- and Anthropic-compatible providers are also supported. Configure multiple providers and switch between them. A separate vision model can handle image understanding and interface checks.
 
+Open **Request policy** when editing a provider to set its request rate, concurrency and retries. All windows and sessions share limits for the same provider configuration. Adaptive throttling is enabled by default, with three concurrent requests and no fixed per-minute cap. Enter `40` if your provider allows 40 requests per minute.
+
+Temporary failures allow up to five retries by default. The 60-second recovery limit starts at the first failure and includes time spent waiting and retrying. Retries keep the selected model and stop once output or a tool call has started. You can stop at any time or retry manually after a failure.
+
 Authentication depends on the provider:
 
 - **Account login (browser authorization)**: available presets include Anthropic (token-based charges rather than plan allowance), OpenAI Codex (ChatGPT Plus / Pro account), GitHub Copilot (subscription account), OpenRouter, Kimi Coding, and xAI.
@@ -252,9 +256,9 @@ Authentication depends on the provider:
 
 ## Web search
 
-Mint uses [Tavily](https://tavily.com) for built-in web search and page extraction. Create an API key at [app.tavily.com/home](https://app.tavily.com/home) and enter it under **Settings → Models → Model capabilities → Web access**. Search and extraction share the same key; onboarding configures that same setting.
+Choose your search and page extraction providers under **Settings → Models → Model capabilities → Web access** or during onboarding. Search supports Tavily, Baidu Qianfan, Volcano Doubao, and DeepSeek. Page extraction supports Tavily, Volcano Doubao, and DeepSeek. The two tools share an API key when they use the same provider.
 
-These tools use basic search and extraction. Free allowances and charges are set by Tavily; see its [credits and pricing](https://docs.tavily.com/documentation/api-credits). If extraction fails, Momentum may fetch the URL directly from your computer, as described in [PRIVACY.md](PRIVACY.md).
+Tavily uses its basic search and extraction tiers. If Tavily extraction fails, Momentum may fetch the URL directly from your computer. [Tavily credits and pricing](https://docs.tavily.com/documentation/api-credits) · [Privacy policy](PRIVACY.md)
 
 Clearing the key disables Momentum's built-in search and extraction tools; there is no separate toggle. Configured MCP tools or agent-run commands can have their own network capabilities and permission requirements.
 
@@ -305,7 +309,7 @@ Switching language does not rewrite chat history, user-defined names, project fi
 | State | Zustand 5 |
 | Editor / terminal | Monaco Editor / xterm.js |
 | Plugins | Pi Extensions / Model Context Protocol SDK |
-| AI engine | Pi Coding Agent 1.5.0 |
+| AI engine | Pi Coding Agent 1.8.0 |
 
 ## Local development
 

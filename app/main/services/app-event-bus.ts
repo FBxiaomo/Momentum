@@ -30,7 +30,7 @@ const MAX_TRACKED_DROPS = 256;
  * 口径是**保守上界**：字符串按 UTF-16 code unit 计（V8 对含中文的字符串就是双字节存储），
  * 对象/数组按固定头开销计。宁高勿低——低报会让名义预算悄悄翻倍。
  */
-function estimateBytes(value: unknown, limit: number): number {
+export function estimateBytes(value: unknown, limit: number): number {
   let total = 0;
   const seen = new WeakSet<object>();
   const stack: unknown[] = [value];

@@ -8,6 +8,8 @@ import path from "node:path";
 import * as agentTemplates from "../agent-templates";
 
 import { saveProjectDesign } from "../project-design";
+import { desk } from "../workbench";
+import { defaults } from "../../../shared/workbench";
 import { runSubagents } from "./executor";
 import { createDelegation, resetRegistry } from "./registry";
 import type { Store } from "../store";
@@ -21,6 +23,30 @@ vi.mock("../ipc-broadcast", () => ({ broadcast: vi.fn() }));
 afterEach(() => { resetRegistry(); vi.clearAllMocks(); vi.restoreAllMocks(); });
 
 describe("subagent lifecycle integration", () => {
+  it("aborts on usage and refuses tool execution after the budget runs out", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "em-meter-"));
+    vi.stubEnv("MOMENTUM_HOME", root);
+    try {
+      desk(root).budget({ ...defaults, tokens: 5 });
+      let emit: (event: unknown) => void = () => {};
+      const abort = vi.fn(async () => {});
+      const canUseTool = vi.fn(async () => ({ behavior: "allow" as const }));
+      const session = {
+        sessionId: "child", model: { id: "fixture" }, abort,
+        subscribe(fn: typeof emit) { emit = fn; return () => {}; },
+        async prompt() {
+          emit({ type: "message_end", message: { role: "assistant", content: [], usage: { totalTokens: 6, cost: { total: 0.02 } } } });
+          await mocks.create.mock.lastCall?.[0].canUseTool("read", {}, {});
+        },
+      };
+      mocks.create.mockResolvedValueOnce(session);
+      const record = createDelegation("parent", [{ task: "test", readOnly: true }]);
+      await runSubagents(record, { cwd: root, agentDir: root, store: {} as Store, canUseTool });
+      expect(abort).toHaveBeenCalled();
+      expect(canUseTool).not.toHaveBeenCalled();
+      expect(desk(root).load().runs[0]).toMatchObject({ status: "Budget exceeded: tokens", tokens: 6, usd: 0.02 });
+    } finally { vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }); }
+  });
   it("keeps task inputs separate from role prompts in regular and structured children", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "em-child-visual-"));
     try {

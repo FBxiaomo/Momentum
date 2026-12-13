@@ -1,6 +1,6 @@
 import { isMobileTarget } from "@shared/project-targets";
 import { uiText, useUiLocale } from "../../lib/i18n";
-import { useState, useRef, useEffect } from "react";
+import { Select } from "../Select";
 import {
   TARGET_OPTIONS, SCENE_OPTIONS, COMPLETENESS_OPTIONS, BUDGET_OPTIONS,
   type ProjectFormData, type FeatureItem, type BudgetChoice, type SceneChoice,
@@ -25,80 +25,6 @@ function StepNavigation({ current, steps, onSelect, disabled, canAdvance }: {
       <span><strong>{step.title}</strong></span>
     </button>)}
   </nav>;
-}
-
-// ---- Custom Select (matches white+green theme) ----
-
-function Select({ value, onChange, options, placeholder, descriptions = true }: { value: string; onChange: (v: string) => void; options: readonly { value: string; label: string; desc: string }[]; placeholder?: string; descriptions?: boolean }): JSX.Element {
-  useUiLocale();
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState({ top: 0, left: 0, width: 0 });
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const selected = options.find((o) => o.value === value);
-
-  // 定位:菜单高度已知后钳制在视口内——底部放不下则向上展开,防止弹窗底部行的下拉超出屏幕
-  const placeMenu = () => {
-    if (!btnRef.current) return;
-    const r = btnRef.current.getBoundingClientRect();
-    const width = r.width;
-    const h = menuRef.current?.offsetHeight ?? 0;
-    let top = r.bottom + 4;
-    if (h > 0 && top + h > window.innerHeight - 4) {
-      const up = r.top - h - 4;
-      top = up >= 4 ? up : Math.max(4, window.innerHeight - h - 4);
-    }
-    setPos({ top, left: r.left, width });
-  };
-
-  useEffect(() => {
-    if (!open) return;
-    placeMenu();
-    // 点击触发器按钮不在此关闭(由 onClick 的 toggle 切换)——否则 mousedown 关闭+同步 flush+click 翻转,菜单收不回去
-    const handler = (e: MouseEvent) => {
-      if (btnRef.current?.contains(e.target as Node)) return;
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", handler);
-    window.addEventListener("scroll", placeMenu, true);
-    window.addEventListener("resize", placeMenu);
-    return () => {
-      document.removeEventListener("mousedown", handler);
-      window.removeEventListener("scroll", placeMenu, true);
-      window.removeEventListener("resize", placeMenu);
-    };
-  }, [open]);
-
-  return (
-    <div>
-      <button
-        ref={btnRef}
-        className="em-select-trigger w-full flex items-center justify-between px-3 py-2 rounded-[var(--radius-lg)] bg-surface text-text-primary text-sm outline-none text-left"
-        onClick={() => setOpen(!open)}
-      >
-        <span className={selected ? "text-text-primary" : "text-text-secondary"}>
-          {selected ? descriptions ? `${selected.label} — ${selected.desc}` : selected.label : (placeholder || uiText("ui.StepComponents.choose"))}
-        </span>
-        <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" className={`w-3 h-3 shrink-0 transition-transform text-text-secondary ${open ? "rotate-180" : ""}`}>
-          <path d="M3 5l3 3 3-3"/>
-        </svg>
-      </button>
-      {open && (
-        <div ref={menuRef} className="fixed z-dropdown bg-surface-elevated rounded-[var(--radius-lg)] shadow-lg max-h-52 overflow-y-auto" style={{ top: pos.top, left: pos.left, width: pos.width }}>
-          {options.map((o) => (
-            <button
-              key={o.value}
-              className={`w-full text-left px-3 py-2 text-sm transition-all ${o.value === value ? "bg-accent-soft text-accent" : "text-text-primary em-hover-control"}`}
-              onClick={() => { onChange(o.value); setOpen(false); }}
-            >
-              <span>{o.label}</span>
-              {descriptions && <span className="text-text-secondary ml-1.5 text-xs">{o.desc}</span>}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 // ---- Step 1: 基本信息 ----
@@ -128,7 +54,7 @@ function Step1Form({ data, onChange, previewDirName, dirConflict }: { data: Proj
       <div>
         <label className="block text-sm font-medium text-text-primary mb-2">{uiText("ui.StepComponents.projectDirectory")}<span className="text-danger">*</span></label>
         <button
-          className="em-select-trigger em-hover-control w-full px-3 py-2 rounded-[var(--radius-lg)] bg-surface text-left text-sm transition-all"
+          className="em-select-trigger em-hover-control w-full px-3 py-2 rounded-[var(--radius-lg)] bg-surface text-left text-sm motion-effects-fast"
           aria-label={uiText("ui.StepComponents.projectDirectory")}
           aria-describedby="project-location-value"
           title={directoryPath}
@@ -145,7 +71,7 @@ function Step1Form({ data, onChange, previewDirName, dirConflict }: { data: Proj
 
       <div>
         <label className="block text-sm font-medium text-text-primary mb-2">{uiText("ui.StepComponents.howWillYouUseThisProject")}</label>
-        <Select value={data.scene} onChange={(v) => onChange({ scene: v as SceneChoice })} options={SCENE_OPTIONS} descriptions={false} placeholder={uiText("ui.ProjectFormTypes.notSureLetAiDecide")} />
+        <Select value={data.scene} onChange={(v) => onChange({ scene: v as SceneChoice })} options={SCENE_OPTIONS} block placeholder={uiText("ui.ProjectFormTypes.notSureLetAiDecide")} />
       </div>
 
       <div className="creation-target-field">
@@ -243,7 +169,7 @@ function Step4Form({ data, onChange }: { data: ProjectFormData; onChange: (p: Pa
               <button
                 key={opt.value}
                 aria-pressed={active}
-                className={`flex-1 p-3 rounded-[var(--radius-lg)] transition-all text-left ${active
+                className={`flex-1 p-3 rounded-[var(--radius-lg)] motion-surface text-left ${active
                   ? "bg-[var(--preset-active)] text-text-primary"
                   : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"}`}
                 onClick={() => onChange({ completeness: opt.value })}
@@ -268,7 +194,7 @@ function Step4Form({ data, onChange }: { data: ProjectFormData; onChange: (p: Pa
           ].map((opt) => {
             const active = data.aiIntegration === opt.value;
             return (
-              <button key={opt.value} aria-pressed={active} className={`flex-1 p-2 rounded-[var(--radius-lg)] transition-all text-left ${active ? "bg-[var(--preset-active)] text-text-primary" : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"}`} onClick={() => onChange({ aiIntegration: opt.value as AIIntegration })}>
+              <button key={opt.value} aria-pressed={active} className={`flex-1 p-2 rounded-[var(--radius-lg)] motion-surface text-left ${active ? "bg-[var(--preset-active)] text-text-primary" : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"}`} onClick={() => onChange({ aiIntegration: opt.value as AIIntegration })}>
                 <div className="text-sm font-medium">{opt.label}</div>
                 <div className="text-[length:var(--text-2xs)] text-text-muted mt-0.5">{opt.desc}</div>
               </button>
@@ -287,7 +213,7 @@ function Step4Form({ data, onChange }: { data: ProjectFormData; onChange: (p: Pa
             const mini = data.targets.includes("wechat-miniprogram");
             const hint = mini && key === "clientOnly" ? "creation.deploy.clientOnlyMiniHint" : mini && key === "cloud" ? "creation.deploy.customBackendHint" : `creation.deploy.${key}Hint`;
             return <button key={value} aria-pressed={data.deployPlatform === value}
-              className={`flex-1 min-w-0 p-2 rounded-[var(--radius-lg)] transition-all text-left ${data.deployPlatform === value ? "bg-[var(--preset-active)] text-text-primary" : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"}`}
+              className={`flex-1 min-w-0 p-2 rounded-[var(--radius-lg)] motion-surface text-left ${data.deployPlatform === value ? "bg-[var(--preset-active)] text-text-primary" : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"}`}
               onClick={() => onChange({ deployPlatform: value })}>
               <div className="text-sm font-medium">{uiText(`creation.deploy.${key}`)}</div>
               <div className="text-[length:var(--text-2xs)] text-text-muted mt-0.5">{uiText(hint)}</div>
@@ -304,7 +230,7 @@ function Step4Form({ data, onChange }: { data: ProjectFormData; onChange: (p: Pa
           {BUDGET_OPTIONS.map((opt) => {
             const active = data.techBudget === opt.value;
             return (
-              <button key={opt.value} aria-pressed={active} className={`flex-1 p-3 rounded-[var(--radius-lg)] transition-all text-left ${active ? "bg-[var(--preset-active)] text-text-primary" : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"}`} onClick={() => onChange({ techBudget: opt.value as BudgetChoice })}>
+              <button key={opt.value} aria-pressed={active} className={`flex-1 p-3 rounded-[var(--radius-lg)] motion-surface text-left ${active ? "bg-[var(--preset-active)] text-text-primary" : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"}`} onClick={() => onChange({ techBudget: opt.value as BudgetChoice })}>
                 <div className="text-sm font-medium">{opt.label}</div>
                 <div className="text-xs text-text-muted mt-0.5">{opt.desc}</div>
               </button>

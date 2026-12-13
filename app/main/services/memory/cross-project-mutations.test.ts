@@ -26,46 +26,58 @@ async function setup(user:string,family:"memory"|"experience"="memory"){
  };
  return {db,service,context,item,run};
 }
-it("forgets an explicitly selected Project B item from Project A and removes its body",async()=>{
+it("blocks forgetting a Project B item from Project A even when Project B is explicitly named",async()=>{
  const quote="忘记Project B的这条记忆",f=await setup(quote);
- const result=await f.run({action:"forget",key:f.item.key,projectId:"project-b",quote});expect(result.forgotten).toBe(true);expect(f.db.get(f.item.key,"project-b")).toBeUndefined();expect(fs.readFileSync(f.db.documentFile!,"utf8")).not.toContain("PROJECT_B_ORIGINAL_BODY");
+ await expect(f.run({action:"forget",key:f.item.key,projectId:"project-b",quote})).rejects.toThrow("跨项目");
+ await expect(f.run({action:"forget",key:f.item.key,quote})).rejects.toThrow("跨项目");
+ expect(f.db.get(f.item.key,"project-b")?.text).toBe("PROJECT_B_ORIGINAL_BODY");
 });
-it.each([true,false])("updates the authorized target using full scoped key=%s",fullKey=>{
- return (async()=>{const quote="请将Project B的这条记忆更正为受控验证已完成",f=await setup(quote);
-  const result=await f.run({action:"update",key:fullKey?f.item.key:f.item.id,...(fullKey?{}:{projectId:"project-b"}),revision:f.item.revision,kind:"activity",text:"受控验证已完成",basis:"explicit",quote});expect(result.key).toBe(f.item.key);expect(f.db.get(f.item.key,"project-b")?.text).toBe("受控验证已完成");
- })();
+it.each([true,false])("blocks updating Project B from Project A regardless of full scoped key=%s",async fullKey=>{
+ const quote="请将Project B的这条记忆更正为受控验证已完成",f=await setup(quote);
+ await expect(f.run({action:"update",key:fullKey?f.item.key:f.item.id,...(fullKey?{}:{projectId:"project-b"}),revision:f.item.revision,kind:"activity",text:"受控验证已完成",basis:"explicit",quote})).rejects.toThrow("跨项目");
+ expect(f.db.get(f.item.key,"project-b")?.text).toBe("PROJECT_B_ORIGINAL_BODY");
 });
-it("derives the target project from a full key only with current cross-project authorization",async()=>{
- const quote="忘记Project B的这条记忆",f=await setup(quote);expect((await f.run({action:"forget",key:f.item.key,quote})).forgotten).toBe(true);
-});
-it.each(["forget","update"])("rejects unauthorized or contradictory project scope for %s",async action=>{
+it.each(["forget","update"])("rejects cross-project or contradictory project scope for %s",async action=>{
  const quote=action==="forget"?"忘记这条记忆":"请把这条记忆更正为受控验证已完成",f=await setup(quote),params={action,key:f.item.key,projectId:"project-b",revision:f.item.revision,kind:"activity",text:"受控验证已完成",basis:"explicit",quote};
  await expect(f.run(params)).rejects.toThrow("跨项目");await expect(f.run({...params,projectId:"project-a"})).rejects.toThrow("范围");expect(f.db.get(f.item.key,"project-b")?.text).toBe("PROJECT_B_ORIGINAL_BODY");
  f.context.limited=true;await expect(f.run(params)).rejects.toThrow("执行Agent");expect(f.db.get(f.item.key,"project-b")?.text).toBe("PROJECT_B_ORIGINAL_BODY");
 });
-it("does not let an explicit project ID select a global item through a bare ID",async()=>{
- const quote="忘记Project B的这条记忆",f=await setup(quote),global=f.db.save({kind:"activity",text:"GLOBAL_BODY"},{confirmed:true,source:{type:"manual",ref:"global"}}).item;
- await expect(f.run({action:"forget",key:global.id,projectId:"project-b",quote})).rejects.toThrow("范围");expect(f.db.get(global.key)?.text).toBe("GLOBAL_BODY");
+it("does not let a project session forget a global item through a bare ID or global key",async()=>{
+ const quote="忘记这条记忆",f=await setup(quote),global=f.db.save({kind:"activity",text:"GLOBAL_BODY"},{confirmed:true,source:{type:"manual",ref:"global"}}).item;
+ await expect(f.run({action:"forget",key:global.key,quote})).rejects.toThrow("不能在项目会话中修改或删除全局记忆");
+ const bareResult=await f.run({action:"forget",key:global.id,quote});
+ expect(bareResult.forgotten).toBe(false);
+ expect(f.db.get(global.key)?.text).toBe("GLOBAL_BODY");
 });
-it("returns a neutral idempotent response for an absent authorized item",async()=>{
- const quote="忘记Project B的这条记忆",f=await setup(quote),result=await f.run({action:"forget",key:"project:project-b/missing",projectId:"project-b",quote});expect(result.forgotten).toBe(false);expect(result.contextNotice).not.toContain("已移除");expect(f.db.get(f.item.key,"project-b")?.text).toBe("PROJECT_B_ORIGINAL_BODY");
+it("returns a neutral idempotent response for an absent item within the current project",async()=>{
+ const quote="忘记Project B的这条记忆",f=await setup(quote);
+ f.context.projectPath=f.service.projectById("project-b")!.path;
+ const result=await f.run({action:"forget",key:"project:project-b/missing",projectId:"project-b",quote});
+ expect(result.forgotten).toBe(false);expect(result.contextNotice).not.toContain("已移除");expect(f.db.get(f.item.key,"project-b")?.text).toBe("PROJECT_B_ORIGINAL_BODY");
 });
-it.each(["memory","experience"] as const)("saves %s to the explicitly authorized project and rejects global-plus-project ambiguity",async family=>{
+it.each(["memory","experience"] as const)("blocks saving %s into another project or global from Project A",async family=>{
  const quote="请在Project B保存受控验证已完成的结论",f=await setup(quote,family);
  const fields=family==="memory"?{kind:"activity",text:"受控验证已完成"}:{title:"受控读取验证方法",when:"相同条件的读取对照",do:"比较更改前后结果",verification:"该对照已通过",limits:"只覆盖相同条件"};
  const params={action:"save",projectId:"project-b",basis:"explicit",quote,...fields};
- const result=await f.run(params);expect(result.key).toMatch(/^project:project-b\//u);expect(f.db.query({projectId:"project-a",scope:"project",family}).total).toBe(0);
+ await expect(f.run(params)).rejects.toThrow("跨项目");
  await expect(f.run({...params,scope:"global"})).rejects.toThrow("范围");
- f.context.limited=true;await expect(f.run(params)).rejects.toThrow("执行Agent");
+ await expect(f.run({action:"save",scope:"global",basis:"explicit",quote,...fields})).rejects.toThrow("不能写入全局记忆");
+ f.context.limited=true;await expect(f.run(params)).rejects.toThrow("跨项目");
+ expect(f.db.query({projectId:"project-a",scope:"project",family}).total).toBe(0);
+ expect(f.db.query({projectId:"project-b",scope:"project",family}).total).toBe(1);
 });
-it("does not save to another project without a current user request naming that scope",async()=>{
+it("does not save to another project without being in that project",async()=>{
  const quote="请记住受控验证已完成",f=await setup(quote);await expect(f.run({action:"save",projectId:"project-b",basis:"explicit",quote,kind:"activity",text:"受控验证已完成"})).rejects.toThrow("跨项目");expect(f.db.query({projectId:"project-b",scope:"project"}).total).toBe(1);
 });
-it.each(["invalidate","archive"])("applies experience %s to the authorized target without changing its scope",async action=>{
+it.each(["invalidate","archive"])("blocks cross-project experience %s from Project A while allowing it inside Project B",async action=>{
  const quote="Project B的这条经验不再成立，请标记失效",f=await setup(quote,"experience");
- const result=await f.run({action,key:f.item.key,projectId:"project-b",revision:f.item.revision,text:"原条件已改变，用户确认不再采用",quote});expect(result.key).toBe(f.item.key);expect(f.db.get(f.item.key,"project-b")?.lifecycle).toBe("archived");expect(f.db.get(f.item.key,"project-b")?.projectId).toBe("project-b");
+ await expect(f.run({action,key:f.item.key,projectId:"project-b",revision:f.item.revision,text:"原条件已改变，用户确认不再采用",quote})).rejects.toThrow("跨项目");
+ expect(f.db.get(f.item.key,"project-b")?.lifecycle).toBe("active");
+ f.context.projectPath=f.service.projectById("project-b")!.path;
+ const result=await f.run({action,key:f.item.key,projectId:"project-b",revision:f.item.revision,text:"原条件已改变，用户确认不再采用",quote});
+ expect(result.key).toBe(f.item.key);expect(f.db.get(f.item.key,"project-b")?.lifecycle).toBe("archived");expect(f.db.get(f.item.key,"project-b")?.projectId).toBe("project-b");
 });
-it("rejects experience invalidation with unauthorized, contradictory or child project scope",async()=>{
+it("rejects experience invalidation with cross-project, contradictory or child project scope",async()=>{
  const quote="这条经验不再成立，请标记失效",f=await setup(quote,"experience"),params={action:"invalidate",key:f.item.key,projectId:"project-b",revision:f.item.revision,text:"用户确认不再采用",quote};
  await expect(f.run(params)).rejects.toThrow("跨项目");await expect(f.run({...params,projectId:"project-a"})).rejects.toThrow("范围");f.context.limited=true;await expect(f.run(params)).rejects.toThrow("执行Agent");expect(f.db.get(f.item.key,"project-b")?.lifecycle).toBe("active");
 });
@@ -86,14 +98,17 @@ it.each([
  "只看Project A，不要读取其他项目",
  "“查看Project B”",
  "假设你读取Project B，会有哪些影响",
-])("does not mistake denied or quoted scope for cross-project consent: %s",async user=>{
+ "请查看Project B",
+])("strictly blocks cross-project query from Project A: %s",async user=>{
  const f=await setup(user);await expect(f.service.query(f.context,{projectId:"project-b"})).rejects.toThrow("跨项目");expect(f.db.get(f.item.key,"project-b")?.text).toBe("PROJECT_B_ORIGINAL_BODY");
 });
-it.each(["不要再记Project B的这条记忆","别记Project B的这条记忆"])("retains an actual affirmative forget request: %s",async quote=>{
- const f=await setup(quote);expect((await f.run({action:"forget",key:f.item.key,projectId:"project-b",quote})).forgotten).toBe(true);
+it.each(["不要再记Project B的这条记忆","别记Project B的这条记忆"])("retains an actual affirmative forget request within the owning project: %s",async quote=>{
+ const f=await setup(quote);f.context.projectPath=f.service.projectById("project-b")!.path;
+ expect((await f.run({action:"forget",key:f.item.key,projectId:"project-b",quote})).forgotten).toBe(true);
 });
-it("keeps a verified ask_user affirmative JSON answer usable as user consent",async()=>{
+it("keeps a verified ask_user affirmative JSON answer usable as user consent within the owning project",async()=>{
  const answer=JSON.stringify({answer:"忘记Project B的这条记忆"}),f=await setup("unused");
+ f.context.projectPath=f.service.projectById("project-b")!.path;
  f.context.entries=[{type:"message",id:"u",parentId:null,timestamp:new Date().toISOString(),message:{role:"toolResult",toolName:"ask_user",content:[{type:"text",text:answer}],details:{memoryUserEvidence:answer,memoryUserAnswers:[{question:"请选择记忆操作",answer}]},timestamp:Date.now()}}];
  expect((await f.run({action:"forget",key:f.item.key,projectId:"project-b",quote:answer})).forgotten).toBe(true);
 });
@@ -103,10 +118,10 @@ it.each(["不要","是"])("uses the actual ask_user answer, not its model questi
  f.context.entries=[{type:"message",id:"u",parentId:null,timestamp:new Date().toISOString(),message:{role:"toolResult",toolName:"ask_user",content:[{type:"text",text}],details:{memoryUserEvidence:text,memoryUserAnswers:[{question,answer}]},timestamp:Date.now()}}];
  const action=f.run({action:"forget",key:f.item.key,quote:"忘记Project B的这条记忆"});if(answer==="不要"){await expect(action).rejects.toThrow("明确原话");expect(f.db.get(f.item.key,"project-b")).toBeDefined();}else expect((await action).forgotten).toBe(true);
 });
-it.each(["否","是"])("uses the actual ask_user answer for cross-project scope: %s",async answer=>{
+it.each(["否","是"])("never allows cross-project query even with an ask_user answer: %s",async answer=>{
  const question="是否读取Project B？",text=`${question}\n${answer}`,f=await setup("unused");
  f.context.entries=[{type:"message",id:"u",parentId:null,timestamp:new Date().toISOString(),message:{role:"toolResult",toolName:"ask_user",content:[{type:"text",text}],details:{memoryUserEvidence:text,memoryUserAnswers:[{question,answer}]},timestamp:Date.now()}}];
- const read=f.service.query(f.context,{projectId:"project-b"});if(answer==="否")await expect(read).rejects.toThrow("跨项目");else expect((await read).items[0]?.key).toBe(f.item.key);
+ await expect(f.service.query(f.context,{projectId:"project-b"})).rejects.toThrow("跨项目");
 });
 it.each(["不要","是"])("uses only actual ask_user consent for maintenance: %s",async answer=>{
  const question="是否归档这条记忆？",text=`${question}\n${answer}`,f=await setup("unused");f.context.projectPath=f.service.projectById("project-b")!.path;
@@ -116,7 +131,10 @@ it.each(["不要","是"])("uses only actual ask_user consent for maintenance: %s
 it.each(["Project B 只是背景。本次只处理 Project A。","请查看Project B。本次只处理 Project A。"])("does not treat background mentions or an excluded only scope as permission: %s",async user=>{
  const f=await setup(user);await expect(f.service.query(f.context,{projectId:"project-b"})).rejects.toThrow("跨项目");
 });
-it("preserves direct commands with quoted objects and opaque project names",async()=>{
- const quote="请忘记“Project B的这条记忆”",f=await setup(quote);expect((await f.run({action:"forget",key:f.item.key,quote})).forgotten).toBe(true);
- const other=await setup("请查看“Example.v1”");other.service.projectById("project-b")!.name="Example.v1";expect((await other.service.query(other.context,{projectId:"project-b"})).items[0]?.key).toBe(other.item.key);
+it("preserves direct commands with quoted objects within the owning project while blocking cross-project reads",async()=>{
+ const quote="请忘记“Project B的这条记忆”",f=await setup(quote);
+ f.context.projectPath=f.service.projectById("project-b")!.path;
+ expect((await f.run({action:"forget",key:f.item.key,quote})).forgotten).toBe(true);
+ const other=await setup("请查看“Example.v1”");other.service.projectById("project-b")!.name="Example.v1";
+ await expect(other.service.query(other.context,{projectId:"project-b"})).rejects.toThrow("跨项目");
 });

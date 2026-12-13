@@ -1,3 +1,4 @@
+import { KnowledgeBrowser } from "./KnowledgeBrowser";
 import {useCallback,useEffect,useRef,useState} from "react";
 import type {MemoryDocument,MemorySettings,MemoryView} from "@shared/memory";
 import {Toggle} from "../ui/Toggle";
@@ -5,6 +6,41 @@ import {appText,uiText,useUiLocale} from "../../lib/i18n";
 export function MemoryTab():JSX.Element {
  useUiLocale();const [view,setView]=useState<MemoryView|null>(null),[document,setDocument]=useState<MemoryDocument|null>(null),[error,setError]=useState(""),[stateError,setStateError]=useState(""),[busy,setBusy]=useState(false),[configuring,setConfiguring]=useState(false),[documentError,setDocumentError]=useState("");
  const settings=view?.settings;
+ const [editing, setEditing] = useState<MemoryDocument | null>(null);
+ const [draft, setDraft] = useState("");
+ const [editBusy, setEditBusy] = useState(false);
+ const [editError, setEditError] = useState("");
+
+ const startEditing = async () => {
+   setEditBusy(true);
+   setEditError("");
+   try {
+     const snapshot = await window.electronAPI.memory.readEditableDocument();
+     if (!active.current) return;
+     setEditing(snapshot);
+     setDraft(snapshot.content);
+   } catch (cause) {
+     if (active.current) setEditError(appText(cause instanceof Error ? cause.message : String(cause)));
+   } finally {
+     if (active.current) setEditBusy(false);
+   }
+ };
+
+ const saveEdit = async () => {
+   if (!editing) return;
+   setEditBusy(true);
+   setEditError("");
+   try {
+     await window.electronAPI.memory.saveDocument(draft, editing.hash);
+     if (!active.current) return;
+     setEditing(null);
+     await reload();
+   } catch (cause) {
+     if (active.current) setEditError(appText(cause instanceof Error ? cause.message : String(cause)));
+   } finally {
+     if (active.current) setEditBusy(false);
+   }
+ };
  const active=useRef(true),version=useRef(0),saving=useRef(false);
  const reload=useCallback(async()=>{
   const request=++version.current;
@@ -28,7 +64,16 @@ export function MemoryTab():JSX.Element {
    : !view?.ready&&<p role="status" className="text-text-secondary">{uiText("memory.opening")}</p>)}
   {stateError&&<p role="alert" className="text-danger break-words whitespace-pre-wrap">{uiText("memory.stateFailed")} {stateError}</p>}
   {error&&<p role="alert" className="text-danger break-words whitespace-pre-wrap">{error}</p>}
-  <label className="flex flex-col flex-1 min-h-40 gap-2"><span className="text-text-primary">MEMORY.md</span><textarea readOnly aria-label="MEMORY.md" aria-busy={!document&&!documentError} spellCheck={false} value={document?.content??""} className="em-input em-content-input flex-1 min-h-0 w-full resize-none px-3 py-2 text-text-primary" /></label>
+  <label className="flex flex-col flex-1 min-h-40 gap-2"><span className="text-text-primary">{uiText("memory.globalDocumentLabel")}</span><span className="text-text-secondary">{uiText("memory.globalIsolationHint")}</span><textarea readOnly={!editing || editBusy} aria-label="MEMORY.md" aria-busy={!document&&!documentError} spellCheck={false} value={editing ? draft : (document?.content ?? "")} onChange={event => setDraft(event.target.value)} className="em-input em-content-input flex-1 min-h-0 w-full resize-none px-3 py-2 text-text-primary" /></label>
+  {editing && <p className="text-text-secondary">{uiText("memory.editHelp")}</p>}
+  {editError && <p role="alert" className="text-danger">{editError}</p>}
+  <div className="flex gap-2">
+    {editing ? <>
+      <button type="button" className="sb-tab active" disabled={editBusy || draft === editing.content} onClick={() => void saveEdit()}>{uiText("common.confirm")}</button>
+      <button type="button" className="sb-tab" disabled={editBusy} onClick={() => { setEditing(null); setEditError(""); }}>{uiText("common.cancel")}</button>
+    </> : <button type="button" className="sb-tab" disabled={!document || editBusy} onClick={() => void startEditing()}>{uiText("memory.editGlobal")}</button>}
+  </div>
+  {view?.ready && <KnowledgeBrowser />}
   {documentError&&<p role="alert" className="text-danger break-words whitespace-pre-wrap shrink-0">{documentError}</p>}
  </div>;
 }

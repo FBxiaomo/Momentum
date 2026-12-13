@@ -2,8 +2,16 @@ import path from "node:path";
 import fs from "node:fs";
 import { developmentRuntimeFor, developmentRuntimesRoot, ensureDevelopmentRuntime, type DevelopmentRuntime } from "./development-runtime";
 import { readManagedEnvironment } from "../tools/environment-tool";
+import { usesWindowsMxc } from "../sandbox/windows-mxc-mode";
 import { sshAgentSockets } from "../sandbox/compat-policy";
-import { WINDOWS_SANDBOX_ENABLED } from "../../../shared/windows-sandbox";
+import { bundledWindowsToolchain, windowsToolchainEnvironment } from "../windows-toolchain";
+
+import {
+  isCredentialEnvName,
+  isUnsafeExecutionEnvName,
+  sanitizeInheritedEnvironment,
+  stripUnsafeExecutionEnv,
+} from "./env-sanitizer";
 
 /**
  * 权限三档（2026-09-17 定案：**只读 / 标准 / 完全访问**）：
@@ -14,9 +22,12 @@ import { WINDOWS_SANDBOX_ENABLED } from "../../../shared/windows-sandbox";
  *   代价必须明说：不能构建 / 测试 / 装依赖，**连 `git log`、`git diff` 也不行**（都属执行）。
  *   定位是"只看不动"（审阅陌生项目、理解代码），不是日常开发。
  * - `standard` 标准模式（默认）：执行前判定 + 开发运行区隔离（HOME/TMPDIR/包缓存重定向）+ OS 沙盒。
+ * - `auto-review` 自动审查：按标准档的**名义**边界判定（即使 Windows 沙盒暂停也不降级），
+ *   命中「可放开类」规则（区外写 / 凭据读）时不直接拒绝，改交独立审查智能体判定；
+ *   绝对禁区仍一眼拒绝。执行后端与标准档相同（见 `effectiveWindowsExecutionMode`）。
  * - `full` 完全访问：不套沙盒，只保留系统核心/提权/持久化执行配置三类禁区判定。
  */
-export type PermissionMode = "readonly" | "standard" | "full";
+export type PermissionMode = "readonly" | "standard" | "auto-review" | "full";
 
 /** 旧值别名（会话缓存/设置里可能残留），一律归一到新三档。 */
 export const LEGACY_PERMISSION_MODE_ALIASES: Record<string, PermissionMode> = {
@@ -27,18 +38,21 @@ export const LEGACY_PERMISSION_MODE_ALIASES: Record<string, PermissionMode> = {
 /** 会话缓存中的旧值/缺省值统一归一；缺省沿用产品默认的标准模式。 */
 export function normalizePermissionMode(raw?: string): PermissionMode {
   if (raw === "full" || raw === "bypassPermissions") return "full";
+  // Codex 侧写法（auto_review / 代我审批）与界面档位名互相兼容，任一路径写入都能回到同一档。
+  if (raw === "auto-review" || raw === "auto_review") return "auto-review";
   return LEGACY_PERMISSION_MODE_ALIASES[raw ?? ""] ?? (raw === "readonly" ? "readonly" : "standard");
 }
 
-/** Windows standard execution temporarily uses the full-access backend. */
+/** Automatic review uses the same restricted execution environment as standard. */
 export function effectiveWindowsExecutionMode(mode: PermissionMode): PermissionMode {
-  return process.platform === "win32" && !WINDOWS_SANDBOX_ENABLED && mode === "standard" ? "full" : mode;
+  return mode === "auto-review" ? "standard" : mode;
 }
 
 const PERMISSION_MODE_RANK: Record<PermissionMode, number> = {
   readonly: 0,
   standard: 1,
-  full: 2,
+  "auto-review": 2,
+  full: 3,
 };
 
 /** 只要新模式更严格，就必须立即撤销旧执行上下文，而不只处理 full → 其它档。 */
@@ -51,6 +65,8 @@ export interface ExecutionContext {
   mode: PermissionMode;
   workspaceRealPath: string;
   runtimeRoot: string;
+  windowsToolchainRoot?: string;
+  packagedInstallRoot?: string;
   environment: NodeJS.ProcessEnv;
   policyVersion: "2";
   /** 会话级执行所有者。Windows 用它隔离 ACL 沙盒 worker，避免权限模式在会话间串用。 */
@@ -63,14 +79,6 @@ export interface ExecutionContext {
 export function bindExecutionOwner(context: ExecutionContext, ownerId: string): ExecutionContext {
   return { ...context, ownerId };
 }
-
-const UNSAFE_INHERITED_ENV = new Set([
-  "BASH_ENV", "ENV", "ZDOTDIR", "PROMPT_COMMAND", "SHELLOPTS",
-  "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
-  "NODE_OPTIONS", "RUBYOPT", "PERL5OPT", "PYTHONSTARTUP",
-  "GIT_EXEC_PATH", "GIT_SSH_COMMAND", "GIT_TEMPLATE_DIR",
-  "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "ELECTRON_RUN_AS_NODE",
-]);
 
 function realWorkspace(workspace: string): string {
   const absolute = path.resolve(workspace);
@@ -90,38 +98,42 @@ function toolPathEntries(runtime: DevelopmentRuntime): string[] {
   ];
 }
 
-function cleanEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const result: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(source)) {
-    if (value !== undefined && !UNSAFE_INHERITED_ENV.has(key.toUpperCase())) result[key] = value;
-  }
-  return result;
-}
-
 export function createExecutionContext(
   workspace: string,
   mode: PermissionMode,
   additions: NodeJS.ProcessEnv = {},
   runtimeBaseRoot = developmentRuntimesRoot(),
 ): ExecutionContext {
+  mode = effectiveWindowsExecutionMode(mode);
   const workspaceRealPath = realWorkspace(workspace);
   const managed = readManagedEnvironment();
+  const windowsTools = bundledWindowsToolchain();
   // ⚠️ 判据是「非完全访问」而非「等于标准」：只读档也走运行区（它虽不执行，但环境仍要编译出来，
   //    且此前 restricted 档因为只判 standard 而拿到**未创建的** HOME/TMPDIR——已一并修正）。
-  const runtime = mode !== "full"
+  // MXC prepares private directories and Git configuration off the main thread.
+  const runtime = mode !== "full" && !usesWindowsMxc(process.platform, mode)
     ? ensureDevelopmentRuntime(workspaceRealPath, runtimeBaseRoot)
     : developmentRuntimeFor(workspaceRealPath, runtimeBaseRoot);
   if (mode === "full") {
+    const fullEnvironment = { ...sanitizeInheritedEnvironment(process.env, { scope: "provider" }), ...managed, ...additions };
+    // 完全访问保留用户真实 CLI 环境（如 GH_TOKEN / AWS_* / HOME），但依然清洗宿主隐式继承的
+    // AI 供应商密钥与 Momentum/Pi 引擎内部变量；显式传入的 managed / additions（如单个 MCP 的 config.env）照常保留。
     return {
       mode,
       workspaceRealPath,
       runtimeRoot: runtime.root,
-      environment: { ...process.env, ...managed, ...additions },
+      environment: windowsTools ? windowsToolchainEnvironment(fullEnvironment, windowsTools) : fullEnvironment,
       policyVersion: "2",
     };
   }
 
-  const base = cleanEnvironment({ ...process.env, ...managed, ...additions });
+  // 标准/只读档：对隐式继承的宿主 process.env 做严格凭据清洗 + 危险加载变量剥离；
+  // 显式传入的 managed 与 additions（如单个 MCP server 显式配置的 env）保留业务凭据，仅剥离代码注入变量。
+  const base: NodeJS.ProcessEnv = {
+    ...sanitizeInheritedEnvironment(process.env, { scope: "strict", stripUnsafeExecution: true }),
+    ...stripUnsafeExecutionEnv(managed),
+    ...stripUnsafeExecutionEnv(additions),
+  };
   const pathValue = [...toolPathEntries(runtime), base.PATH ?? ""].filter(Boolean).join(path.delimiter);
   const environment: NodeJS.ProcessEnv = {
     ...base,
@@ -181,9 +193,11 @@ export function createExecutionContext(
     const agent = sshAgentSockets().find((socket) => fs.existsSync(socket));
     if (agent) environment.SSH_AUTH_SOCK = agent;
   }
-  return { mode, workspaceRealPath, runtimeRoot: runtime.root, environment, policyVersion: "2" };
+  return { mode, workspaceRealPath, windowsToolchainRoot: windowsTools?.root,
+    packagedInstallRoot: process.platform === "win32" && process.resourcesPath && !process.defaultApp ? path.dirname(process.resourcesPath) : undefined, runtimeRoot: runtime.root, environment: windowsTools ? windowsToolchainEnvironment(environment, windowsTools) : environment, policyVersion: "2" };
 }
 
 export const executionContextInternals = {
-  isUnsafeEnvironmentName: (name: string): boolean => UNSAFE_INHERITED_ENV.has(name.toUpperCase()),
+  isUnsafeEnvironmentName: isUnsafeExecutionEnvName,
+  isCredentialEnvironmentName: isCredentialEnvName,
 };

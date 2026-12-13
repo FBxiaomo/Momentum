@@ -1,9 +1,13 @@
-import { useMemo, type ReactNode, type HTMLAttributes } from 'react';
+import { useContext, useMemo, type ReactNode, type HTMLAttributes } from 'react';
 import { appText, uiText } from '../lib/i18n';
 import type { StreamEntry } from './StreamPanel';
 import { buildBlocks, ChatBlockView } from './ChatBlocks';
 
+import { WorkView } from "./chat-work-context";
+import { WorkProcess, WorkQuestions } from "./WorkProgress";
+import { workContentParts } from "./work-chat-presentation";
 import { assistantSegments } from './chat-message-presentation';
+import { useMlinIdentity } from "./mlin/cats/CatVisual";
 import { toolArguments } from './tool-activity';
 
 export function AssistantContent({ entries, conclusions, messageId, toolInputs, streaming, actions, actionEvents, initiallyExpanded, readOnlyQuestions = false }: {
@@ -17,13 +21,21 @@ export function AssistantContent({ entries, conclusions, messageId, toolInputs, 
   actions?: ReactNode;
   actionEvents?: HTMLAttributes<HTMLDivElement>;
 }) {
-  const segments = useMemo(() => assistantSegments(entries, conclusions).map((segment, index) => ({
-    ...segment, blocks: buildBlocks(segment.entries, `${messageId}-${index}`, toolInputs),
-  })), [entries, conclusions, messageId, toolInputs]);
+  const workView = useContext(WorkView);
+  const mlin = useMlinIdentity() !== undefined;
+  const segments = useMemo(() => assistantSegments(entries, conclusions).flatMap(segment => {
+    const parts = workView && !segment.conclusion ? workContentParts(segment.entries) : [{ kind: "text" as const, entries: segment.entries }];
+    return parts.map(part => ({ ...part, conclusion: segment.conclusion }));
+  }).map((part, index) => ({
+    ...part, blocks: part.kind === "text" ? buildBlocks(part.entries, `${messageId}-${index}`, toolInputs) : [],
+  })), [entries, conclusions, messageId, toolInputs, workView]);
   const lastConclusion = segments.reduce((last, segment, index) => segment.conclusion ? index : last, -1);
   return <div className="assistant-content-flow">{segments.map((segment, index) => (
     <div key={index} className={segment.conclusion ? 'msg-conclusion msg-bubble-agent' : 'msg-process-stack'}
+      data-mlin-reply={mlin && !segment.conclusion && segment.entries.every(entry => entry.kind === "text" && entry.phase !== "commentary") || undefined}
       {...(segment.conclusion ? actionEvents : {})}>
+      {segment.kind === "process" && <WorkProcess entries={segment.entries} active={streaming} />}
+      {segment.kind === "question" && <WorkQuestions entries={segment.entries} />}
       {segment.blocks.map((block, i) => block.kind === "system" ? <div key={`${messageId}-${index}-${i}`} role="alert" className="text-danger">{appText(block.message)}</div>
         : readOnlyQuestions && block.kind === "tool-group" && block.items.some(item => item.name === "ask_user")
           ? <div className="assistant-content-flow" key={`${messageId}-${index}-${i}`}>{block.items.map((item, itemIndex) => item.name === "ask_user"

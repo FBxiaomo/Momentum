@@ -26,11 +26,13 @@ interface CompletedExecutionProps {
 export function CompletedExecution(props: CompletedExecutionProps): JSX.Element {
   useUiLocale();
   const { id, durationMs, turn, onInspect } = props;
-  const open = useProcessDisclosure(state => !!state.expanded[id]);
+  // 失败不再触发默认展开：completed 回合的过程默认折叠，由用户主动点开
+  const defaultOpen = false;
+  const open = useProcessDisclosure(state => state.expanded[id] ?? defaultOpen);
   const toggle = useProcessDisclosure(state => state.toggle);
   const label = durationMs === undefined ? uiText("ui.ChatPanel.elapsedUnknown") : <IdentityTime durationMs={durationMs} />;
   return <section className="completed-execution">
-    <button type="button" className="execution-turn-time" disabled={!turn} aria-expanded={turn ? open : undefined} onClick={() => { onInspect?.(); toggle(id); }}>
+    <button type="button" className="execution-turn-time" disabled={!turn} aria-expanded={turn ? open : undefined} onClick={() => { onInspect?.(); toggle(id, defaultOpen); }}>
       <span>{label}</span>
       {turn && <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" style={{transform:open ? "rotate(90deg)" : undefined}}><path d="m6 3 5 5-5 5" stroke="currentColor" strokeWidth="1.5" /></svg>}
     </button>

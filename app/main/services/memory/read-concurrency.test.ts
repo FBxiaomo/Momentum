@@ -29,7 +29,7 @@ function setup(){
  const gate=(method:string)=>{const original=port.call.bind(port);let entered!:()=>void,release!:()=>void,first=true;const ready=new Promise<void>(resolve=>{entered=resolve;}),pending=new Promise<void>(resolve=>{release=resolve;});
   vi.spyOn(port,"call").mockImplementation((async(name:string,...args:unknown[])=>{const result=await (original as any)(name,...args);if(name===method&&first){first=false;entered();await pending;}return result;}) as MemoryPort["call"]);return {ready,release};
  };
- const save=()=>db.save({kind:"activity",text:"PRIVATE_SAVED_FACT"},{confirmed:true,source:{type:"manual",ref:"fixture"}}).item;
+ const save=()=>db.save({kind:"activity",text:"PRIVATE_SAVED_FACT"},{projectId:"p",confirmed:true,source:{type:"manual",ref:"fixture"}}).item;
  const forget=async(key:string)=>{const cleanup=context("cleanup","请忘记这条记忆");await service.forgetFromAgent(cleanup,key,"请忘记这条记忆");};
  fixtures.push({service,db,root});return {service,db,root,context,sources,port,readSource,backend,projects,gate,save,forget};
 }
@@ -37,7 +37,7 @@ afterEach(async()=>{vi.restoreAllMocks();for(const f of fixtures.splice(0)){awai
 
 it.each(["history","all"] as const)("honors the explicit %s view for archived unconfirmed content",async view=>{
  const f=setup();await f.service.initialize();
- const item=f.db.save({kind:"activity",text:"RETAINED_HISTORICAL_FACT"},{confirmed:true,source:{type:"session",ref:"user:historical:old",sessionId:"historical",entryId:"old",hash:"prior-source"}}).item;
+ const item=f.db.save({kind:"activity",text:"RETAINED_HISTORICAL_FACT"},{projectId:"p",confirmed:true,source:{type:"session",ref:"user:historical:old",sessionId:"historical",entryId:"old",hash:"prior-source"}}).item;
  f.db.invalidateSession("historical",[]);
  const page=await f.service.query(f.context(),{view});
  expect(page.items.map(row=>row.key)).toContain(item.key);
@@ -51,28 +51,27 @@ it.each([false,true])("does not deliver a forgotten read snapshot, history=%s",a
 });
 it("filters a query snapshot after the live source was replaced",async()=>{
  const f=setup();await f.service.initialize();const context=f.context(),user=(await evidenceMessages(context.entries,true))[0]!;
- const item=f.db.save({kind:"activity",text:"PRIVATE_SAVED_FACT"},{confirmed:true,source:{type:"session",ref:"user:reader:reader-u",sessionId:"reader",entryId:user.entryId,hash:user.hash}}).item;
+ const item=f.db.save({kind:"activity",text:"PRIVATE_SAVED_FACT"},{projectId:"p",confirmed:true,source:{type:"session",ref:"user:reader:reader-u",sessionId:"reader",entryId:user.entryId,hash:user.hash}}).item;
  let current=context;context.current=()=>current;const gate=f.gate("query"),read=f.service.query(context,{query:"PRIVATE_SAVED_FACT"});
  await gate.ready;const entries=structuredClone(context.entries);(entries[0] as any).message.content="来源更正";current={...context,entries};f.sources.set("reader",entries);await f.service.sourceChanged("reader",f.root,entries);gate.release();
- expect((await read).items).toHaveLength(0);expect(f.db.get(item.key)?.confidence).toBe("unconfirmed");
+ expect((await read).items).toHaveLength(0);expect(f.db.get(item.key,"p")?.confidence).toBe("unconfirmed");
 });
 it("uses live current source entries even before index invalidation completes",async()=>{
  const f=setup();await f.service.initialize();const context=f.context(),user=(await evidenceMessages(context.entries,true))[0]!;
- const item=f.db.save({kind:"activity",text:"PRIVATE_SAVED_FACT"},{confirmed:true,source:{type:"session",ref:"user:reader:reader-u",sessionId:"reader",entryId:user.entryId,hash:user.hash}}).item;
+ const item=f.db.save({kind:"activity",text:"PRIVATE_SAVED_FACT"},{projectId:"p",confirmed:true,source:{type:"session",ref:"user:reader:reader-u",sessionId:"reader",entryId:user.entryId,hash:user.hash}}).item;
  let current=context;context.current=()=>current;const tool=await createMemoryTool(f.service,()=>context),gate=f.gate("get"),read=tool.execute("read",{action:"read",key:item.key},new AbortController().signal,undefined,{} as never),rejected=expect(read).rejects.toThrow(/撤回|修订|变化/u);
- await gate.ready;const entries=structuredClone(context.entries);(entries[0] as any).message.content="新的来源正文";current={...context,entries};gate.release();await rejected;expect(f.db.get(item.key)?.confidence).toBe("confirmed");
+ await gate.ready;const entries=structuredClone(context.entries);(entries[0] as any).message.content="新的来源正文";current={...context,entries};gate.release();await rejected;expect(f.db.get(item.key,"p")?.confidence).toBe("confirmed");
 });
 it.each(["read_summary","reference"])("does not deliver an old scoped document after forget: %s",async(action)=>{
  const f=setup();await f.service.initialize();const item=f.save(),context=f.context(),gate=f.gate("lookupReferences");
- for(const name of ["cachedMachine","cachedEvidence","cachedToolHint","recentProjects"])(f.service as any)[name]=()=>undefined;
- (f.service as any).cachedLastSession=async()=>undefined;
+ for(const name of ["cachedMachine","cachedEvidence","cachedToolHint"])(f.service as any)[name]=()=>undefined;
  const read=action==="reference"?f.service.reference(context,""):f.service.readDocumentFromAgent(context);
  const outcome=read.then(value=>JSON.stringify(value) ?? "",error=>{expect(String(error)).toMatch(/移除|变化/u);return "";});
  await gate.ready;await f.forget(item.key);gate.release();expect(await outcome).not.toContain(item.text);
 });
 it.each([false,true])("does not deliver evidence after forget during its file read, history=%s",async(history)=>{
  const f=setup();await f.service.initialize();const context=f.context("source"),user=(await evidenceMessages(context.entries,true))[0]!,file=path.join(f.root,"source.jsonl");fs.writeFileSync(file,JSON.stringify({type:"session",version:3,id:"source"})+"\n");
- const item=f.db.save({kind:"activity",text:"PRIVATE_SAVED_FACT"},{confirmed:true,source:{type:"session",ref:"user:source:source-u",sessionId:"source",entryId:user.entryId,hash:user.hash,sessionFile:file}}).item;
+ const item=f.db.save({kind:"activity",text:"PRIVATE_SAVED_FACT"},{projectId:"p",confirmed:true,source:{type:"session",ref:"user:source:source-u",sessionId:"source",entryId:user.entryId,hash:user.hash,sessionFile:file}}).item;
  f.readSource.mockResolvedValue(context.entries);f.sources.delete("source");const gate=f.gate("readSource"),read=f.service.evidence(f.context("reader"),item,0,history),rejected=expect(read).rejects.toThrow(/移除|变化/u);
  await gate.ready;await f.forget(item.key);gate.release();await rejected;
 });
@@ -94,31 +93,34 @@ it("rejects a child read after its actual owner tool call leaves the parent bran
 });
 it("does not deliver evidence after global disable during its targeted read",async()=>{
  const f=setup();await f.service.initialize();const context=f.context("source"),user=(await evidenceMessages(context.entries,true))[0]!,file=path.join(f.root,"source.jsonl");fs.writeFileSync(file,JSON.stringify({type:"session",version:3,id:"source"})+"\n");
- const item=f.db.save({kind:"activity",text:"PRIVATE_SAVED_FACT"},{confirmed:true,source:{type:"session",ref:"user:source:source-u",sessionId:"source",entryId:user.entryId,hash:user.hash,sessionFile:file}}).item;
+ const item=f.db.save({kind:"activity",text:"PRIVATE_SAVED_FACT"},{projectId:"p",confirmed:true,source:{type:"session",ref:"user:source:source-u",sessionId:"source",entryId:user.entryId,hash:user.hash,sessionFile:file}}).item;
  f.readSource.mockResolvedValue(context.entries);f.sources.delete("source");const gate=f.gate("readSource"),read=f.service.evidence(f.context("reader"),item,0),rejected=expect(read).rejects.toThrow("已关闭记忆");
  await gate.ready;await f.service.configure({enabled:false});gate.release();await rejected;
 });
 it("permits readonly reads and explicitly requested retained history",async()=>{
- const f=setup();await f.service.initialize();const item=f.save();f.db.update(item.key,undefined,item.revision,{text:"NEW_CURRENT_FACT"});cache.set("reader",{permissionMode:"readonly"});
+ const f=setup();await f.service.initialize();const item=f.save();f.db.update(item.key,"p",item.revision,{text:"NEW_CURRENT_FACT"});cache.set("reader",{permissionMode:"readonly"});
  const tool=await createMemoryTool(f.service,()=>f.context());const read=await tool.execute("history",{action:"read",key:item.key,revision:1,history:true},new AbortController().signal,undefined,{} as never);
  expect(JSON.stringify(read)).toContain(item.text);expect(f.backend).not.toHaveBeenCalled();
 });
 it("does not deliver a forgotten historical revision whose body read was already pending",async()=>{
- const f=setup();await f.service.initialize();const item=f.save();f.db.update(item.key,undefined,item.revision,{text:"NEW_CURRENT_FACT"});
+ const f=setup();await f.service.initialize();const item=f.save();f.db.update(item.key,"p",item.revision,{text:"NEW_CURRENT_FACT"});
  const tool=await createMemoryTool(f.service,()=>f.context()),gate=f.gate("getRevision"),read=tool.execute("history",{action:"read",key:item.key,revision:1,history:true},new AbortController().signal,undefined,{} as never),rejected=expect(read).rejects.toThrow(/移除|变化/u);
  await gate.ready;await f.forget(item.key);gate.release();await rejected;
 });
 it("does not describe deleted historical sources as still available",async()=>{
  const f=setup();await f.service.initialize();const source=f.context("source"),user=(await evidenceMessages(source.entries,true))[0]!;
- const item=f.db.save({kind:"activity",text:"PRIVATE_SAVED_FACT"},{confirmed:true,source:{type:"session",ref:"user:source:source-u",sessionId:"source",entryId:user.entryId,hash:user.hash}}).item;f.db.update(item.key,undefined,item.revision,{text:"NEW_CURRENT_FACT"});
+ const item=f.db.save({kind:"activity",text:"PRIVATE_SAVED_FACT"},{projectId:"p",confirmed:true,source:{type:"session",ref:"user:source:source-u",sessionId:"source",entryId:user.entryId,hash:user.hash}}).item;f.db.update(item.key,"p",item.revision,{text:"NEW_CURRENT_FACT"});
  const tool=await createMemoryTool(f.service,()=>f.context("reader")),gate=f.gate("getRevision"),read=tool.execute("history",{action:"read",key:item.key,revision:1,history:true,section:"sources"},new AbortController().signal,undefined,{} as never),rejected=expect(read).rejects.toThrow(/来源资格已变化/u);
  await gate.ready;await f.service.detach("source",false,f.root);gate.release();await rejected;
 });
-it("rechecks only requested IDs and retains explicitly selected project scope",async()=>{
+it("rechecks only requested IDs within the current project scope and blocks cross-project delivery",async()=>{
  const f=setup();await f.service.initialize();f.projects.push({id:"other",name:"Other",path:path.join(f.root,"other"),createdAt:new Date().toISOString()});
- const item=f.db.save({kind:"activity",text:"OTHER_PROJECT_FACT"},{projectId:"other",confirmed:true,source:{type:"manual",ref:"other"}}).item;
- const call=vi.spyOn(f.port,"call"),context=f.context("reader","查看Other项目");expect(await f.service.deliverRead(context,[item],()=>item.text,false,undefined,"other")).toBe(item.text);
- expect(call.mock.calls.filter(args=>args[0]==="lookupReferences").map(args=>args.slice(1))).toEqual([[[item.key],"other"]]);
+ const currentItem=f.save();
+ const otherItem=f.db.save({kind:"activity",text:"OTHER_PROJECT_FACT"},{projectId:"other",confirmed:true,source:{type:"manual",ref:"other"}}).item;
+ const call=vi.spyOn(f.port,"call"),context=f.context("reader","查看Other项目");
+ expect(await f.service.deliverRead(context,[currentItem],()=>currentItem.text,false,undefined,"p")).toBe(currentItem.text);
+ expect(call.mock.calls.filter(args=>args[0]==="lookupReferences").map(args=>args.slice(1))).toEqual([[[currentItem.key],"p"]]);
+ await expect(f.service.deliverRead(context,[otherItem],()=>otherItem.text,false,undefined,"other")).rejects.toThrow("跨项目");
 });
 
 it("does not let an old capture invalidate a fact saved after a newer source change",async()=>{
@@ -126,21 +128,21 @@ it("does not let an old capture invalidate a fact saved after a newer source cha
  const original=f.context("source","旧事实条件"),stamp=Date.now();original.entries.push({type:"message",id:"source-a",parentId:"source-u",timestamp:new Date(stamp).toISOString(),message:{role:"assistant",content:"已完成这一轮",stopReason:"stop",timestamp:stamp}});
  let current=original;original.current=()=>current;f.sources.set("source",original.entries);const gate=f.gate("sourceEntryIds"),capture=f.service.capture(original,"synthetic.jsonl");await gate.ready;
  const latest=structuredClone(original.entries);(latest[0] as any).message.content="新的事实条件";current={...original,entries:latest};f.sources.set("source",latest);await f.service.sourceChanged("source",f.root,latest);
- const fresh=await f.service.saveFromAgent(current,{kind:"attention",text:"新的已确认事实"},"global","新的事实条件","explicit");gate.release();await capture;
- expect(f.db.get(fresh.item.key)?.confidence).toBe("confirmed");expect(f.db.status().pending).toBe(0);
+ const fresh=await f.service.saveFromAgent(current,{kind:"attention",text:"新的已确认事实"},"project","新的事实条件","explicit");gate.release();await capture;
+ expect(f.db.get(fresh.item.key,"p")?.confidence).toBe("confirmed");expect(f.db.status().pending).toBe(0);
 });
 it("does not apply an older sourceChanged after a newer sourceChanged and save",async()=>{
  const f=setup();await f.service.initialize();const old=f.context("source","旧事实条件"),gate=f.gate("sourceEntryIds"),first=f.service.sourceChanged("source",f.root,old.entries);await gate.ready;
  const latest=structuredClone(old.entries);(latest[0] as any).message.content="新的事实条件";const current={...old,entries:latest};f.sources.set("source",latest);await f.service.sourceChanged("source",f.root,latest);
- const fresh=await f.service.saveFromAgent(current,{kind:"attention",text:"新的已确认事实"},"global","新的事实条件","explicit");gate.release();await first;expect(f.db.get(fresh.item.key)?.confidence).toBe("confirmed");
+ const fresh=await f.service.saveFromAgent(current,{kind:"attention",text:"新的已确认事实"},"project","新的事实条件","explicit");gate.release();await first;expect(f.db.get(fresh.item.key,"p")?.confidence).toBe("confirmed");
 });
 it("does not invalidate a new structured submission absent from the earlier source ID catalog",async()=>{
  const f=setup();await f.service.initialize();await f.service.configure({background:true});const old=f.context("source","旧事实条件"),stamp=Date.now();
  old.entries.push({type:"message",id:"source-a",parentId:"source-u",timestamp:new Date(stamp).toISOString(),message:{role:"assistant",content:"已完成这一轮",stopReason:"stop",timestamp:stamp}});
  let current=old;old.current=()=>current;f.sources.set("source",old.entries);const gate=f.gate("sourceEntryIds"),capture=f.service.capture(old,"synthetic.jsonl");await gate.ready;
- const latest=[...old.entries,{type:"message",id:"new-u",parentId:"source-a",timestamp:new Date(stamp+1).toISOString(),message:{role:"user",content:"新的事实条件",timestamp:stamp+1}},{type:"message",id:"new-call",parentId:"new-u",timestamp:new Date(stamp+2).toISOString(),message:{role:"assistant",stopReason:"toolUse",timestamp:stamp+2,content:[{type:"toolCall",id:"save-new",name:"memory",arguments:{action:"save",kind:"attention",text:"新的结构化事实",scope:"global",basis:"explicit",quote:"新的事实条件"}}]}}];
- current={...old,entries:latest};f.sources.set("source",latest);const fresh=await f.service.saveFromAgent(current,{kind:"attention",text:"新的结构化事实"},"global","新的事实条件","explicit",undefined,{toolCallId:"save-new"});
- gate.release();await capture;expect(f.db.get(fresh.item.key)?.confidence).toBe("confirmed");
+ const latest=[...old.entries,{type:"message",id:"new-u",parentId:"source-a",timestamp:new Date(stamp+1).toISOString(),message:{role:"user",content:"新的事实条件",timestamp:stamp+1}},{type:"message",id:"new-call",parentId:"new-u",timestamp:new Date(stamp+2).toISOString(),message:{role:"assistant",stopReason:"toolUse",timestamp:stamp+2,content:[{type:"toolCall",id:"save-new",name:"memory",arguments:{action:"save",kind:"attention",text:"新的结构化事实",scope:"project",basis:"explicit",quote:"新的事实条件"}}]}}];
+ current={...old,entries:latest};f.sources.set("source",latest);const fresh=await f.service.saveFromAgent(current,{kind:"attention",text:"新的结构化事实"},"project","新的事实条件","explicit",undefined,{toolCallId:"save-new"});
+ gate.release();await capture;expect(f.db.get(fresh.item.key,"p")?.confidence).toBe("confirmed");
  expect(f.db.db.prepare("SELECT ref FROM jobs").all()).toEqual([{ref:"conclusion:source:source-a"}]);
 });
 it.each([false,true])("source catalogs include existing jobs and do not revoke later jobs, owner=%s",(owner)=>{

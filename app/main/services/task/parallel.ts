@@ -103,3 +103,56 @@ export class Semaphore {
     }
   }
 }
+
+/** Resolve references within the batch before starting any work. */
+export function taskDependencies(tasks: ReadonlyArray<{ taskId?: string; dependsOn?: string[] }>): number[][] {
+  const ids = new Map<string, number>();
+  tasks.forEach((task, index) => {
+    if (task.taskId) {
+      if (ids.has(task.taskId)) throw Error("Duplicate task ID: " + task.taskId);
+      ids.set(task.taskId, index);
+    }
+  });
+  const dependencies = tasks.map(task => [...new Set(task.dependsOn ?? [])].map(id => {
+    const index = ids.get(id);
+    if (index === undefined) throw Error("Unknown task dependency: " + id);
+    return index;
+  }));
+  const visiting = new Set<number>();
+  const visited = new Set<number>();
+  function visit(index: number) {
+    if (visiting.has(index)) throw Error("Circular task dependency");
+    if (visited.has(index)) return;
+    visiting.add(index);
+    dependencies[index]!.forEach(visit);
+    visiting.delete(index);
+    visited.add(index);
+  }
+  dependencies.forEach((_deps, index) => visit(index));
+  return dependencies;
+}
+
+export async function runTaskGraph<T, R>(
+  tasks: T[], dependencies: number[][], concurrency: number,
+  readOnly: (t: T) => boolean, succeeded: (r: R) => boolean,
+  execute: (task: T, index: number, signal: AbortSignal, input: R[], blocked: boolean) => Promise<R>,
+  signal: AbortSignal,
+): Promise<ParallelResult<R>> {
+  const remaining = new Set(tasks.keys());
+  const results: (R | undefined)[] = new Array(tasks.length);
+  while (remaining.size && !signal.aborted) {
+    const ready = [...remaining].filter(index => dependencies[index]!.every(dep => !remaining.has(dep)));
+    if (!ready.length) throw Error("Invalid task dependency graph");
+    const readers = ready.filter(index => readOnly(tasks[index]!));
+    // A writing task and its acceptance phase own the workspace within this batch.
+    const group = readers.length ? readers : ready.slice(0, 1);
+    const stage = await mapWithConcurrencyLimit(group, concurrency, async (index, _, stageSignal) => {
+      const inputs = dependencies[index]!.map(dep => results[dep]);
+      const blocked = inputs.some(input => input === undefined || !succeeded(input));
+      results[index] = await execute(tasks[index]!, index, stageSignal, inputs.filter((x): x is R => x !== undefined), blocked);
+    }, signal);
+    group.forEach(index => remaining.delete(index));
+    if (stage.aborted) break;
+  }
+  return { results, aborted: signal.aborted };
+}

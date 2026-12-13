@@ -111,7 +111,7 @@ describe('project visual pipeline', () => {
             expect(fs.readFileSync(path.join(dir,'showcase-mobile.html'),'utf8')).toContain('data-device="mobile"');
             expect(fs.existsSync(path.join(dir,'motion.html'))).toBe(false);
         }
-    });
+    }, 15000);
     it('keeps a scene prototype linked while updating its effect and preserving edited content',()=>{
         const r=root();saveProjectDesign(r,{styleId:'flat'},undefined,resources);fs.mkdirSync(path.join(r,'prototype'));
         const file=path.join(r,'prototype/index.html');fs.writeFileSync(file,fs.readFileSync(path.join(r,'.momentum/design/showcase.html'),'utf8').replace('日常精选','USER COLLECTION'));

@@ -18,9 +18,7 @@ export function Toggle({
       aria-label={ariaLabel}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`m3-switch relative w-8 h-4 rounded-full overflow-hidden shrink-0 ml-2 disabled:opacity-50 ${
-        checked ? "bg-accent" : "bg-surface-hover"
-      }`}
+      className="m3-switch relative rounded-full shrink-0 ml-2 disabled:opacity-50"
     >
       <span className="m3-switch-thumb" />
     </button>

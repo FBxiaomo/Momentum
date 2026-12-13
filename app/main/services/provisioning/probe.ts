@@ -1,3 +1,4 @@
+import { WINDOWS_SANDBOX_ENABLED } from "../../../shared/windows-sandbox";
 /**
  * 环境探测层：**防假检测**是这一层的首要目标（方案 §3.5）。
  *
@@ -23,18 +24,15 @@ import { probeWindowsRuntime, type WindowsRuntimeProbe } from "../windows-runtim
 import { linuxSandboxProbeArgs } from "../sandbox/srt-linux";
 import { packagedSrtVersion, srtWinSpawn, windowsSandboxIssue } from "../sandbox/srt-win";
 import type { EnvItem, EnvItemId, EnvItemStatus, EnvReport } from "./types";
+import { sanitizeInheritedEnvironment } from "../permission/env-sanitizer";
 
-/** 传下去会让被测程序行为异常的变量（本项目实际见过外部注入 NODE_OPTIONS） */
-const POLLUTING_ENV = [
-  "NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "NODE_ENV",
-  "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
-];
-
-/** 探测/安装子进程都用一个干净且补全过 PATH 的环境（见文件头三条铁律） */
+/** 探测/安装子进程都用一个干净且不携带宿主凭据的环境（见文件头三条铁律） */
 export function cleanEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const k of POLLUTING_ENV) delete env[k];
-  return env;
+  return sanitizeInheritedEnvironment(process.env, {
+    scope: "strict",
+    stripUnsafeExecution: true,
+    extraDeny: ["NODE_ENV"],
+  });
 }
 
 /** PATH 前置目录（去重后拼到子进程 PATH 前面） */
@@ -204,6 +202,7 @@ export async function probeEnvironment(
     platform?: string;
     /** 文件存在性（注入用）：pkexec 与 userns 一键修复的可用性都靠它判定，测试里不能碰真实文件系统 */
     exists?: (p: string) => boolean;
+    legacyWindowsSandbox?: boolean;
     runtimeProbe?: () => Promise<WindowsRuntimeProbe>;
   } = {},
 ): Promise<EnvReport> {
@@ -288,6 +287,14 @@ export async function probeEnvironment(
   }
 
   if (platform === "win32") {
+    if (!(deps.legacyWindowsSandbox ?? WINDOWS_SANDBOX_ENABLED)) {
+      const mxc = await (await import("../sandbox/windows-mxc")).checkWindowsMxc();
+      items.push({
+        id: "winSandbox", label: "Windows MXC", required: false, status: mxc.ok ? "ok" : "blocked",
+        version: mxc.ok ? "MXC · PowerShell " + mxc.shellVersion : undefined,
+        detail: mxc.reason || mxc.toolsReason || mxc.toolsVersion, fix: {},
+      });
+    } else {
     // Windows 的一次性装配（sandbox 账户 + WFP 网络过滤）由 srt 自己的接口负责，装配时弹一次 UAC。
     // 探测也走 srt 的状态接口——不自己拼命令行判断，口径才不会漂。
     // 注意：这类接口**必须显式传 srtWin**（srt 的 spawn 规格），不传会抛
@@ -331,6 +338,7 @@ export async function probeEnvironment(
       });
     }
 
+    }
     // One capability check covers Git, Bash and their required utilities; presence alone is insufficient.
     try {
       const runtime = await (deps.runtimeProbe ?? probeWindowsRuntime)();

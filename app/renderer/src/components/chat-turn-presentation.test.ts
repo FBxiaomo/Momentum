@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTurnPresentations, buildFinalAnswerEntries, buildTurnTimings, executionLabel, runningTurnPosition } from "./chat-turn-presentation";
+import { createPresentationSelector, buildChatPresentation, hasMlinReplay, retainVisibleProgress, buildTurnPresentations, buildFinalAnswerEntries, buildTurnTimings, executionLabel, runningTurnPosition } from "./chat-turn-presentation";
 import { mapSessionMessages, mergeConsecutiveText, piBlocksToEntries, type ChatMessage } from "./chat-utils";
 import type { StreamEntry } from "./StreamPanel";
 const text = (text: string, phase?: "commentary" | "final_answer"): StreamEntry => ({ kind: "text", text, phase, timestamp: 0 });
@@ -7,6 +7,51 @@ const ai = (id: number, entries: StreamEntry[], patch: Partial<ChatMessage> = {}
 const question: ChatMessage = { id: 1, role: "user", text: "question", timestamp: 0 };
 
 describe("completed turn presentation", () => {
+  it("reuses active boundaries, never previous answers or durations after an edit or settlement", () => {
+    const select = createPresentationSelector();
+    const prior = ai(2, [text("done")]);
+    const next = { ...question, id: 3 };
+    const stream = (value: string) => ai(4, [{ kind: "thinking", text: "step", timestamp: 0 }, text(value)], { streaming: true, stopReason: undefined });
+    const initial = select([question, prior, next, stream("a")], true);
+    const rows = [question, prior, next, stream("ab")];
+    expect(select(rows, true)).toBe(initial);
+    const edited = [{ ...question, timestamp: 10 }, ...rows.slice(1)];
+    expect(select(edited, true)).not.toBe(initial);
+    expect(select(edited, true)).toEqual(buildChatPresentation(edited, true));
+    const done = [...edited.slice(0, -1), ai(4, [text("result")])];
+    expect(select(done, false)).toEqual(buildChatPresentation(done, false));
+    expect(select(done, false).finalAnswerEntries.get(3)).toEqual([text("result")]);
+  });
+  it("keeps Mlin thinking in the header and retains reviewable tool history", () => {
+    const thinking: StreamEntry = { kind: "thinking", text: "private", timestamp: 0 };
+    const answer = text("hello", "final_answer");
+    const reply = [question, ai(2, [thinking, answer])];
+    const turn = buildTurnPresentations(reply, false).get(1)!;
+    expect(hasMlinReplay(reply, turn)).toBe(false);
+    expect(turn.finalEntries.get(1)).toEqual([answer]);
+    const tool: StreamEntry = { kind: "tool_result", toolUseId: "read", content: "error", isError: true, timestamp: 0 };
+    const history = [question, ai(2, [thinking, tool]), ai(3, [answer])];
+    expect(hasMlinReplay(history, buildTurnPresentations(history, false).get(1)!)).toBe(true);
+    expect(hasMlinReplay(history, buildTurnPresentations(history, true).get(1)!)).toBe(false);
+  });
+  it("uses a single set of entries for timing, process replay and the final answer", () => {
+    const messages = [question, ai(2, [text("checking", "commentary")]), ai(3, [text("result", "final_answer")])];
+    const {turnTimings, turnPresentations, finalAnswerEntries} = buildChatPresentation(messages, false);
+    const turn = turnPresentations.get(1)!;
+    expect(turnTimings.get(2)?.first).toBe(turn.first);
+    expect(finalAnswerEntries.get(2)).toBe(messages[2]!.entries);
+    expect(turn.finalEntries.get(2)).toBe(finalAnswerEntries.get(2));
+    expect(retainVisibleProgress(messages, turn)).toBe(true);
+    expect(retainVisibleProgress(messages, buildTurnPresentations(messages, true).get(1)!)).toBe(false);
+  });
+  it("does not reveal hidden reasoning or open a failed step on successful recovery", () => {
+    const thinking: StreamEntry = { kind: "thinking", text: "private", timestamp: 0 };
+    const failure: StreamEntry = { kind: "tool_result", toolUseId: "failed", content: "failed", isError: true, timestamp: 0 };
+    for (const process of [[thinking], [text("retrying", "commentary"), failure]]) {
+      const messages = [question, ai(2, process), ai(3, [text("done", "final_answer")])];
+      expect(retainVisibleProgress(messages, buildTurnPresentations(messages, false).get(1)!)).toBe(false);
+    }
+  });
   it("retains all text blocks in the terminal message and preserves source records", () => {
     const messages = [question, ai(2, [text("checking")]), ai(3, [text("answer"), text("code")], { durationMs: 1800 })];
     const before = structuredClone(messages);

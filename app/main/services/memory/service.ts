@@ -1,4 +1,6 @@
+import { requestScope } from "../request-scheduler";
 import path from "node:path";
+import { emHome } from "../../utils/paths";
 import fs from "node:fs/promises";
 import type { Api, AssistantMessage, Context, Model, ModelsSimpleStreamOptions } from "@earendil-works/pi-ai";
 import type { MemoryInitPhase,MemoryStatus, MemoryQuery, MemoryRecord, MemorySettings, MemorySource, MemoryWrite } from "../../../shared/memory";
@@ -11,6 +13,7 @@ import { bindConclusion, conclusionSnapshot, evidenceMessages, messageText, type
 import { getSessionDataHelpers } from "../pi-sdk";
 import { memoryAllowance, memoryVisibility, estimateMemoryTokens, type MemoryDelivery } from "./context";
 import type { MemoryJob, MemoryAnalysisWrite } from "./database";
+import { projectMemoryFile } from "./database";
 import { cancellable } from "../form-assist-service";
 import { memoryDay, hashText } from "./codec";
 import { assertCondensed,explicitLongTerm,validateMemoryWrite } from "./policy";
@@ -26,8 +29,7 @@ import { readDocument } from "./document-store";
 import { removeEntry,parseEntries } from "./memory-entries";
 import { describeToolSessions,type ToolSessionHit } from "./tool-sessions";
 import {resolveSessionSource} from "./source-reader";
-import {forgetConsent,projectConsent} from "./intent-clauses";
-import { digestMessages, type SessionDigest } from "./session-digest";
+import { forgetConsent } from "./intent-clauses";
 
 export interface MemorySubmission {toolCallId:string;evidenceEntryIds?:string[]}
 interface Backend { model:Model<Api>|null; isCurrent?:(beforeRequest:boolean)=>boolean; runtime:{completeSimple(model:Model<Api>,context:Context,options?:ModelsSimpleStreamOptions):Promise<AssistantMessage>} }
@@ -89,7 +91,16 @@ export class MemoryService {
   constructor(private store:Store,private deps:ServiceDeps) { this.port=deps.port; }
   notify():void {this.readEpoch++;this.deps.changed?.();}
   settings():MemorySettings { return parseMemorySettings(this.store.getSettings().memory); }
-  project(projectPath:string) { return this.store.getProjects().find(p=>path.resolve(p.path)===path.resolve(projectPath)); }
+  /** 助手（Mlin）工作区始终归属全局记忆作用域，绝不与任何已登记项目混同。 */
+  private isAssistantWorkspace(projectPath:string|undefined):boolean {
+    if(!projectPath)return false;
+    const home=this.store.getDataDir?.() ?? emHome();
+    return ["mlin-workspace","molin-workspace"].some(name=>{const rel=path.relative(path.resolve(home,name),path.resolve(projectPath));return !rel || (rel!==".."&&!rel.startsWith(".."+path.sep)&&!path.isAbsolute(rel));});
+  }
+  project(projectPath:string) {
+    if(this.isAssistantWorkspace(projectPath))return undefined;
+    return this.store.getProjects().find(p=>path.resolve(p.path)===path.resolve(projectPath));
+  }
   projectById(id:string) { return this.store.getProjects().find(project=>project.id===id); }
   mode(sessionId:string):"record"|"use"|"off" { return readCache(sessionId)?.memoryMode ?? "record"; }
   canRecord(value:string|MemorySessionContext):boolean {const context=typeof value==="string"?undefined:value,id=typeof value==="string"?value:value.permissionSessionId ?? value.sessionId;return !this.stopped&&this.settings().enabled&&this.mode(id)==="record"&&readCache(id)?.permissionMode!=="readonly"&&!context?.readOnly&&!context?.signal?.aborted;}
@@ -100,26 +111,6 @@ export class MemoryService {
   private evidenceCache=new Map<string,{at:number;value:ProjectEvidence}>();
   private machineProbe(){return {platform:process.platform,arch:process.arch,env:process.env as Record<string,string|undefined>,run:(command:string)=>{try{return execSync(command,{encoding:"utf8",stdio:["ignore","pipe","ignore"],timeout:3_000,windowsHide:true,env:process.env}).trim();}catch{return null;}}};}
   private cachedMachine(){try{const result=machineSnapshot(this.machineProbe(),this.machineCache);this.machineCache=result.cache;return result.snapshot;}catch{return null;}}
-  private sessionCache=new Map<string,{at:number;digest?:SessionDigest}>();
-  /** 最近一场会话的路标：只在"无开发记录且无仓库证据"时用，避免空项目注入空话。 */
-  private async cachedLastSession(projectPath:string):Promise<SessionDigest|undefined> {
-    const hit=this.sessionCache.get(projectPath),now=Date.now();
-    if(hit && now-hit.at<300_000) return hit.digest;
-    try{
-      const {listSessions,getSessionMessages}=await import("../session-service");
-      const latest=(await listSessions(projectPath)).find(item=>!item.archivedAt);
-      if(!latest){this.sessionCache.set(projectPath,{at:now});return undefined;}
-      const messages=await getSessionMessages(latest.sessionId,projectPath);
-      const digest=digestMessages(messages.map(item=>({role:item.type==="toolResult"?"tool":item.type,text:messageText((item.message as {content?:unknown})?.content ?? item.message)})));
-      this.sessionCache.set(projectPath,{at:now,digest});
-      return digest;
-    }catch{this.sessionCache.set(projectPath,{at:now});return undefined;}
-  }
-  private recentProjects():string|undefined {
-    const projects=this.store.getProjects().filter(project=>project.lastOpenedAt || project.createdAt).sort((a,b)=>Date.parse(b.lastOpenedAt ?? b.createdAt)-Date.parse(a.lastOpenedAt ?? a.createdAt)).slice(0,5);
-    if(!projects.length)return;
-    return "最近使用的项目（登记信息，不代表当前进度）：\n"+projects.map(project=>`- ${project.name} · ${(project.lastOpenedAt ?? project.createdAt).slice(0,10)}`).join("\n");
-  }
   private toolCache=new Map<string,{at:number;text?:string}>();
   /** 跨工具感知：只读目录与 mtime，不解析正文；10 分钟内复用。 */
   private cachedToolHint(projectPath:string):string|undefined {
@@ -132,8 +123,8 @@ export class MemoryService {
       return text;
     }catch{return undefined;}
   }
-  /** MEMORY.md 是本机唯一记忆文件，与索引同目录。 */
-  private memoryFile():string {return path.join(this.store.getDataDir(),"memory","MEMORY.md");}
+  /** 全局记忆位于 memory/MEMORY.md，每个项目拥有独立的 memory/projects/<projectId>/MEMORY.md。 */
+  private memoryFile(projectId?:string):string {return path.join(this.store.getDataDir(),"memory",projectMemoryFile(projectId));}
   private cachedEvidence(projectPath:string):ProjectEvidence|undefined{
     const hit=this.evidenceCache.get(projectPath);
     if(hit && Date.now()-hit.at<300_000)return hit.value;
@@ -267,7 +258,7 @@ export class MemoryService {
     return this.port;
   }
   /** User source mutations update provenance even in readonly/use-only/off chats; never extract new facts here. */
-  async sourceChanged(sessionId:string,projectPath:string,entries:unknown[]):Promise<void> {
+  async sourceChanged(sessionId:string,_projectPath:string,entries:unknown[]):Promise<void> {
     const generation=(this.sourceGenerations.get(sessionId) ?? 0)+1;this.sourceGenerations.set(sessionId,generation);
     this.frontActivity();
     const db=await this.existingDatabase();if(!db)return;
@@ -302,15 +293,35 @@ export class MemoryService {
     const due=await db.call("evaluate");
         if(due.count)this.notify();
   }
-  async readDocument(){const file=this.memoryFile(),content=readDocument(file) ?? "# MEMORY\n\n";return {file,content,hash:hashText(content)};}
+  async readDocument(projectId?:string){
+    const scopedProject=projectId?this.projectById(projectId)?.id ?? projectId:undefined;
+    const file=this.memoryFile(scopedProject),content=readDocument(file) ?? "# MEMORY\n\n";
+    return {file,content,hash:hashText(content)};
+  }
+  async readEditableDocument(projectId?:string) {
+    const db = await this.management();
+    if (!db) throw new Error(projectId ? "请先启用记忆功能并等待记忆库就绪" : "请先启用全局记忆并等待记忆库就绪");
+    return { file: this.memoryFile(projectId), ...await db.call("scopeDocument", projectId) };
+  }
+
+  async saveDocument(content: string, hash: string, projectId?:string) {
+    return withSessionCreationLock(async () => {
+      const db = await this.management();
+      if (!db) throw new Error("记忆库暂不可用");
+      const saved = await db.call("editDocument", content, hash, projectId);
+      this.notify();
+      return { file: this.memoryFile(projectId), ...saved };
+    });
+  }
+
   async readDocumentFromAgent(context:MemorySessionContext){
     if(!this.canRead(context))throw new Error("本次会话已关闭记忆");
     const db=await this.readDatabase(),project=this.project(context.projectPath),view=await db.call("scopeDocument",project?.id);
-    let content=view.content;const entries=parseEntries(content),rows=await db.call("lookupReferences",entries.map(entry=>entry.key),project?.id),hashes=this.sourceHashes(await evidenceMessages((context.current?.() ?? context).entries,true),rows.flatMap(row=>row.sources),context.sessionId);
+    let content=view.content;const entries=parseEntries(content),rows=await db.call("lookupReferences",entries.map(entry=>entry.key),project?.id,{strictScope:true}),hashes=this.sourceHashes(await evidenceMessages((context.current?.() ?? context).entries,true),rows.flatMap(row=>row.sources),context.sessionId);
     const items:Array<{key:string;revision:string}>=[];
     for(const entry of entries){const row=rows.find(row=>row.key===entry.key);if(!row||!this.sourceValid(row,context,hashes))content=removeEntry(content,entry.key);else items.push({key:`memory:${entry.key}`,revision:indexedDeliveryRevision(row.bodyHash,row.memoryDate)});}
     const readVersions=parseEntries(content).map(entry=>({key:entry.key,revision:entry.dbRevision ?? -1}));
-    return this.deliverRead(context,readVersions,()=>({file:this.memoryFile(),content,hash:hashText(content),deliveryItems:items,readVersions}));
+    return this.deliverRead(context,readVersions,()=>({file:this.memoryFile(project?.id),content,hash:hashText(content),deliveryItems:items,readVersions}));
   }
   async saveDocumentFromAgent(context:MemorySessionContext,content:string|undefined,hash:string,signal?:AbortSignal,edits?:Array<{oldText:string;newText:string}>){
     return withSessionCreationLock(async()=>{
@@ -438,41 +449,57 @@ export class MemoryService {
     if(!this.canRecord(context)||!this.settings().background){await db.call("cancelCapture",captured);return;}
     this.armPump();
   }
-  async reference(context:MemorySessionContext,_prompt:string):Promise<{customType:string;content:string;display:boolean;details:{memoryDelivery:MemoryDelivery}}|undefined> {
+  async reference(context:MemorySessionContext,prompt:string):Promise<{customType:string;content:string;display:boolean;details:{memoryDelivery:MemoryDelivery}}|undefined> {
     if(!this.settings().enabled || this.mode(context.sessionId)==="off" || (this.initPromise && !this.initialized))return;
     const visibility=memoryVisibility(context.projection);
     const allowance=memoryAllowance(visibility,context.usage,false,8000);
     if(allowance<120)return;
-    // 收敛后的唯一取数口径：约定取 MEMORY.md，项目进度取开发记录（无则退回仓库证据），本机现采并进程内缓存。
+    // 分层隔离取数口径：
+    // - 项目会话：主记忆仅取本项目独立 MEMORY.md，附带只读全局共享语义记忆（preference/background），不含全局情景记忆、无关历史会话或他项目列表；
+    // - 助手/全局会话：仅取全局 MEMORY.md 与本机档案，绝不混入任何项目记忆或项目进度。
     const projectPath=context.projectPath;
     const project=this.project(projectPath);
-    let memory:string|null=null,authoritative=false;
+    let memory:string|null=null,globalSemanticMemory:string|null=null,authoritative=false;
     const canonical=new Map<string,string>(),invalidKeys:string[]=[],readVersions=new Map<string,number>();
     try{
-      const db=await this.readDatabase(),view=await db.call("scopeDocument",project?.id);memory=view.content;
-      const entries=parseEntries(memory),priorKeys=[...visibility.delivered.keys()].filter(key=>key.startsWith("memory:")).map(key=>key.slice(7));
-      const rows=await db.call("lookupReferences",[...new Set([...entries.map(entry=>entry.key),...priorKeys])],project?.id),byKey=new Map(rows.map(row=>[row.key,row]));
+      const db=await this.readDatabase();
+      const view=project
+        ? await db.call("scopeDocument",project.id,{includeGlobalSemantic:true})
+        : await db.call("scopeDocument",undefined);
+      memory=view.content;
+      globalSemanticMemory=project?(view.globalSemanticContent ?? null):null;
+      const entries=parseEntries(memory),globalEntries=globalSemanticMemory?parseEntries(globalSemanticMemory):[];
+      const priorKeys=[...visibility.delivered.keys()].filter(key=>key.startsWith("memory:")).map(key=>key.slice(7));
+      const rows=await db.call("lookupReferences",[...new Set([...entries.map(entry=>entry.key),...globalEntries.map(entry=>entry.key),...priorKeys])],project?.id),byKey=new Map(rows.map(row=>[row.key,row]));
       const hashes=this.sourceHashes(await evidenceMessages((context.current?.() ?? context).entries,true),rows.flatMap(row=>row.sources),context.sessionId),now=Date.now();
       const valid=(row:typeof rows[number]|undefined)=>Boolean(row&&row.confidence==="confirmed"&&row.lifecycle==="active"&&!row.invalidatedAt&&(row.effectiveAt===undefined||row.effectiveAt<=now)&&(row.expiresAt===undefined||row.expiresAt>now)&&this.sourceValid(row!,context,hashes));
       for(const entry of entries){const row=byKey.get(entry.key);if(!valid(row)||row!.revision!==entry.dbRevision)memory=removeEntry(memory,entry.key);else {canonical.set(`memory:${entry.key}`,indexedDeliveryRevision(row!.bodyHash,row!.memoryDate));readVersions.set(entry.key,entry.dbRevision!);}}
+      if(globalSemanticMemory){
+        for(const entry of globalEntries){const row=byKey.get(entry.key);if(!valid(row)||row!.revision!==entry.dbRevision)globalSemanticMemory=removeEntry(globalSemanticMemory,entry.key);else {canonical.set(`memory:${entry.key}`,indexedDeliveryRevision(row!.bodyHash,row!.memoryDate));readVersions.set(entry.key,entry.dbRevision!);}}
+      }
       // Exiting the shallow file is not invalidation: retain the known version
       // when the authoritative record is still valid in dated storage.
       for(const key of priorKeys)if(!valid(byKey.get(key)))invalidKeys.push(`memory:${key}`);
       authoritative=true;
-    }catch(error){memory=null;canonical.clear();readVersions.clear();this.warning=`记忆索引暂不可用：${(error as Error).message}`;}
+    }catch(error){memory=null;globalSemanticMemory=null;canonical.clear();readVersions.clear();this.warning=`记忆索引暂不可用：${(error as Error).message}`;}
 
-    const developText=readDevelopLog(projectPath,{readFile:file=>{try{return syncFs.readFileSync(file,"utf8");}catch{return null;}}});
-    // 只有真解析出内容才算"有开发记录"；空模板/畸形文件应继续降级。
-    const parsedDevelop=parseDevelopLog(developText ?? "");
-    const hasDevelop=parsedDevelop.snapshot.length>0 || parsedDevelop.index.length>0;
-    const developLog=hasDevelop?developText:null;
-    const evidence=hasDevelop?undefined:this.cachedEvidence(projectPath);
-    const session=!hasDevelop && !evidence?.hasContent ? await this.cachedLastSession(projectPath) : undefined;
-    const deliverables=buildDeliverables({memory,projectName:project?.name,developLog,evidence,session,machine:this.cachedMachine(),toolHint:this.cachedToolHint(projectPath),recentProjects:this.recentProjects()});
+    let developLog:string|null=null;
+    let evidence:ProjectEvidence|undefined;
+    if(project){
+      const developText=readDevelopLog(projectPath,{readFile:file=>{try{return syncFs.readFileSync(file,"utf8");}catch{return null;}}});
+      // 只有真解析出内容才算"有开发记录"；空模板/畸形文件应继续降级。
+      const parsedDevelop=parseDevelopLog(developText ?? "");
+      const hasDevelop=parsedDevelop.snapshot.length>0 || parsedDevelop.index.length>0;
+      developLog=hasDevelop?developText:null;
+      evidence=hasDevelop?undefined:this.cachedEvidence(projectPath);
+    }
+    const deliverables=buildDeliverables(project
+      ? {memory,globalSemanticMemory,projectName:project.name,developLog,evidence,machine:this.cachedMachine(),toolHint:this.cachedToolHint(projectPath)}
+      : {memory,machine:this.cachedMachine()});
     if(!deliverables.length && !authoritative)return;
     const changed=deliverables.map(original=>{const item={...original,revision:canonical.get(original.key) ?? original.revision};return {...item,priority:item.key.startsWith("memory:")&&visibility.delivered.has(item.key)&&visibility.delivered.get(item.key)!==item.revision?0:item.priority};});
     const removedKeys=authoritative?invalidKeys:[];
-    const plan=planDelivery(changed,{delivered:visibility.delivered,allowance,removedKeys});
+    const plan=planDelivery(changed,{delivered:visibility.delivered,allowance,removedKeys,focus:prompt});
     if(!plan.block || !this.canRead(context))return;
     const expected=plan.items.filter(item=>item.key.startsWith("memory:")&&readVersions.has(item.key.slice(7))).map(item=>({key:item.key.slice(7),revision:readVersions.get(item.key.slice(7))!}));
     try{return await this.deliverRead(context,[...expected,...removedKeys.map(key=>({key:key.slice(7),revision:0,invalidated:true}))],()=>({customType:"momentum_memory",content:plan.block!,display:false,details:{memoryDelivery:{items:plan.items,tokens:plan.tokens}}}));}
@@ -536,11 +563,17 @@ export class MemoryService {
   async saveFromAgent(context:MemorySessionContext,input:MemoryWrite,scope:"global"|"project",quote?:string,basis="inference",signal?:AbortSignal,submission?:MemorySubmission,projectId?:string) {
     return withSessionCreationLock(async()=>{
       if(!this.canRecord(context))throw new Error("当前会话不允许记录记忆");
+      const current=this.project(context.projectPath);
       if(context.limited && scope!=="project")throw new Error("执行Agent只能提交本任务的项目范围");
-      const projectSpecific=Boolean(quote && /(本项目|当前项目|这个项目|this project)/iu.test(quote));
       if(scope==="global"&&projectId)throw new Error("全局范围不能同时指定项目范围projectId");
-      const project=(scope==="project" || projectSpecific)?await this.mutationProject(context,"",projectId):undefined;
-      if((scope==="project" || projectSpecific)&&!project)throw new Error("当前不是已登记项目，请使用全局范围或先登记项目");
+      if(current){
+        if(scope==="global")throw new Error("项目会话只保存本项目记忆，不能写入全局记忆；全局记忆请在助手中对话记录");
+        if(projectId && projectId!==current.id)throw new Error("项目记忆严格按项目隔离，不能跨项目保存其他项目的记忆");
+      } else {
+        const projectSpecific=Boolean(quote && /(本项目|当前项目|这个项目|this project)/iu.test(quote));
+        if(scope==="project" || projectId || projectSpecific)throw new Error("助手会话只保存全局记忆，不能写入项目记忆；请在对应项目中记录项目记忆");
+      }
+      const project=current;
       const bound=submission?await this.bindSubmission(context,submission,basis,quote,signal,input.kind):{...await this.bindInput(context,input.kind,basis,quote,signal),observed:false};
       if(!bound.explicit&&!bound.reported&&!bound.observed)throw new Error("需要用户依据或可定位的真实操作证据，推断不写入记忆");
       assertCondensed(input,(await evidenceMessages(context.entries,true)).filter(message=>bound.source.evidence?.some(ref=>ref.entryId===message.entryId)||!submission&&message.entryId===bound.source.entryId).map(message=>message.text).join("\n"));
@@ -555,9 +588,9 @@ export class MemoryService {
   async updateFromAgent(context:MemorySessionContext,key:string,revision:number,input:MemoryWrite,quote?:string,basis="inference",signal?:AbortSignal,submission?:MemorySubmission,projectId?:string) {
     return withSessionCreationLock(async()=>{
       if(!this.canRecord(context))throw new Error("当前会话不允许修改记忆");
-      const db=await this.database(),project=await this.mutationProject(context,key,projectId),old=await db.call("get",key,project?.id);
-      if(!old || (old.kind==="lesson")!==(input.kind==="lesson") || context.limited&&old.projectId!==project?.id)throw new Error("记忆不存在或不属于当前范围/类型");
-      this.assertMutationScope(old,projectId);
+      const db=await this.database(),project=await this.mutationProject(context,key,projectId),old=await db.call("get",key,project?.id,{strictScope:true});
+      if(!old || (old.kind==="lesson")!==(input.kind==="lesson") || old.projectId!==project?.id)throw new Error("记忆不存在或不属于当前范围/类型");
+      this.assertMutationScope(old,project?.id);
       const bound=submission?await this.bindSubmission(context,submission,basis,quote,signal,input.kind):{...await this.bindInput(context,input.kind,basis,quote,signal),observed:false};signal?.throwIfAborted();context.signal?.throwIfAborted();
       if(!bound.explicit&&!bound.reported&&!bound.observed)throw new Error("需要用户依据或可定位的更正证据");
       assertCondensed(input,(await evidenceMessages(context.entries,true)).filter(message=>bound.source.evidence?.some(ref=>ref.entryId===message.entryId)||!submission&&message.entryId===bound.source.entryId).map(message=>message.text).join("\n"));
@@ -573,9 +606,9 @@ export class MemoryService {
       if(!reason.trim())throw new Error("需要说明不再成立的依据");
       const bound=await this.bindSubmission(context,submission,quote?"explicit":"observed",quote,signal,"lesson");
       if(!bound.explicit&&!bound.observed)throw new Error("经验失效需要新的可定位依据");
-      const db=await this.database(),project=await this.mutationProject(context,key,projectId),item=await db.call("get",key,project?.id);
-      if(!item||item.kind!=="lesson")throw new Error("经验不存在或不属于当前范围");
-      this.assertMutationScope(item,projectId);
+      const db=await this.database(),project=await this.mutationProject(context,key,projectId),item=await db.call("get",key,project?.id,{strictScope:true});
+      if(!item||item.kind!=="lesson"||item.projectId!==project?.id)throw new Error("经验不存在或不属于当前范围");
+      this.assertMutationScope(item,project?.id);
       await this.recheckSubmission(context,submission,bound,quote?"explicit":"observed",quote,"lesson",signal);
       signal?.throwIfAborted();context.signal?.throwIfAborted();if(!this.canRecord(context))throw new Error("当前会话不允许失效经验");
       const next=await db.call("update",key,project?.id,revision,{lifecycle:"archived",reason,sources:[...item.sources,bound.source]});this.notify();return {key:next.key,revision:next.revision,lifecycle:next.lifecycle};
@@ -589,8 +622,8 @@ export class MemoryService {
       if(!user||!forgetConsent(user.toolName==="ask_user"?user.consentText ?? "":user.text,quote,user.toolName==="ask_user"))throw new Error("忘记会移除历史，需要当前用户明确原话；普通过时内容由归档策略处理");
       const project=await this.mutationProject(context,key,projectId),db=await this.existingDatabase() ?? await this.openPort();
       signal?.throwIfAborted();
-      const target=await db.call("get",key,project?.id);if(target&&(target.kind==="lesson")!==(family==="experience"))throw new Error("条目类型不属于此工具");
-      if(target)this.assertMutationScope(target,projectId);
+      const target=await db.call("get",key,project?.id,{strictScope:true});if(target&&(target.kind==="lesson")!==(family==="experience"))throw new Error("条目类型不属于此工具");
+      if(target)this.assertMutationScope(target,project?.id);
       const result=await db.call("forget",key,project?.id);
             this.notify(); return {...result,contextNotice:result.forgotten?"持久记忆已移除；本次聊天原话和已发送参考可能仍在上下文，新聊天不再自动召回该条。":"未找到该范围内的持久条目；没有移除任何内容。"};
     });
@@ -616,23 +649,26 @@ export class MemoryService {
   }
   async selectedProject(context:MemorySessionContext,projectId?:string) {
     const current=this.project(context.projectPath);
-    if(context.limited&&projectId&&projectId!==current?.id)throw new Error("执行Agent不能扩大项目范围");
     if(!projectId || current?.id===projectId)return current;
-    const requested=this.projectById(projectId),user=await this.currentUserMessage(context);
-    if(!requested)throw new Error("所指定项目未登记或已移除，当前工具无法访问该范围；未更改已保存内容");
-    if(!user||!projectConsent(user.toolName==="ask_user"?user.consentText ?? "":user.text,[requested.name,projectId],user.toolName==="ask_user",this.store.getProjects().filter(project=>project.id!==projectId).flatMap(project=>[project.name,project.id])))throw new Error("跨项目详情需要当前用户明确指定项目或跨项目范围");
-    return requested;
+    if(!current)throw new Error("全局助手记忆与项目记忆严格隔离，不能在助手中读取项目记忆");
+    if(context.limited)throw new Error("执行Agent不能扩大项目范围");
+    throw new Error("项目记忆严格按项目隔离，不能跨项目读取其他项目的记忆");
   }
-  /** Full keys identify an existing scope; they never grant cross-project consent. */
+  /** 写操作严格锁定当前会话作用域：项目不能改删全局或其他项目，助手不能改删项目。 */
   private async mutationProject(context:MemorySessionContext,key:string,projectId?:string) {
     const current=this.project(context.projectPath),scoped=/^project:([^/]+)\//u.exec(key)?.[1],global=key.startsWith("global/");
     if(projectId&&(global||scoped&&scoped!==projectId))throw new Error("条目key与projectId指定的范围不一致");
-    if(context.limited&&(!current||global||scoped&&scoped!==current.id||projectId&&projectId!==current.id))throw new Error("执行Agent不能扩大项目范围");
-    if(global)return undefined;
-    return this.selectedProject(context,projectId ?? scoped);
+    if(!current){
+      if(projectId||scoped)throw new Error("全局助手记忆与项目记忆严格隔离，不能在助手中写入或修改项目记忆");
+      return undefined;
+    }
+    if(context.limited&&(global||scoped&&scoped!==current.id||projectId&&projectId!==current.id))throw new Error("执行Agent不能扩大项目范围");
+    if(global)throw new Error("项目记忆与全局记忆严格隔离，不能在项目会话中修改或删除全局记忆；请在助手中维护全局记忆");
+    if((projectId && projectId!==current.id) || (scoped && scoped!==current.id))throw new Error("项目记忆严格按项目隔离，不能跨项目写入、修改或删除其他项目的记忆");
+    return current;
   }
-  private assertMutationScope(item:MemoryRecord,projectId?:string):void {
-    if(projectId&&item.projectId!==projectId)throw new Error("条目实际范围与projectId不一致");
+  private assertMutationScope(item:MemoryRecord,expectedProjectId?:string):void {
+    if(item.projectId!==expectedProjectId)throw new Error("条目实际范围与当前会话作用域不一致");
   }
   async manageFromAgent(context:MemorySessionContext,action:"edit"|"archive"|"restore"|"cancel",request:{key?:string;revision?:number;input?:MemoryWrite;quote?:string;projectId?:string},signal?:AbortSignal) {
     return withSessionCreationLock(async()=>{
@@ -648,9 +684,9 @@ export class MemoryService {
       const whole=await this.currentUser(live),verbs={archive:"归档|收进历史|archive",restore:"恢复|重新采用|重开|restore",edit:"修改|编辑|修正|edit",cancel:"取消计划|cancel"};
       if((/(不要|别|不用|先不|do not|don't).{0,6}(整理|管理.{0,4}记忆|organize|manage.{0,8}memor)/iu.test(whole)) || new RegExp(`(不要|别|不用|先不|do not|don't).{0,6}(${verbs[action]})`,"iu").test(whole))throw new Error("本轮用户明确禁止了此记忆管理动作");
       const project=await this.mutationProject(live,request.key ?? "",request.projectId),db=await this.database();signal?.throwIfAborted();
-        const prior=await db.call("get",request.key ?? "",project?.id);
-        if(!prior||prior.kind==="lesson")throw new Error("记忆不存在或类型不匹配，请重新读取");
-        this.assertMutationScope(prior,request.projectId);
+        const prior=await db.call("get",request.key ?? "",project?.id,{strictScope:true});
+        if(!prior||prior.kind==="lesson"||prior.projectId!==project?.id)throw new Error("记忆不存在或类型不匹配，请重新读取");
+        this.assertMutationScope(prior,project?.id);
         if(action==="edit" && (!request.input || request.input.kind!==prior.kind))throw new Error("整理编辑须保留原类型和事实范围；新事实使用save／update");
         if(request.input)assertCondensed(request.input,await this.currentUser(live));
         const patch=managePatch(action,prior,request.input);
@@ -773,7 +809,7 @@ export class MemoryService {
         const next=await db.call("claim",Date.now(),first.projectId ?? null,first.sessionId);if(!next)break;jobs.push(next);
       }
       if(!prepared.length)return true;
-      const existing=await db.call("query",{query:prepared[0]!.userEvidence.slice(0,300),projectId:first.projectId,confidence:"confirmed",limit:5});
+      const existing=await db.call("query",{query:prepared[0]!.userEvidence.slice(0,300),projectId:first.projectId,scope:first.projectId?"project":"global",confidence:"confirmed",limit:5});
       const chosen=[...prepared];
       const payloadFor=()=>JSON.stringify({conclusions:chosen.map(entry=>({ref:entry.job.ref,text:entry.text,userEvidence:entry.userEvidence,timestamp:entry.job.timestamp,userTimestamp:entry.snapshot.user?.timestamp,timezone:entry.job.timezone,projectId:entry.job.projectId ?? null,alreadySubmitted:entry.alreadySubmitted,evidence:entry.snapshot.tools.filter(tool=>(entry.job.toolEntryIds ?? []).includes(tool.entryId)).map(tool=>({id:tool.entryId,tool:tool.toolName,isError:tool.isError,excerpt:tool.text.slice(-450),partial:tool.text.length>450}))})),existing:existing.items.map(item=>({key:item.key,revision:item.revision,text:item.text,kind:item.kind,scope:item.scope,substantiveAt:item.substantiveAt}))});
       let payload=payloadFor(),estimated=estimateMemoryTokens(payload)+estimateMemoryTokens(ANALYSIS_PROMPT);const outputBudget=OUTPUT_TOKENS;
@@ -805,8 +841,8 @@ export class MemoryService {
         if(!this.settings().background || this.stopped || this.deps.busy() || chosen.some(entry=>!this.canRecordJob(entry.job)))throw new MemoryPaused("状态已变化，后台暂停");
         assertBackendCurrent();
         tokens=0; // Once submitted, unknown usage keeps its reservation.
-        reply=await cancellable(runtime.completeSimple(model,{systemPrompt:ANALYSIS_PROMPT,messages:[{role:"user",content:payload,timestamp:Date.now()}]},
-          {maxTokens:outputBudget,reasoning:"minimal",signal:controller.signal}),controller.signal);
+        reply=await cancellable(requestScope.run({ priority: 3 }, () => runtime.completeSimple(model,{systemPrompt:ANALYSIS_PROMPT,messages:[{role:"user",content:payload,timestamp:Date.now()}]},
+          {maxTokens:outputBudget,reasoning:"minimal",signal:controller.signal})),controller.signal);
         tokens=(reply.usage?.input??0)+(reply.usage?.cacheRead??0)+(reply.usage?.cacheWrite??0)+(reply.usage?.output??0)-reservedTokens;
         controller.signal.throwIfAborted();
       } finally {clearTimeout(timeout);}
@@ -828,7 +864,8 @@ export class MemoryService {
         }
         if(!["background","attention","activity","decision","lesson"].includes(item.kind)||typeof item.text!=="string")throw new Error("后台条目无效");
         const {job,snapshot}=origin;
-        if(item.scope==="project"&&!job.projectId)return [];
+        // 严格按会话所属作用域落库：助手会话不写入项目记忆，项目会话不污染全局记忆
+        if(!job.projectId && (item.scope==="project" || item.kind==="lesson"))return [];
         validateMemoryWrite(item);assertCondensed(item,origin.userEvidence);
         const quoteUser=typeof item.quote==="string"?[...snapshot.users].reverse().find(user=>user.text.includes(item.quote!)):undefined;
         const explicit=!job.execution&&item.basis==="explicit" && typeof item.quote==="string" && item.quote.trim().length>0
@@ -840,9 +877,10 @@ export class MemoryService {
         const source:MemorySource={...(job.execution?{ownerSessionId:job.execution.permissionSessionId,ownerEntryId:job.execution.ownerEntryId,ownerHash:job.execution.ownerHash,delegationId:job.execution.delegationId,taskIndex:job.execution.taskIndex}:{}),sessionFile:job.sessionFile,evidenceEntryId:quoteUser?.entryId,messageEntryIds:job.messageEntryIds,userEntryIds:job.userEntryIds,anchorRefs:snapshot.users.map(user=>`user:${job.sessionId}:${user.entryId}`),ref:job.ref,type:"session",sessionId:job.sessionId,entryId:job.entryId,hash:job.hash,evidence:evidence.map(tool=>({entryId:tool.entryId,hash:tool.hash})),anchorRef:job.anchorRef,timezone:job.timezone,
           ...(job.projectId?{projectId:job.projectId}:{}),...(explicit?{role:"user" as const}:{role:"assistant" as const})};
         const projectSpecific=typeof item.quote==="string" && /(本项目|当前项目|这个项目|this project)/iu.test(item.quote);
+        if(!job.projectId && projectSpecific)return [];
         return [{input:{kind:item.kind,text:reported?`助手报告，未经独立核实：${item.text}`:item.text,
           details:item.details,tags:item.tags,importance:item.importance,occurredAt:item.occurredAt || undefined,expiresAt:item.expiresAt || undefined,summary:item.summary,effectiveAt:item.effectiveAt || undefined},
-          context:{projectId:!job.execution&&item.scope==="global" && !projectSpecific?undefined:job.projectId,source,confirmed:(explicit||observed||reported)&&!(projectSpecific&&!job.projectId),pinned:explicit&&explicitLongTerm(item.kind,item.quote),evidenceAt:quoteUser?.timestamp ?? snapshot.assistant.timestamp},
+          context:{projectId:job.projectId,source,confirmed:explicit||observed||reported,pinned:explicit&&explicitLongTerm(item.kind,item.quote),evidenceAt:quoteUser?.timestamp ?? snapshot.assistant.timestamp},
           ...(item.updateKey?{target:{key:item.updateKey,revision:existing.items.find(existing=>existing.key===item.updateKey)?.revision===item.revision?item.revision!:-1}}:{})}];
         }catch{return [];}
       });

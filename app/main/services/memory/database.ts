@@ -5,7 +5,7 @@ export { hashText, scopeKey } from "./codec";
 import fs,{ mkdirSync } from "node:fs";
 import path from "node:path";
 import type { MemoryConclusion, MemoryPage, MemoryQuery, MemoryRecord, MemorySource, MemorySummary, MemoryWrite } from "../../../shared/memory";
-import { MEMORY_TEXT_LIMIT, MEMORY_DETAILS_LIMIT, MEMORY_SUMMARY_LIMIT } from "../../../shared/memory";
+import { MEMORY_TEXT_LIMIT, MEMORY_DETAILS_LIMIT, MEMORY_SUMMARY_LIMIT, isGlobalSharedSemanticKind } from "../../../shared/memory";
 import { memoryTokens, validateMemoryWrite } from "./policy";
 import {assertNoUnindexedBodies,cleanupLegacyGlobal,cleanupLegacyProject,memoryHome} from "./first-launch";
 import { CONVERSATION_CONFIG_FILE } from "../../../shared/collaboration";
@@ -31,11 +31,20 @@ export const MEMORY_SOFT_CAPACITY=6500;
 export const MEMORY_COMPACT_TARGET=5500;
 const MEMORY_APPLICATION_ID=0x454d4d31;
 const LEGACY_MISSING_MODEL = "该会话未配置后台分析可用的模型";
+const SAFE_PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+export function projectMemoryFile(projectId?: string): string {
+  if (!projectId) return "MEMORY.md";
+  if (!SAFE_PROJECT_ID.test(projectId)) throw new Error("项目记忆标识无效");
+  return `projects/${projectId}/MEMORY.md`;
+}
+function isMainMemoryFile(file: string): boolean {
+  return file === "MEMORY.md" || /^projects\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/MEMORY\.md$/u.test(file);
+}
 export class MemoryDatabase {
   readonly db: DatabaseSync;
   private inTransaction = false;
   readonly documentFile:string|undefined;
-  private documentValue=DOCUMENT_SEED;
+  private mainDocs=new Map<string,string>();
   private entriesCache=new Map<string,{text:string;entries:Map<string,MemoryEntry>}>();
   private readonly files:MemoryFileStore;
   private readonly journalFile:string|undefined;
@@ -73,7 +82,10 @@ export class MemoryDatabase {
           const epoch=this.metadata<number>("recordingStartedAt");
           if(this.metadata<number>("bodylessFormat")!==4||typeof epoch!=="number"||!Number.isFinite(epoch)||epoch<0||!Number.isFinite(new Date(epoch).getTime()))throw new Error("记忆索引缺失或资格状态不完整，正文已保留；请恢复数据库后重试");
           this.db.exec("COMMIT");setupTransaction=false;
-          this.recoverDocument();this.documentValue=this.files.read("MEMORY.md") ?? DOCUMENT_SEED;return;
+          this.recoverDocument();
+          this.mainDocs.clear();
+          this.mainDocs.set("MEMORY.md",this.files.read("MEMORY.md") ?? DOCUMENT_SEED);
+          return;
         }
         if(typeof recordingStartedAt!=="number"||!Number.isFinite(recordingStartedAt)||recordingStartedAt<0||!Number.isFinite(new Date(recordingStartedAt).getTime()))throw new Error("首次记忆记录起点无效，未清理旧数据");
         if(this.documentFile){
@@ -108,29 +120,77 @@ export class MemoryDatabase {
         `);
         this.db.exec("CREATE TABLE IF NOT EXISTS search_tokens(key TEXT NOT NULL,revision INTEGER NOT NULL,tokens TEXT NOT NULL,PRIMARY KEY(key,revision))");
         if(this.documentFile){cleanupLegacyGlobal(path.dirname(this.documentFile));if(current!==null&&current!==DOCUMENT_SEED)write(DOCUMENT_SEED);}
-        this.documentValue=DOCUMENT_SEED;
-        this.setMetadata("bodylessFormat",4);this.setMetadata("recordingStartedAt",recordingStartedAt);
+        this.mainDocs.clear();
+        this.mainDocs.set("MEMORY.md",DOCUMENT_SEED);
+        this.setMetadata("bodylessFormat",4);this.setMetadata("recordingStartedAt",recordingStartedAt);this.setMetadata("projectFilesIsolated",true);
         this.db.exec(`PRAGMA application_id=${MEMORY_APPLICATION_ID}; PRAGMA user_version=5; COMMIT`);setupTransaction=false;
       };
       if(this.documentFile)documentTransaction(this.documentFile,initialize);else initialize(null,()=>{});
+      if(!this.metadata<boolean>("projectFilesIsolated"))this.migrateLegacyProjectDocuments();
     }catch(error){if(setupTransaction)this.db.exec("ROLLBACK");this.db.close();throw error;}
   }
   close(): void { this.db.close(); }
+  private readMain(file="MEMORY.md"):string {
+    if(this.inTransaction){
+      const loaded=this.mainDocs.get(file);
+      if(loaded!==undefined)return loaded;
+      const disk=this.files.read(file) ?? DOCUMENT_SEED;
+      this.mainDocs.set(file,disk);
+      return disk;
+    }
+    return this.files.read(file) ?? DOCUMENT_SEED;
+  }
+  private writeMain(file:string,next:string):void {
+    this.mainDocs.set(file,next);
+  }
+  /** 一次性迁移旧版混写在全局 MEMORY.md / deep / experiences 中的项目条目到各项目独立目录。 */
+  private migrateLegacyProjectDocuments():void {
+    this.transaction(()=>{
+      if(this.metadata<boolean>("projectFilesIsolated"))return;
+      const rows=this.db.prepare("SELECT json FROM memory WHERE project_id IS NOT NULL").all();
+      for(const row of rows){
+        const raw=JSON.parse((row as {json:string}).json) as IndexedRecord;
+        const targetMain=projectMemoryFile(raw.projectId);
+        const alreadyIsolated=raw.bodyFile===targetMain
+          || Boolean(raw.bodyFile && raw.bodyFile.startsWith(`projects/${raw.projectId}/`))
+          || Boolean(raw.bodyFile && raw.bodyFile.startsWith(`../experiences/projects/${raw.projectId}/`));
+        if(alreadyIsolated)continue;
+        const item=this.parse(row);
+        if(!item)continue;
+        const oldFile=raw.bodyFile ?? "MEMORY.md";
+        const oldKey=raw.bodyKey ?? item.key;
+        const nextIndexed:IndexedRecord={...item,bodyFile:undefined,bodyKey:undefined};
+        this.removeBody(oldKey,oldFile);
+        if(oldFile!=="MEMORY.md")this.removeBody(item.key,"MEMORY.md");
+        this.persist(nextIndexed,false,item.updatedAt);
+      }
+      // 清理全局 MEMORY.md 中可能残留的旧项目浅层条目
+      const globalDoc=this.readMain("MEMORY.md");
+      let cleaned=globalDoc;
+      for(const entry of parseEntries(globalDoc)){
+        if(entry.key.startsWith("project:"))cleaned=removeEntry(cleaned,entry.key);
+      }
+      if(cleaned!==globalDoc){this.writeMain("MEMORY.md",cleaned);this.entriesCache.delete("MEMORY.md");}
+      this.setMetadata("projectFilesIsolated",true);
+    });
+  }
   private bodyEntries(file="MEMORY.md"):Map<string,MemoryEntry> {
-    const text=file==="MEMORY.md" && this.inTransaction?this.documentValue:this.files.read(file) ?? DOCUMENT_SEED;
+    const text=isMainMemoryFile(file) && this.inTransaction?this.readMain(file):this.files.read(file) ?? DOCUMENT_SEED;
     const cached=this.entriesCache.get(file);if(cached?.text===text)return cached.entries;
     const entries=new Map(parseEntries(text).map(entry=>[entry.key,entry]));this.entriesCache.set(file,{text,entries});return entries;
   }
   private entryMeta(item:MemoryRecord):MemoryEntry["meta"] {return {kind:item.kind,scope:item.scope,projectId:item.projectId,lifecycle:item.lifecycle,confidence:item.confidence,...(item.sources[0]?{source:item.sources[0].ref}:{})};}
   private replaceBody(key:string,body:Pick<MemoryRecord,"text"|"details"|"summary"|"kind"|"revision"> & Partial<MemoryRecord>,pending=false,file="MEMORY.md"):void {
-    const current=file==="MEMORY.md"?this.documentValue:this.files.read(file) ?? (body.kind==="lesson"?"# 经验\n\n":DOCUMENT_SEED);
+    const isMain=isMainMemoryFile(file);
+    const current=isMain?this.readMain(file):this.files.read(file) ?? (body.kind==="lesson"?"# 经验\n\n":DOCUMENT_SEED);
     const next=upsertEntry(removeEntry(current,key),{key,text:body.text,details:body.details,summary:body.summary,kind:body.kind,dbRevision:body.revision,pending,memoryDate:body.memoryDate,...(body.scope&&body.sources?{meta:this.entryMeta(body as MemoryRecord)}:{})});
-    if(file==="MEMORY.md")this.documentValue=next;else this.files.stage(file,next);this.entriesCache.delete(file);
+    if(isMain)this.writeMain(file,next);else this.files.stage(file,next);this.entriesCache.delete(file);
   }
   private removeBody(key:string,file="MEMORY.md"):void {
-    const current=file==="MEMORY.md"?this.documentValue:this.files.read(file);if(current===null)return;
+    const isMain=isMainMemoryFile(file);
+    const current=isMain?this.readMain(file):this.files.read(file);if(current===null)return;
     const next=removeEntry(current,key);
-    if(file==="MEMORY.md")this.documentValue=next;
+    if(isMain)this.writeMain(file,next);
     else this.files.stage(file,file.startsWith("../experiences/")&&!parseEntries(next).length?null:next);
     this.entriesCache.delete(file);
   }
@@ -165,13 +225,20 @@ export class MemoryDatabase {
   transaction<T>(fn:()=>T):T {
     if(this.inTransaction)return fn();
     const run=():T=>{
-      this.recoverDocument();this.files.begin();this.documentValue=this.files.read("MEMORY.md") ?? DOCUMENT_SEED;this.entriesCache.clear();
+      this.recoverDocument();this.files.begin();this.mainDocs.clear();this.mainDocs.set("MEMORY.md",this.files.read("MEMORY.md") ?? DOCUMENT_SEED);this.entriesCache.clear();
       this.db.exec("BEGIN IMMEDIATE");const session=this.db.createSession();this.inTransaction=true;let journal:FileCommit|undefined,prepared=false;let result:T;
       try{
         result=fn();
-        if(this.documentValue!==(this.files.read("MEMORY.md") ?? DOCUMENT_SEED)){
-          this.enforceCapacity(MEMORY_CAPACITY);this.files.stage("MEMORY.md",this.documentValue);
-          this.setMetadata("capacityCheckpoint",{checkedAt:Date.now(),contentVersion:hashText(this.documentValue),tokens:estimateMemoryTokens(this.documentValue)});
+        for(const [file] of [...this.mainDocs]){
+          const current=this.readMain(file);
+          if(current!==(this.files.read(file) ?? DOCUMENT_SEED)){
+            this.enforceCapacity(MEMORY_CAPACITY,file);
+            const settled=this.readMain(file);
+            this.files.stage(file,settled);
+            if(file==="MEMORY.md"){
+              this.setMetadata("capacityCheckpoint",{checkedAt:Date.now(),contentVersion:hashText(settled),tokens:estimateMemoryTokens(settled)});
+            }
+          }
         }
         if(this.files.changed() && this.journalFile){
           const id=randomUUID();this.setMetadata("documentCommit",id);journal=this.files.prepare(id,Buffer.from(session.changeset()).toString("base64"));
@@ -185,7 +252,7 @@ export class MemoryDatabase {
         try{this.db.exec("ROLLBACK");}catch{/* Recovery checks the durable commit id. */}
         if(prepared){this.inTransaction=false;this.recoverDocument();return result!;}
         if(journal)this.files.cleanup(journal);throw error;
-      }finally{session.close();this.inTransaction=false;this.files.begin();this.entriesCache.clear();}
+      }finally{session.close();this.inTransaction=false;this.files.begin();this.mainDocs.clear();this.entriesCache.clear();}
     };
     return this.documentFile?documentTransaction(this.documentFile,()=>run()):run();
   }
@@ -212,10 +279,17 @@ export class MemoryDatabase {
     const {text,details,summary,pending,...metadata}=item;
     return JSON.stringify({...metadata,bodyHash:text?hashText(JSON.stringify([text,details ?? null,summary ?? null])):(item as MemoryRecord & {bodyHash?:string}).bodyHash ?? hashText(""),...(pending?{pending:{...pending,patch:Object.fromEntries(Object.entries(pending.patch).filter(([key])=>!["text","details","summary"].includes(key)))}}:{})});
   }
-  private deepFile(item:MemoryRecord):string {return `deep/${item.memoryDate ?? memoryDay(new Date(item.createdAt))}/MEMORY.md`;}
+  private deepFile(item:MemoryRecord):string {
+    const day=item.memoryDate ?? memoryDay(new Date(item.createdAt));
+    return item.projectId ? `projects/${projectMemoryFile(item.projectId).slice(9,-10)}/deep/${day}/MEMORY.md` : `deep/${day}/MEMORY.md`;
+  }
+  private experienceFile(item:MemoryRecord,historyRevision?:number):string {
+    const base=item.projectId ? `../experiences/projects/${projectMemoryFile(item.projectId).slice(9,-10)}` : "../experiences";
+    return historyRevision!==undefined ? `${base}/history/${item.id}-r${historyRevision}.md` : `${base}/${item.id}.md`;
+  }
   private archiveBody(item:MemoryRecord):void {
     if(!item.text)return;const old=item as IndexedRecord;
-    const file=item.kind==="lesson"?`../experiences/history/${item.id}-r${item.revision}.md`:this.deepFile(item),key=`${item.key}!r${item.revision}`;
+    const file=item.kind==="lesson"?this.experienceFile(item,item.revision):this.deepFile(item),key=`${item.key}!r${item.revision}`;
     this.replaceBody(key,item,false,file);
     this.db.prepare("UPDATE revisions SET json=? WHERE key=? AND revision=?").run(this.recordJson({...old,bodyFile:file,bodyKey:key}),item.key,item.revision);
   }
@@ -225,23 +299,24 @@ export class MemoryDatabase {
     const previous=this.db.prepare("SELECT json FROM memory WHERE key=?").get(item.key) as {json:string}|undefined;
     const old=previous?JSON.parse(previous.json) as IndexedRecord:undefined;
     const active=item.confidence==="confirmed"&&item.lifecycle==="active"&&!item.invalidatedAt;
-    let file=indexed.bodyFile ?? (item.kind==="lesson"?`../experiences/${item.id}.md`:"MEMORY.md"),key=indexed.bodyKey ?? item.key;
+    const primaryFile=projectMemoryFile(item.projectId);
+    let file=indexed.bodyFile ?? (item.kind==="lesson"?this.experienceFile(item):primaryFile),key=indexed.bodyKey ?? item.key;
     if(!active && item.text && item.kind!=="lesson"){file=this.deepFile(item);key=`${item.key}!r${item.revision}`;}
-    if(item.kind==="lesson")file=`../experiences/${item.id}.md`;
-    if(old?.bodyFile && (old.bodyFile!==file || old.bodyKey!==key) && old.bodyFile==="MEMORY.md")this.removeBody(old.bodyKey ?? item.key);
+    if(item.kind==="lesson")file=this.experienceFile(item);
+    if(old?.bodyFile && (old.bodyFile!==file || old.bodyKey!==key) && isMainMemoryFile(old.bodyFile))this.removeBody(old.bodyKey ?? item.key,old.bodyFile);
     indexed.bodyFile=file;indexed.bodyKey=key;
     if(item.text){
       this.replaceBody(key,item,Boolean(item.effectiveAt && item.effectiveAt>now),file);
-      if(file!=="MEMORY.md"){
-        if(active && item.kind!=="lesson" && indexed.shallow!==false)this.replaceBody(item.key,{...item,text:item.summary || item.text,details:undefined,summary:undefined},Boolean(item.effectiveAt&&item.effectiveAt>now));
-        else this.removeBody(item.key);
+      if(file!==primaryFile){
+        if(active && item.kind!=="lesson" && indexed.shallow!==false)this.replaceBody(item.key,{...item,text:item.summary || item.text,details:undefined,summary:undefined},Boolean(item.effectiveAt&&item.effectiveAt>now),primaryFile);
+        else this.removeBody(item.key,primaryFile);
       }
-    }else this.removeBody(item.key);
-    const root=this.bodyEntries().get(item.key);indexed.shallowHash=root?this.bodyHash(root):undefined;
+    }else this.removeBody(item.key,primaryFile);
+    const root=this.bodyEntries(primaryFile).get(item.key);indexed.shallowHash=root?this.bodyHash(root):undefined;
     if(item.pending){
       const pending=item.pending;pending.bodyFile=this.deepFile(item);pending.bodyKey=`${item.key}!pending!r${item.revision}`;
       this.replaceBody(pending.bodyKey,{...item,...pending.patch,expiresAt:pending.patch.expiresAt ?? undefined,effectiveAt:pending.patch.effectiveAt ?? undefined,revision:item.revision+1},true,pending.bodyFile);
-    }else if(old?.pending){this.removeBody(old.pending.bodyKey ?? `${item.key}!pending`,old.pending.bodyFile ?? "MEMORY.md");}
+    }else if(old?.pending){this.removeBody(old.pending.bodyKey ?? `${item.key}!pending`,old.pending.bodyFile ?? primaryFile);}
     const json=this.recordJson(item);
     this.db.prepare(`INSERT INTO memory(key,id,scope,project_id,kind,confidence,lifecycle,occurred_at,updated_at,fingerprint,json)
       VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET confidence=excluded.confidence,lifecycle=excluded.lifecycle,
@@ -256,22 +331,43 @@ export class MemoryDatabase {
   }
   private moveToDeep(item:MemoryRecord,keepShallow:boolean):void {
     const indexed=item as IndexedRecord;indexed.bodyFile=this.deepFile(item);indexed.bodyKey=`${item.key}!r${item.revision}`;indexed.shallow=keepShallow;
-    this.removeBody(item.key);this.persist(indexed,true);
+    this.removeBody(item.key,projectMemoryFile(item.projectId));this.persist(indexed,true);
   }
-  private enforceCapacity(limit:number):void {
-    if(estimateMemoryTokens(this.documentValue)<=limit)return;
-    const entries=parseEntries(this.documentValue),records=entries.flatMap(entry=>{const item=this.get(entry.key);if(item)return [item];const match=/^project:([^/]+)\//u.exec(entry.key);const project=match?this.get(entry.key,match[1]):undefined;return project?[project]:[];})
+  private enforceCapacity(limit:number,file="MEMORY.md"):void {
+    if(estimateMemoryTokens(this.readMain(file))<=limit)return;
+    const matchProject=/^projects\/([^/]+)\/MEMORY\.md$/u.exec(file)?.[1];
+    const entries=parseEntries(this.readMain(file)),records=entries.flatMap(entry=>{const item=this.get(entry.key,matchProject,{strictScope:true});return item?[item]:[];})
       .filter(item=>item.kind!=="lesson").sort((a,b)=>Number(a.pinned)-Number(b.pinned)||Number(a.importance==="high")-Number(b.importance==="high")||(a.memoryDate ?? "").localeCompare(b.memoryDate ?? "")||a.createdAt-b.createdAt);
-    for(const item of records){if(estimateMemoryTokens(this.documentValue)<=limit)break;if(item.details)this.moveToDeep(item,true);}
-    for(const item of records){if(estimateMemoryTokens(this.documentValue)<=limit)break;this.moveToDeep(this.get(item.key,item.projectId) ?? item,false);}
-    if(estimateMemoryTokens(this.documentValue)>MEMORY_CAPACITY)throw new Error("主记忆包含无法自动整理的内容，原件保留，未覆盖");
+    for(const item of records){if(estimateMemoryTokens(this.readMain(file))<=limit)break;if(item.details)this.moveToDeep(item,true);}
+    for(const item of records){if(estimateMemoryTokens(this.readMain(file))<=limit)break;this.moveToDeep(this.get(item.key,item.projectId,{strictScope:true}) ?? item,false);}
+    if(estimateMemoryTokens(this.readMain(file))>MEMORY_CAPACITY)throw new Error("主记忆包含无法自动整理的内容，原件保留，未覆盖");
   }
   checkCapacity(force=false,now=Date.now()):{tokens:number;needsCompaction:boolean} {
     const prior=this.metadata<{checkedAt:number;tokens:number}>("capacityCheckpoint");
     if(!force && prior && now-prior.checkedAt>=0 && now-prior.checkedAt<3600000)return {tokens:prior.tokens,needsCompaction:prior.tokens>=MEMORY_SOFT_CAPACITY};
-    return this.transaction(()=>{const tokens=estimateMemoryTokens(this.documentValue);this.setMetadata("capacityCheckpoint",{checkedAt:now,contentVersion:hashText(this.documentValue),tokens});return {tokens,needsCompaction:tokens>=MEMORY_SOFT_CAPACITY};});
+    return this.transaction(()=>{
+      const globalText=this.readMain("MEMORY.md");
+      const tokens=estimateMemoryTokens(globalText);
+      this.setMetadata("capacityCheckpoint",{checkedAt:now,contentVersion:hashText(globalText),tokens});
+      let maxTokens=tokens;
+      const projectRows=this.db.prepare("SELECT DISTINCT project_id FROM memory WHERE project_id IS NOT NULL").all() as Array<{project_id:string}>;
+      for(const row of projectRows){
+        const pt=estimateMemoryTokens(this.readMain(projectMemoryFile(row.project_id)));
+        if(pt>maxTokens)maxTokens=pt;
+      }
+      return {tokens,needsCompaction:maxTokens>=MEMORY_SOFT_CAPACITY};
+    });
   }
-  compact():{tokens:number} {return this.transaction(()=>{this.enforceCapacity(MEMORY_COMPACT_TARGET);return {tokens:estimateMemoryTokens(this.documentValue)};});}
+  compact():{tokens:number} {
+    return this.transaction(()=>{
+      this.enforceCapacity(MEMORY_COMPACT_TARGET,"MEMORY.md");
+      const projectRows=this.db.prepare("SELECT DISTINCT project_id FROM memory WHERE project_id IS NOT NULL").all() as Array<{project_id:string}>;
+      for(const row of projectRows){
+        this.enforceCapacity(MEMORY_COMPACT_TARGET,projectMemoryFile(row.project_id));
+      }
+      return {tokens:estimateMemoryTokens(this.readMain("MEMORY.md"))};
+    });
+  }
   cleanupLegacyProjects(projects:Array<{id:string;path:string}>):{warnings:string[]} {
     const warnings:string[]=[];
     for(const project of projects){const checkpoint=`projectCleanup:v1:${project.id}`;if(this.metadata<boolean>(checkpoint))continue;
@@ -334,22 +430,26 @@ export class MemoryDatabase {
       return { item: candidate, existing: false };
     });
   }
-  get(ref: string, projectId?: string): MemoryRecord | undefined {
-    const rows = this.db.prepare("SELECT json FROM memory WHERE (key=? OR id=?) AND (project_id IS NULL OR project_id=?)").all(ref,ref,projectId ?? null);
+  get(ref: string, projectId?: string, opts?: { strictScope?: boolean }): MemoryRecord | undefined {
+    const rows = projectId
+      ? opts?.strictScope
+        ? this.db.prepare("SELECT json FROM memory WHERE (key=? OR id=?) AND project_id=?").all(ref, ref, projectId)
+        : this.db.prepare("SELECT json FROM memory WHERE (key=? OR id=?) AND (project_id=? OR (project_id IS NULL AND kind IN ('preference','background')))").all(ref, ref, projectId)
+      : this.db.prepare("SELECT json FROM memory WHERE (key=? OR id=?) AND project_id IS NULL").all(ref, ref);
     if (rows.length > 1) throw new Error("记忆ID存在歧义，请使用完整key");
     return this.parse(rows[0]);
   }
-  revisions(ref: string, projectId?: string): MemoryRecord[] {
-    const item = this.get(ref,projectId);
-    return item ? this.db.prepare("SELECT json FROM revisions WHERE key=? ORDER BY revision DESC").all(item.key).map(r => this.parse(r)!) : [];
+  revisions(ref: string, projectId?: string, opts?: { strictScope?: boolean; limit?: number }): MemoryRecord[] {
+    const item = this.get(ref, projectId, opts);
+    return item ? this.db.prepare("SELECT json FROM revisions WHERE key=? ORDER BY revision DESC LIMIT ?").all(item.key, opts?.limit ?? -1).map(r => this.parse(r)!) : [];
   }
-  getRevision(ref:string,revision:number,projectId?:string):MemoryRecord|undefined {
-    const item=this.get(ref,projectId);
+  getRevision(ref:string,revision:number,projectId?:string, opts?: { strictScope?: boolean }):MemoryRecord|undefined {
+    const item=this.get(ref,projectId,opts);
     return item?this.parse(this.db.prepare("SELECT json FROM revisions WHERE key=? AND revision=?").get(item.key,revision)):undefined;
   }
   update(ref: string, projectId: string | undefined, revision: number, patch: Partial<MemoryWrite> & Pick<Partial<MemoryRecord>, "confidence" | "lifecycle" | "pinned" | "reason" | "sources"> & {cancelPending?:boolean}, now = Date.now(), evidenceAt=now): MemoryRecord {
     return this.transaction(() => {
-      const item = this.get(ref,projectId);
+      const item = this.get(ref, projectId, { strictScope: true });
       if (!item) throw new Error("记忆不存在或不属于当前范围");
       if (item.revision !== revision) throw new Error("记忆已更新，请重新读取后再修改");
       const incoming=patch.sources ?? [];
@@ -393,10 +493,33 @@ export class MemoryDatabase {
     const clauses: string[] = []; const args: Array<string | number | null> = [];
     if(query.family==="memory")clauses.push("m.kind!='lesson'");else if(query.family==="experience")clauses.push("m.kind='lesson'");
     const recent = query.scope === "recent";
-    if (recent) clauses.push("m.kind IN ('activity','decision')");
-    else if (query.scope === "project") { clauses.push("m.project_id=?"); args.push(query.projectId ?? "__none__"); }
-    else if (query.scope === "global") clauses.push("m.project_id IS NULL");
-    else { clauses.push("(m.project_id IS NULL OR m.project_id=?)"); args.push(query.projectId ?? null); }
+    if (query.projectId) {
+      if (recent) {
+        // 情景记忆按项目强制隔离，绝不跨项目或混入全局
+        clauses.push("m.project_id=? AND m.kind IN ('activity','decision')");
+        args.push(query.projectId);
+      } else if (query.scope === "global") {
+        // 项目内只读检索全局记忆时，仅共享全局语义记忆（用户偏好与通用稳定背景）
+        clauses.push("m.project_id IS NULL AND m.kind IN ('preference','background')");
+      } else if (query.scope === "both") {
+        if (query.family === "experience" || (query.kind && !isGlobalSharedSemanticKind(query.kind))) {
+          clauses.push("m.project_id=?");
+          args.push(query.projectId);
+        } else {
+          clauses.push("(m.project_id=? OR (m.project_id IS NULL AND m.kind IN ('preference','background')))");
+          args.push(query.projectId);
+        }
+      } else {
+        // 默认检索（未传 scope 或 scope=project）强制按当前 project_id 隔离
+        clauses.push("m.project_id=?");
+        args.push(query.projectId);
+      }
+    } else {
+      // 助手 / 全局上下文：强制只查全局记忆（project_id IS NULL），绝不混入任何项目记忆
+      if (recent) clauses.push("m.project_id IS NULL AND m.kind IN ('activity','decision')");
+      else if (query.scope === "project") clauses.push("1=0");
+      else clauses.push("m.project_id IS NULL");
+    }
     if (query.history && query.confidence===undefined) clauses.push("(m.confidence='confirmed' OR json_extract(m.json,'$.invalidatedAt') IS NOT NULL)");
     else if (query.confidence !== "all") { clauses.push("m.confidence=?"); args.push(query.confidence ?? "confirmed"); }
     if(query.view==="current")clauses.push("m.lifecycle='active'");
@@ -443,10 +566,10 @@ export class MemoryDatabase {
   }
   forget(ref: string, projectId?: string): { forgotten: boolean } {
     return this.transaction(() => {
-      const item = this.get(ref,projectId);
+      const item = this.get(ref, projectId, { strictScope: true });
       if (!item) return { forgotten: false };
       const related=[item];
-      const sources=related.flatMap(entry=>[...recordSources(entry),...this.revisions(entry.key,entry.projectId).flatMap(recordSources)]);
+      const sources=related.flatMap(entry=>[...recordSources(entry),...this.revisions(entry.key,entry.projectId,{strictScope:true}).flatMap(recordSources)]);
       for (const source of sources) {
         for(const ref of [source.ref,source.anchorRef,...(source.anchorRefs ?? [])].filter((ref):ref is string=>Boolean(ref))) {
           this.db.prepare("INSERT OR IGNORE INTO blocked_sources(ref) VALUES (?)").run(ref);
@@ -454,9 +577,11 @@ export class MemoryDatabase {
         }
       }
       for(const entry of related){
-        const variants=[entry,...this.revisions(entry.key,entry.projectId)] as IndexedRecord[];
-        for(const variant of variants){if(variant.bodyFile)this.removeBody(variant.bodyKey ?? variant.key,variant.bodyFile);if(variant.pending)this.removeBody(variant.pending.bodyKey ?? `${variant.key}!pending`,variant.pending.bodyFile ?? "MEMORY.md");}
-        this.removeBody(entry.key);this.removeBody(`${entry.key}!pending`);
+        const primaryFile=projectMemoryFile(entry.projectId);
+        const variants=[entry,...this.revisions(entry.key,entry.projectId,{strictScope:true})] as IndexedRecord[];
+        for(const variant of variants){if(variant.bodyFile)this.removeBody(variant.bodyKey ?? variant.key,variant.bodyFile);if(variant.pending)this.removeBody(variant.pending.bodyKey ?? `${variant.key}!pending`,variant.pending.bodyFile ?? primaryFile);}
+        this.removeBody(entry.key,primaryFile);this.removeBody(`${entry.key}!pending`,primaryFile);
+        if(primaryFile!=="MEMORY.md"){this.removeBody(entry.key,"MEMORY.md");this.removeBody(`${entry.key}!pending`,"MEMORY.md");}
         this.db.prepare("DELETE FROM search_tokens WHERE key=?").run(entry.key);
         this.db.prepare("DELETE FROM memory WHERE key=?").run(entry.key);
         this.db.prepare("DELETE FROM revisions WHERE key=?").run(entry.key);
@@ -507,16 +632,33 @@ export class MemoryDatabase {
       return count;
     });
   }
-  scopeDocument(projectId?:string):{content:string;hash:string} {
-    const current=this.inTransaction?this.documentValue:this.files.read("MEMORY.md") ?? DOCUMENT_SEED;let content=DOCUMENT_SEED;
+  scopeDocument(projectId?:string, opts?: { includeGlobalSemantic?: boolean }):{content:string;hash:string;globalSemanticContent?:string} {
+    const file=projectMemoryFile(projectId);
+    const current=this.readMain(file);let content=DOCUMENT_SEED;
+    const now=Date.now();
     for(const entry of parseEntries(current)){
-      const row=this.db.prepare("SELECT json FROM memory WHERE key=? AND (project_id IS NULL OR project_id=?)").get(entry.key,projectId ?? null) as {json:string}|undefined;
+      const row=projectId
+        ? this.db.prepare("SELECT json FROM memory WHERE key=? AND project_id=?").get(entry.key,projectId) as {json:string}|undefined
+        : this.db.prepare("SELECT json FROM memory WHERE key=? AND project_id IS NULL").get(entry.key) as {json:string}|undefined;
       if(!row)continue;const item=JSON.parse(row.json) as IndexedRecord & {bodyHash:string};
-      if(item.kind==="lesson"||item.confidence!=="confirmed"||item.lifecycle!=="active"||item.invalidatedAt||item.revision!==entry.dbRevision||item.effectiveAt!==undefined&&item.effectiveAt>Date.now()||item.expiresAt!==undefined&&item.expiresAt<=Date.now())continue;
+      if(item.kind==="lesson"||item.confidence!=="confirmed"||item.lifecycle!=="active"||item.invalidatedAt||item.revision!==entry.dbRevision||item.effectiveAt!==undefined&&item.effectiveAt>now||item.expiresAt!==undefined&&item.expiresAt<=now)continue;
       if((item.shallowHash ?? item.bodyHash)!==this.bodyHash(entry))continue;
       content=upsertEntry(content,{...entry,kind:item.kind});
     }
-    return {content,hash:hashText(content)};
+    let globalSemanticContent:string|undefined;
+    if(projectId && opts?.includeGlobalSemantic){
+      const globalRaw=this.readMain("MEMORY.md");
+      let semantic=DOCUMENT_SEED;
+      for(const entry of parseEntries(globalRaw)){
+        const row=this.db.prepare("SELECT json FROM memory WHERE key=? AND project_id IS NULL AND kind IN ('preference','background')").get(entry.key) as {json:string}|undefined;
+        if(!row)continue;const item=JSON.parse(row.json) as IndexedRecord & {bodyHash:string};
+        if(item.confidence!=="confirmed"||item.lifecycle!=="active"||item.invalidatedAt||item.revision!==entry.dbRevision||item.effectiveAt!==undefined&&item.effectiveAt>now||item.expiresAt!==undefined&&item.expiresAt<=now)continue;
+        if((item.shallowHash ?? item.bodyHash)!==this.bodyHash(entry))continue;
+        semantic=upsertEntry(semantic,{...entry,kind:item.kind});
+      }
+      globalSemanticContent=semantic;
+    }
+    return {content,hash:hashText(content),...(globalSemanticContent!==undefined?{globalSemanticContent}:{})};
   }
   editDocument(content:string,expectedHash:string,projectId?:string):{content:string;hash:string} {
     this.transaction(()=>{
@@ -529,20 +671,25 @@ export class MemoryDatabase {
         const prior=before.get(key);if(!prior)throw new Error("新的事实请先通过save/update保存，不能改写其他项目或未确认事实");
         if(JSON.stringify(prior)===JSON.stringify(entry))continue;
         if(prior.dbRevision!==entry.dbRevision||prior.memoryDate!==entry.memoryDate||JSON.stringify(prior.meta)!==JSON.stringify(entry.meta))throw new Error("条目ID、版本、日期和来源由程序维护，不能通过整理改写");
-        const item=this.get(key,projectId)!;
+        const item=this.get(key,projectId,{strictScope:true})!;
         const details=prior.details===undefined&&entry.details===undefined?item.details:entry.details;
         validateMemoryWrite({...item,text:entry.text,details,summary:entry.summary});
         this.persist({...item,text:entry.text,details,summary:entry.summary,revision:item.revision+1,updatedAt:Date.now()});
       }
-      for(const [key] of before)if(!after.has(key)){const item=this.get(key,projectId);if(item)this.moveToDeep(item,false);}
+      for(const [key] of before)if(!after.has(key)){const item=this.get(key,projectId,{strictScope:true});if(item)this.moveToDeep(item,false);}
     });
     // Capacity downshift runs after the callback; return the committed document.
     return this.scopeDocument(projectId);
   }
-  lookupReferences(keys:string[],projectId?:string):Array<MemoryRecord & {bodyHash:string}> {
+  lookupReferences(keys:string[],projectId?:string, opts?: { strictScope?: boolean }):Array<MemoryRecord & {bodyHash:string}> {
     const out:Array<MemoryRecord & {bodyHash:string}>=[];
     for(let offset=0;offset<keys.length;offset+=500){const part=keys.slice(offset,offset+500);if(!part.length)continue;
-      const rows=this.db.prepare(`SELECT json FROM memory WHERE key IN (${part.map(()=>"?").join(",")}) AND (project_id IS NULL OR project_id=?)`).all(...part,projectId ?? null) as Array<{json:string}>;
+      const placeholders=part.map(()=>"?").join(",");
+      const rows=(projectId
+        ? opts?.strictScope
+          ? this.db.prepare(`SELECT json FROM memory WHERE key IN (${placeholders}) AND project_id=?`).all(...part,projectId)
+          : this.db.prepare(`SELECT json FROM memory WHERE key IN (${placeholders}) AND (project_id=? OR (project_id IS NULL AND kind IN ('preference','background')))`).all(...part,projectId)
+        : this.db.prepare(`SELECT json FROM memory WHERE key IN (${placeholders}) AND project_id IS NULL`).all(...part)) as Array<{json:string}>;
       out.push(...rows.map(row=>JSON.parse(row.json) as MemoryRecord & {bodyHash:string}));
     }return out;
   }
@@ -552,7 +699,7 @@ export class MemoryDatabase {
   activateDue(now=Date.now()):{count:number;projectIds:string[]} {
     return this.transaction(()=>{
       for(const row of this.db.prepare("SELECT json FROM memory WHERE json_extract(json,'$.effectiveAt')<=? AND json_extract(json,'$.pending') IS NULL AND confidence='confirmed' AND lifecycle='active'").all(now)){
-        const item=this.parse(row)!;if(this.bodyEntries().get(item.key)?.pending && item.text)this.persist(item,true,now);
+        const item=this.parse(row)!;if(this.bodyEntries(projectMemoryFile(item.projectId)).get(item.key)?.pending && item.text)this.persist(item,true,now);
       }
 
       const rows=this.db.prepare("SELECT json FROM memory WHERE json_extract(json,'$.pending.at')<=? LIMIT 100").all(now),projects=new Set<string>();

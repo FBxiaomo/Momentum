@@ -4,6 +4,7 @@ import type { StreamEntry } from "./StreamPanel";
 import type { TurnPresentation } from "./chat-turn-presentation";
 import { toolActivity, type ActivityState } from "./tool-activity";
 import { uiText } from "../lib/i18n";
+import { isFullAccessRequiredBlock, isQuietSystemProtectionBlock } from "../lib/tool-result-text";
 
 export interface ProcessChunk { message: ChatMessage; entries: StreamEntry[] }
 export interface ProcessRecord {
@@ -18,6 +19,15 @@ export interface ProcessRecord {
   label?: string;
   depth?: number;
   nested?: NestedToolCalls["calls"][number];
+}
+
+export function hasVisibleProcessFailure(entry: StreamEntry): boolean {
+  if (entry.kind === "error") return true;
+  if (entry.kind === "tool_result" && entry.isError
+    && !isQuietSystemProtectionBlock(entry.content, true, entry.presentation)
+    && !isFullAccessRequiredBlock(entry.content, true, entry.presentation)) return true;
+  return (entry.kind === "tool_use" || entry.kind === "tool_result")
+    && (entry.nestedCalls?.calls.some(call => call.status === "error") ?? false);
 }
 
 /** One view at the first row; final conclusions keep their original rows and action targets. */

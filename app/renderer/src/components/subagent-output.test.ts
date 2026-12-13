@@ -18,6 +18,26 @@ const ai=(id:number,entries:StreamEntry[],patch:Partial<ChatMessage>={}):ChatMes
 const initial:ChatMessage={id:1,role:"user",timestamp:1000,text:"work"};
 const render=(messages:ChatMessage[],running:boolean)=>act(async()=>root.render(createElement(SubagentTranscript,{messages,running,title:"Worker",sessionId:"subagent:test:0",activity:{tools:running?[{id:"b",name:"bash",args:{command:"npm test"}}]:[]}})));
 
+it("shows Work progress with file names, without raw commands, and replays only one final answer",async()=>{
+  vi.spyOn(window.localStorage, "getItem").mockImplementation(key => key === "momentum.chat-view-mode" ? "work" : null);
+  const read:StreamEntry={kind:"tool_use",id:"a",name:"read",input:{path:"PRIVATE_PATH/overview.md"},timestamp:0,collapsed:true};
+  const result:StreamEntry={kind:"tool_result",toolUseId:"a",content:"PRIVATE_OUTPUT",timestamp:1,isError:false};
+  const messages=[initial,ai(2,[text("checking","commentary"),read,result,text("ready"),tool("b","PRIVATE_COMMAND")],{streaming:true})];
+  try {
+    await render(messages,true);
+    expect(container.textContent).toMatch(/checking.*overview.md.*ready/s);
+    expect(container.innerHTML).not.toMatch(/PRIVATE_|npm test/);
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    await render([...messages,ai(3,[text("finished","final_answer")],{stopReason:"stop",durationMs:1300})],false);
+    const time=container.querySelector<HTMLButtonElement>(".execution-turn-time")!;
+    expect(time.getAttribute("aria-expanded")).toBe("false");
+    await act(async()=>time.click());
+    expect(container.textContent).toMatch(/checking.*overview.md.*ready/s);
+    expect(container.textContent?.match(/finished/g)).toHaveLength(1);
+    expect(container.innerHTML).not.toMatch(/PRIVATE_|npm test/);
+  } finally { vi.restoreAllMocks(); }
+});
+
 it("shows the latest action once, opens its process and does not use the parent's status",async()=>{
  useStatusStore.getState().pushSignal("parent","tool:x","PARENT_ONLY");
  const messages=[initial,ai(2,[text("first progress","commentary"),tool("a","git diff"),text("intermediate conclusion","commentary"),tool("b","npm test")],{streaming:true})];

@@ -27,6 +27,7 @@ let colors: string[] = [];
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
 let off: OffscreenCanvas | null = null;
 let size: GlowSize = { cssW: 0, cssH: 0, radius: 8, dpr: 2 };
+let slow = 0, recovery = 0, interval = 1000 / 60;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let nextFrame = 0;
 
@@ -49,7 +50,12 @@ function tick(): void {
     drawGlow(ctx, preset, t0, size, colors);
   }
   if (nextFrame === 0) nextFrame = t0;
-  nextFrame += 16.67;
+  const spent = performance.now() - t0;
+  if (spent > 10 || t0 - nextFrame > 9) { slow++; recovery = 0; }
+  else { slow = Math.max(0, slow - 1); recovery++; }
+  if (slow >= 4) { interval = 1000 / 30; slow = 0; }
+  if (recovery > 120) interval = 1000 / 60;
+  nextFrame = Math.max(nextFrame + interval, performance.now() + 1);
   timer = setTimeout(tick, Math.max(0, nextFrame - performance.now()));
 }
 

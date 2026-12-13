@@ -10,7 +10,7 @@ interface SelectionIndicatorProps {
 
 /**
  * 仅驱动选中态底板滑块做可打断的弹簧位移，按钮自身几何、配色与键盘语义保持原样。
- * 使用相对宿主的视口差值 + scroll 偏移定位，支持嵌套分组（如设置页侧栏分组）及滚动容器。
+ * 优先使用布局尺寸，支持嵌套分组、单选标签及滚动容器。
  */
 export function SelectionIndicator({
   value,
@@ -74,7 +74,7 @@ export function SelectionIndicator({
     }
     const observer = new ResizeObserver(update);
     observer.observe(host);
-    host.querySelectorAll("button").forEach(button => observer.observe(button));
+    host.querySelectorAll("button, label").forEach(button => observer.observe(button));
     return () => {
       if (frame) cancelAnimationFrame(frame);
       observer.disconnect();

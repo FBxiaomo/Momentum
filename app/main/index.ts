@@ -1,15 +1,17 @@
-import {powerMonitor} from "electron";
+import { monitorEventLoopDelay } from "node:perf_hooks";
+import { powerMonitor } from "electron";
 import { translateAppText } from "../shared/i18n/app-messages";
 import { projectWindowRoute } from "../shared/project-window";
 import { applyUiLanguage, mainUiI18n, t } from "./services/ui-language";
 import fs from "fs";
-import { app, BrowserWindow, shell, ipcMain, Menu, nativeTheme, dialog, autoUpdater as electronAutoUpdater } from "electron";
+import { app, BrowserWindow, shell, ipcMain, Menu, nativeTheme, dialog, protocol, autoUpdater as electronAutoUpdater } from "electron";
 import path from "path";
 import { loadUserEnv } from "./utils/user-path";
 import { installSystemProxyFetch, redactProxyUrl } from "./services/system-proxy";
 import { getResourcesDir, emHome } from "./utils/paths";
 import { prototypeBaseUrl } from "./utils/prototype-html";
 import { closeAssetPreviews } from "./services/asset-preview-service";
+import { CHAT_PREVIEW_SCHEME, ownsChatHtmlPreview, releaseChatHtmlPreview, serveChatHtmlPreview } from "./services/chat-html-preview";
 import { EditorFileAccess } from "./services/editor-file-access";
 import {
   startAutoUpdater,
@@ -26,6 +28,7 @@ import { readWindowState, trackWindowState, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH 
 // 统一配置目录：所有 Pi SDK 和 EM 数据都在 ~/.momentum/ 下
 // agentDir 用 ~/.momentum/agent（严格对应 Pi 默认的 ~/.pi/agent 层级，不再有 pi/pi-agent 子目录）
 const EM_HOME = emHome();
+protocol.registerSchemesAsPrivileged([{ scheme: CHAT_PREVIEW_SCHEME, privileges: { standard: true, secure: true } }]);
 // The launcher must restore hidden windows instead of starting another background instance.
 // Set the data path first so dev:isolated retains its independent instance lock.
 app.setPath("userData", path.join(EM_HOME, "electron"));
@@ -61,6 +64,10 @@ try {
 app.commandLine.appendSwitch("disable-gpu-shader-disk-cache"); // GPU shader 缓存
 app.commandLine.appendSwitch("disk-cache-size", "0"); // HTTP 磁盘缓存(net/disk_cache 报错源)
 
+import { listSessions as listMlinTargetSessions } from "./services/session-service";
+import { registerVoiceInput } from "./services/voice-input-ipc";
+import { registerWebAccessSettings } from "./services/web-access-ipc";
+import { composerDrafts } from "./services/composer-drafts";
 import { registerIpcHandlers } from "./ipc-handlers";
 import { ProjectService } from "./services/project-service";
 import { FileService } from "./services/file-service";
@@ -69,13 +76,30 @@ import { Store } from "./services/store";
 import { getNativeConfig } from "./services/native-config";
 import { armSessionDirReady, primeSessionManagerClass } from "./services/pi-session-dir";
 
-import { cleanupOrphanCaches, cleanupTempCaches } from "./services/session-cache";
-import { listOpenProjectIds, waitForProjectWindow, watchProjectWindow } from "./services/window-manager";
+import { cleanupOrphanCaches, cleanupTempCaches, readCache } from "./services/session-cache";
+import {
+  findEmptyWorkspaceWindow,
+  focusProjectWindow,
+  focusWindow,
+  listOpenProjectIds,
+  waitForProjectWindow,
+  watchProjectWindow,
+} from "./services/window-manager";
+import { normalizePermissionMode } from "./services/permission/execution-context";
+import { parseLaunchDirectory, resolveExistingDirectory } from "./services/launch-target";
 import { setDesktopSessions, removeDesktopSessions } from "./services/session-visibility";
 import { SessionCoordinator } from "./services/session-coordinator";
 import { RemoteCommandRouter } from "./services/remote-command-router";
 import { RemoteTerminalService } from "./services/remote-terminal-service";
 import { mobileWebController, stopMobileWebService } from "./services/mobile-web-service";
+import { MlinManagedRuntime } from "./services/mlin-managed-runtime";
+import { registerMlinCapabilities } from "./services/mlin-capabilities-ipc";
+import { isPrivateMlinHost, registerMlinLocalRuntime, trustMlinHost } from "./services/mlin-runtime-ipc";
+import { mlinController, registerMlinIpc } from "./services/mlin-controller";
+import { autoReviewService } from "./services/permission/auto-review";
+import { createReviewExecutor } from "./services/permission/auto-review-model";
+import { extractReviewContext } from "./services/permission/auto-review-context";
+import { registerWechatIpc, wechatController } from "./services/wechat-controller";
 import { readPolicy, syncBridge } from "./services/bridge-channel";
 import { broadcast } from "./services/ipc-broadcast";
 import { appEventBus } from "./services/app-event-bus";
@@ -91,19 +115,60 @@ import { signalTrackedChildren, snapshotTrackedChildren } from "./services/proce
 
 const isDev = !app.isPackaged;
 let desktopTray:DesktopTray|undefined;
-app.on("second-instance",()=>{void desktopTray?.showWindows().catch(error=>console.error("[tray] Restore failed:",error));});
+/** 就绪前经 macOS open-file 或 second-instance 到达的待打开目录队列 */
+const pendingOpenDirs: string[] = [];
+let appReadyForOpenDir = false;
+
+function enqueueOrOpenDirectory(dirPath: string): void {
+  if (appReadyForOpenDir) {
+    void openDirectoryInApp(dirPath).catch((error) => {
+      console.error("[cli] 打开目标目录失败:", error);
+    });
+    return;
+  }
+  if (!pendingOpenDirs.includes(dirPath)) {
+    pendingOpenDirs.push(dirPath);
+  }
+}
+
+app.on("open-file", (event, filePath) => {
+  event.preventDefault();
+  const dirPath = resolveExistingDirectory(filePath);
+  if (!dirPath) {
+    console.warn("[cli] 忽略非目录 open-file 请求:", filePath);
+    return;
+  }
+  enqueueOrOpenDirectory(dirPath);
+});
+
+app.on("second-instance", (_event, argv, workingDirectory) => {
+  const parsed = parseLaunchDirectory(argv, {
+    isPackaged: app.isPackaged,
+    cwd: workingDirectory,
+  });
+  if (parsed.dirPath) {
+    enqueueOrOpenDirectory(parsed.dirPath);
+    return;
+  }
+  if (parsed.invalidArg) {
+    console.warn("[cli] 忽略无效的二次唤起目录参数:", parsed.invalidArg);
+  }
+  void desktopTray?.showWindows().catch(error=>console.error("[tray] Restore failed:",error));
+});
 electronAutoUpdater.on("before-quit-for-update",()=>desktopTray?.beginQuit());
 app.on("will-quit",()=>desktopTray?.dispose());
 
-function loadApp(window: BrowserWindow, hash = ""): void {
-  const baseUrl = isDev
-    ? "http://localhost:5173"
-    : `file://${path.join(__dirname, "..", "..", "renderer", "dist", "index.html")}`;
+function rendererEntry(): string {
+  return isDev ? "http://localhost:5173" : `file://${path.join(__dirname, "..", "..", "renderer", "dist", "index.html")}`;
+}
+
+function loadApp(window: BrowserWindow, hash = "", opts: { openDevTools?: boolean } = {}): void {
+  const baseUrl = rendererEntry();
 
   // 将 hash 直接拼入 URL，确保 React 初始化时就拿到完整路由
   const hashPart = hash ? `#${hash}` : "";
   window.loadURL(baseUrl + hashPart);
-  if (isDev) window.webContents.openDevTools({ mode: "detach" });
+  if (isDev && opts.openDevTools !== false) window.webContents.openDevTools({ mode: "detach" });
 }
 
 /**
@@ -148,11 +213,12 @@ function watchRendererGone(window: BrowserWindow): void {
   });
 }
 
-export async function createWindow(hash?: string, isMain = false): Promise<BrowserWindow> {
+export async function createWindow(hash?: string, isMain = false, background = false): Promise<BrowserWindow> {
   // 主窗口恢复上次的几何状态；其它窗口（Cmd+N / 打开项目到新窗口）不恢复——同一份记录被多窗口
   // 共用会互相覆盖，且新窗口叠在主窗口上不如默认尺寸顺手。
   const saved = isMain ? readWindowState() : null;
   const window = new BrowserWindow({
+    show: !background,
     width: saved?.width ?? 1400,
     height: saved?.height ?? 900,
     ...(saved ? { x: saved.x, y: saved.y } : {}),
@@ -175,14 +241,15 @@ export async function createWindow(hash?: string, isMain = false): Promise<Brows
       sandbox: false,
     },
   });
+  trustMlinHost(window.webContents, hash === "/mlin" || hash === "/mlin?activity=1");
   watchProjectWindow(window);
   if (isMain) trackWindowState(window);
 
   // 有记录 ⇒ 恢复用户上次的状态（是否最大化照旧）；无记录 ⇒ 保持 macOS 既有的「启动即铺满可用屏幕」
   // 默认（非全屏，保留菜单栏/Dock）——避免固定 1400×900 在小屏上呈「满高不满宽」
-  if (saved) {
+  if (!background && saved) {
     if (saved.maximized) window.maximize();
-  } else if (process.platform === "darwin") {
+  } else if (!background && process.platform === "darwin") {
     window.maximize();
   }
 
@@ -192,8 +259,7 @@ export async function createWindow(hash?: string, isMain = false): Promise<Brows
     window.on("unmaximize", () => window.webContents.send("win:maximized-changed", false));
   }
 
-  // Initialize shared services once. IPC handlers are registered only for the main window;
-  // additional windows reuse the same services via the preload bridge.
+  // Initialize shared services and IPC handlers once for all workspace windows.
   if (!sharedServices) {
     const store = new Store();
     const projectService = new ProjectService(store);
@@ -209,7 +275,12 @@ export async function createWindow(hash?: string, isMain = false): Promise<Brows
     const coordinator = new SessionCoordinator(projectService, agentService);
     const commandRouter = new RemoteCommandRouter(coordinator, agentService, store, window, openProjectRemotely);
     const remoteTerminalService = new RemoteTerminalService(
-      (deviceId, command) => commandRouter.handle(deviceId, command),
+      async (deviceId, command) => {
+        if (command.payload.command.startsWith("mlin.documents.")) {
+          return mlinRemote(deviceId, command);
+        }
+        return commandRouter.handle(deviceId, command);
+      },
       { port: store.getSettings().mobileAppPort ?? 47_778 },
     );
     appEventBus.subscribe((event) => remoteTerminalService.forwardAppEvent(event));
@@ -242,10 +313,10 @@ export async function createWindow(hash?: string, isMain = false): Promise<Brows
     runAfterFirstPaint(window, () => { prewarm(store).catch(() => {}); });
     // NOTE: Orphan session cleanup — Pi SDK manages sessions via its own SessionManager
     // No automatic cleanup needed; old Claude SDK cache cleanup removed
-    // Auto-cleanup old uploads (60 days / 10GB)
-    const { autoClean } = require("./services/upload-cache");
-    autoClean();
-    registerIpcHandlers({ mainWindow: window, ...sharedServices });
+
+    registerIpcHandlers(sharedServices);
+    registerVoiceInput(store, window.webContents.session, rendererEntry());
+    registerWebAccessSettings(store, rendererEntry(), () => agentService.scheduleWebToolRebuild());
     // 手机浏览器访问：装配静态服务控制器并按磁盘开关启停（默认关闭）。
     // 放在 registerIpcHandlers 之后，确保 firewall-hint 等事件监听已就位再启动服务。
     mobileWebController.configure({
@@ -256,6 +327,95 @@ export async function createWindow(hash?: string, isMain = false): Promise<Brows
       isWindows: process.platform === "win32",
     });
     void mobileWebController.bootstrap();
+
+    // Mlin 个人桌面助理：初始化专属工作区、主会话绑定与定时任务调度器。
+    let modelConfig: Awaited<ReturnType<typeof getNativeConfig>> | undefined;
+    let closingManaged = false;
+    const managedRoute = () => {
+      if (!modelConfig) return;
+      const view = modelConfig.view(), provider = view.apiProviders.current, model = view.model;
+      if (!provider || !model) return;
+      return {label:provider + "/" + model,revision:modelConfig.modelConfigRevision()};
+    };
+    const managed = new MlinManagedRuntime(path.join(emHome(),"mlin-managed-runtime.sqlite"),{
+      isCurrent: action => !closingManaged && mlinController.isManagedCurrent(action),
+      execute: async action => {
+        const repo = modelConfig;
+        if (!repo) throw Error("模型配置未就绪。");
+        const runtime = await repo.getRuntime();
+        const model = repo.getDefaultModel();
+        const selected = managedRoute();
+        if (!model || !selected || selected.label !== model.provider+"/"+model.id || closingManaged || !mlinController.isManagedCurrent(action)) throw Error("模型、接收方或审批内容已改变。");
+        const signal = AbortSignal.timeout(90_000);
+        const reply = await runtime.completeSimple(model,{
+          systemPrompt:"只根据这条任务生成文本结果。没有工具、文件、其他对话或外部操作权限；不要声称已经执行任何外部操作。",
+          messages:[{role:"user",content:action.prompt,timestamp:Date.now()}],
+        },{signal,maxTokens:1000});
+        if (reply.stopReason !== "stop" || reply.content.some(block=>block.type==="toolCall")) throw Error("未获得完整文本。");
+        const text=reply.content.filter(block=>block.type==="text").map(block=>block.text).join("").trim();
+        if (!text) throw Error("模型未返回文本。");
+        return text;
+      },
+    });
+    app.once("before-quit",()=>{closingManaged=true;managed.stop();});
+    mlinController.configure({
+      managed:{route:managedRoute,enqueue:a=>managed.enqueue(a),getOccurrence:id=>managed.getOccurrence(id)},
+      executeScheduledPrompt: async (prompt, target) => {
+        if (!target) return wechatController.runAssistantTurn(prompt);
+        const projectPath = target.projectId
+          ? store.getProjects().find(project => project.id === target.projectId)?.path
+          : mlinController.getWorkspacePath();
+        if (!projectPath || !(await listMlinTargetSessions(projectPath)).some(session => session.sessionId === target.sessionId && !session.archivedAt)) {
+          throw new Error("定时任务的目标会话已移除或归档");
+        }
+        return wechatController.runAssistantTurn(prompt, { projectPath, sessionId: target.sessionId });
+      },
+      notifyWechat: (text) => wechatController.notifyLatestPeer(text),
+    });
+    registerMlinIpc();
+    registerMlinLocalRuntime(path.join(emHome(), "mlin-local-runtime.sqlite"), rendererEntry(), managed);
+    const mlinRemote = registerMlinCapabilities(emHome(), () => store.getProjects(), remoteTerminalService);
+    void getNativeConfig(store).then(repo=>{
+      if(closingManaged) return;
+      modelConfig=repo; managed.start(); mlinController.primeManaged();
+    }).catch(error=>console.error("[mlin-managed] unavailable",error));
+
+    // 自动审查（权限第四档）：把标准档原本直接拒绝的「可放开类」操作交给独立审查模型判定。
+    // 执行器复用当前供应商与凭据，因此审查自动跟随会话模型，不需要单独配置 API Key。
+    // 上下文只给“用户当前目标 + 本轮已执行动作”：没有目标时审查器只能保守拒绝，会把正常操作误挡。
+    autoReviewService.configure({
+      executor: createReviewExecutor(store),
+      resolveContext: (sessionId) => {
+        try {
+          const entries = agentService.findActiveChat(sessionId)?.session?.sessionManager.getEntries();
+          return extractReviewContext(entries);
+        } catch {
+          // 会话未就绪或条目未加载：当作没有上下文，让审查器按保守策略判。
+          return undefined;
+        }
+      },
+      log: (message, detail) => console.error(`[auto-review] ${message}`, detail ?? ""),
+    });
+
+    // 微信 ClawBot 通道：固定绑定到 Mlin 助理专属工作区与持久主会话，
+    // 不再向普通开发项目新建对话，实现微信 ↔ 桌面端 Mlin 连续同步对话。
+    wechatController.configure({
+      store,
+      agentService,
+      resolveProjectPath: () => mlinController.getWorkspacePath(),
+      resolvePrimarySessionId: () => mlinController.getPrimarySessionId(),
+      onPrimarySessionBound: (sessionId) => { mlinController.setPrimarySessionId(sessionId); },
+      resolveAssistantName: () => mlinController.getStatus().config.name,
+      resolveScheduleCount: () => mlinController.getStatus().config.schedules.filter((s) => s.enabled && !s.managed).length,
+      resolvePermissionMode: () => normalizePermissionMode(store.getSettings().chatPermissionMode),
+      resolveModel: () => {
+        const primary = mlinController.getPrimarySessionId();
+        return (primary ? readCache(primary)?.model : undefined) ?? store.getSettings().model;
+      },
+      mainWindow: window,
+    });
+    registerWechatIpc();
+    void wechatController.bootstrap();
 
     // 自动更新检测（4 小时一次）+ IPC
     startAutoUpdater();
@@ -284,8 +444,9 @@ export async function createWindow(hash?: string, isMain = false): Promise<Brows
       const tabs = Array.isArray(data?.tabs) ? data.tabs : [];
       const open = tabs.filter((tab: { type?: string; sessionId?: unknown }) => tab.type === "chat" && typeof tab.sessionId === "string").map((tab: { sessionId: string }) => tab.sessionId);
       const valid = () => !!win && !win.isDestroyed() && !sender.isDestroyed() && !sender.isCrashed() && /#\/project\//.test(sender.getURL());
-      const first = setDesktopSessions(sender.id, open, valid);
-      if (first) sender.once("destroyed", () => removeDesktopSessions(sender.id));
+      const release = (sid: string) => sharedServices?.agentService.reclaimChat(sid);
+      const first = setDesktopSessions(sender.id, open, valid, release);
+      if (first) sender.once("destroyed", () => removeDesktopSessions(sender.id, release));
     });
     ipcMain.handle("tab:restore", () => tabBackup);
 
@@ -331,6 +492,15 @@ export async function createWindow(hash?: string, isMain = false): Promise<Brows
   loadApp(window, hash);
 
   watchRendererGone(window);
+  const contents = window.webContents;
+  const owner = contents.id;
+  contents.on("will-frame-navigate", event => {
+    if (!event.isMainFrame && (event.initiator !== contents.mainFrame || !ownsChatHtmlPreview(owner, event.url))) {
+      event.preventDefault();
+    }
+  });
+  contents.on("render-process-gone", () => releaseChatHtmlPreview(owner));
+  contents.once("destroyed", () => releaseChatHtmlPreview(owner));
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -353,6 +523,24 @@ export async function createWindow(hash?: string, isMain = false): Promise<Brows
 }
 
 app.whenReady().then(async () => {
+  // Local diagnostics only. Collect process totals, never chat, file or window titles.
+  if (process.env.MOMENTUM_PERF === "1") {
+    const lag = monitorEventLoopDelay({ resolution: 20 });
+    lag.enable();
+    const sample = setInterval(() => {
+      const metrics = app.getAppMetrics();
+      console.info("[perf]", {
+        processes: metrics.length,
+        workingSetMiB: Math.round(metrics.reduce((total, p) => total + p.memory.workingSetSize, 0) / 1024),
+        mainHeapMiB: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
+        mainLoopP95Ms: Math.round(lag.percentile(95) / 1e6),
+      });
+      lag.reset();
+    }, 60_000);
+    sample.unref();
+    app.once("will-quit", () => { clearInterval(sample); lag.disable(); });
+  }
+  protocol.handle(CHAT_PREVIEW_SCHEME, serveChatHtmlPreview);
   // 先按系统外观应用一次 Dock 图标（仅 macOS；其它平台在 applyDockIcon 内直接返回）。
   // 已知限制：应用有窗口之前调用不会立刻改变可见图标（启动阶段那张 tile 是 macOS 用 bundle 图标画的，
   // 要等窗口出现才重绘）——这步只让那次重绘就用上我们的图标与最接近的主题。
@@ -393,10 +581,6 @@ app.whenReady().then(async () => {
     dialog.showErrorBox(t("startup.failed"), lines.join("\n"));
     app.quit();
   });
-  // 兜底清理历史遗留的临时会话缓存(__new_ 前缀,真实会话创建后不再被读取)——防磁盘堆积
-  try { cleanupTempCaches(); } catch { /* 清理失败不影响启动 */ }
-  // 清理孤儿会话缓存(会话已删除/项目已移除的残留 key)——防磁盘堆积
-  void cleanupOrphanCaches().catch(error => { console.warn("[startup] 会话缓存维护未完成，保留缓存:", error); });
   // 会话目录对齐 Pi：① 预热 SessionManager 类（getPiSessionDir 经它向 SDK 取默认路径）
   // ② 把 EM 旧编码目录迁到 Pi 默认编码——必须早于任何会话读写，否则历史会话落在旧目录、
   //    在新编码路径下不可见，故启动时改名并合并。
@@ -420,14 +604,61 @@ app.whenReady().then(async () => {
     })(),
   );
   const settings = tempStore.getSettings();
-  if (settings.setupComplete) {
+  const launchArg = parseLaunchDirectory(process.argv, {
+    isPackaged: app.isPackaged,
+    cwd: process.cwd(),
+  });
+  if (launchArg.invalidArg) {
+    console.warn("[cli] 忽略无效的启动目录参数:", launchArg.invalidArg);
+  }
+  const initialDirs = [
+    ...(launchArg.dirPath ? [launchArg.dirPath] : []),
+    ...pendingOpenDirs.splice(0),
+  ];
+  const extraDirs: string[] = [];
+
+  if (initialDirs.length > 0) {
+    const tempProjectService = new ProjectService(tempStore);
+    const [firstDir, ...restDirs] = initialDirs;
+    extraDirs.push(...restDirs);
+    try {
+      const project = tempProjectService.import_(firstDir!);
+      if (settings.setupComplete) {
+        startHash = projectWindowRoute(project.id, {});
+        tempStore.setLastProjectId(project.id);
+      }
+    } catch (error) {
+      console.warn("[cli] 冷启动导入目录失败:", error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  if (!startHash && settings.setupComplete) {
     const lastId = tempStore.getLastProjectId();
     if (lastId) startHash = `/project/${lastId}`;
   }
-  const mainWindow = await createWindow(startHash, true);
+  const background = app.isPackaged && process.platform === "win32" && process.argv.includes("--mlin-background");
+  const mainWindow = await createWindow(startHash, true, background);
+  if (background && !desktopTray?.canRestore()) mainWindow.show();
+  appReadyForOpenDir = true;
+  // 若启动期间还有额外目录（如 macOS 同时拖入多个目录或启动瞬间触发二次唤起），逐一打开
+  const remainingDirs = [...extraDirs, ...pendingOpenDirs.splice(0)];
+  for (const dir of remainingDirs) {
+    void openDirectoryInApp(dir).catch((error) => {
+      console.error("[cli] 打开启动队列目录失败:", error);
+    });
+  }
   // 首屏渲染完成后再放行「SDK 预热 + 旧会话目录迁移」——两者都要读大量文件，
   // 排在建窗口前面只会把首帧推后（见 runAfterFirstPaint 注释）。
   runAfterFirstPaint(mainWindow, openSessionBootGate);
+  runAfterFirstPaint(mainWindow, () => {
+    setTimeout(() => {
+      if (quitCleanupState !== "idle") return;
+      try { cleanupTempCaches(); } catch { /* best effort */ }
+      try { require("./services/upload-cache").autoClean(); }
+      catch (error) { console.warn("[startup] upload maintenance:", error); }
+      void cleanupOrphanCaches().catch(error => console.warn("[startup] cache maintenance:", error));
+    }, 2500).unref();
+  });
   // 兜底：即使窗口创建/加载环节出意外，也不能让会话目录门永远不开（否则会话列表恒空）。
   setTimeout(openSessionBootGate, 15000).unref?.();
 
@@ -512,8 +743,12 @@ async function runQuitCleanup(): Promise<void> {
     sharedServices.remoteTerminalService.close();
     await shutdown;
   });
+  const draftCleanup = step("草稿", () => composerDrafts.flush());
   const assetCleanup = step("资产预览服务", () => closeAssetPreviews());
   const mobileCleanup = step("手机网页静态服务", () => stopMobileWebService());
+  // Mlin 调度器 + 微信通道：先停调度器与长轮询再发 notifystop，让服务端尽快知道本端下线（失败不影响退出）。
+  mlinController.dispose();
+  const wechatCleanup = step("微信 ClawBot 通道", () => wechatController.dispose());
   await step("运行面板进程", () => { stopAllProcesses("SIGTERM", processPids); });
   await step("命令通道进程", () => { signalTrackedChildren("SIGTERM", trackedChildren); });
 
@@ -527,7 +762,7 @@ async function runQuitCleanup(): Promise<void> {
   // 子进程还活着时清不安全），又必须排在 MCP 关闭之前（MCP 关闭可能等远端超时，排它后面会被
   // 3s 的清场总预算截断，那就等于没修）。
   await step("沙盒监控", () => releaseSandbox());
-  await Promise.all([mcpCleanup, windowsCleanup, sessionCleanup, assetCleanup, mobileCleanup]);
+  await Promise.all([mcpCleanup, windowsCleanup, sessionCleanup, assetCleanup, mobileCleanup, wechatCleanup, draftCleanup]);
 }
 
 app.on("before-quit", (event) => {
@@ -629,12 +864,59 @@ async function openProjectRemotely(projectId: string): Promise<void> {
   return task;
 }
 
+/** 将指定本地目录导入并在桌面端打开（已有窗口则聚焦、有空白欢迎页则复用、否则新开窗口） */
+async function openDirectoryInApp(dirPath: string): Promise<void> {
+  const validDir = resolveExistingDirectory(dirPath);
+  if (!validDir) {
+    console.warn("[cli] 目标路径不存在或不是目录，跳过打开:", dirPath);
+    return;
+  }
+  if (!sharedServices) {
+    // 窗口尚未创建时先建主窗口，初始化共享服务
+    await createWindow(undefined, true);
+  }
+  if (!sharedServices) return;
+
+  const project = sharedServices.projectService.import_(validDir);
+  if (sharedServices.store.getSettings().setupComplete) {
+    sharedServices.store.setLastProjectId(project.id);
+  }
+
+  if (focusProjectWindow(project.id)) return;
+
+  const emptyWindow = findEmptyWorkspaceWindow();
+  if (emptyWindow) {
+    loadApp(emptyWindow, projectWindowRoute(project.id, {}), { openDevTools: false });
+    focusWindow(emptyWindow);
+    return;
+  }
+
+  await openProjectWindow(project.id);
+}
+
 ipcMain.handle("window:open-project", async (_e, { projectId, sessionId, init }) => {
   await openProjectWindow(projectId, sessionId, init);
 });
 
+ipcMain.handle("window:focus-project", (_e, { projectId }: { projectId: string }) => {
+  if (typeof projectId !== "string" || !projectId) return false;
+  return focusProjectWindow(projectId);
+});
+
 ipcMain.handle("window:new", () => {
   createWindow("/?fresh=1");
+});
+
+/** Mlin 独立聊天窗：已有则聚焦，否则开新窗（与上游 MiBo 独立窗一致）。 */
+ipcMain.handle("window:open-mlin", async (_event, showActivity?:boolean) => {
+  const existing = BrowserWindow.getAllWindows().find((win) =>
+    !win.isDestroyed() && isPrivateMlinHost(win.webContents));
+  if (existing) {
+    focusWindow(existing);
+    if (showActivity === true) existing.webContents.send("mlin:show-private-activity");
+    return;
+  }
+  await createWindow(showActivity === true ? "/mlin?activity=1" : "/mlin");
 });
 
 const editorFileAccess = new EditorFileAccess();

@@ -100,7 +100,7 @@ export function ColorPickerPanel({ value, onChange, onClose, anchorRect, anchorE
   const panelRef = useRef<HTMLDivElement>(null);
   const svRef = useRef<HTMLDivElement>(null);
   const hueRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<"sv" | "hue" | null>(null);
+  const dragRef = useRef<{ kind: "sv" | "hue"; pointerId: number } | null>(null);
   // HSV 以本地 state 作拖动源,不每帧从 hex 反推:
   // hex 表达不了「纯黑对应的色相与饱和度」(v=0 时 h/s 任意),拖到平面右下角会得到 #000000,
   // 反推回来 s 归零 → 指示点从右下角跳回左下角(色相条同理,拖到 s=0/v=0 时 h 归零跳回最左)。
@@ -196,16 +196,20 @@ export function ColorPickerPanel({ value, onChange, onClose, anchorRect, anchorE
   };
 
   const startDrag = (kind: "sv" | "hue", e: RPointerEvent<HTMLDivElement>): void => {
+    if (dragRef.current || e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = kind;
+    dragRef.current = { kind, pointerId: e.pointerId };
     if (kind === "sv") pickSv(e.clientX, e.clientY);
     else pickHue(e.clientX);
   };
   const moveDrag = (e: RPointerEvent<HTMLDivElement>): void => {
-    if (dragRef.current === "sv") pickSv(e.clientX, e.clientY);
-    else if (dragRef.current === "hue") pickHue(e.clientX);
+    if (dragRef.current?.pointerId !== e.pointerId) return;
+    if (dragRef.current.kind === "sv") pickSv(e.clientX, e.clientY);
+    else pickHue(e.clientX);
   };
-  const endDrag = (): void => { dragRef.current = null; };
+  const endDrag = (event: RPointerEvent<HTMLDivElement>): void => {
+    if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
+  };
 
   // hex 输入:Enter 应用并关闭;失焦应用(非法则回显当前值);Esc 走面板级关闭
   const commitHex = (close: boolean): void => {
@@ -227,7 +231,8 @@ export function ColorPickerPanel({ value, onChange, onClose, anchorRect, anchorE
     <div
       ref={panelRef}
       role="dialog"
-      className="fixed z-dropdown w-[220px] rounded-[var(--radius-lg)] border border-border bg-surface-elevated shadow-xl overflow-hidden p-3 flex flex-col gap-2.5"
+      className="md-floating fixed z-dropdown w-[220px] overflow-hidden p-3 flex flex-col gap-2.5"
+      data-side={pos.top < anchorRect.top ? "above" : "below"}
       style={{ left: pos.left, top: pos.top }}
     >
       {/* SV 平面:纯色底 + 左白渐变(横向 s)+ 上透下黑渐变(纵向 v) */}
@@ -247,6 +252,7 @@ export function ColorPickerPanel({ value, onChange, onClose, anchorRect, anchorE
         onPointerMove={moveDrag}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
       >
         <div
           className="pointer-events-none absolute w-3.5 h-3.5 rounded-full border border-white -translate-x-1/2 -translate-y-1/2"
@@ -265,6 +271,7 @@ export function ColorPickerPanel({ value, onChange, onClose, anchorRect, anchorE
         onPointerMove={moveDrag}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
       >
         <div
           className="pointer-events-none absolute top-1/2 w-3.5 h-3.5 rounded-full border-2 border-white -translate-x-1/2 -translate-y-1/2"
@@ -280,7 +287,7 @@ export function ColorPickerPanel({ value, onChange, onClose, anchorRect, anchorE
               key={c}
               type="button"
               onClick={() => { onChange(c); onClose(); }}
-              className="w-full aspect-square rounded-[var(--radius-lg)] cursor-pointer transition-transform hover:scale-110"
+              className="w-full aspect-square rounded-[var(--radius-lg)] cursor-pointer transition-transform duration-spatial-fast ease-spatial-fast hover:scale-110"
               style={{
                 background: c,
                 boxShadow: selected
@@ -347,7 +354,7 @@ export function ColorPickerField({ value, onChange }: ColorPickerFieldProps): JS
         onClick={toggle}
         aria-label={uiText("ui.ColorPicker.chooseColor")}
         aria-expanded={open}
-        className="w-7 h-7 shrink-0 rounded-[var(--radius-lg)] cursor-pointer border border-border transition-transform hover:scale-105"
+        className="w-7 h-7 shrink-0 rounded-[var(--radius-lg)] cursor-pointer border border-border transition-transform duration-spatial-fast ease-spatial-fast hover:scale-105"
         style={{ background: value }}
       />
       {open && anchor && (

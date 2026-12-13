@@ -71,7 +71,10 @@ export function Composer(props: ComposerProps): React.ReactElement {
   const showStop = !compacting && running && hasSession && !hasContent;
   const sendDisabled = compacting || (!showStop && !hasContent);
   const tipText = contextTip(contextPercent, contextWindow);
-  const toggle = (next: ComposerControl): void => onControlChange(control === next ? null : next);
+  const toggle = (next: ComposerControl): void => {
+    setShowContextTip(false);
+    onControlChange(control === next ? null : next);
+  };
 
   // 自动增高：52 起步、130 封顶；草稿被清空（发送后）也能缩回去。
   useEffect(() => {
@@ -111,6 +114,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
         <textarea
           ref={inputRef}
           className="composer-input"
+          onFocus={() => setShowContextTip(false)}
           value={draft}
           rows={1}
           enterKeyHint="enter"
@@ -125,9 +129,10 @@ export function Composer(props: ComposerProps): React.ReactElement {
           }}
         />
 
+        {showContextTip && <div className="context-tip" role="status">{tipText}</div>}
         <div className="composer-toolbar">
           <button type="button" className={`composer-tool${control === 'attachment' ? ' is-active' : ''}`}
-            aria-label="添加附件" onClick={() => toggle('attachment')}>
+            aria-label="添加附件" aria-expanded={control === 'attachment'} onClick={() => toggle('attachment')}>
             <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M21.44 11.05 12.25 20.24a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
@@ -136,26 +141,26 @@ export function Composer(props: ComposerProps): React.ReactElement {
           <span className="composer-spacer" />
           <button type="button"
             className={`composer-tool composer-tool-control${permission === 'full' ? ' is-danger' : ''}${control === 'permission' ? ' is-active' : ''}`}
-            aria-label={`选择权限，当前 ${props.permissionLabel}`} onClick={() => toggle('permission')}>
+            aria-label={`选择权限，当前 ${props.permissionLabel}`} aria-expanded={control === 'permission'} onClick={() => toggle('permission')}>
             <ComposerIcon kind="permission" permission={permission} />
           </button>
           <button type="button"
             className={`composer-tool composer-tool-control${control === 'model' ? ' is-active' : ''}`}
-            aria-label={`选择模型，当前 ${model || provider?.currentModel || '默认'}`} onClick={() => toggle('model')}>
+            aria-label={`选择模型，当前 ${model || provider?.currentModel || '默认'}`} aria-expanded={control === 'model'} onClick={() => toggle('model')}>
             <ComposerIcon kind="model" />
           </button>
           <button type="button"
             className={`composer-tool composer-tool-control${control === 'thinking' ? ' is-active' : ''}`}
-            aria-label={`选择思考等级，当前 ${THINKING_LABELS[thinking] ?? thinking}`} onClick={() => toggle('thinking')}>
+            aria-label={`选择思考等级，当前 ${THINKING_LABELS[thinking] ?? thinking}`} aria-expanded={control === 'thinking'} onClick={() => toggle('thinking')}>
             <ComposerIcon kind="thinking" />
           </button>
-          <button type="button" className="composer-context" aria-label={tipText}
+          <button type="button" className="composer-context" aria-label={tipText} aria-expanded={showContextTip}
             onClick={() => setShowContextTip((value) => !value)}>
             <svg width={RING_SIZE} height={RING_SIZE} viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`} className="composer-context-ring">
               <circle cx={RING_SIZE / 2} cy={RING_SIZE / 2} r={RING_R} fill="none"
                 stroke="rgba(185, 193, 191, .62)" strokeWidth={RING_STROKE} />
               <circle cx={RING_SIZE / 2} cy={RING_SIZE / 2} r={RING_R} fill="none"
-                stroke="#16a34a" strokeWidth={RING_STROKE} strokeLinecap="round"
+                stroke="var(--md-primary)" strokeWidth={RING_STROKE} strokeLinecap="round"
                 strokeDasharray={RING_CIRCUMFERENCE}
                 strokeDashoffset={contextPercent === null ? RING_CIRCUMFERENCE : RING_CIRCUMFERENCE * (1 - contextPercent / 100)} />
             </svg>
@@ -167,12 +172,10 @@ export function Composer(props: ComposerProps): React.ReactElement {
           </button>
         </div>
 
-        {showContextTip && <div className="context-tip"><span>{tipText}</span></div>}
-
         {control === 'attachment' && (
-          <div className="composer-attachment-menu">
+          <div className="md-menu composer-attachment-menu">
             {ATTACHMENT_OPTIONS.map(([kind, label]) => (
-              <button key={kind} type="button" className="composer-attachment-option"
+              <button key={kind} type="button" className="md-menu-item composer-attachment-option"
                 onClick={() => { onControlChange(null); onPickAttachments(kind); }}>
                 <AttachmentKindIcon kind={kind} />
                 <span>{label}</span>
@@ -182,10 +185,10 @@ export function Composer(props: ComposerProps): React.ReactElement {
         )}
 
         {control === 'model' && (
-          <div className="composer-menu">
+          <div className="md-menu composer-menu">
             <div className="composer-menu-title">{provider?.name ?? '当前供应商'}</div>
             {(provider?.models ?? []).map((item) => (
-              <button key={item.id} type="button" className="composer-option"
+              <button key={item.id} type="button" className="md-menu-item composer-option" aria-pressed={model === item.id}
                 onClick={() => { onSelectModel(item.id); onControlChange(null); }}>
                 <span>{item.name}</span>
                 {model === item.id && <Icon name="check" size={iconSize.nav} className="composer-check" />}
@@ -195,9 +198,9 @@ export function Composer(props: ComposerProps): React.ReactElement {
         )}
 
         {control === 'permission' && (
-          <div className="composer-menu">
+          <div className="md-menu composer-menu">
             {PERMISSION_OPTIONS.map(([value, label]) => (
-              <button key={value} type="button" className="composer-option"
+              <button key={value} type="button" className="md-menu-item composer-option" aria-pressed={permission === value}
                 onClick={() => { onSelectPermission(value); onControlChange(null); }}>
                 <span>{label}</span>
                 {permission === value && <Icon name="check" size={iconSize.nav} className="composer-check" />}
@@ -207,9 +210,9 @@ export function Composer(props: ComposerProps): React.ReactElement {
         )}
 
         {control === 'thinking' && (
-          <div className="composer-menu">
+          <div className="md-menu composer-menu">
             {thinkingOptions.map((level) => (
-              <button key={level} type="button" className="composer-option"
+              <button key={level} type="button" className="md-menu-item composer-option" aria-pressed={thinking === level}
                 onClick={() => { onSelectThinking(level); onControlChange(null); }}>
                 <span>{THINKING_LABELS[level] ?? level}</span>
                 {thinking === level && <Icon name="check" size={iconSize.nav} className="composer-check" />}

@@ -81,6 +81,10 @@ export function registerSessionIdMapping(tempId: string, realId: string): void {
   tempIdToRealId.set(tempId, realId);
 }
 
+export function releaseSessionMapping(tempId?: string) {
+  if (tempId) tempIdToRealId.delete(tempId);
+}
+
 /** 解析为真实主会话 ID（无映射则原样返回,如恢复会话直接是真实 ID） */
 export function resolveParentSessionId(id: string): string {
   return tempIdToRealId.get(id) ?? id;
@@ -201,4 +205,5 @@ function prune(): void {
 /** 测试用：清空 */
 export function resetRegistry(): void {
   delegations.clear();
+  tempIdToRealId.clear();
 }

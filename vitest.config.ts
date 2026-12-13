@@ -20,5 +20,7 @@ export default defineConfig({
     globals: true,
     environment: "node",
     include: ["app/**/*.test.ts"],
+    // 300+ 测试文件高并发冷启动与 SQLite/动态导入容易略超默认 5000ms 阈值
+    testTimeout: 15000,
   },
 });

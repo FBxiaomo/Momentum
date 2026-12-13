@@ -28,7 +28,7 @@ export function PlanUsageButton(): JSX.Element | null {
     const trigger = triggerRef.current?.getBoundingClientRect();
     const panel = panelRef.current;
     if (!trigger || !panel) return;
-    const width = panel.getBoundingClientRect().width;
+    const width = panel.offsetWidth;
     const center = trigger.left + trigger.width / 2;
     const left = Math.max(8, Math.min(center - width / 2, window.innerWidth - width - 8));
     const shift = left - (center - width / 2), maxHeight = Math.max(0, trigger.top - 16);
@@ -76,7 +76,7 @@ export function PlanUsageButton(): JSX.Element | null {
         {uiText("ui.PlanUsage.title")}
       </button>
       {open && (
-        <div ref={panelRef} id={panelId} role="dialog" aria-label={titleLabel} className="no-drag absolute bottom-full left-1/2 mb-2 z-dropdown bg-[var(--modal-fill)] rounded-[var(--radius-lg)] shadow-2xl w-[360px] max-w-[calc(100vw-16px)] overflow-y-auto p-5 text-xs" style={{ transform: `translateX(calc(-50% + ${placement.shift}px))`, maxHeight: placement.maxHeight }}>
+        <div ref={panelRef} id={panelId} role="dialog" aria-label={titleLabel} data-side="above" className="md-floating no-drag absolute bottom-full left-1/2 mb-2 z-dropdown w-[360px] max-w-[calc(100vw-16px)] overflow-y-auto p-5 text-xs" style={{ transform: `translateX(calc(-50% + ${placement.shift}px))`, maxHeight: placement.maxHeight }}>
           <div className="flex items-center justify-between mb-4">
             <span className="min-w-0 flex-1 flex items-baseline gap-1.5 text-sm font-medium text-text-primary">
               <span className="truncate">{title}</span>

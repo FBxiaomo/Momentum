@@ -160,7 +160,9 @@ function parseAttachMarkers(text: string): { attaches: AttachItem[]; cleanText: 
   while ((m = re.exec(text)) !== null) {
     const kind = m[1] === "Image" ? "image" : "doc";
     const p = m[3]!;
-    attaches.push({ kind, name: p.split("/").pop() || p, path: p, dataUrl: kind === "image" ? "" : undefined });
+    const basename = p.split(/[\\/]/).pop() || p;
+    const name = /[\\/]uploads[\\/]/i.test(p) ? basename.replace(/^\d{13}-/, "") : basename;
+    attaches.push({ kind, name, path: p, dataUrl: kind === "image" ? "" : undefined });
     clean = clean.replace(m[0], "");
   }
   return { attaches, cleanText: clean.trim() };
@@ -408,8 +410,9 @@ export function contextEditAction(msg: ChatMessage): "drop" | "restore" | undefi
  * 「约 0 秒后」没有信息量，那点退避等于立刻重试。
  */
 export function retryStatusText(attempt: number, maxAttempts: number, delayMs: number): string {
+  if (attempt <= 0) return uiText("ui.chat-utils.connecting");
   const head = uiText("ui.chat-utils.retrying", { v0: attempt, v1: maxAttempts });
-  const seconds = Math.round(delayMs / 1000);
+  const seconds = Math.ceil(delayMs / 1000);
   return seconds > 0 ? uiText("ui.chat-utils.inAboutSeconds", { v0: head, v1: seconds }) : head;
 }
 

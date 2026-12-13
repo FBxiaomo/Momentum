@@ -1,8 +1,22 @@
 import { registerMemoryIpc } from "./services/memory/ipc";
 import { FORM_ASSIST_KINDS } from "../shared/form-assist";
 import { FormAssistService } from "./services/form-assist-service";
-import { createComposerDraftStore } from "./services/composer-drafts";
-import { getTurnFileChangeDetails, listTurnFileChanges } from "./services/turn-file-changes";
+import { composerDrafts as drafts } from "./services/composer-drafts";
+import { readAttachmentPreview } from "./services/attachment-preview";
+import { completePromptOptimization } from "./services/prompt-optimization";
+import { generateBot } from "./services/mlin-bot";
+import { botRequest } from "../shared/mlin-bot";
+import { getActiveModel, getModelRuntime } from "./services/pi-init";
+import type { ProjectDelivery, ProjectDeliveryPage } from "../shared/project-deliveries";
+import { renderChatDiagram } from "./services/chat-diagram";
+import { createChatHtmlPreview, releaseChatHtmlPreview } from "./services/chat-html-preview";
+import { desk } from "./services/workbench";
+import type { DeskAction } from "../shared/workbench";
+import { createProjectWorktree } from "./services/project-worktree";
+import { bundledWindowsToolchain } from "./services/windows-toolchain";
+import { checkpointDir, interruptedTasks } from "./services/task/checkpoint";
+import { getPiSessionDir } from "./services/pi-session-dir";
+import { undoRecordedChanges, getTurnFileChangeDetails, listTurnFileChanges } from "./services/turn-file-changes";
 import { isSafeSessionId } from "../shared/session-id";
 import { saveCreationProjectAssets } from "./services/project-design";
 import { parseNativeAiSettings } from "../shared/native-ai";
@@ -111,7 +125,9 @@ import { listTodos, addTodo, updateTodo, toggleTodo, removeTodo } from "./servic
 import type { RemoteTerminalService } from "./services/remote-terminal-service";
 import { mobileWebController, MOBILE_WEB_MIN_PORT, MOBILE_WEB_MAX_PORT } from "./services/mobile-web-service";
 import { syncBridge } from "./services/bridge-channel";
+import { discoverProviderModels } from "./services/provider-models";
 import { testProvider } from "./services/provider-test";
+import { resolveExistingDirectory } from "./services/launch-target";
 import {
   getProviderAuthStatus,
   loginProvider,
@@ -122,7 +138,6 @@ import {
 } from "./services/provider-auth";
 
 interface Services {
-  mainWindow: BrowserWindow;
   projectService: ProjectService;
   fileService: FileService;
   agentService: AgentService;
@@ -130,15 +145,89 @@ interface Services {
   remoteTerminalService: RemoteTerminalService;
 }
 
-export function registerIpcHandlers({ mainWindow, projectService, fileService, agentService, store, remoteTerminalService }: Services): void {
-  const drafts = createComposerDraftStore();
+export function registerIpcHandlers({ projectService, fileService, agentService, store, remoteTerminalService }: Services): void {
+  ipcMain.handle("chat-diagram:render", (event, input: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error("预览仅可由主界面打开");
+    return renderChatDiagram(expectPayload(z.string().max(32000), input));
+  });
+  ipcMain.handle("chat-html-preview:open", (event, input: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error("预览仅可由主界面打开");
+    return createChatHtmlPreview(event.sender.id, expectPayload(z.string().max(512 * 1024), input));
+  });
+  ipcMain.handle("chat-html-preview:close", (event, input: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame) return;
+    releaseChatHtmlPreview(event.sender.id, expectPayload(z.string().max(128), input));
+  });
+  const botJobs = new Map<number, { id: string; controller: AbortController }>();
+  ipcMain.handle("mlin:generate-bot", async (event, input: unknown) => {
+    const sender = event.sender;
+    if (event.senderFrame !== sender.mainFrame) throw new Error("BOT_UNAVAILABLE");
+    const request = botRequest.parse(input);
+    const senderId = sender.id;
+    if (botJobs.has(senderId)) throw new Error("BOT_BUSY");
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    botJobs.set(senderId, { id: request.requestId, controller });
+    sender.once("destroyed", abort);
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90000)]);
+      const runtime = await getModelRuntime(store);
+      const provider = store.getSettings().apiProviders?.current;
+      const model = request.model && provider ? runtime.getModel(provider, request.model) : await getActiveModel(store);
+      if (!model) throw new Error("BOT_NO_MODEL");
+      return await generateBot(runtime, model, request, signal);
+    } finally {
+      sender.removeListener("destroyed", abort);
+      if (botJobs.get(senderId)?.controller === controller) botJobs.delete(senderId);
+    }
+  });
+  ipcMain.handle("mlin:cancel-bot", (event, id: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame) return;
+    const job = botJobs.get(event.sender.id);
+    if (job && job.id === id) {
+      job.controller.abort();
+      botJobs.delete(event.sender.id);
+    }
+  });
+  const optimizers = new Map<number, { id: string; controller: AbortController }>();
+  ipcMain.handle("agent:optimize-prompt", async (event, input: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error("仅桌面输入栏可优化提示词");
+    const { requestId, prompt, model, provider: requestedProvider, thinkingLevel } = z.object({
+      provider: z.string().min(1).optional(), requestId: z.uuid(), prompt: z.string().trim().min(1).max(40000), model: z.string().max(240).optional(),
+      thinkingLevel: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]),
+    }).strict().parse(input);
+    const sender = event.sender;
+    if (optimizers.has(sender.id)) throw new Error("提示词正在优化");
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    const senderId = sender.id;
+    optimizers.set(senderId, { id: requestId, controller });
+    sender.once("destroyed", abort);
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]);
+      const runtime = await getModelRuntime(store);
+      const provider = requestedProvider ?? store.getSettings().apiProviders?.current;
+      const selection = provider && model ? runtime.getModel(provider, model) : null;
+      const chosen = requestedProvider ? selection : selection ?? await getActiveModel(store);
+      if (!chosen) throw new Error("请先配置模型");
+      return await completePromptOptimization(runtime, chosen, prompt, thinkingLevel, signal);
+    } finally {
+      sender.removeListener("destroyed", abort);
+      optimizers.delete(senderId);
+    }
+  });
+  ipcMain.handle("agent:cancel-prompt-optimization", (event, id: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame) return;
+    const item = optimizers.get(event.sender.id);
+    if (item && item.id === id) item.controller.abort();
+  });
   const newDraftKey = z.string().regex(/^(?:workspace|project:.+)$/u);
   const sessionDraftKey = z.string().regex(/^session:.+$/u);
   const draftKey = z.union([newDraftKey, sessionDraftKey]);
   ipcMain.handle("composer-draft:read", (_event, key: unknown) => drafts.read(draftKey.parse(key)));
   ipcMain.handle("composer-draft:save", (_event, payload: unknown) => {
     const { key, text } = z.object({ key: draftKey, text: z.string() }).parse(payload);
-    drafts.save(key, text);
+    return drafts.save(key, text);
   });
   ipcMain.handle("composer-draft:move", (_event, payload: unknown) => {
     const { from, to } = z.object({ from: newDraftKey, to: sessionDraftKey }).parse(payload);
@@ -248,8 +337,10 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
    *   本身就能新建文件夹，无需额外属性
    * - Linux 若走 portal 文件选择器且后端版本 < 4，defaultPath 不生效（官方明示限制）
    */
-  ipcMain.handle("dialog:openDirectory", async () => {
-    const result = await dialog.showOpenDialog(mainWindow, {
+  ipcMain.handle("dialog:openDirectory", async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return null;
+    const result = await dialog.showOpenDialog(window, {
       properties: ["openDirectory", "createDirectory"],
       title: t("dialogs.selectProjectDirectory"),
       defaultPath: nearestExistingDir(store.getSettings().defaultProjectDir),
@@ -308,10 +399,16 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
       agentService.memory.frontIdle();
     }
   });
-  ipcMain.handle("project:import", async (_e, { dirPath }) => {
-    const project=projectService.import_(dirPath);
-    return project;
-  });
+  ipcMain.handle("project:import", guard(z.object({ dirPath: pathString }).loose(), (data) => {
+    return projectService.import_(data.dirPath);
+  }));
+  ipcMain.handle("project:inspect-drop", guard(z.object({ paths: z.array(pathString).max(64) }).loose(), (data) => {
+    for (const candidate of data.paths) {
+      const directory = resolveExistingDirectory(candidate);
+      if (directory) return { directory };
+    }
+    return {};
+  }));
 
   // project:rename-exec — 委托 projectService.rename() + 进度事件 + relaunch
   ipcMain.handle("project:rename-exec", async (_e, { oldPath, newName }: { oldPath: string; newName: string }) => {
@@ -359,8 +456,8 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
 
   // todos:* 用户待办（.momentum/todos.json——见 services/todo-service.ts）
   ipcMain.handle("todos:list", (_e, { projectPath }: { projectPath: string }) => listTodos(projectPath));
-  ipcMain.handle("todos:add", (_e, { projectPath, title, note }: { projectPath: string; title: string; note?: string }) =>
-    addTodo(projectPath, { title, note }));
+  ipcMain.handle("todos:add", (_e, { projectPath, title, note, source }: { projectPath: string; title: string; note?: string; source?: "mlin" }) =>
+    addTodo(projectPath, { title, note, source }));
   ipcMain.handle("todos:update", (_e, { projectPath, id, title, note }: { projectPath: string; id: number; title?: string; note?: string }) =>
     updateTodo(projectPath, { id, title, note }));
   ipcMain.handle("todos:toggle", (_e, { projectPath, id }: { projectPath: string; id: number }) => toggleTodo(projectPath, id));
@@ -369,7 +466,7 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
   // agent:*
   ipcMain.handle("agent:runWorker", (event, { projectPath, prompt }) => {
     bindPiExtensionWindow(projectPath, event.sender.id);
-    return agentService.runWorker(projectPath, prompt, mainWindow);
+    return agentService.runWorker(projectPath, prompt, BrowserWindow.fromWebContents(event.sender) ?? undefined);
   });
   ipcMain.handle("agent:abort", async (_e, { runId, clearQueue, rewind }) => {
     // 打断（chat 与 worker 统一处理）：abort 当前回合，保留会话/run 注册表。
@@ -415,30 +512,31 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
   });
   ipcMain.handle("agent:getThinkingLevels", (_e, { sessionId }) => agentService.getThinkingInfo(sessionId));
   ipcMain.handle("sandbox:session-status", (_e, { sessionId }) => agentService.getSandboxPrewarm(sessionId));
-  ipcMain.handle("agent:getModelThinkingSupport", async (_e, { modelId }) => await agentService.getModelThinkingSupport(modelId));
-  // 按模型 id 查定义（窗口/输出等静态值，无需会话）：恒用全局当前供应商。
+  ipcMain.handle("agent:getModelThinkingSupport", async (_e, { modelId, provider }) => await agentService.getModelThinkingSupport(modelId, provider));
+  // 按模型 id 查定义（窗口/输出等静态值，无需会话）：同名模型按会话供应商区分。
   // 用于聊天页打开即显示上下文窗口——窗口是模型属性，不该等会话/广播
-  ipcMain.handle("agent:getModelInfo", async (_e, input: { modelId?: string }) => {
+  ipcMain.handle("agent:getModelInfo", async (_e, input: { modelId?: string; provider?: string }) => {
     const modelId = input?.modelId;
     if (!modelId) return null;
     const { getModelRuntime } = await import("./services/pi-init");
     const rt = await getModelRuntime(store);
     const p = store.getSettings().apiProviders;
-    const activeId = p?.current;
+    const activeId = input.provider ?? p?.current;
     const cfg = activeId ? p?.configs?.[activeId] : undefined;
     const pid = cfg ? (cfg.presetId === "custom" ? (activeId ?? cfg.presetId) : cfg.presetId) : undefined;
     const model = pid ? rt.getModel(pid, modelId) : undefined;
     if (!model) return null;
     return { name: model.name, contextWindow: model.contextWindow, maxTokens: model.maxTokens };
   });
-  ipcMain.handle("agent:setModel", (_e, { sessionId, model }) => {
-    return agentService.setModel(sessionId, model);
+  ipcMain.handle("agent:setModel", (_e, { sessionId, model, provider }) => {
+    return agentService.setModel(sessionId, model, provider);
   });
-  ipcMain.handle("agent:sendMessage", async (event, { projectPath, message, sessionId, permissionMode, model, isDesigner, images, thinkingLevel, systemPayload, tabId, collaborationModeIds, memoryMode }) => {
+  ipcMain.handle("agent:sendMessage", async (event, { projectPath, message, sessionId, permissionMode, model, provider, isDesigner, images, thinkingLevel, systemPayload, tabId, collaborationModeIds, memoryMode }) => {
     bindPiExtensionWindow(projectPath, event.sender.id);
     try {
       const draftKey = typeof tabId === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(tabId) ? windowsDraftKey(event.sender.id, tabId) : undefined;
-      const result = await agentService.sendMessage(projectPath, message, sessionId ?? null, permissionMode, mainWindow, model, isDesigner, images, thinkingLevel, systemPayload, tabId, collaborationModeIds === undefined ? undefined : z.array(z.string()).parse(collaborationModeIds), memoryMode === undefined ? undefined : z.enum(["record", "use", "off"]).parse(memoryMode),creationSessionReady(projectService,projectPath,sessionId,systemPayload),draftKey, data => { if (!event.sender.isDestroyed()) event.sender.send("agent:sandbox-preparation", data); });
+      const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+      const result = await agentService.sendMessage(projectPath, message, sessionId ?? null, permissionMode, window, provider && model ? { provider, model } : model, isDesigner, images, thinkingLevel, systemPayload, tabId, collaborationModeIds === undefined ? undefined : z.array(z.string()).parse(collaborationModeIds), memoryMode === undefined ? undefined : z.enum(["record", "use", "off"]).parse(memoryMode),creationSessionReady(projectService,projectPath,sessionId,systemPayload),draftKey, data => { if (!event.sender.isDestroyed()) event.sender.send("agent:sandbox-preparation", data); });
       broadcast("agent:stream", {
         type: "user_message",
         sessionId: result.sessionId,
@@ -601,7 +699,9 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
     const item = items.find((candidate) => candidate.id === id && candidate.fingerprint === fingerprint);
     if (!item || !item.enabledInPi || !item.fingerprint) throw new Error("扩展已变更，请刷新列表后重试");
     if (enabled) {
-      const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+      if (event.sender.isDestroyed()) return items;
+      const owner = BrowserWindow.fromWebContents(event.sender);
+      if (!owner) return items;
       const answer = await dialog.showMessageBox(owner, {
         type: "warning",
         title: t("dialogs.enableExtension"),
@@ -741,6 +841,132 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
       : await openProjectSessionManager(sessionId, root);
     if (currentRoot() === root) return manager;
   };
+  ipcMain.handle("project-deliveries:list", async (event, payload: unknown): Promise<ProjectDeliveryPage> => {
+    const { project, offset } = expectPayload(z.object({ project: pathString, offset: z.number().int().nonnegative() }), payload);
+    const root = p.resolve(resolveHome(project));
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const projectId = window && getWindowProjectId(window.id);
+    const registered = projectId ? projectService.get(projectId) : undefined;
+    if (event.senderFrame !== event.sender.mainFrame || !registered?.exists || p.resolve(resolveHome(registered.path)) !== root) {
+      return { items: [], nextOffset: null };
+    }
+    const sessions = await listSessions(root);
+    const items: ProjectDelivery[] = [];
+    const page = sessions.slice(offset, offset + 12);
+    for (const session of page) {
+      const manager = await changeSession(event, root, session.sessionId);
+      if (!manager) continue;
+      const origin = { sessionId: session.sessionId, sessionTitle: session.title };
+      const seenFiles = new Set<string>();
+      for (const change of listTurnFileChanges(manager).sort((a, b) => b.expiresAt - a.expiresAt)) {
+        for (const file of change.files) {
+          if (seenFiles.has(file.path) || seenFiles.size >= 30) continue;
+          seenFiles.add(file.path);
+          const absolute = p.resolve(root, file.path);
+          try {
+            if (file.kind === "deleted" || !fileService.isPathSafe(absolute, root) || !fs.statSync(absolute, { throwIfNoEntry: false })?.isFile()) continue;
+          } catch { continue; }
+          items.push({ ...origin, kind: "file", path: absolute, name: file.path });
+        }
+      }
+      let replies = 0;
+      for (const entry of [...manager.getBranch()].reverse()) {
+        if (replies >= 12) break;
+        if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+        for (const block of entry.message.content) {
+          if (block.type !== "text" || replies >= 12) continue;
+          for (const match of block.text.matchAll(/^ {0,3}```(html|mermaid)[ \t]*\r?\n([\s\S]*?)^ {0,3}```[ \t]*$/gim)) {
+            const kind = match[1]?.toLowerCase() === "mermaid" ? "mermaid" : "html";
+            const source = match[2]!.trim();
+            if (!source || source.length > (kind === "mermaid" ? 32000 : 512 * 1024)) continue;
+            items.push({ ...origin, kind, source, name: kind === "mermaid" ? "Mermaid" : "HTML" });
+            if (++replies >= 12) break;
+          }
+        }
+      }
+    }
+    return { items, nextOffset: offset + page.length < sessions.length ? offset + page.length : null };
+  });
+  ipcMain.handle("project:has-git", (event, id: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window || typeof id !== "string" || event.senderFrame !== event.sender.mainFrame || getWindowProjectId(window.id) !== id) return false;
+    const project = projectService.get(id);
+    return !!project?.exists && fs.existsSync(p.join(resolveHome(project.path), ".git"));
+  });
+  ipcMain.handle("project:desk", async (event, request: DeskAction) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const id = win && getWindowProjectId(win.id);
+    const project = id && projectService.get(id);
+    if (!win || !project || !project.exists || event.senderFrame !== event.sender.mainFrame) throw Error("Open a project first");
+    const service = desk(project.path);
+    const check = () => {
+      if (win.isDestroyed() || getWindowProjectId(win.id) !== id || projectService.get(project.id)?.path !== project.path)
+        throw Error("Project changed");
+    };
+    switch (request.action) {
+      case "load": return service.load();
+      case "save": return service.budget(request.budget);
+      case "preview": return service.preview(request.id);
+      case "add": {
+        const pick = await dialog.showOpenDialog(win, { defaultPath: resolveHome(project.path), properties: ["openFile"] });
+        check();
+        if (pick.canceled) return service.load();
+        const state = await service.add(pick.filePaths[0]);
+        check();
+        return state;
+      }
+      case "remove":
+      case "export": {
+        const source = service.snapshot(request.id);
+        const item = service.load().files.find(f => f.id === request.id)!;
+        if (request.action === "remove") {
+          const answer = await dialog.showMessageBox(win, { message: item.name + " v" + item.version,
+            buttons: [t("common.cancel"), t("common.delete")], cancelId: 0, defaultId: 0 });
+          check();
+          return answer.response === 1 ? service.remove(request.id) : service.load();
+        }
+        const pick = await dialog.showSaveDialog(win, { defaultPath: item.name });
+        check();
+        if (!pick.canceled && pick.filePath) await (await import("node:fs/promises")).copyFile(source, pick.filePath);
+        check();
+        return service.load();
+      }
+      default: throw Error("Unknown action");
+    }
+  });
+  ipcMain.handle("project:worktree", async (event, id: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const project = typeof id === "string" ? projectService.get(id) : undefined;
+    if (!window || !project?.exists || event.senderFrame !== event.sender.mainFrame || getWindowProjectId(window.id) !== id)
+      throw Error("Invalid project");
+    const root = p.resolve(resolveHome(project.path));
+    const choice = await dialog.showMessageBox(window, {
+      message: t("workspace.confirm"), detail: root, buttons: [t("common.cancel"), t("workspace.create")], cancelId: 0, defaultId: 0,
+    });
+    if (!choice.response) return null;
+    if (window.isDestroyed() || getWindowProjectId(window.id) !== project.id || projectService.get(project.id)?.path !== project.path)
+      throw Error("Project changed");
+    const created = await createProjectWorktree(root, bundledWindowsToolchain()?.git);
+    return projectService.import_(created.directory, { seedRules: false }).id;
+  });
+  ipcMain.handle("project:interrupted", async (event, input: unknown) => {
+    const { project, sessionId } = expectPayload(changeQuery, input);
+    if (!await changeSession(event, project, sessionId)) return [];
+    return interruptedTasks(checkpointDir(getPiSessionDir(p.resolve(resolveHome(project))), sessionId));
+  });
+  ipcMain.handle("turn-file-changes:undo", async (event, input: unknown) => {
+    const { project, sessionId, id, file } = expectPayload(changeQuery.extend({ id: z.uuid(), file: z.string().min(1).optional() }), input);
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window || !await changeSession(event, project, sessionId)) throw Error("Invalid session");
+    const answer = await dialog.showMessageBox(window, {
+      type: "warning", message: t("turnFileChanges.confirmUndo"), detail: file ?? project,
+      buttons: [t("common.cancel"), t("turnFileChanges.undo")], defaultId: 0, cancelId: 0,
+    });
+    if (!answer.response) return 0;
+    const manager = await changeSession(event, project, sessionId);
+    if (!manager) throw Error("Invalid session");
+    return undoRecordedChanges(manager, p.resolve(resolveHome(project)), id, file);
+  });
   ipcMain.handle("turn-file-changes:list", async (event, input: unknown) => {
     const { project, sessionId } = expectPayload(changeQuery, input);
     const manager = await changeSession(event, project, sessionId);
@@ -960,7 +1186,14 @@ export function registerIpcHandlers({ mainWindow, projectService, fileService, a
       }
     }
   });
-  // 供应商「测试接口」:只做连通(GET base,0 token)——模型列表/密钥校验已移除(各家接口不同)。
+  ipcMain.handle("settings:discoverModels", async (event, input: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error("Invalid frame");
+    return discoverProviderModels(z.object({
+      baseUrl: z.string().max(2048), apiKey: z.string().max(8192),
+      apiType: z.enum(["openai-completions", "openai-responses", "anthropic-messages"]),
+    }).parse(input));
+  });
+  // 连接测试独立于模型目录，不需要凭据。
   // 入参用表单未保存的值(不读 store);连通不需要凭据,apiKey 不参与。
   ipcMain.handle("settings:testProvider", async (_e, input: unknown) => {
     const data = expectPayload(z.object({
@@ -1079,32 +1312,29 @@ const filePath = p.join(projectPath, "task.json");
   });
 
   // file:saveUpload — save uploaded image to ~/.momentum/uploads/
-  ipcMain.handle("file:saveUpload", async (_e, { name, data }: { name: string; data: number[] }) => {
+  ipcMain.handle("file:saveUpload", async (_e, { name, data, preview = true }: { name: string; data: Uint8Array; preview?: boolean }) => {
     const uploadDir = p.join(emHome(), "uploads");
-    if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+    await fs.promises.mkdir(uploadDir, { recursive: true });
     const timestamp = Date.now();
     const safeName = `${timestamp}-${name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
     const filePath = p.join(uploadDir, safeName);
-    const buf = Buffer.from(data);
-    fs.writeFileSync(filePath, buf);
+    if (!(data instanceof Uint8Array)) throw new TypeError("Invalid upload");
+    const buf = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+    await fs.promises.writeFile(filePath, buf, { flag: "wx" });
     const ext = p.extname(name).toLowerCase();
     const mime = IMAGE_MIME[ext] || "image/png";
-    const result = { path: filePath, dataUrl: `data:${mime};base64,${buf.toString("base64")}` };
+    const result = { path: filePath, dataUrl: preview ? `data:${mime};base64,${buf.toString("base64")}` : "" };
     trackUpload(safeName, buf.length);
     return result;
   });
 
   // file:readUpload — read an uploaded file and return as data URL (for history restore)
-  ipcMain.handle("file:readUpload", async (_e, { filePath }: { filePath: string }) => {
-    // Security: only allow files under ~/.momentum/uploads/
-    const allowedDir = p.resolve(p.join(emHome(), "uploads"));
-    if (!p.resolve(filePath).startsWith(allowedDir)) return null;
-    if (!fs.existsSync(filePath)) return null;
-    const buf = fs.readFileSync(filePath);
-    const ext = p.extname(filePath).toLowerCase();
-    const mime = IMAGE_MIME[ext] || "image/png";
-    return `data:${mime};base64,${buf.toString("base64")}`;
-  });
+  const uploadPreviewSchema = z.object({ filePath: pathString });
+  ipcMain.handle("file:readUpload", guard(uploadPreviewSchema, async ({ filePath }) => {
+    const preview = await readAttachmentPreview(filePath, true);
+    return preview.kind === "image" ? preview.dataUrl : null;
+  }));
+  ipcMain.handle("file:previewAttachment", guard(uploadPreviewSchema, ({ filePath }) => readAttachmentPreview(filePath)));
 
   // file:readImage — 读取图片为 dataUrl，供内置图片查看器显示。
   // 为何不复用 file:readUpload：那个通道被硬限制在 ~/.momentum/uploads/（上传缓存目录）下，读不了项目内的图片。

@@ -20,6 +20,7 @@ import { createEnvironmentTool } from "../tools/environment-tool";
 import { createDependencyTool } from "../tools/dependency-tool";
 import { createImageGenerationTool } from "../tools/image-generation-tool";
 import { buildProjectEnvSection, PERMISSION_RULES_PROMPT } from "../prompt-sections";
+import { buildMlinSystemPromptSection, isMlinWorkspace } from "../mlin-service";
 import type { SystemMessageKind } from "../../../shared/prompts";
 import type { ActiveChat } from "./session-types";
 import { waitForPendingAsk } from "./pending-ask";
@@ -393,6 +394,7 @@ export class AgentToolFactory {
         onModelSwitch: (modelName) => this.host.switchModelForSkill(sessionId, modelName),
       }));
       if (!opts?.worker) {
+        if (process.platform === "win32") allTools.push(await (await import("../computer-use")).createComputerTool());
         allTools.push(await createDependencyTool(projectPath));
         allTools.push(await createEnvironmentTool(projectPath));
         allTools.push(await createAskUserTool(sessionId));
@@ -408,11 +410,8 @@ export class AgentToolFactory {
       if (memoryInstalled) {
         allTools.push(await createMemoryTool(this.host.memory, () => this.host.memoryContext(sessionId, projectPath)));
         allTools.push(await createMemoryTool(this.host.memory, () => this.host.memoryContext(sessionId, projectPath), "experience"));
-        allTools.push(await createOtherSessionsTool(projectPath, async target => {
-          const project = this.host.memory.project(target);
-          if (!project) throw new Error("项目未登记");
-          await this.host.memory.selectedProject(this.host.memoryContext(sessionId, projectPath), project.id);
-        }));
+        // 严格按项目隔离执行工作区与会话读取，禁止跨项目复用或访问其他项目会话
+        allTools.push(await createOtherSessionsTool(projectPath));
       }
       return { tools: allTools, canUseTool, memoryInstalled };
     } catch (e) {
@@ -424,7 +423,11 @@ export class AgentToolFactory {
 
 export function buildSystemPrompt(projectPath: string, _isDesigner?: boolean, _opts?: { worker?: boolean; memoryInstalled?: boolean; collaborationModeIds?: string[] }): string {
   const parts: string[] = [];
-  parts.push("你运行在 Momentum 桌面应用中。当前身份由主对话配置或任务调度提供；实际工具、权限与宿主事件以运行时为准。");
+  if (isMlinWorkspace(projectPath)) {
+    parts.push(buildMlinSystemPromptSection());
+  } else {
+    parts.push("你运行在 Momentum 桌面应用中。当前身份由主对话配置或任务调度提供；实际工具、权限与宿主事件以运行时为准。");
+  }
   const env = buildProjectEnvSection(projectPath);
   if (env) parts.push(env);
   parts.push(PERMISSION_RULES_PROMPT);

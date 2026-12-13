@@ -1,3 +1,5 @@
+import { installRequestRecovery } from "./request-recovery";
+import { requestPolicy } from "../../shared/request-policy";
 import { AUTO_MODEL_ID, parseNativeAiSettings } from "../../shared/native-ai";
 import { configureAutoModelRouting, hasBusyRoutingSession } from "./auto-model-routing";
 /** Pi files are the configuration source. ProviderConfig is only an EM view model. */
@@ -144,6 +146,7 @@ export class NativeConfig {
     this.initialModel = (await sdk.findInitialModel({ scopedModels: [], isContinuing: false,
       defaultProvider: settings.defaultProvider, defaultModelId: settings.defaultModel,
       defaultThinkingLevel: settings.defaultThinkingLevel, modelThinkingLevels: settings.modelThinkingLevels, modelRuntime: runtime })).model;
+    await installRequestRecovery(runtime, (getPath(this.storage.read(this.files.em), EM_PATH.providerPreferences) ?? {}) as JsonObject);
     this.runtime = runtime;
     this.fingerprint = revision;
     notifyRuntimeReady();
@@ -192,6 +195,7 @@ export class NativeConfig {
       const list: ReadonlyArray<{ id: string }> = runtime?.getModels(id) ?? this.staticModels(id, raw);
       const isBuiltin = getProviderStaticModels(id).size > 0;
       configs[id] = {
+        ...(pref.requestPolicy ? { requestPolicy: requestPolicy(pref.requestPolicy) } : {}),
         id, nativeRevision: revision, presetId: isBuiltin ? id : "custom",
         name: raw.name ?? provider?.name ?? id,
         // Preserve references (!command / ENV_VAR) as references; never resolve them in the UI.
@@ -445,7 +449,8 @@ export class NativeConfig {
           // An edited key moves to auth.json; remove the competing original key.
           delete raw.apiKey;
         }
-        preferences[id] = { ...preferences[id], createdAt: cfg.createdAt, lastModel: cfg.model };
+        preferences[id] = { ...preferences[id], createdAt: cfg.createdAt, lastModel: cfg.model,
+          requestPolicy: cfg.requestPolicy ? requestPolicy(cfg.requestPolicy) : undefined };
       }
       for (const id of Object.keys(before.configs)) if (!data.configs[id]) {
         delete models.providers[id]; delete auth[id]; delete preferences[id];

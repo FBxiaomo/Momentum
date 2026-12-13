@@ -99,7 +99,7 @@ describe("host memory pipeline",()=>{
     await f.service.pump(true);expect(f.complete).toHaveBeenCalledTimes(2);
     for(const call of f.complete.mock.calls)expect(JSON.parse(call[1].messages[0].content).conclusions).toHaveLength(1);
     expect(f.db.status().pending).toBe(0);
-    expect(f.db.query({scope:"global"}).total).toBe(1);expect(f.db.status(memoryDay()).usedTokens).toBe(260);
+    expect(f.db.query({projectId:"p"}).total).toBe(1);expect(f.db.query({scope:"global"}).total).toBe(0);expect(f.db.status(memoryDay()).usedTokens).toBe(260);
   });
   it("does not trust fabricated explicit evidence or model supplied confirmation flags",async()=>{
     const f=setup();f.complete.mockImplementation(async()=>reply([{kind:"attention",text:"伪造的全局指导",scope:"global",basis:"explicit",quote:"从未说过的话",confidence:"confirmed",pinned:true}]));
@@ -130,8 +130,8 @@ describe("host memory pipeline",()=>{
   });
   it("forgets user-anchored data before a later conclusion can re-extract it",async()=>{
     const f=setup();const context=f.context();
-    const saved=await f.service.saveFromAgent(context,{kind:"attention",text:"应当忘记的内容"},"global","目前主要研究转录数据的跨平台验证，尚未开始真实设备实验。","explicit");
-    f.db.forget(saved.item.key);
+    const saved=await f.service.saveFromAgent(context,{kind:"attention",text:"应当忘记的内容"},"project","目前主要研究转录数据的跨平台验证，尚未开始真实设备实验。","explicit");
+    f.db.forget(saved.item.key,"p");
     await f.service.capture(context,"fake");await f.service.pump(true);
     expect(f.complete).not.toHaveBeenCalled();expect(f.db.status().pending).toBe(0);
   });
@@ -147,31 +147,32 @@ describe("host memory pipeline",()=>{
 
 it("applies a newer grounded correction to the original key and preserves its prior revision",async()=>{
   const f=setup();
-  const original=f.db.save({kind:"attention",text:"转录数据的跨平台验证尚未开始"},{source:{ref:"manual:old",type:"manual"},confirmed:true,evidenceAt:1}).item;
+  const original=f.db.save({kind:"attention",text:"转录数据的跨平台验证尚未开始"},{projectId:"p",source:{ref:"manual:old",type:"manual"},confirmed:true,evidenceAt:1}).item;
   f.complete.mockImplementation(async(_model:unknown,context:any)=>{
     const frame=JSON.parse(context.messages[0].content);
-    return reply([{sourceRef:frame.conclusions[0].ref,kind:"attention",text:"当前重点验证跨平台转录数据",scope:"global",basis:"explicit",quote:"目前主要研究转录数据的跨平台验证，尚未开始真实设备实验。",updateKey:original.key,revision:1}]);
+    return reply([{sourceRef:frame.conclusions[0].ref,kind:"attention",text:"当前重点验证跨平台转录数据",scope:"project",basis:"explicit",quote:"目前主要研究转录数据的跨平台验证，尚未开始真实设备实验。",updateKey:original.key,revision:1}]);
   });
   await f.service.capture(f.context(),"fake");await f.service.pump(true);
-  expect(f.db.get(original.key)?.text).toBe("当前重点验证跨平台转录数据");
-  expect(f.db.get(original.key)?.revision).toBe(2);
-  expect(f.db.getRevision(original.key,1)?.text).toBe("转录数据的跨平台验证尚未开始");
-  expect(f.db.getRevision(original.key,1)?.sources[0]?.ref).toBe("manual:old");
+  expect(f.db.get(original.key,"p")?.text).toBe("当前重点验证跨平台转录数据");
+  expect(f.db.get(original.key,"p")?.revision).toBe(2);
+  expect(f.db.getRevision(original.key,1,"p")?.text).toBe("转录数据的跨平台验证尚未开始");
+  expect(f.db.getRevision(original.key,1,"p")?.sources[0]?.ref).toBe("manual:old");
 });
 
 it("loads the selected lightweight profile without running a topic query each turn",async()=>{
   const f=setup(false);await f.service.initialize();
-  const first=f.db.save({kind:"attention",text:"当前关注跨平台验证，实机实验尚未开始",tags:["communication"]},{source:{ref:"manual:language",type:"manual"},confirmed:true,pinned:true}).item;
+  const first=f.db.save({kind:"attention",text:"当前关注跨平台验证，实机实验尚未开始",tags:["communication"]},{projectId:"p",source:{ref:"manual:language",type:"manual"},confirmed:true,pinned:true}).item;
   const second=f.db.save({kind:"background",text:"用户研究五线谱识别"},{source:{ref:"manual:research",type:"manual"},confirmed:true,pinned:true}).item;
-  // 文件是注入的正文来源：绕过 service 直接写库的条目，需要同样落到文档。
-  const doc=path.join(f.root,"memory","MEMORY.md");
-  upsertDocumentEntry(doc,{key:first.key,text:first.text,dbRevision:first.revision});
-  upsertDocumentEntry(doc,{key:second.key,text:second.text,dbRevision:second.revision});
+  // 项目记忆写入项目独立文件，全局共享语义记忆写入全局 MEMORY.md
+  const projectDoc=path.join(f.root,"memory","projects","p","MEMORY.md");
+  const globalDoc=path.join(f.root,"memory","MEMORY.md");
+  upsertDocumentEntry(projectDoc,{key:first.key,text:first.text,dbRevision:first.revision});
+  upsertDocumentEntry(globalDoc,{key:second.key,text:second.text,dbRevision:second.revision});
   const query=vi.spyOn(f.db,"query");
   const reference=await f.service.reference(f.context(),"Fix the failing integration tests");
   expect(reference?.content).toContain("当前关注跨平台验证，实机实验尚未开始");expect(reference?.content).toContain("五线谱");expect(query).not.toHaveBeenCalled();
   expect(f.complete).not.toHaveBeenCalled();
-});
+}, 15000);
 it("does not send a request if background analysis is disabled while local preparation is pending",async()=>{
   const f=setup();await f.service.capture(f.context(),"fake");
   const port=(f.service as any).port as MemoryPort,original=port.call.bind(port);
@@ -186,8 +187,8 @@ it("does not write a queued operation after the user input changes",async()=>{
   const f=setup(false),old=f.context(),current=f.context();
   (current.entries[0] as any).message.content="改主意了，不要保存之前的指导。";
   old.current=()=>current;
-  await expect(f.service.saveFromAgent(old,{kind:"attention",text:"旧指导"},"global",undefined,"inference")).rejects.toThrow("输入已变化");
-  expect(f.db.query({confidence:"all",history:true}).items).toHaveLength(0);
+  await expect(f.service.saveFromAgent(old,{kind:"attention",text:"旧指导"},"project",undefined,"inference")).rejects.toThrow("输入已变化");
+  expect(f.db.query({projectId:"p",confidence:"all",history:true}).items).toHaveLength(0);
 });
 
 it("rejects actions that no longer exist instead of falling through to restore", async () => {
@@ -232,13 +233,13 @@ it("does not write a lesson when source retraction happens while a finished batc
 
 it("discards one invalid extracted item without retrying or losing a valid item from the same round",async()=>{
  const f=setup();f.complete.mockImplementation(async(_model,request)=>{const frame=JSON.parse(request.messages[0].content),base={sourceRef:frame.conclusions[0].ref,kind:"attention",scope:"global",basis:"explicit",quote:"目前主要研究转录数据的跨平台验证，尚未开始真实设备实验。"};return reply([{...base,text:"x".repeat(601)},{...base,text:"当前关注跨平台验证，实机实验尚未开始"}]);});
- await f.service.capture(f.context(),"fake");await f.service.pump(true);expect(f.db.query().items.map(item=>item.text)).toEqual(["当前关注跨平台验证，实机实验尚未开始"]);expect(f.db.status().pending).toBe(0);expect(f.db.status().failed).toBe(0);expect(f.complete).toHaveBeenCalledOnce();
+ await f.service.capture(f.context(),"fake");await f.service.pump(true);expect(f.db.query({projectId:"p"}).items.map(item=>item.text)).toEqual(["当前关注跨平台验证，实机实验尚未开始"]);expect(f.db.query().items).toEqual([]);expect(f.db.status().pending).toBe(0);expect(f.db.status().failed).toBe(0);expect(f.complete).toHaveBeenCalledOnce();
 });
 
 it("applies explicit expiry without a background model call when automatic collection is off",async()=>{
  const f=setup(false);await f.service.initialize();const item=f.db.save({kind:"attention",text:"EXPIRED_TEMPORARY_MATTER",expiresAt:Date.now()-1},{confirmed:true,source:{type:"manual",ref:"expire"}}).item;
  const reference=await f.service.reference(f.context(),"现在的事项");expect(reference?.content ?? "").not.toContain("EXPIRED_TEMPORARY_MATTER");expect(f.db.get(item.key)?.lifecycle).toBe("archived");expect(fs.readFileSync(path.join(f.root,"memory","MEMORY.md"),"utf8")).not.toContain("EXPIRED_TEMPORARY_MATTER");expect(f.complete).not.toHaveBeenCalled();
-});
+}, 15000);
 
 it("rebuilds a failed runtime worker once for concurrent ordinary accesses without changing switches",async()=>{
  const f=setup();await f.service.initialize();const service=f.service as any,original=service.port as MemoryPort;let unavailable=true;const close=vi.fn(async()=>{});
@@ -258,7 +259,7 @@ it("does not deliver a prepared default reference after the user switches memory
  const port=(f.service as any).port as MemoryPort,original=port.call.bind(port);let entered!:()=>void,release!:()=>void;const ready=new Promise<void>(resolve=>{entered=resolve;}),gate=new Promise<void>(resolve=>{release=resolve;});
  vi.spyOn(port,"call").mockImplementation((async(method:string,...args:unknown[])=>{const result=await (original as any)(method,...args);if(method==="lookupReferences"){entered();await gate;}return result;}) as any);
  const reference=f.service.reference(f.context(),"下一步");await ready;await f.service.configure({enabled:false});release();expect(await reference).toBeUndefined();
-});
+}, 15000);
 
 it("does not seed an experience directory instruction into fact memory",async()=>{
  const f=setup(false);await f.service.initialize();const file=path.join(f.root,"memory","MEMORY.md");expect(fs.existsSync(file)?fs.readFileSync(file,"utf8"):"").not.toContain("experiences");
@@ -403,7 +404,7 @@ it.each(["credentials", "route"] as const)("adopts results after only credential
   await f.service.pump(true);
   expect(f.complete).toHaveBeenCalledOnce();
   expect(f.db.status().pending).toBe(change === "route" ? 1 : 0);
-  expect(f.db.query({ confidence: "all" }).items).toHaveLength(change === "route" ? 0 : 1);
+  expect(f.db.query({ projectId: "p", confidence: "all" }).items).toHaveLength(change === "route" ? 0 : 1);
 });
 it("does not enqueue or adopt a child cancelled during asynchronous source validation",async()=>{
  const f=await childFixture(),controller=new AbortController();(f.child as any).signal=controller.signal;

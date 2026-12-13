@@ -114,21 +114,22 @@ export function useContainerTransform(
       const plate = createPlate(root, origin);
       plateRef.current = plate;
       const viewport = root.getBoundingClientRect();
-      const geometry = { duration: motion.transformDuration, easing: motion.enter.easing, fill: "both" as const };
+      // M3 Motion Physics：容器几何形变走 Default Spatial 弹簧，透明度与遮罩色走 Default Effects（零过冲）
+      const geometry = { ...motion.spatialDefault, fill: "both" as const };
       animations.current = [
         plate.animate([frame(origin.surface, viewport), frame(bounds, viewport)], geometry),
         plate.animate([{ opacity: 1 }, { opacity: 0 }], { ...motion.exit, fill: "both" }),
         panel.animate([{ clipPath: clipTo(origin.surface, bounds.rect) }, { clipPath: clipTo(bounds, bounds.rect) }], geometry),
-        panel.animate([{ opacity: 0 }, { opacity: 1 }], { ...motion.enter, fill: "both" }),
+        panel.animate([{ opacity: 0 }, { opacity: 1 }], { ...motion.effectsDefault, fill: "both" }),
       ];
     } else {
-      animations.current = [panel.animate([{ opacity: 0 }, { opacity: 1 }], { ...motion.enter, fill: "both" })];
+      animations.current = [panel.animate([{ opacity: 0 }, { opacity: 1 }], { ...motion.effectsDefault, fill: "both" })];
     }
     const opening = animations.current;
     if (origin && !root.classList.contains("modal-overlay")) {
       opening.push(root.animate(
         [{ backgroundColor: "transparent" }, { backgroundColor: getComputedStyle(root).backgroundColor }],
-        motion.enter,
+        motion.effectsDefault,
       ));
     }
     void Promise.allSettled(opening.map(animation => animation.finished)).then(() => {

@@ -1,3 +1,5 @@
+import { memoryTokens } from "./policy";
+
 /**
  * 上下文装配：把记忆变成"缓存安全"的尾部增量交付。
  *
@@ -39,6 +41,7 @@ export interface PlanOptions {
   /** 注入总标题，保持稳定以免影响缓存。 */
   header?: string;
   removedKeys?:string[];
+  focus?: string;
 }
 
 export const DEFAULT_HEADER =
@@ -51,8 +54,18 @@ export function estimateTokens(text: string): number {
 
 const removedNote=(keys:string[])=>`以下记忆ID已失效，不再沿用其旧内容：${keys.join("、")}。`;
 
-function sortByPriority(items: Deliverable[]): Deliverable[] {
-  return [...items].sort((a, b) => (a.priority ?? 100) - (b.priority ?? 100) || a.key.localeCompare(b.key));
+function sortByPriority(items: Deliverable[], focus?: string): Deliverable[] {
+  const terms = new Set(memoryTokens(focus?.slice(0, 4000) ?? "", 96)
+    .filter(term => term.length >= (/\p{Script=Han}/u.test(term) ? 2 : 4)));
+  return items.map(item => {
+    let priority = item.priority ?? 100;
+    if (terms.size && item.key.startsWith("memory:") && priority > 0) {
+      const matches = memoryTokens(item.text, 180).filter(term => terms.has(term)).length;
+      priority -= Math.min(0.75, matches / 8);
+    }
+    return { item, priority };
+  }).sort((a, b) => a.priority - b.priority || a.item.key.localeCompare(b.item.key))
+    .map(({ item }) => item);
 }
 
 /**
@@ -73,7 +86,7 @@ export function planDelivery(items: Deliverable[], options: PlanOptions = {}): D
 
 
   // 首轮全量；之后只发版本变化的条目。
-  const candidates = sortByPriority(items).filter(
+  const candidates = sortByPriority(items, options.focus).filter(
     (item) => first || delivered.get(item.key) !== item.revision,
   );
 

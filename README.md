@@ -15,13 +15,12 @@
 
 <p align="center">
   <a href="https://github.com/FBxiaomo/Momentum/releases"><img src="https://img.shields.io/github/v/release/FBxiaomo/Momentum?style=flat-square&color=16a34a" alt="Version" /></a>
-  <img src="https://img.shields.io/badge/Pi%20Coding%20Agent-1.5.0-blue?style=flat-square" alt="Pi Coding Agent" />
+  <img src="https://img.shields.io/badge/Pi%20Coding%20Agent-1.8.0-blue?style=flat-square" alt="Pi Coding Agent" />
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/FBxiaomo/Momentum">GitHub</a> ·
-  <a href="https://gitee.com/tianemon/momentum">Gitee</a>
+  <a href="https://github.com/FBxiaomo/Momentum">GitHub</a>
 </p>
 
 ---
@@ -46,7 +45,7 @@ Momentum 不假设用户已经掌握这些。四步项目定义把“想做什�
 
 ## 快速开始
 
-前往 [GitHub Releases](https://github.com/FBxiaomo/Momentum/releases) 下载安装包（安装包均超过 Gitee 单附件 100 MB 上限，二进制只从 GitHub Releases 发布；Gitee 仓库为代码镜像）：
+前往 [GitHub Releases](https://github.com/FBxiaomo/Momentum/releases) 下载适合当前系统的安装包。
 
 | 平台 | 下载格式 |
 |---|---|
@@ -242,6 +241,10 @@ Momentum 与主流 AI 编程工具的 skill 生态互通，已有的技能资产
 
 内置 **Anthropic、OpenAI、OpenAI Codex、GitHub Copilot、OpenRouter、DeepSeek、智谱 GLM（Z.AI）、Kimi、MiniMax、Qwen、小米 MiMo、xAI、Google Gemini、OpenCode** 等主流平台预设，选中即可用；也支持自定义供应商（OpenAI / Anthropic 兼容协议）；可同时配置多个供应商并随时切换；**视觉模型独立配置**（图片理解、界面验证等场景可选专用模型）。
 
+在 **设置 → API 供应商 → 编辑供应商 → 请求策略** 中，可以为每个供应商设置每分钟请求上限、并发数和自动重试。所有窗口与会话共享同一配置的限制。默认开启智能限流，最多并发 3 个请求，每分钟上限留空。若服务商规定每分钟最多 40 次，可填入 `40`。
+
+临时故障默认最多重试 5 次，从首次失败开始最多恢复 60 秒，包含排队和重试耗时。重连使用原模型，收到有效输出或工具调用后不会自动重发。可以随时停止，失败后可在会话里手动重试。
+
 两种接入方式，按供应商二选一（部分供应商两种都支持，可在设置里切换）：
 
 - **账号登录（浏览器授权）**——不用自备 API Key，在应用内点登录、浏览器里完成授权即可：**Anthropic**（订阅用量按 token 计费，不占套餐额度）、**OpenAI Codex**（用 ChatGPT Plus / Pro 订阅账号登录）、**GitHub Copilot**（订阅账号）、**OpenRouter**、**Kimi Coding**、**xAI**
@@ -251,9 +254,9 @@ Momentum 与主流 AI 编程工具的 skill 生态互通，已有的技能资产
 
 ## 联网搜索
 
-Mint 内置的联网搜索与网页正文提取由 [Tavily](https://tavily.com) 提供。在 [app.tavily.com/home](https://app.tavily.com/home) 创建 API Key，填入「设置 → 模型 → 模型能力增强 → 联网能力」；搜索与抓取共用一个 Key，首次设置配置的也是同一处。
+在「设置 → 模型 → 模型能力增强 → 联网能力」或首次引导中，分别选择搜索和正文抓取服务，并为所用服务填写 API Key。搜索支持 Tavily、百度千帆、火山豆包和 DeepSeek，正文抓取支持 Tavily、火山豆包和 DeepSeek。同一服务的两项功能共用一份 Key。
 
-内置工具使用 basic 搜索与提取。免费额度和计费由 Tavily 决定，参见[官方积分与价格说明](https://docs.tavily.com/documentation/api-credits)。提取失败时，Momentum 可能改为从本机直接访问目标网址，详见 [PRIVACY.md](PRIVACY.md)。
+Tavily 使用 basic 搜索与提取。Tavily 提取失败时，Momentum 可能由本机访问目标网址。[Tavily 计费说明](https://docs.tavily.com/documentation/api-credits) · [隐私说明](PRIVACY.md)
 
 清空 Key 会停用 Momentum 内置的搜索与抓取工具，没有独立开关。已配置的 MCP 工具或 Agent 执行的命令可能具有各自的联网能力与权限要求。
 
@@ -304,14 +307,13 @@ Momentum 在**同一局域网内**提供手机与桌面端的连接。扫码配�
 | 状态管理 | Zustand 5 |
 | 代码编辑器 / 终端 | Monaco Editor / xterm.js |
 | 插件生态 | Pi Extensions / Model Context Protocol SDK |
-| AI 引擎 | Pi Coding Agent 1.5.0 |
+| AI 引擎 | Pi Coding Agent 1.8.0 |
 
 ## 本地开发
 
 ```bash
-git clone https://gitee.com/tianemon/momentum.git   # 国内镜像
-# 或 GitHub 主仓库：git clone https://github.com/FBxiaomo/Momentum.git
-cd momentum
+git clone https://github.com/FBxiaomo/Momentum.git
+cd Momentum
 node scripts/install-deps.cjs
 npm run dev          # Vite dev server + Electron
 npm run build        # 生产构建

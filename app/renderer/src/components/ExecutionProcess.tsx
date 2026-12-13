@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { useProcessDisclosure } from "./chat-process-disclosure";
+import { CodeToolDisclosureScope } from "./code-tool-disclosure";
 import { AssistantContent } from "./AssistantContent";
 import { ToolIcon } from "./ChatBlocks";
 import { StatusBar, type StatusPresentation } from "./StatusBar";
@@ -24,7 +25,6 @@ export function ExecutionProcess({ id, chunks, active, interrupted, onInspect, o
   onContextMenu?: (message: ChatMessage, event: MouseEvent) => void;
 }): JSX.Element {
   const locale = useUiLocale();
-  const open = useProcessDisclosure(state => !!state.expanded[id]);
   const toggle = useProcessDisclosure(state => state.toggle);
   const section = useRef<HTMLElement>(null);
   const revealOnOpen = useRef(false);
@@ -34,6 +34,10 @@ export function ExecutionProcess({ id, chunks, active, interrupted, onInspect, o
   const openedSingleKey = useRef<string | undefined>(undefined);
   const outcome = interrupted ? "cancelled" : chunks.at(-1)?.message.turnOutcome;
   const records = useMemo(() => buildProcessRecords(chunks, active, outcome), [chunks, active, outcome, locale]);
+  // 失败不再作为自动展开依据：过程面板与失败记录都默认折叠，由用户主动展开查看详情
+  // （失败仍有 data-state/样式标记，可发现性不受影响）
+  const defaultOpen = false;
+  const open = useProcessDisclosure(state => state.expanded[id] ?? defaultOpen);
   const single = records.length === 1 ? records[0] : undefined;
   const summaryIcon = records[0]?.icon ?? "read";
   const summary = [...new Map(records.flatMap(record => record.icon === "thinking"
@@ -77,10 +81,10 @@ export function ExecutionProcess({ id, chunks, active, interrupted, onInspect, o
     rememberScroll();
     revealOnOpen.current = !!liveStatusSessionId && !open;
     onInspect?.();
-    toggle(id);
+    toggle(id, defaultOpen);
   };
   const latestRunning = records.slice().reverse().find(record => record.state === "running");
-  return <section ref={section} className="execution-process" data-process-id={id}>
+  return <CodeToolDisclosureScope.Provider value={id}><section ref={section} className="execution-process" data-process-id={id}>
     {liveStatusSessionId || liveStatus ? <StatusBar sessionId={liveStatusSessionId ?? id} presentation={liveStatus} expanded={open} onToggle={toggleProcess} showCompletedOutcome={false}
       fallback={latestRunning?.icon === "thinking" ? {text:uiText("ui.ChatPanel.thinking"),icon:"thinking"}
         : latestRunning ? {text:latestRunning.text,fullText:latestRunning.fullText,icon:latestRunning.icon} : {text:uiText("ui.ChatPanel.processing")}} /> : <button type="button" className="execution-process-toggle" aria-expanded={open} data-state={single?.state} onClick={toggleProcess}>
@@ -96,7 +100,7 @@ export function ExecutionProcess({ id, chunks, active, interrupted, onInspect, o
         </div> : records.map(record => <ProcessRecordView key={record.key} record={record} disclosureId={`${id}:record:${record.key}`} updateFade={updateFade} initiallyExpanded={record.key === openedSingleKey.current} onContextMenu={onContextMenu} />)}
       </div>
     </div>
-  </section>;
+  </section></CodeToolDisclosureScope.Provider>;
 }
 
 function ProcessRecordView({ record, disclosureId, updateFade, onContextMenu, initiallyExpanded = false }: {
@@ -106,13 +110,13 @@ function ProcessRecordView({ record, disclosureId, updateFade, onContextMenu, in
   updateFade: () => void;
   onContextMenu?: (message: ChatMessage, event: MouseEvent) => void;
 }): JSX.Element {
-  const [expanded, setExpanded] = useState(() => !!useProcessDisclosure.getState().expanded[disclosureId] || initiallyExpanded);
-  useLayoutEffect(() => {
-    const disclosure = useProcessDisclosure.getState();
-    if (!!disclosure.expanded[disclosureId] !== expanded) disclosure.toggle(disclosureId);
-  }, [disclosureId, expanded]);
+  const expanded = useProcessDisclosure(state => state.expanded[disclosureId] ?? initiallyExpanded);
+  const setOpen = useProcessDisclosure(state => state.setOpen);
   return <details open={expanded} className="execution-process-record" data-state={record.state} data-depth={record.depth ?? 0}
-    onToggle={event => { setExpanded(event.currentTarget.open); updateFade(); }}
+    onToggle={event => {
+      if (event.currentTarget.open !== expanded) setOpen(disclosureId, event.currentTarget.open);
+      updateFade();
+    }}
     onContextMenu={event => { if (onContextMenu) { event.stopPropagation(); onContextMenu(record.message, event); } }}>
     <summary title={record.fullText}>
       {record.icon === "thinking" ? <ThinkingIcon className="shrink-0" /> : <ToolIcon name={record.icon} />}

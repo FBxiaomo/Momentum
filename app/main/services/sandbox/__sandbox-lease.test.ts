@@ -30,7 +30,8 @@ import { sandboxLeaseInternals, wrapForSandbox } from "./manager";
 // 本文件因此用 restricted 档跑；标准/完全访问走原生执行，没有租约（见 __full-mode-native.test.ts）。
 const context = () => createExecutionContext(path.join(process.cwd(), "temp", "lease-test"), "readonly");
 
-describe("沙盒收尾租约", () => {
+// 本文件校验基于 srt（macOS/Linux）的沙盒收尾租约；Windows 走单独 worker 且单元测试未准备便携 Git
+describe.skipIf(process.platform === "win32")("沙盒收尾租约", () => {
   it("wrapForSandbox 必须给出 release —— 否则四条执行路径都在调 undefined", async () => {
     const spec = await wrapForSandbox("echo hi", { context: context() });
     expect(typeof spec.release).toBe("function");

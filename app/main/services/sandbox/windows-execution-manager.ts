@@ -4,6 +4,7 @@ import path from "node:path";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
 import { buildExecutionPolicy } from "../permission/access-policy";
 import type { ExecutionContext } from "../permission/execution-context";
+import { sanitizeInheritedEnvironment } from "../permission/env-sanitizer";
 import type { WindowsSandboxWorkerRequest, WindowsSandboxWorkerResponse } from "./windows-worker-protocol";
 
 export interface WindowsWrappedCommand {
@@ -89,7 +90,11 @@ function failWorker(worker: WorkerHandle, message: string): void {
 }
 
 function createWorker(key: string): WorkerHandle {
-  const child = fork(workerEntrypoint(), [], { stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true });
+  const child = fork(workerEntrypoint(), [], {
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
+    windowsHide: true,
+    env: sanitizeInheritedEnvironment(process.env, { scope: "strict" }),
+  });
   const handle: WorkerHandle = { key, child, pending: new Map(), initialized: false, initializationWaiters: 0, leases: new Set(), revoking: false };
   const fail = (message: string) => failWorker(handle, message);
   child.on("message", (message: WindowsSandboxWorkerResponse) => {

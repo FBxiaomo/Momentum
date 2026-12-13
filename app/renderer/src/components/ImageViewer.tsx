@@ -8,7 +8,7 @@ export interface ImageViewerState { src: string; name?: string; path?: string; o
 const MIN_SCALE = 0.2;
 const MAX_SCALE = 12;
 // 平滑过渡(双击/复位);滚轮与拖拽要求即时跟手,不带 transform 过渡
-const INSTANT_TRANSITION = "opacity var(--md-motion-duration-state) var(--md-motion-ease-enter)";
+const INSTANT_TRANSITION = "opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast)";
 const SMOOTH_TRANSITION = `transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast), ${INSTANT_TRANSITION}`;
 
 // 自实现图片浏览器(不走系统预览渠道):磨砂遮罩 + 滚轮朝光标缩放 + 拖拽平移 +

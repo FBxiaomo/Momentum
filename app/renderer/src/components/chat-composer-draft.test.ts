@@ -142,25 +142,35 @@ it("ignores a late restore after the user starts typing", async () => {
   expect(drafts.get("session:one")).toBe("正在输入");
 });
 
-it("distinguishes Ctrl+Enter queueing from ordinary sends and clears only an accepted queue submission", async () => {
+it("queues on Enter by default when busy and sends immediately only on manual send button click", async () => {
   const onQueue = vi.fn(async (_text: string, accept: () => void) => { accept(); });
-  await render("session:one", "project:one", { busy: true, onQueue });
+  await render("session:one", "project:one", { busy: true, hasMessages: true, onQueue });
+  expect(input().placeholder).toBe(uiText("ui.ChatInput.placeholderBusy"));
+  expect(host.querySelector(".chat-queue-submit")).toBeNull();
+
   await type("留到下一轮");
   onQueue.mockImplementationOnce(async () => {});
-  const shortcut = () => act(async () => {
-    input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
-  });
-  await shortcut();
+  await enter();
   expect(onQueue).toHaveBeenCalledExactlyOnceWith("留到下一轮", expect.any(Function));
   expect(input().value).toBe("留到下一轮");
-  await act(async () => host.querySelector<HTMLButtonElement>(".chat-queue-submit")!.click());
+
+  await enter();
   expect(onQueue).toHaveBeenCalledTimes(2);
   expect(input().value).toBe("");
   expect(onSend).not.toHaveBeenCalled();
 
   await type("现在发送");
-  await enter();
+  await act(async () => host.querySelector<HTMLButtonElement>(".send-btn")!.click());
   expect(onSend).toHaveBeenCalledExactlyOnceWith("现在发送", expect.any(Function));
+  expect(onQueue).toHaveBeenCalledTimes(2);
+});
+
+it("switches placeholder text by session state (new vs follow-up vs busy)", async () => {
+  await render("session:empty", "project:one", { busy: false, hasMessages: false });
+  expect(input().placeholder).toBe(uiText("ui.ChatInput.instructionPlaceholder"));
+
+  await render("session:followup", "project:one", { busy: false, hasMessages: true });
+  expect(input().placeholder).toBe(uiText("ui.ChatInput.placeholderFollowup"));
 });
 
 it("restores an edited queue entry and its attachments without overwriting the current draft", async () => {

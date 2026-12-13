@@ -57,9 +57,10 @@ describe("会话目录 = SDK 默认目录（防漂移锚定）", () => {
 
   it("产出 Pi 形态目录名（--<去首斜杠、分隔符换 ->--），而非 EM 旧编码", () => {
     const dir = getPiSessionDir("/Users/amon/project");
-    expect(dir.endsWith(`${path.sep}--Users-amon-project--`)).toBe(true);
+    const encoded = path.resolve("/Users/amon/project").replace(/^[/\\]/u, "").replace(/[:/\\]/gu, "-");
+    expect(dir.endsWith(`${path.sep}--${encoded}--`)).toBe(true);
     // 旧编码形态是「单个前导横线、无尾缀」，二者必须能区分开
-    expect(dir.endsWith(`${path.sep}-Users-amon-project`)).toBe(false);
+    expect(dir.endsWith(`${path.sep}-${encoded}`)).toBe(false);
   });
 
   it("目录落在 agentDir/sessions 下（agentDir 由 PI_CODING_AGENT_DIR 决定）", () => {

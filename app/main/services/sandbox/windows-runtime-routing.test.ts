@@ -140,7 +140,7 @@ it("preserves a native PowerShell fallback without forcing Bash preparation or s
   const spec = await wrapForSandbox("Get-Location", { context: context("full"), windowsShell: "powershell" });
   expect(mocks.ensure).not.toHaveBeenCalled(); expect(mocks.join).not.toHaveBeenCalled(); expect(mocks.init).not.toHaveBeenCalled();
   expect(spec.kind).toBe("argv"); if (spec.kind !== "argv") throw Error("wrong spawn form");
-  expect(spec.argv[0]).toBe("powershell.exe");
+  expect(spec.argv[0]).toMatch(/WindowsPowerShell.*powershell.exe$/i);
 });
 it("reports the missing Bash runtime even with full access and never starts a repair from a command", async () => {
   mocks.join.mockResolvedValue(undefined);

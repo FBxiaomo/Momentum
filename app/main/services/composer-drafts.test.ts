@@ -1,10 +1,44 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import { createComposerDraftStore } from "./composer-drafts";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createComposerDraftStore, queueDrafts } from "./composer-drafts";
 
 let root: string;
+
+it("coalesces keystrokes and orders migration, clear and quit flush", async () => {
+  const store = createComposerDraftStore(root);
+  const persist = vi.spyOn(store, "persist");
+  const drafts = queueDrafts(store);
+  const typing = Array.from({ length: 100 }, (_, i) => drafts.save("project", String(i)));
+  expect(persist).not.toHaveBeenCalled();
+  expect(await drafts.move("project", "session")).toBe("99");
+  await Promise.all(typing);
+  expect(persist).toHaveBeenCalledTimes(1);
+  const edits = [drafts.save("session", "before"), drafts.save("session", ""), drafts.save("session", "after")];
+  await drafts.flush();
+  await Promise.all(edits);
+  expect(store.read("session")).toBe("after");
+  expect(store.read("project")).toBe("");
+  const clear = drafts.save("session", "");
+  expect(await drafts.read("session")).toBe("");
+  await clear;
+});
+
+it("flushes continuous typing within two seconds", async () => {
+  vi.useFakeTimers();
+  try {
+    const store = createComposerDraftStore(root);
+    const persist = vi.spyOn(store, "persist").mockResolvedValue();
+    const drafts = queueDrafts(store);
+    for (let n = 0; n < 10; n++) {
+      void drafts.save("session", String(n));
+      await vi.advanceTimersByTimeAsync(200);
+    }
+    expect(persist).toHaveBeenCalledExactlyOnceWith("session", "9");
+    await drafts.flush();
+  } finally { vi.useRealTimers(); }
+});
 beforeEach(() => { root = mkdtempSync(path.join(os.tmpdir(), "momentum-composer-")); });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 

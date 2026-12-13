@@ -19,6 +19,7 @@ vi.mock("./hooks", () => ({ validateTaskStatus: () => undefined }));
 // defineTool 原样返回：被测的是我们拼的工具定义本身，不需要 pi 的真实包装
 vi.mock("./pi-sdk", () => ({ getDefineToolFn: async () => (t: unknown) => t }));
 vi.mock("./api-clients", () => ({
+  currentWebAccess: () => ({ provider: "tavily", fetchProvider: "tavily" }),
   isToolEnabled: () => true,
   webSearch: async (a: Record<string, unknown>) => { h.calls.push(a); return "搜索结果"; },
   webFetch: async (a: Record<string, unknown>) => { h.calls.push(a); return "抓取结果"; },

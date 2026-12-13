@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { motionTiming } from "./material-motion";
+import { M3_SPRINGS, solveSpring, springToCssLinear } from "../motion/tokens";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -9,7 +10,10 @@ it("reads both authored and minified CSS durations in Web Animations millisecond
     "--md-motion-duration-exit": "180ms",
     "--md-motion-duration-transform": ".36s",
     "--md-motion-axis-distance": "30px",
-    "--md-spring-spatial-fast-dur": ".34s",
+    "--md-spring-spatial-fast-dur": ".42s",
+    "--md-spring-spatial-default-dur": ".46s",
+    "--md-spring-effects-fast-dur": "150ms",
+    "--md-spring-effects-default-dur": ".2s",
   };
   vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: (name: string) => tokens[name] ?? "" }));
 
@@ -18,6 +22,40 @@ it("reads both authored and minified CSS durations in Web Animations millisecond
     exit: { duration: 180 },
     transformDuration: 360,
     distance: 30,
-    spring: { duration: 340 },
+    spring: { duration: 420 },
+    spatialFast: { duration: 420 },
+    spatialDefault: { duration: 460 },
+    effectsFast: { duration: 150 },
+    effectsDefault: { duration: 200 },
   });
+});
+
+it("falls back to canonical M3 Motion Physics specs when CSS custom properties are absent", () => {
+  vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+
+  const timing = motionTiming({} as HTMLElement);
+  expect(timing.spatialFast).toEqual({
+    duration: M3_SPRINGS.spatialFast.durationMs,
+    easing: M3_SPRINGS.spatialFast.easing,
+  });
+  expect(timing.effectsFast).toEqual({
+    duration: M3_SPRINGS.effectsFast.durationMs,
+    easing: M3_SPRINGS.effectsFast.easing,
+  });
+});
+
+it("solves underdamped M3 spatial springs with overshoot and critically damped effects without overshoot", () => {
+  // Expressive Fast Spatial (ζ=0.6, k=800) 在首个波峰处存在明显正过冲 (~1.095)
+  const fastPeak = solveSpring(0.6, 800, Math.PI / (Math.sqrt(800) * Math.sqrt(1 - 0.36)));
+  expect(fastPeak).toBeGreaterThan(1.08);
+  expect(fastPeak).toBeLessThan(1.11);
+
+  // Effects (ζ=1.0) 在任意时刻严格无过冲
+  for (const t of [0.02, 0.05, 0.1, 0.2]) {
+    expect(solveSpring(1.0, 3800, t)).toBeLessThanOrEqual(1);
+  }
+
+  const curve = springToCssLinear(M3_SPRINGS.spatialFast);
+  expect(curve.startsWith("linear(0, ")).toBe(true);
+  expect(curve.endsWith(", 1)")).toBe(true);
 });

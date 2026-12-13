@@ -5,7 +5,7 @@ import { accountUsageLabels, type AccountUsageResult, type AccountUsageRow } fro
 import { formatPlanLabel } from "@shared/codex-quota";
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { formatDate, formatNumber } from "../../lib/locale-format";
-import { registerOverlay } from "../../lib/overlay-stack";
+import { useAnchoredPanel } from "../ui/menu";
 import { registerLocalEscape } from "../ui/Modal";
 import { formatUsageValue } from "../ProviderUsageSection";
 
@@ -37,7 +37,6 @@ function UsagePreview({ config }: { config: ProviderConfig }): JSX.Element {
   const [attempt, setAttempt] = useState(0);
   const [authVersion, setAuthVersion] = useState(0);
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState({left:8, top:8, maxHeight:400});
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -96,31 +95,15 @@ function UsagePreview({ config }: { config: ProviderConfig }): JSX.Element {
     return () => { cancelled = true; clearInterval(timer); window.removeEventListener("focus", refresh); };
   }, [config.id, attempt, authVersion]);
 
+  useAnchoredPanel(open, trigger, panel, "start");
   useLayoutEffect(() => {
     if (!open) return;
-    const place = () => {
-      const rect = trigger.current?.getBoundingClientRect();
-      if (!rect) return;
-      const width = Math.min(320, window.innerWidth - 16);
-      const height = panel.current?.getBoundingClientRect().height ?? 0;
-      const below = window.innerHeight - rect.bottom - 16;
-      const above = rect.top - 16;
-      const down = height <= below || below >= above;
-      const maxHeight = Math.max(0, down ? below : above);
-      setPosition({left:Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
-        top:down ? rect.bottom + 6 : Math.max(8, rect.top - Math.min(height, maxHeight) - 6), maxHeight});
-    };
-    place();
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
-    if (panel.current) observer?.observe(panel.current);
-    window.addEventListener("resize", place);
     const onScroll = (event: Event) => { if (!panel.current?.contains(event.target as Node)) close(); };
     window.addEventListener("scroll", onScroll, true);
     const onDown = (event: MouseEvent) => { if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) close(); };
     document.addEventListener("mousedown", onDown);
-    const unregister = registerOverlay(panel.current);
     const unregisterEscape = trigger.current ? registerLocalEscape(trigger.current, dismiss) : undefined;
-    return () => { observer?.disconnect(); unregister(); unregisterEscape?.(); window.removeEventListener("resize", place); window.removeEventListener("scroll", onScroll, true); document.removeEventListener("mousedown", onDown); };
+    return () => { unregisterEscape?.(); window.removeEventListener("scroll", onScroll, true); document.removeEventListener("mousedown", onDown); };
   }, [open, close, dismiss]);
 
   const rows: AccountUsageRow[] = snapshot?.rows ?? accountUsageLabels(config)!.map(label => ({id:label, label, unit:"usedPercent" as const}));
@@ -140,8 +123,8 @@ function UsagePreview({ config }: { config: ProviderConfig }): JSX.Element {
       {(stale || error) && <span className="text-text-muted">{uiText(snapshot ? "ui.AccountUsage.pendingRefresh" : "ui.PlanUsage.unavailable")}</span>}
     </button>
     {open && createPortal(<div ref={panel} id={id} role="dialog" aria-label={uiText("ui.AccountUsage.title", {provider:config.name})} aria-busy={loading}
-      className="no-drag fixed z-dropdown w-80 max-w-[calc(100vw-16px)] overflow-y-auto rounded-[var(--radius-lg)] border border-border bg-surface-elevated p-4 shadow-xl space-y-3 text-xs"
-      style={position} onMouseEnter={show} onMouseLeave={leave} onFocus={show} onBlur={event => { if (!panel.current?.contains(event.relatedTarget as Node) && event.relatedTarget !== trigger.current) leave(); }}>
+      className="md-floating no-drag fixed z-dropdown w-80 max-w-[calc(100vw-16px)] overflow-y-auto p-4 space-y-3 text-xs"
+      onMouseEnter={show} onMouseLeave={leave} onFocus={show} onBlur={event => { if (!panel.current?.contains(event.relatedTarget as Node) && event.relatedTarget !== trigger.current) leave(); }}>
       <div className="flex justify-between items-center gap-2"><span className="font-medium text-sm text-text-primary truncate">{config.name} {plan}</span><button type="button" aria-label={uiText("common.close")} className="text-text-muted" onClick={dismiss}>×</button></div>
       {rows.map(row => <div key={row.id} className="space-y-1">
         <div className="flex items-baseline justify-between gap-3 text-text-primary"><span>{uiText(`ui.AccountUsage.${row.label}`)} {row.scope}</span><span className="tabular-nums">{valueText(row)}</span></div>

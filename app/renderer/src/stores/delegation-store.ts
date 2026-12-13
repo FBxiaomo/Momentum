@@ -68,7 +68,18 @@ export const useDelegationStore = create<DelegationState>((set) => ({
       order: updateOrder(s.order, "shell", tasks.length > 0),
     })),
   setSessionFile: (delegationId, index, sessionFile) =>
-    set((s) => ({ sessionFiles: { ...s.sessionFiles, [`${delegationId}:${index}`]: sessionFile } })),
+    set((s) => {
+      const key = `${delegationId}:${index}`;
+      if (s.sessionFiles[key] === sessionFile) return s;
+      const files = { ...s.sessionFiles, [key]: sessionFile };
+      const keys = Object.keys(files);
+      if (keys.length > 512) {
+        const live = new Set(s.agentTasks.map(t => `${t.delegationId}:${t.index}`));
+        const expired = keys.find(k => k !== key && !live.has(k));
+        if (expired) delete files[expired];
+      }
+      return { sessionFiles: files };
+    }),
   setTaskExecution: (taskId, exec) =>
     set((s) => {
       const next = { ...s.taskExecutions };

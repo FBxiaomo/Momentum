@@ -31,7 +31,7 @@ function TaskRow({ task, runningExec }: { task: { id: string; title: string; des
 
   return (
     <div
-      className={`group rounded-[var(--radius-lg)] transition-all ${displayStatus === "building" || displayStatus === "running" || displayStatus === "evaluating" ? "bg-accent-bg" : displayStatus === "failed" ? "bg-danger-soft" : "em-hover-control"} ${displayStatus === "done" ? "opacity-60 hover:opacity-100" : ""}`}
+      className={`group rounded-[var(--radius-lg)] motion-effects-fast ${displayStatus === "building" || displayStatus === "running" || displayStatus === "evaluating" ? "bg-accent-bg" : displayStatus === "failed" ? "bg-danger-soft" : "em-hover-control"} ${displayStatus === "done" ? "opacity-60 hover:opacity-100" : ""}`}
     >
       <Row
         type={hasDesc ? "button" : undefined}
@@ -51,7 +51,7 @@ function TaskRow({ task, runningExec }: { task: { id: string; title: string; des
         </span>
         {hasDesc && (
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
-            className={`w-3 h-3 shrink-0 text-text-muted transition-transform duration-200 ${expanded ? "rotate-180 ease-out" : "ease-in"}`}>
+            className={`w-3 h-3 shrink-0 text-text-muted transition-transform ${expanded ? "rotate-180 duration-spatial-fast ease-spatial-fast" : "duration-exit ease-exit"}`}>
             <path d="M4 6l4 4 4-4" />
           </svg>
         )}

@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { taskDependencies } from "./parallel";
 import type {MemorySessionContext} from "../memory/service";
 /**
  * task 工具 — Mint 的子 Agent 执行引擎
@@ -10,6 +12,8 @@ import type { ToolDefinition } from "../pi-sdk";
 import { getDefineToolFn } from "../pi-sdk";
 import { Store } from "../store";
 import { listTemplates } from "../agent-templates";
+import { checkpointDir, loadCheckpoint } from "./checkpoint";
+import { getPiSessionDir } from "../pi-session-dir";
 import { runSubagents } from "./executor";
 import { beginDelegatedFileChanges, finishDelegatedFileChanges } from "../turn-file-changes";
 import { createDelegation, resolveParentSessionId, getRunningSummary, setTaskStatus } from "./registry";
@@ -110,7 +114,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
       + "也可用 tasks 数组**异步并行**搜集不同资料或探索互不依赖的方向，或对指定范围做**独立复核**。"
       + "子 Agent 看不到主对话历史，须在任务输入里补齐必要背景；深度为1，不再委派。模型与思考级别跟随主会话，task没有model/provider覆盖参数。启动信息不是完成，完成结果由异步通知提供，不重复派遣或空转轮询。"
       + "已有正式任务时传taskId关联；任务状态由宿主按结果回写，子Agent不直接编辑task.json。已完成委派后的临时复核不倒退原任务终态；需维护正式状态时使用实际状态入口和ui-sync技能的references/task-execution.md。"
-      + agentDesc,
+      + "可写的正式任务会自动独立验收。无 taskId 的实现任务也可传 verify=true。恢复时只传 resumeId，先核对原会话。 " + agentDesc,
     promptSnippet: "委派子 Agent 执行任务（默认无模板白板，可指定 default-builder/default-evaluator 等模板）",
     // 通过显式适配将已核对指南送入工具description。
     promptGuidelines: [
@@ -121,6 +125,8 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
     parameters: {
       type: "object" as const,
       properties: {
+        resumeId: { type: "string" as const, description: "在原会话继续中断的委派，单独传入检查点 ID。先核实已完成操作，禁止重复外部操作。" },
+        verify: { type: "boolean" as const, description: "开发任务启用独立只读验收，未通过时最多修复一次并复验。关联 taskId 的可写任务自动启用。" },
         agent: {
           type: "string" as const,
           description: "可选的 Agent 模板名(如 default-builder、default-evaluator),省略则创建标准子 Agent(无模板人设)",
@@ -150,6 +156,8 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
               prompt: { type: "string" as const },
               agent: { type: "string" as const },
               taskId: { type: "string" as const, description: "关联的 task.json 任务 id(完成/中止自动回写状态)" },
+              dependsOn: { type: "array" as const, items: { type: "string" as const }, description: "同批次必须先完成的 taskId 列表。宿主自动交接成功结果。" },
+              readOnly: { type: "boolean" as const, description: "这名 Agent 只读。父任务只读时禁止放宽。" },
               outputSchema: { type: "object" as const },
             },
             required: ["description"],
@@ -173,12 +181,17 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
       _onUpdate: any,
       _ctx: any,
     ) {
-      const readOnly = params.readOnly === true;
+      const readOnly = params.readOnly === true || ctx.getParentPermissionMode?.() === "readonly";
       // agent 模板名(task 工具参数)
       const agentName = params.agent as string | undefined;
       const tasks: TaskItem[] = [];
 
-      if (Array.isArray(params.tasks) && params.tasks.length > 0) {
+      if (typeof params.resumeId === "string") {
+        const saved = loadCheckpoint(checkpointDir(getPiSessionDir(ctx.cwd), resolveParentSessionId(ctx.parentSessionId)), params.resumeId);
+        if (readOnly && !saved.item.readOnly) throw Error("当前会话只读，无法恢复写入任务。");
+        tasks.push({ ...saved.item, resumeId: saved.id });
+      } else if (Array.isArray(params.tasks) && params.tasks.length > 0) {
+        if (params.tasks.length > 32) throw Error("单次委派最多 32 项任务");
         for (const t of params.tasks as Array<Record<string, unknown>>) {
           const taskAgent = (t.agent as string) || agentName;
           const prompt = buildPrompt(
@@ -192,7 +205,8 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
             description: (t.description as string) || undefined,
             prompt: (t.prompt as string) || undefined,
             taskId: (t.taskId as string) || undefined,
-            readOnly,
+            readOnly: readOnly || t.readOnly === true,
+            dependsOn: t.dependsOn === undefined ? undefined : z.array(z.string().min(1).max(128)).max(31).parse(t.dependsOn),
             outputSchema: (t.outputSchema as unknown) || undefined,
           });
         }
@@ -212,6 +226,12 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
           outputSchema: (params.outputSchema as unknown) || undefined,
         });
       }
+
+      for (const task of tasks) {
+        if (!task.resumeId) task.verify = !task.readOnly && (Boolean(task.taskId) || params.verify === true);
+      }
+
+      taskDependencies(tasks);
 
       // 异步委派（对齐 cc 实测行为）：execute 立即返回,子 Agent 后台执行,
       // 完成结果经 onComplete 回调注入主会话(agent-service → injectSystemMessage)
@@ -304,10 +324,11 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
 
       const parentModel = ctx.getParentModel?.();
       runSubagents(record, {
+        durable: true,
         cwd: ctx.cwd,
         agentDir: ctx.agentDir,
         store: ctx.store,
-        concurrency: (params.concurrency as number) || undefined,
+        concurrency: typeof params.concurrency === "number" && Number.isFinite(params.concurrency) ? Math.min(8, Math.max(1, Math.trunc(params.concurrency))) : undefined,
         parentThinkingLevel: ctx.getParentThinkingLevel?.(),
         parentModel: parentModel?.model,
         parentProvider: parentModel?.provider,

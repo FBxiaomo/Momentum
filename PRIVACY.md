@@ -14,6 +14,8 @@ stored.
 
 ### 1. What stays on your machine
 
+Project budgets, the latest 100 delegation metrics per project and copies of files you add to Deliverables are stored locally under `workbench/` in the app data directory. Deleting a snapshot leaves the original file intact. Adding a version does not upload the file.
+
 | Location | Contents |
 | --- | --- |
 | `~/.momentum/` | App settings, project list, provider/model configuration, sessions, skills, logs, per-project runtimes |
@@ -26,6 +28,8 @@ uploaded to the project's own infrastructure — the project operates none.
 ### 2. What leaves your machine
 
 #### 2.1 AI provider (required — configured by you)
+
+On Windows, Computer Use asks for local confirmation for each inspection, button press or text entry. Visible control names and results may be sent to the model. Review the target and content before approving. Keep sensitive windows closed and never provide secrets for form filling. Deep Research submits multiple queries to the configured search service.
 
 Every model call goes directly from your machine to the endpoint of the provider you selected
 (Anthropic, OpenAI, DeepSeek, Google Gemini, OpenRouter, or a custom OpenAI/Anthropic-compatible
@@ -51,13 +55,14 @@ Clearing that key disables the channel.
 
 #### 2.2 Web search & page fetching (optional)
 
-If you configure a Tavily API key, web search queries and the URLs to be fetched are sent to
-`api.tavily.com`, and fetched page contents are returned to the model context. Without a key, both
-abilities are simply unavailable.
+Search queries and page URLs go to the providers you select under Web access. Search supports
+Tavily, DeepSeek, Baidu Qianfan and Volcano Doubao. Page extraction supports Tavily, DeepSeek and
+Volcano Doubao. Results enter the model context. If Tavily extraction fails, Momentum may request
+the page from your machine, which exposes your IP address to the target site.
 
-If Tavily is reachable it does the fetching; when that request fails, the app fetches the page
-**directly from your machine** instead — in that case the target site sees your IP address rather
-than Tavily.
+Voice input sends the recording to DeepSeek after you stop recording. The result goes into the
+chat draft. Prompt refinement sends the draft text to the selected model and applies the result
+if the draft still matches the submitted text.
 
 #### 2.3 MCP servers (optional — configured by you)
 
@@ -79,7 +84,8 @@ are downloaded from GitHub Releases.
 The mobile client and the cross-device project transfer discover each other over the local network
 and communicate directly, peer to peer — no relay server. Payloads are encrypted with
 P-256 ECDH + AES-256-GCM; the desktop side does not send project absolute paths or API keys to the
-phone.
+phone. When you grant a paired device access to Mlin documents, the device can request the
+selected document names and text until the grant expires or is revoked.
 
 #### 2.6 Sandboxed commands
 
@@ -149,6 +155,8 @@ Momentum 是**本地优先**的桌面应用：没有账号体系、没有遥测�
 
 ### 1. 留在本机的数据
 
+项目预算、每个项目最近 100 条委派统计和手动添加的交付物副本保存在应用数据目录的 `workbench/` 下。添加版本不会上传文件，删除快照会保留原文件。
+
 | 位置 | 内容 |
 | --- | --- |
 | `~/.momentum/` | 应用设置、项目列表、供应商与模型配置、会话、skill、日志、项目专属运行区 |
@@ -160,6 +168,8 @@ Momentum 是**本地优先**的桌面应用：没有账号体系、没有遥测�
 ### 2. 会离开本机的数据
 
 #### 2.1 AI 供应商（必需，由你配置）
+
+Windows 电脑操作每次查看控件、点击按钮或填写文本前都需要本机确认。可见控件名称和操作结果可能发送给模型，请核对目标和操作内容，关闭敏感窗口，避免委托填写密码等秘密信息。深度研究会将多个检索问题提交给配置的搜索服务。
 
 每次模型调用都由本机**直连**你选定的供应商端点（Anthropic、OpenAI、DeepSeek、Google Gemini、
 OpenRouter，或你自己填的 OpenAI / Anthropic 兼容接口）。项目方不代理、不中转、也拿不到副本。
@@ -182,11 +192,12 @@ OpenRouter，或你自己填的 OpenAI / Anthropic 兼容接口）。项目方�
 
 #### 2.2 联网搜索与网页抓取（可选）
 
-若你配置了 Tavily API Key，搜索词与待抓取的 URL 会发送到 `api.tavily.com`，抓回的正文进入模型
-上下文。不填 Key 则两项能力都不可用。
+搜索词与待抓取的 URL 会发送给「联网能力」中所选的服务。搜索支持 Tavily、DeepSeek、百度千帆和火山豆包，
+正文抓取支持 Tavily、DeepSeek 和火山豆包。结果进入模型上下文。Tavily 抓取失败时，Momentum 可能由本机
+访问目标网页，此时目标网站可以看到你的 IP。
 
-Tavily 可达时由它抓取；该请求失败时改为**由本机直接抓取目标网页**——此时看到你的是目标站点（含你的
-IP），而不是 Tavily。
+语音输入在结束录音后将音频发给 DeepSeek，转写结果填入聊天草稿。提示词优化将草稿文本发给所选模型，
+草稿自提交以来未被编辑时才应用返回结果。
 
 #### 2.3 MCP 服务器（可选，由你配置）
 
@@ -203,7 +214,8 @@ IP），而不是 Tavily。
 #### 2.5 局域网连接（可选）
 
 手机端与跨设备迁移通过局域网互相发现、点对点直连，不经任何中转服务器；载荷用 P-256 ECDH +
-AES-256-GCM 加密，电脑不会把项目绝对路径或 API 密钥发给手机。
+AES-256-GCM 加密，电脑不会把项目绝对路径或 API 密钥发给手机。给已配对设备授予 Mlin 文档访问权限后，
+该设备可请求所选文档的名称和正文，直至授权到期或被撤销。
 
 #### 2.6 沙盒内执行的命令
 

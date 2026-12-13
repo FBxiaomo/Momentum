@@ -52,6 +52,17 @@ export function protectedDevicePaths(platform: NodeJS.Platform = process.platfor
 }
 
 /** 高敏凭据保留给受限认证能力，普通工具与脚本不可直接读写。 */
+export function privateMlinControlPaths(): string[] {
+  const config = path.join(emHome(), "mlin-config.json");
+  const stores = [
+    path.join(emHome(), "mlin-managed-runtime.sqlite"),
+    path.join(emHome(), "mlin-local-runtime.sqlite"),
+    path.join(emHome(), "mlin-project-access.sqlite"),
+    path.join(emHome(), "mlin-capabilities.sqlite"),
+  ];
+  return [config, config + "." + process.pid + ".tmp",
+    ...stores.flatMap(file => ["", "-wal", "-shm", "-journal"].map(suffix => file + suffix))];
+}
 export function protectedCredentialPaths(platform: NodeJS.Platform = process.platform): string[] {
   const home = os.homedir();
   const common = [
@@ -63,6 +74,8 @@ export function protectedCredentialPaths(platform: NodeJS.Platform = process.pla
   // EM 自己的全局配置**单独列出**：它们的根目录可被 MOMENTUM_HOME 覆盖，不能假设在 home 下——
   // 否则换了数据目录之后，这些含凭据的文件会整批掉出保护名单（`path.join` 也不接受绝对路径拼接）。
   common.push(
+    ...privateMlinControlPaths(),
+    path.join(emHome(), "auto-review"),
     path.join(emHome(), "em-settings.json"),
     path.join(emHome(), "environment.sh"),
     path.join(emHome(), ".control-tmp"),
@@ -77,12 +90,16 @@ export function protectedCredentialPaths(platform: NodeJS.Platform = process.pla
     path.join(emHome(), "mcp-oauth.json"),
     // 与原生配置共用的迁移备份可能含auth和旧提示词，不能当作普通项目资料。
     path.join(emHome(), "config-backups"),
+    path.join(emHome(), "workbench"),
     path.join(emHome(), "memory"),
     path.join(emHome(), "experiences"),
     // 配对凭据：`paired-devices.json` 存 `key`（base64 配对密钥）、`paired-mobile-devices.json` 存
     // `sharedSecret`（派生会话密钥的根）。读到它 = 能接入用户的设备通道，属凭据而非普通状态。
     path.join(emHome(), "paired-devices.json"),
     path.join(emHome(), "paired-mobile-devices.json"),
+    // 微信 ClawBot 通道凭证：含 iLink bot_token（等于能冒充用户 bot 收发消息）与
+    // context_token（等于能往该会话推送）。与上面两条配对凭据同性质。
+    path.join(emHome(), "wechat-ilink"),
   );
   if (platform === "darwin") common.push(path.join(home, "Library", "Keychains"));
   if (platform === "win32") {
@@ -114,12 +131,20 @@ export function protectedPersistencePaths(cwd: string, platform: NodeJS.Platform
     // pi SDK 的模型存储：与 agent/models.json 一同参与 ModelRuntime 构建（modelsPath + modelsStorePath），
     // 改它 = 改"模型从哪来"，与上一行同性质。
     path.join(emHome(), "agent", "models-store.json"),
+    path.join(emHome(), "auto-review"),
+    path.join(emHome(), "workbench"),
     // 配对记录可读性按凭据档处理；改写它们会持久改变设备认证，完全访问也不放开写入。
     path.join(emHome(), "paired-devices.json"),
     path.join(emHome(), "paired-mobile-devices.json"),
+    // 微信通道游标与去重状态：改写游标会导致消息重放或跳过，改写凭证则持久改变 bot 归属。
+    path.join(emHome(), "wechat-ilink"),
     // 自定义系统提示词会成为后续会话的 system prompt，不能只按普通会话状态处理。
     path.join(emHome(), "system-prompts.json"),
     path.join(emHome(), "system-prompts-v2.json"),
+    // 助理（Mlin）人设、护栏与定时任务配置：改写会影响系统提示词与自动触发的执行指令。
+    ...privateMlinControlPaths(),
+    // 旧版命名（Molin 时代）配置仍被兼容读取，保留同档写保护。
+    path.join(emHome(), "molin-config.json"),
     path.join(emHome(), "config-backups"),
     path.join(emHome(), "memory"),
     // 内置运行时、经验与 Agent 模板保留写保护；技能目录按普通路径处理。

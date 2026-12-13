@@ -332,6 +332,13 @@ it("keeps the inline profile mounted while saving and releases settings navigati
    createElement(ConfirmHost,{key:"confirm"}),
  ]));
  const panel=document.querySelector(".settings-panel-v3")!;
+ expect([...panel.querySelectorAll(".settings-navigation-group")].map(group =>
+   [...group.querySelectorAll("button")].map(button => button.textContent)
+ )).toEqual([
+   ["通用", "外观与阅读"], ["项目管理", "评测与预算", "交付物中心"],
+   ["模型与服务商", "对话与权限", "角色与协作", "记忆", "图像、联网与语音", "技能与扩展"],
+   ["运行环境", "缓存与导入", "关于与更新"],
+ ]);
  expect(panel.querySelector(".settings-footer")!.childElementCount).toBe(0);
  const form=panel.querySelector('form[aria-label="主对话"]')!;await input(form.querySelectorAll('textarea')[1]!,'Inline draft protected');
  expect(panel.querySelector(".settings-footer")!.textContent).toContain("保存更改");

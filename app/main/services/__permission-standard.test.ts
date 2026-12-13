@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { AgentPermissionService } from "./permission/agent-permission-service";
 import type { CanUseToolOptions } from "./permission/agent-permission-service";
+import { WINDOWS_SANDBOX_ENABLED } from "../../shared/windows-sandbox";
 
 const CWD = path.join(os.homedir(), "dev", "myproj");
 
@@ -27,7 +28,8 @@ const read = (file_path: string) => check("Read", { file_path }, opts);
 const scriptDir = fs.mkdtempSync(path.join(os.tmpdir(), "momentum-permission-"));
 afterAll(() => fs.rmSync(scriptDir, { recursive: true, force: true }));
 
-describe("标准模式权限契约", () => {
+// Windows 暂停 OS 沙盒期间（v1.6.1）standard 降级为 full 模式；恢复 Windows 沙盒或非 Windows 环境下全部执行
+describe.skipIf(process.platform === "win32" && !WINDOWS_SANDBOX_ENABLED)("标准模式权限契约", () => {
   it("所有 Bash 命令都携带标准模式运行时策略", async () => {
     for (const command of [
       "npm run build",

@@ -1,0 +1,104 @@
+/*Plain text and JSON excerpts are documents, not terminal output. Keep the chrome quiet.*/
+.plain-fence {
+  --fence-ink: var(--color-text-primary);
+  --fence-secondary: var(--color-text-secondary);
+  --fence-paper: color-mix(in srgb, var(--color-card) 96%, var(--fence-ink));
+  --fence-edge: color-mix(in srgb, var(--color-card) 84%, var(--fence-ink));
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin-block: 0.4em;
+  border: 1px solid var(--fence-edge);
+  border-radius: 10px;
+  background: var(--fence-paper);
+  color: var(--fence-ink);
+}
+.plain-fence .plain-fence-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-inline-size: 0;
+  padding: 2px 4px 0 12px;
+  /* No colored header strip or second full-width divider. */
+}
+.plain-fence .plain-fence-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fence-secondary);
+  font: 550 0.75rem/1.4 var(--font-sans, sans-serif);
+}
+.plain-fence .plain-fence-label::before {
+  content: "";
+  inline-size: 10px;
+  block-size: 1px;
+  background: currentColor;
+  opacity: 0.55;
+}
+.plain-fence .plain-fence-copy {
+  appearance: none;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  min-block-size: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fence-secondary);
+  cursor: pointer;
+}
+.plain-fence .plain-fence-copy:hover,
+.plain-fence .plain-fence-copy:focus-visible {
+  color: var(--fence-ink);
+  background: color-mix(in srgb, var(--fence-ink) 8%, transparent);
+}
+.plain-fence .plain-fence-copy:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.plain-fence .plain-fence-copy[data-copied="true"] { color: color-mix(in srgb, var(--color-success) 48%, var(--fence-ink)); }
+.plain-fence pre.plain-fence-body {
+  box-sizing: border-box;
+  display: block;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0;
+  padding: 0 12px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fence-ink);
+  font: 400 var(--text-detail, 13px)/1.65 var(--font-sans, sans-serif);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  text-align: start;
+  tab-size: 2;
+}
+.plain-fence[data-variant="json"] .plain-fence-body { font-family: var(--font-mono, monospace); }
+.plain-fence .plain-fence-body > code {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+  word-break: inherit;
+}
+.plain-fence .plain-fence-body > code::before,
+.plain-fence .plain-fence-body > code::after { content: none; }
+.plain-fence[data-variant="json"] .plain-fence-key { color: color-mix(in srgb, var(--color-info) 38%, var(--fence-ink)); font-weight: 550; }
+.plain-fence[data-variant="json"] .plain-fence-string { color: var(--fence-ink); }
+.plain-fence[data-variant="json"] .plain-fence-value { color: color-mix(in srgb, var(--color-accent) 48%, var(--fence-ink)); }
+.plain-fence[data-variant="json"] .plain-fence-punctuation { color: var(--fence-secondary); }
+@media (pointer: coarse) {
+  .plain-fence .plain-fence-copy { inline-size: 40px; min-block-size: 40px; }
+}
+@media (forced-colors: active) {
+  .plain-fence { border-color: CanvasText; }
+  .plain-fence .plain-fence-copy { color: ButtonText; }
+}

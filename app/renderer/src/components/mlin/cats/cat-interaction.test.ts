@@ -1,0 +1,141 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+import { MlinLauncher } from "../../MlinLauncher";
+import { CatStage } from "./CatStage";
+import { CAT_IDS, CAT_GESTURES, CAT_GESTURE_DURATION, DOG_IDS, DOG_GESTURES, GESTURES, companionGestures } from "./cat-state";
+import { CAT_ART } from "./art";
+import { makeKitten } from "./art/kitten";
+import { computeCatPose, neutralCatPose } from "./cat-pose";
+import { createDogPainter } from "./dog-motion";
+import dogs from "./art/dogs.json";
+import { MAI_ART, MAI_OUTLINE } from "./art/mai";
+import { createMaiPainter } from "./mai-motion";
+
+it.each(CAT_IDS)("animates %s without replacing its eyes, mouth, or prop layers", id => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.innerHTML = CAT_ART[id];
+  const index = CAT_IDS.indexOf(id);
+  const paint = makeKitten(index, svg);
+  const prop = svg.querySelector(".cat-prop")!;
+  const eyes = svg.querySelectorAll(".cat-eye > path");
+  const mouth = svg.querySelector(".cat-mouth > path");
+  expect(eyes).toHaveLength(2);
+  expect(mouth).toBeTruthy();
+  expect(companionGestures(id)[0]).toBe("signature");
+  expect(companionGestures("mai")).not.toContain("signature");
+  const states = ["idle", "listening", "thinking", "replying", "done", "error", "stopped"] as const;
+  for (const mode of [...states, ...CAT_GESTURES]) {
+    for (const t of [0, .37, 1.68, 2.6]) {
+      const pose = { ...neutralCatPose(), ...computeCatPose(index, t, t, mode, false, [.7, -.4]) };
+      paint(pose, t, mode);
+      if (mode === "signature" && t === 1.68) expect(Number(prop.getAttribute("opacity"))).toBeGreaterThan(.9);
+    }
+    expect(svg.innerHTML).not.toMatch(/NaN|Infinity|undefined/);
+    expect(svg.querySelector(".cat-eye > path")).toBe(eyes[0]);
+    expect(svg.querySelector(".cat-mouth > path")).toBe(mouth);
+  }
+  paint(neutralCatPose());
+  expect(prop.getAttribute("opacity")).toBe("0");
+});
+
+it("keeps Mai's original single white smile stroke across activities and gestures", () => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.innerHTML = MAI_ART;
+  const paint = createMaiPainter(svg);
+  const mouth = svg.querySelector('[data-mai="mouth"]')!;
+  const states = ["idle", "listening", "thinking", "replying", "done", "error", "stopped"] as const;
+  for (const mode of [...states, ...GESTURES]) {
+    const age = mode in CAT_GESTURE_DURATION ? CAT_GESTURE_DURATION[mode as keyof typeof CAT_GESTURE_DURATION] * .4 : .8;
+    paint(mode, 1, age, 1 / 60, true, false, [.8, -.3]);
+    expect(mouth.getAttribute("d")).toMatch(/^M[\d. ]+Q[\d. ]+$/);
+    expect(mouth.getAttribute("stroke")).toBe("#fff");
+    expect(mouth.getAttribute("fill")).toBe("none");
+    expect(mouth.getAttribute("stroke-width")).toBe("7.5");
+    expect(svg.innerHTML).not.toMatch(/NaN|undefined|Infinity/);
+  }
+  paint("idle", 0, 0, 0, true, true, [0, 0]);
+  expect(mouth.getAttribute("d")).toBe("M123 148Q134 160 145 148");
+});
+
+it.each(DOG_IDS)("renders every gesture and chat state for %s", id => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.innerHTML = dogs[id];
+  const paint = createDogPainter(svg, id);
+  const states = ["idle", "listening", "thinking", "replying", "done", "error", "stopped"] as const;
+  for (const mode of [...DOG_GESTURES, ...states]) {
+    paint(mode, 0, 0, 0, true, true, [0, 0]);
+    paint(mode, 1, 1, 1 / 60, false, false, [0.5, -0.5]);
+    expect(svg.innerHTML).not.toMatch(/NaN|Infinity|undefined/);
+  }
+});
+
+it("keeps Mai's sidebar outline independent of the selected companion and its gestures", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const open = vi.fn();
+  const click = async (selector: string) => {
+    const button = document.querySelector<HTMLButtonElement>(selector);
+    expect(button).toBeTruthy();
+    await act(async () => button!.click());
+  };
+  try {
+    const launcher = createElement(MlinLauncher, {
+      name: "Mlin", active: false, unread: 0, onOpenInMainWindow: open, onOpenSettings: vi.fn(), onResetPrimary: vi.fn(),
+    });
+    await act(async () => root.render(launcher));
+    const icon = host.querySelector(".mlin-sidebar-pet svg")!;
+    expect(icon.querySelector("path")?.getAttribute("d")).toBe(MAI_OUTLINE);
+    expect(icon.getAttribute("stroke")).toBe("currentColor");
+    await click(".mlin-sidebar-pet");
+    expect(icon.querySelector(".mai-wink")).toBeTruthy();
+    for (const gesture of GESTURES) {
+      await click(".mlin-floating-companion");
+      expect(document.querySelector(".mlin-floating-companion svg")?.getAttribute("data-gesture")).toBe(gesture);
+    }
+    expect(open).not.toHaveBeenCalled();
+    await click(".mlin-sidebar-open");
+    expect(open).toHaveBeenCalledOnce();
+    await act(async () => root.render([createElement(MlinLauncher, { ...launcher.props, active: true, key: "launcher" }),
+      createElement(CatStage, { key: "stage", sid: "test", busy: false, waiting: false, active: true, popout: true })]));
+    const sidebar = () => host.querySelector(".mlin-sidebar-pet svg")?.outerHTML;
+    const original = sidebar();
+    expect(original).toContain(MAI_OUTLINE);
+    expect(host.querySelector(".mlin-stage-popout")).not.toBeNull();
+    expect(host.querySelector(".mlin-stage-handoff")).toBeNull();
+    await click(".mlin-cat-stage-pet");
+    expect(document.querySelectorAll(".mlin-picker-options:not(.mlin-bot-options) button")).toHaveLength(10);
+    expect(document.querySelector(".mlin-bot-options [aria-pressed=true] [data-cat=mai]")).toBeTruthy();
+    expect(document.querySelector(".mlin-bot-edit")).toBeNull();
+    await click(".mlin-mai-preview");
+    expect(document.querySelector(".mlin-mai-preview [data-gesture=wink]")).toBeTruthy();
+    for (const id of DOG_IDS) {
+      await click(".mlin-picker-options button:has([data-cat=" + id + "])");
+      expect(host.querySelector(".mlin-cat-stage-pet .nose")).toBeTruthy();
+      expect(sidebar()).toBe(original);
+      expect(localStorage.getItem("momentum.mlin.launcher.style")).toBe(id);
+    }
+    await click(".mlin-bot-options button:has([data-cat=mai])");
+    expect(host.querySelector("[data-cat=mai] [data-mai=face]")).toBeTruthy();
+    for (const id of CAT_IDS) {
+      await click(".mlin-picker-options button:has([data-cat=" + id + "])");
+      await click(".mlin-kitten-preview");
+      expect(document.querySelector(".mlin-kitten-preview svg")?.getAttribute("data-gesture")).toBe("signature");
+      await click(".mlin-kitten-preview");
+      expect(document.querySelector(".mlin-kitten-preview svg")?.getAttribute("data-gesture")).toBe("pet");
+    }
+    await click(".mlin-picker-options button:has([data-cat=ink])");
+    expect(document.querySelector(".mlin-cat-stage-pet svg")?.getAttribute("data-cat")).toBe("ink");
+    expect(sidebar()).toBe(original);
+    await click(".mlin-picker-close");
+    await click(".mlin-cat-nameplate");
+    expect(document.querySelector('.mlin-picker-options [aria-pressed=true] svg')?.getAttribute("data-cat")).toBe("ink");
+  } finally {
+    await act(async () => root.unmount());
+    localStorage.removeItem("momentum.mlin.launcher.style");
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

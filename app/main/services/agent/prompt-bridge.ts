@@ -1,3 +1,5 @@
+import { batchStream } from "../stream-pipeline";
+import { requestScope } from "../request-scheduler";
 import { broadcast, broadcastDesktop, broadcastEvent } from "../ipc-broadcast";
 import { bridgeSessionEvents, createMessageEntryTracker, type PiChatEvent } from "../event-bridge";
 import type { AgentSession, AgentSessionEvent } from "../pi-sdk";
@@ -9,6 +11,7 @@ import { hasCustomTitle, renameSession } from "../session-service";
 import type { ActiveChat } from "./session-types";
 import type { SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 import { beginTurnFileChanges } from "../turn-file-changes";
+import { resetReviewStreak } from "../permission/auto-review";
 
 export interface AgentPromptBridgeHost {
   activePromptSessions: Set<string>;
@@ -41,6 +44,8 @@ export class PromptBridgeController {
     let pendingResult: PiChatEvent | null = null;
     const promptAbortSignal = chat?.abortController.signal;
     this.host.activePromptSessions.add(sessionId);
+    // 新一轮开始：只清「连续审查拒绝」计数，跨轮窗口统计保留（与 Codex 的口径一致）。
+    resetReviewStreak(sessionId);
     this.host.memory.frontActivity();
 
     let lastCtxReport = 0;
@@ -57,9 +62,8 @@ export class PromptBridgeController {
       }
     };
 
-    const emitEvent = (ev: PiChatEvent) => {
-      ev.sessionId = sessionId;
-      ev.chatId = chatId;
+    const { push: emitEvent, flush: flushStream } = batchStream((snapshot: PiChatEvent) => {
+      const ev = { ...snapshot, sessionId, chatId };
       if (ev.type === "error" && classifyApiError(ev.message ?? "").kind === "request_too_large") {
         const retained = contextImageEntries(session.sessionManager.buildSessionProjection().entries);
         console.warn("[agent] 413 image payload:", {
@@ -71,8 +75,8 @@ export class PromptBridgeController {
       }
       const sent = broadcastEvent("agent:stream", ev);
       this.host.bufferEvent(sessionId, ev, sent.sequence);
-      reportCtxThrottled();
-    };
+      try { reportCtxThrottled(); } catch (error) { console.warn("[agent] context snapshot unavailable", error); }
+    });
     const projectPath = chat?.projectPath;
     const startFileChanges = () => {
       if (!projectPath) return;
@@ -101,6 +105,7 @@ export class PromptBridgeController {
       getSession: () => session,
       emit: emitEvent,
       onPersistedMessage: chat ? entry => {
+        flushStream();
         if (entry.message.role === "user" && changeAnchor) {
           // 提前发送的消息可能在同一个 SDK 运行中进入会话，文件记录仍按实际对话回合归属。
           finishFileChanges();
@@ -166,7 +171,15 @@ export class PromptBridgeController {
     });
 
     try {
-      const send = systemPayload
+      const scope = {
+        priority: systemPayload ? 1 : 0,
+        signal: promptAbortSignal,
+        update: (state: import("../request-scheduler").RecoveryUpdate) => emitEvent({
+          type: "retry_state", sessionId, retryPhase: state.finished ? "end" : "start",
+          retryAttempt: state.attempt, retryMaxAttempts: state.maxAttempts, retryDelayMs: state.delayMs, retrySuccess: state.success,
+        }),
+      };
+      const send = requestScope.run(scope, () => systemPayload
         ? session.sendCustomMessage({ ...systemPayload, details: { ...systemPayload.details, startsExecution: true } }, { triggerTurn: true })
         : session.prompt(text, {
           ...(images ? { images } : {}),
@@ -175,8 +188,9 @@ export class PromptBridgeController {
               queueMicrotask(() => { void session.abort().catch((e) => console.warn("[agent] 预处理后补打断失败:", e)); });
             }
           },
-        });
+        }));
       await send;
+      flushStream();
       if (chat) {
         const file = session.sessionManager.getSessionFile();
         if (file) void this.host.memory.capture(this.host.memoryContext(sessionId), file).catch(error => console.warn("[memory] 结论排队未完成:", (error as Error).message));
@@ -251,6 +265,7 @@ export class PromptBridgeController {
       return false;
     } finally {
       unsub();
+      flushStream();
       entryTracker.flush();
       finishFileChanges();
       if (changeWrites.length > 0) await Promise.all(changeWrites);
