@@ -20,6 +20,7 @@ task-*.png
 !assets/icon.png
 # 手机网页 PWA 图标是构建输入（public/ 会被 Vite 原样复制），需随源码入库
 !resources/em-mobile-web/public/*.png
+!resources/em-mobile-web/assets/appicon.png
 **/.DS_Store
 !assets/screenshots/*.png
 !docs/**/*.png
