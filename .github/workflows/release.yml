@@ -1,6 +1,8 @@
 name: Build & Release
 
 on:
+  # Retry an existing version tag after Actions is enabled, without moving it.
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
@@ -10,11 +12,16 @@ env:
   npm_config_replace_registry_host: always
   npm_config_registry: https://registry.npmjs.org/
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
 jobs:
   prepare-notes:
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     outputs:
       notes: ${{ steps.extract.outputs.notes }}
@@ -24,7 +31,11 @@ jobs:
         id: extract
         shell: bash
         run: |
-          TAG="${{ github.ref_name }}"
+          TAG="$GITHUB_REF_NAME"
+          if [[ "${TAG#v}" != "$(node -p 'require("./package.json").version')" ]]; then
+            echo "::error::Tag does not match the Momentum package version"
+            exit 1
+          fi
           # v0.6.1 → 0.6.1（CHANGELOG 标题兼容两种格式:## v0.6.1 与 ## [v0.6.1]。
           # 字面 [ 用字符类 [[] 匹配——POSIX 写法,BSD/GNU awk 均支持）
           VERSION="${TAG#v}"
@@ -42,6 +53,7 @@ jobs:
           echo "EOF" >> "$GITHUB_OUTPUT"
 
   build-macos:
+    needs: prepare-notes
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -83,6 +95,7 @@ jobs:
             dist-electron/latest-mac.yml
 
   build-windows:
+    needs: prepare-notes
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
@@ -121,6 +134,7 @@ jobs:
             dist-electron/latest.yml
 
   build-linux:
+    needs: prepare-notes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
