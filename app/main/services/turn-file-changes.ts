@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
-import { formatPatch, OMIT_HEADERS, structuredPatch } from "diff";
+import { applyPatch, reversePatch, formatPatch, OMIT_HEADERS, structuredPatch } from "diff";
 import type { TurnFileChangeDetail, TurnFileChangeSummary } from "../../shared/turn-file-changes";
 import { resolveHome } from "../utils/paths";
 import { FileService } from "./file-service";
@@ -112,9 +112,10 @@ async function makeStoredFile(file: CapturedFile, remaining: number): Promise<{ 
     else if (line.startsWith("-")) removed++;
   }
   const bytes = Buffer.byteLength(JSON.stringify(patch));
+  const undo = { before: fingerprint(file.before!), after: fingerprint(file.after!), mode: file.before?.mode ?? 0 };
   const summary = { path: file.path, kind, added, removed };
-  return patch.hunks.length > 0 && bytes <= MAX_DIFF_BYTES && bytes <= remaining
-    ? { file: { ...summary, patch }, bytes }
+  return (patch.hunks.length > 0 || kind !== "modified") && bytes <= MAX_DIFF_BYTES && bytes <= remaining
+    ? { file: { ...summary, patch, undo }, bytes }
     : { file: summary, bytes: 0 };
 }
 
@@ -147,6 +148,10 @@ class TurnFileChangeRun {
       active.delete(operation);
       if (!active.size) operations.delete(key);
       if (this.sealed) return;
+      if (!this.files.has(relative) && this.files.size >= MAX_FILES_PER_TURN) {
+        this.truncated = true;
+        return;
+      }
       const after = trySnapshot(this.root, relative);
       if (before === undefined && after === undefined && !succeeded) return;
       if (sameVersion(before, after)) return;
@@ -175,7 +180,7 @@ class TurnFileChangeRun {
     const sessionFile = manager.getSessionFile();
     if (!anchorEntryId || !sessionFile) return false;
     const captured = [...this.files.values()].filter(file => file.unavailable || !sameVersion(file.before, file.after));
-    if (!captured.length) return false;
+    if (!captured.length && !this.truncated) return false;
     const files: StoredFile[] = [];
     let diffBytes = 0;
     for (const value of captured) {
@@ -421,8 +426,8 @@ function readVisibleTurns(manager: Manager, id?: string) {
 export function listTurnFileChanges(manager: Manager): TurnFileChangeSummary[] {
   return readVisibleTurns(manager).map(({ turn, location }) => ({
     id: turn.id, anchorEntryId: turn.anchorEntryId, source: turn.source, expiresAt: location.expiresAt, truncated: turn.truncated,
-    files: turn.files.map(({ path, kind, added, removed, hasPatch }) => ({
-      path, kind, added, removed, hasDiff: hasPatch === true,
+    files: turn.files.map(({ path, kind, added, removed, hasPatch, undo }) => ({
+      path, kind, added, removed, hasDiff: hasPatch === true, ...(undo && hasPatch ? { canUndo: true } : {}),
     })),
   }));
 }
@@ -433,4 +438,56 @@ export function getTurnFileChangeDetails(manager: Manager, id: string): TurnFile
   return readTurnChange(record.location, true).files.flatMap(file => file.patch
     ? [{ path: file.path, diff: formatPatch(file.patch, OMIT_HEADERS) }]
     : []);
+}
+
+function fingerprint(value: Version | null): string {
+  return value ? createHash("sha256").update(String(value.mode) + ":").update(value.content).digest("hex") : "absent";
+}
+
+// Reject all conflicts before changing any file. A later edit is never silently discarded.
+export function undoRecordedChanges(manager: Manager, root: string, id: string, only?: string): number {
+  if (runs.has(manager.getSessionId()) || [...delegations.values()].some(d => d.parent.manager.getSessionId() === manager.getSessionId()))
+    throw Error("Wait for the session to finish.");
+  const record = readVisibleTurns(manager, id)[0];
+  if (!record) throw Error("Change record unavailable.");
+  const turn = readTurnChange(record.location, true);
+  const selected = turn.files.filter(f => only === undefined || f.path === only);
+  if (!selected.length || (!only && turn.truncated)) throw Error("Incomplete change record.");
+  const plan = selected.map(file => {
+    const { undo, patch } = file;
+    const target = targetFor(root, file.path);
+    const relative = path.relative(fs.realpathSync.native(root), fs.realpathSync.native(path.dirname(target)));
+    if (relative !== path.dirname(path.relative(root, target)).replace(/^\.$/, "") || /(^|[\\/])\.(git|momentum)([\\/]|$)|:/i.test(file.path))
+      throw Error("Unsafe path");
+    const after = snapshot(root, file.path);
+    if (!undo || !patch || fingerprint(after) !== undo.after) throw Error("File changed or snapshot unavailable: " + file.path);
+    const content = patch.hunks.length ? applyPatch(after?.content ?? "", reversePatch(patch), { autoConvertLineEndings: false }) : "";
+    if (content === false) throw Error("Cannot reverse patch: " + file.path);
+    const before = file.kind === "added" ? null : { content, mode: undo.mode };
+    if (fingerprint(before) !== undo.before) throw Error("Snapshot mismatch: " + file.path);
+    return { target, name: file.path, before, after };
+  });
+  function restore(item: typeof plan[number], rollback: boolean) {
+    const expected = rollback ? item.before : item.after;
+    const next = rollback ? item.after : item.before;
+    if (!sameVersion(snapshot(root, item.name), expected)) throw Error("File changed: " + item.name);
+    if (!next) { fs.unlinkSync(item.target); return; }
+    const tmp = path.join(path.dirname(item.target), ".undo-" + randomUUID());
+    fs.writeFileSync(tmp, next.content, { flag: "wx", mode: 0o600 });
+    try {
+      fs.chmodSync(tmp, next.mode & 0o777);
+      if (!sameVersion(snapshot(root, item.name), expected)) throw Error("File changed: " + item.name);
+      if (expected) fs.renameSync(tmp, item.target);
+      else fs.linkSync(tmp, item.target);
+    } finally { fs.rmSync(tmp, { force: true }); }
+  }
+  const done: typeof plan = [];
+  try { for (const item of plan) { restore(item, false); done.push(item); } }
+  catch (error) {
+    const failures: unknown[] = [];
+    for (const item of done.reverse()) try { restore(item, true); } catch (e) { failures.push(e); }
+    if (failures.length) throw new AggregateError([error, ...failures], "Rollback incomplete, inspect files.");
+    throw error;
+  }
+  return done.length;
 }

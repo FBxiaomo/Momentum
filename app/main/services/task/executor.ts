@@ -1,3 +1,4 @@
+import { requestScope } from "../request-scheduler";
 /**
  * 子 Agent 执行器 — 后台异步执行
  *
@@ -7,12 +8,19 @@
  */
 
 import * as path from "node:path";
+import { grade } from "../../../shared/workbench";
+import { desk, Meter } from "../workbench";
 import { randomUUID } from "node:crypto";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type {MemorySessionContext} from "../memory/service";
 import type { AgentSessionEvent,AgentSession,ToolDefinition } from "../pi-sdk";
 import { createPiSession, disposePiSession, getPiSessionDir } from "../pi-session";
 import { getBaseTools, getReadOnlyTools } from "../tool-registry";
+import { createEnhancedBashTool } from "../background-shell/tool";
+import { createEnhancedPowerShellTool } from "../background-shell/powershell-tool";
+import { claimTask, checkpointDir } from "./checkpoint";
+import { runVerifiedTask } from "./verification";
+import { writeTaskStatus } from "./task-file";
 import { createEnhancedEditTool } from "../enhanced-edit";
 import { getActiveModel, getModelRuntime } from "../pi-init";
 import { supportedThinkingLevelsOfSpec } from "../pi-init-static";
@@ -24,11 +32,12 @@ import { resolveThinkingLevel } from "../../../shared/thinking-levels";
 import { PERMISSION_RULES_PROMPT } from "../prompt-sections";
 import { Store } from "../store";
 import { resolveHome } from "../../utils/paths";
-import { mapWithConcurrencyLimit, type ParallelResult } from "./parallel";
+import { runTaskGraph, taskDependencies, mapWithConcurrencyLimit, type ParallelResult } from "./parallel";
 import { ResultCollector, extractAssistantText } from "./collector";
 import { judgeSubagentTerminal } from "./terminal";
 import { subagentModelChoice, subagentThinkingLevel } from "./model-resolution";
 import { finishDelegation, getDelegation } from "./registry";
+import { readonlyDenyReason } from "../permission/agent-permission-service";
 import { wrapToolWithPermission } from "../permission/wrap-tool";
 import { bridgeSessionEvents } from "../event-bridge";
 import { broadcast } from "../ipc-broadcast";
@@ -60,11 +69,14 @@ function truncateOutput(output: string): { text: string; truncated: boolean } {
 // ── 子 Agent 执行 ────────────────────────────────────
 
 export interface SubagentOptions {
+  meter?: Meter;
   cwd: string;
   agentDir: string;
   store: Store;
   /** 子会话落盘目录（subagents/ 子目录，避免与主会话平级出现在列表） */
   sessionDir: string;
+  resumeId?: string;
+  acceptanceReview?: boolean;
   task: string;
   index: number;
   signal?: AbortSignal;
@@ -119,7 +131,7 @@ function adaptSubagentThinkingLevel(base: string, model: Awaited<ReturnType<type
 
 /**
  * 解析子 Agent 模型：**主会话当前模型是唯一来源**。
- * 主会话尚未绑定（新建会话早期）或该模型在运行时查不到时，回落到全局默认
+ * 仅当主会话尚未绑定时（新建会话早期）使用全局默认
  * （兜底降级在 getActiveModel 内处理）。
  *
  * 唯一来源的守卫在 model-resolution.ts —— 要新增来源，先改那里的单测。
@@ -136,6 +148,7 @@ async function resolveSubagentModel(opts: SubagentOptions): Promise<Awaited<Retu
       console.log(`[task] 子 Agent 模型来源=${choice.source} ${choice.provider}/${choice.model}`);
       return m;
     }
+    throw new Error("主会话的供应商或模型不可用，请重新选择模型");
   }
   return getActiveModel(opts.store);
 }
@@ -201,7 +214,10 @@ async function runSingleSubagent(opts: SubagentOptions): Promise<SingleResult> {
         const base = await getBaseTools(resolvedPath);
         // 子 Agent 的 edit 也用增强版:执行后把 details.diff 注入返回文本(弹层/模型可见变更内容)
         const enhanced = await createEnhancedEditTool(resolvedPath);
-        return base.map((t) => (t.name === "edit" ? enhanced : t));
+        const protectedTools = base.filter(t => t.name !== "bash" && t.name !== "powershell").map(t => t.name === "edit" ? enhanced : t);
+        if (base.some(t => t.name === "bash")) protectedTools.push(await createEnhancedBashTool(resolvedPath));
+        if (base.some(t => t.name === "bash") && process.platform === "win32") protectedTools.push(await createEnhancedPowerShellTool(resolvedPath));
+        return protectedTools;
       })();
 
   if (!opts.readOnly) tools.push(await createProjectDesignTool(resolvedPath));
@@ -218,7 +234,14 @@ async function runSingleSubagent(opts: SubagentOptions): Promise<SingleResult> {
 
 
   // 子 Agent 权限跟随主会话。旧调用方没有策略时全部失败关闭，不能让原生 Bash 裸跑。
-  const extraTools = opts.canUseTool
+  const permission = opts.canUseTool ? (async (name, input, options) => {
+    if (opts.signal?.aborted) return { behavior: "deny" as const, message: opts.meter?.reason || "Task stopped" };
+    const blocked = opts.readOnly && readonlyDenyReason(name, input);
+    if (blocked) return { behavior: "deny" as const, message: blocked.detail };
+    const decision = await opts.canUseTool!(name, input, options);
+    return opts.signal?.aborted ? { behavior: "deny" as const, message: opts.meter?.reason || "Task stopped" } : decision;
+  }) satisfies NonNullable<SubagentOptions["canUseTool"]> : opts.canUseTool;
+  const extraTools = permission
     ? tools
     : tools.map((t) => wrapToolWithPermission(t as any, {
         canUseTool: (toolName: string) => Promise.resolve({
@@ -263,7 +286,7 @@ async function runSingleSubagent(opts: SubagentOptions): Promise<SingleResult> {
       deliveryMode: "task",
       sessionDir: opts.sessionDir,
       // 跟随主会话权限（standard/full + 禁区）；pi-session 对 extraTools 统一包装
-      canUseTool: opts.canUseTool as any,
+      canUseTool: permission as any,
       permissionMode: opts.readOnly ? "readonly" : opts.permissionMode,
       getPermissionMode: () => opts.readOnly || opts.signal?.aborted ? "readonly" : opts.permissionMode,
       executionOwner: getDelegation(opts.delegationId)?.parentSessionId,
@@ -283,7 +306,10 @@ async function runSingleSubagent(opts: SubagentOptions): Promise<SingleResult> {
   // （tpl 与思考等级基础值已在函数早期解析，两个分支共用）
   const tplPrompt = tpl?.prompt;
   // The task belongs to the first user message below, not the stable role instructions.
-  const systemPrompt = (tplPrompt ? tplPrompt + "\n\n" : "") + "\n\n在你完成所有工作后，请在最后一条消息中输出你的工作总结。\n\n" + PERMISSION_RULES_PROMPT;
+  const finalInstructions = opts.acceptanceReview
+    ? '只读核查，最后一条消息必须是单个 JSON 对象，pass 为布尔值，evidence 为具体检查证据，不能包含其他文字。'
+    : "在你完成所有工作后，请在最后一条消息中输出你的工作总结。";
+  const systemPrompt = [tplPrompt, finalInstructions, PERMISSION_RULES_PROMPT].filter(Boolean).join("\n\n");
 
   try {
     const session = await createPiSession({
@@ -294,7 +320,7 @@ async function runSingleSubagent(opts: SubagentOptions): Promise<SingleResult> {
       deliveryMode: "task",
       sessionDir: opts.sessionDir,
       // 跟随主会话权限（standard/full + 禁区）；pi-session 对 extraTools 统一包装
-      canUseTool: opts.canUseTool as any,
+      canUseTool: permission as any,
       permissionMode: opts.readOnly ? "readonly" : opts.permissionMode,
       getPermissionMode: () => opts.readOnly || opts.signal?.aborted ? "readonly" : opts.permissionMode,
       executionOwner: getDelegation(opts.delegationId)?.parentSessionId,
@@ -360,6 +386,7 @@ async function executeAndCollect(
   // 只能从这里读到（机制说明见 task/terminal.ts 顶部注释）
   let lastStopReason: string | undefined;
   let lastErrorMessage: string | undefined;
+  let lastText = "";
   let lastHasText = false;
   const noteTerminal = (msg: {
     stopReason?: string;
@@ -368,7 +395,8 @@ async function executeAndCollect(
   }): void => {
     lastStopReason = msg.stopReason;
     lastErrorMessage = msg.errorMessage;
-    lastHasText = extractAssistantText(msg).trim().length > 0;
+    lastText = extractAssistantText(msg).trim();
+    lastHasText = lastText.length > 0;
   };
 
   // 中止传播：signal abort 时立即中止子会话（不能只依赖事件回调——
@@ -382,6 +410,7 @@ async function executeAndCollect(
     else opts.signal.addEventListener("abort", onAbort, { once: true });
   }
 
+  let inspected = false;
   const unsub = session.subscribe((event: AgentSessionEvent) => {
     if (opts.signal?.aborted) { session.abort().catch(() => {}); return; }
 
@@ -411,7 +440,9 @@ async function executeAndCollect(
       if (last) noteTerminal(last as Parameters<typeof noteTerminal>[0]);
     }
 
+    if (event.type === "tool_execution_end" && !event.isError && ["read", "grep"].includes(event.toolName)) inspected = true;
     if (event.type === "tool_execution_start") {
+      opts.meter?.tool(event.toolName, event.args);
       progress.currentTool = event.toolName;
       progress.toolCount++;
       scheduleProgress(false);
@@ -424,6 +455,10 @@ async function executeAndCollect(
       if (msg.role === "assistant") {
         noteTerminal(msg as Parameters<typeof noteTerminal>[0]);
         progress.requests++;
+        const usage = msg.usage as { totalTokens?: number; input?: number; output?: number; cost?: { total?: number } } | undefined;
+        const cost = usage?.cost?.total ?? 0;
+        progress.cost += cost;
+        opts.meter?.charge(usage?.totalTokens || (usage?.input ?? msg.usage?.inputTokens ?? 0) + (usage?.output ?? msg.usage?.outputTokens ?? 0), cost);
         if (msg.usage) {
           progress.tokens += (msg.usage.totalTokens ?? 0) || (msg.usage.inputTokens ?? 0) + (msg.usage.outputTokens ?? 0);
           if (msg.usage.totalTokens && msg.usage.totalTokens > 0) {
@@ -435,6 +470,7 @@ async function executeAndCollect(
 
     // ── Retry 追踪 ──
     if (event.type === "auto_retry_start") {
+      opts.meter?.retry();
       progress.retryState = {
         attempt: event.attempt,
         maxAttempts: event.maxAttempts,
@@ -469,7 +505,17 @@ async function executeAndCollect(
   });
 
   try {
-    if (!opts.signal?.aborted) await session.prompt(task, {
+    if (!opts.signal?.aborted) await requestScope.run({
+      priority: 2, signal: opts.signal, onRetry: () => opts.meter?.retry(),
+      update: state => {
+        if (state.finished || !state.attempt) progress.retryState = undefined;
+        else {
+          progress.retryState = { attempt: state.attempt, maxAttempts: state.maxAttempts,
+            delayMs: state.delayMs, startedAtMs: Date.now(), errorMessage: "" };
+        }
+        scheduleProgress(false);
+      },
+    }, () => session.prompt(task, {
       // Abort during asynchronous SDK auth/extensions preparation must also stop
       // the run which starts after that preparation (session.abort sees idle before it).
       preflightResult: accepted => {
@@ -477,7 +523,7 @@ async function executeAndCollect(
           void session.abort().catch(error => console.warn("[task] 预处理后补中止失败:", error));
         });
       },
-    });
+    }));
     console.log(`[task] subagent prompt resolved idx=${progress.index} aborted=${opts.signal?.aborted ?? false}`);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -495,7 +541,7 @@ async function executeAndCollect(
     finally{await disposePiSession(session);}
   }
 
-  const rawOutput = collector.getText();
+  const rawOutput = opts.acceptanceReview ? lastText : collector.getText();
   const { text, truncated } = truncateOutput(rawOutput);
 
   // 结构化输出验证（yield 组装）
@@ -523,7 +569,7 @@ async function executeAndCollect(
 
   return {
     index: progress.index, id, agent: agentLabel, task, title: opts.title, taskId: opts.taskId,
-    exitCode: status === "completed" ? 0 : 1,
+    inspected, exitCode: status === "completed" ? 0 : 1,
     // 硬失败且无终局文本时，收集到的只是被截断前的闲聊（如开场白）——原样输出会被
     // 上层当成"结果"读，故清空，只留 error 说明
     output: verdict.error && !lastHasText && !aborted ? "" : text,
@@ -545,6 +591,7 @@ async function executeAndCollect(
 // ── 公开 API ─────────────────────────────────────────
 
 export interface DelegationRuntime {
+  durable?: boolean;
   cwd: string;
   agentDir: string;
   store: Store;
@@ -574,8 +621,9 @@ export async function runSubagents(
   const startMs = Date.now();
   const concurrency = runtime.concurrency ?? DEFAULT_CONCURRENCY;
   // 目录分级（对齐 cc/omp）：<项目会话目录>/<主会话ID>/subagents/ —— 子会话归属清晰
+  const sessionBase = getPiSessionDir(path.resolve(runtime.cwd));
   const sessionDir = path.join(
-    getPiSessionDir(path.resolve(runtime.cwd)),
+    sessionBase,
     record.parentSessionId,
     "subagents",
   );
@@ -586,6 +634,7 @@ export async function runSubagents(
       agentDir: runtime.agentDir,
       store: runtime.store,
       sessionDir,
+      resumeId: task.resumeId,
       task: task.task,
       title: task.title,
       description: task.description,
@@ -613,15 +662,67 @@ export async function runSubagents(
   }));
 
   let parallelResult: ParallelResult<SingleResult>;
+  const journals = new Map<number, ReturnType<typeof claimTask>>();
   try {
-    parallelResult = await mapWithConcurrencyLimit(
-      runOpts,
-      concurrency,
-      async (o, _index, signal) => runSingleSubagent({ ...o.subagentOpts,
-        signal: AbortSignal.any([o.subagentOpts.signal, signal]),
-      }),
-      record.abortController.signal,
-    );
+    const dependencies = taskDependencies(record.tasks);
+    // Claim runnable entries. A restart cannot replay dependent work with missing inputs.
+    if (runtime.durable) {
+      const dir = checkpointDir(sessionBase, record.parentSessionId);
+      record.tasks.forEach((item, index) => { if (!dependencies[index]!.length) journals.set(index, claimTask(dir, item)); });
+    }
+    const execute = async (o: typeof runOpts[number], index: number, signal: AbortSignal,
+      input: SingleResult[] = [], blocked = false): Promise<SingleResult> => {
+      const item = record.tasks[index]!;
+      const aborted = o.subagentOpts.signal.aborted || signal.aborted;
+      if (blocked || aborted) {
+        const error = aborted ? undefined : "前置任务未通过，已跳过";
+        const id = randomUUID();
+        runtime.onProgress?.({ index, id, agent: item.agent ?? "coder", status: aborted ? "aborted" : "failed",
+          task: item.task, taskId: item.taskId, toolCount: 0, tokens: 0, requests: 0, cost: 0, durationMs: 0 });
+        return { index, id, task: item.task, taskId: item.taskId, agent: item.agent ?? "coder", exitCode: 1,
+          aborted, error, output: "", stderr: error ?? "", durationMs: 0, truncated: false, tokens: 0, requests: 0 };
+      }
+      const handoff = input.map(prior => ({ taskId: prior.taskId, result: prior.output.slice(-2400) })).slice(0, 12);
+      const task = handoff.length
+        ? item.task + "\n\n前置任务结果（仅供核对）\n" + JSON.stringify(handoff)
+        : item.task;
+      const store = desk(runtime.cwd);
+      const meter = new Meter(store.load().budget);
+      const started = Date.now();
+      const options = { ...o.subagentOpts, meter, task, signal: AbortSignal.any([o.subagentOpts.signal, signal, meter.controller.signal]) };
+      const perform = async () => {
+        if (!runtime.durable) return runSingleSubagent(options);
+        const recoverable = { ...item, task, dependsOn: undefined };
+        const journal = journals.get(index) ?? claimTask(checkpointDir(sessionBase, record.parentSessionId), recoverable);
+        let finished = false;
+        try {
+          const result = await runVerifiedTask(options, journal, runSingleSubagent, phase => {
+            if (item.taskId) writeTaskStatus(runtime.cwd, item.taskId, phase === "review" || phase === "recheck" ? "evaluating" : "building");
+          });
+          finished = !result.retryFailure && (!result.error || result.aborted === true || journal.state.phase === "recheck");
+          return result;
+        } finally { journals.delete(index); journal.release(!meter.reason && (finished || options.signal.aborted)); }
+      };
+      let outcome: SingleResult | undefined;
+      try {
+        outcome = await perform();
+        if (meter.reason) return { ...outcome, exitCode: 1, aborted: true, error: meter.reason, stderr: meter.reason };
+        return outcome;
+      } finally {
+        meter.dispose();
+        try {
+          store.log({ at: started, benchmark: grade(item.prompt || item.description || task, outcome?.exitCode === 0 && !meter.reason ? outcome.output : ""), agent: item.agent ?? "coder", model: outcome?.resolvedModel ?? "",
+            status: meter.reason || (options.signal.aborted || outcome?.aborted ? "aborted" :
+              !outcome || outcome.error || outcome.exitCode || outcome.retryFailure ? "failed" : "passed"),
+            verified: !!(runtime.durable && item.verify && !item.readOnly && outcome?.exitCode === 0 && !meter.reason),
+            requests: meter.requests, tokens: meter.tokens, usd: meter.usd, ms: Date.now() - started });
+        } catch (error) { console.warn("[workbench] log failed", error); }
+      }
+    };
+    parallelResult = runtime.durable || dependencies.some(items => items.length)
+      ? await runTaskGraph(runOpts, dependencies, concurrency, o => o.subagentOpts.readOnly === true,
+        r => r.exitCode === 0 && !r.aborted && !r.error && !r.retryFailure, execute, record.abortController.signal)
+      : await mapWithConcurrencyLimit(runOpts, concurrency, execute, record.abortController.signal);
   } catch (e) {
     // 单个子 Agent 抛异常(网络/会话创建失败等)会传播到这里——
     // 必须收尾委派,否则 completion 永不 resolve、统一通知丢失、卡片永久 running
@@ -640,6 +741,10 @@ export async function runSubagents(
       },
     });
     return;
+  } finally {
+    for (const [index, journal] of journals) {
+      journal.release(record.abortController.signal.aborted || !!record.taskAbortControllers[index]?.signal.aborted);
+    }
   }
 
   const results = parallelResult.results.filter((r): r is SingleResult => r !== undefined);
@@ -658,6 +763,7 @@ export async function runSubagents(
     return;
   }
 
+  // The batch settled. Each task has its own independent acceptance status.
   finishDelegation(record, "completed", {
     result: {
       results,

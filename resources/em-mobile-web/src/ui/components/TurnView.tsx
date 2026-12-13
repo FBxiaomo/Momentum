@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ProcessItem, TurnPiece, TurnView as TurnData } from '../../core/turns';
 import { formatTurnDuration, turnMode } from '../../core/turns';
 import { formatUsage } from '../../core/messages';
-import { Icon, ToolIcon } from './icons';
+import { ChevronIcon, Icon, ToolIcon } from './icons';
 import { ToolCard } from './ToolCard';
 import { MarkdownView } from './markdown/MarkdownView';
 
@@ -10,11 +10,11 @@ function ThinkingBlock({ text, running }: { text: string; running: boolean }): R
   const [open, setOpen] = useState(false);
   return (
     <div className="thinking-block">
-      <button type="button" className="thinking-head" onClick={() => setOpen((value) => !value)}>
+      <button type="button" className="thinking-head" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <Icon name="think" size={13} />
         <span>思考过程</span>
         {running && <span className="thinking-running">…</span>}
-        <Icon name={open ? 'chevronDown' : 'chevron'} size={11} />
+        <ChevronIcon direction={open ? 'down' : 'right'} size={11} />
       </button>
       {open && <div className="thinking-body">{text}</div>}
     </div>
@@ -60,11 +60,11 @@ export function TurnView({ turn }: { turn: TurnData }): React.ReactElement {
       {mode === 'running' && (
         <>
           {turn.processCount > 0 && (
-            <button type="button" className="turn-proc-head" onClick={() => setExpanded((value) => !value)}>
+            <button type="button" className="turn-proc-head" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
               <ToolIcon name={turn.iconName} size={13} />
               <span className="turn-summary">{turn.summary}</span>
               <span className="turn-live-dot" />
-              <Icon name={expanded ? 'chevronDown' : 'chevron'} size={11} />
+              <ChevronIcon direction={expanded ? 'down' : 'right'} size={11} />
             </button>
           )}
           {expanded && processBlock(true)}
@@ -75,9 +75,9 @@ export function TurnView({ turn }: { turn: TurnData }): React.ReactElement {
         <>
           {/* App 的折叠行只有「用时 X分钟 Y秒 ›」：过程摘要仅在运行中出现，
               结束后不再重复（否则同一句话会在正文上方再占一条带底色的行） */}
-          <button type="button" className="turn-fold-head" onClick={() => setExpanded((value) => !value)}>
+          <button type="button" className="turn-fold-head" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
             <span className="turn-duration">{duration}</span>
-            <Icon name={expanded ? 'chevronDown' : 'chevron'} size={11} />
+            <ChevronIcon direction={expanded ? 'down' : 'right'} size={11} />
           </button>
           {expanded && processBlock(true)}
         </>

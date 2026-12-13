@@ -64,7 +64,7 @@ export function ShellBar({ sessionId }: { sessionId?: string }): JSX.Element | n
 
       {/* 命令列表浮层(向上展开,覆盖输入卡片上方) */}
       {expanded && (
-        <div className="em-menu-enter absolute bottom-full left-0 mb-1 w-max min-w-[224px] max-w-[320px] max-h-64 overflow-y-auto rounded-[var(--radius-lg)] border border-border bg-surface-elevated shadow-xl z-dropdown text-xs">
+        <div data-side="above" className="md-floating absolute bottom-full left-0 mb-1 w-max min-w-[224px] max-w-[320px] max-h-64 overflow-y-auto z-dropdown text-xs">
           <div className="px-3 py-1.5 bg-accent-bg text-text-secondary font-medium">
             {uiText("ui.ShellBar.runningShells")}{shellTasks.length})
           </div>

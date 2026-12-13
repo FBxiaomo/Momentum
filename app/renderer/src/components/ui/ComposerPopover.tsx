@@ -1,53 +1,28 @@
 import { useEffect, useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { registerOverlay } from "../../lib/overlay-stack";
-import { hasOpenModal } from "./Modal";
+import { useAnchoredPanel, type PanelAlign } from "./menu";
+import { hasOpenModal, registerLocalEscape } from "./Modal";
 
 const openedEvent = "momentum-composer-popover-opened";
 
-/** Position the three input-card popovers against the trigger's actual viewport bounds. */
-export function ComposerPopover({ anchor, panel, onDismiss, children, className = "", ...props }: {
+/** Position input-card popovers against the trigger's actual viewport bounds. */
+export function ComposerPopover({ anchor, panel, onDismiss, children, className = "", align = "start", role = "dialog", ...props }: {
   anchor: RefObject<HTMLButtonElement | null>;
   panel: RefObject<HTMLDivElement | null>;
   onDismiss: (reason: "escape" | "outside") => void;
   children: ReactNode;
   className?: string;
+  align?: PanelAlign;
+  role?: "dialog" | "menu";
   id?: string;
   "aria-label": string;
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   onFocusCapture?: React.FocusEventHandler<HTMLDivElement>;
 }): JSX.Element {
+  useAnchoredPanel(true, anchor, panel, align, true);
   useLayoutEffect(() => {
-    const button = anchor.current, popup = panel.current;
-    if (!button || !popup) return;
-    const place = () => {
-      const rect = button.getBoundingClientRect();
-      const inset = 8, gap = 6;
-      const above = rect.top - gap - inset;
-      const below = window.innerHeight - rect.bottom - gap - inset;
-      const up = popup.scrollHeight <= above || above >= below;
-      popup.style.left = `${Math.max(inset, Math.min(rect.left, window.innerWidth - popup.offsetWidth - inset))}px`;
-      popup.style.top = up ? "auto" : `${rect.bottom + gap}px`;
-      popup.style.bottom = up ? `${window.innerHeight - rect.top + gap}px` : "auto";
-      popup.style.maxHeight = `${Math.max(0, up ? above : below)}px`;
-    };
-    place();
-    const unregister = registerOverlay(popup);
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
-    observer?.observe(button);
-    observer?.observe(popup);
-    const card = button.closest(".input-card");
-    if (card) observer?.observe(card);
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
-    popup.dispatchEvent(new Event(openedEvent, { bubbles: true }));
-    return () => {
-      observer?.disconnect();
-      unregister();
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
-    };
-  }, [anchor, panel]);
+    panel.current?.dispatchEvent(new Event(openedEvent, { bubbles: true }));
+  }, [panel]);
 
   useEffect(() => {
     const outside = (event: Event) => {
@@ -60,6 +35,7 @@ export function ComposerPopover({ anchor, panel, onDismiss, children, className 
       event.preventDefault();
       onDismiss("escape");
     };
+    const unregister = hasOpenModal() && anchor.current ? registerLocalEscape(anchor.current, () => onDismiss("escape")) : undefined;
     const blur = () => onDismiss("outside");
     document.addEventListener("mousedown", outside);
     document.addEventListener("focusin", focusOutside);
@@ -67,6 +43,7 @@ export function ComposerPopover({ anchor, panel, onDismiss, children, className 
     document.addEventListener("keydown", keyDown);
     window.addEventListener("blur", blur);
     return () => {
+      unregister?.();
       document.removeEventListener("mousedown", outside);
       document.removeEventListener("focusin", focusOutside);
       document.removeEventListener(openedEvent, outside);
@@ -75,5 +52,5 @@ export function ComposerPopover({ anchor, panel, onDismiss, children, className 
     };
   }, [anchor, onDismiss, panel]);
 
-  return createPortal(<div ref={panel} role="dialog" className={`composer-popover no-drag z-dropdown ${className}`} {...props}>{children}</div>, document.body);
+  return createPortal(<div ref={panel} role={role} className={`composer-popover md-floating no-drag z-dropdown ${className}`} {...props}>{children}</div>, document.body);
 }

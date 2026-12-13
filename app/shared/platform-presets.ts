@@ -41,6 +41,7 @@ export interface ExtraModelCapability {
 }
 
 export interface ProviderConfig {
+  requestPolicy?: import("./request-policy").RequestPolicy;
   /** Read revision carried by an open editor; never persisted. */
   nativeRevision?: string;
   id: string;              // 用户配置 ID

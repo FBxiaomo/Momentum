@@ -1,10 +1,12 @@
-/**
- * 供应商「测试接口」结果类型 —— 主进程探测（services/provider-test.ts）与设置页清单共用。
- *
- * 2026-09-09 起只做一件事：地址可达（连通测试）。
- * 模型列表、支持协议、密钥校验均已移除——各家模型列表/校验端点五花八门，
- * 只有「GET base 能否拿到 HTTP 响应」对任何供应商都成立。
- */
+/** 连通测试不使用凭据，模型目录通过独立请求读取。 */
+export interface ModelDiscoveryInput {
+  baseUrl: string;
+  apiKey: string;
+  apiType: string;
+}
+export type ModelDiscoveryResult =
+  | { models: import("./platform-presets").ExtraModelCapability[] }
+  | { error: "url" | "key" | "unsupported" | "network" | "large" };
 
 /** 连通结果 */
 export interface ProviderReachability {

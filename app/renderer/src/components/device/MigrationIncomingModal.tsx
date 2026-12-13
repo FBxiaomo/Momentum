@@ -179,7 +179,7 @@ export function MigrationIncomingModal({ incoming, onClose, onAccept, onReject }
               {stage === "receiving" && progressPct !== null && (
                 <div className="space-y-1">
                   <div className="h-1.5 w-full bg-border rounded-full overflow-hidden">
-                    <div className="h-full bg-accent rounded-full transition-all duration-200" style={{ width: `${progressPct}%` }} />
+                    <div className="h-full bg-accent rounded-full transition-[width] duration-spatial-default ease-spatial-default" style={{ width: `${progressPct}%` }} />
                   </div>
                   <div className="text-[length:var(--text-2xs)] text-text-secondary">{uiText("ui.MigrationIncomingModal.receiving")}{progressPct}%</div>
                 </div>

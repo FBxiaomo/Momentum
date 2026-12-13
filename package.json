@@ -1,11 +1,14 @@
 {
   "name": "momentum",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "AI 项目工作台 — 基于 Pi Agent Core 的智能编程助手，让不懂技术的人也能构建软件",
   "private": true,
   "license": "MIT",
   "repository": "https://github.com/FBxiaomo/Momentum",
   "main": "app/main/dist/main.cjs",
+  "bin": {
+    "momentum": "scripts/momentum-cli.cjs"
+  },
   "type": "module",
   "scripts": {
     "dev": "concurrently --kill-others \"node node_modules/vite/bin/vite.js --config app/renderer/vite.config.ts\" \"node scripts/dev-electron.cjs\"",
@@ -21,7 +24,9 @@
     "build:renderer": "vite build --config app/renderer/vite.config.ts",
     "build:main": "node scripts/build.cjs main",
     "build:preload": "node scripts/build.cjs preload",
-    "lint": "eslint app/ --cache && concurrently --kill-others-on-fail --names main,preload,renderer \"tsc --noEmit -p app/main/tsconfig.json\" \"tsc --noEmit -p app/preload/tsconfig.json\" \"tsc --noEmit -p app/renderer/tsconfig.json\" && node scripts/check-deps.mjs && node scripts/check-em-home-paths.mjs && node scripts/gen-brand-index.mjs --check && node scripts/check-i18n.mjs && node scripts/gen-editor-i18n.mjs --check && npm run check:visual-design",
+    "lint": "eslint app/ --cache && concurrently --kill-others-on-fail --names main,preload,renderer \"tsc --noEmit -p app/main/tsconfig.json\" \"tsc --noEmit -p app/preload/tsconfig.json\" \"tsc --noEmit -p app/renderer/tsconfig.json\" && node scripts/check-deps.mjs && node scripts/check-em-home-paths.mjs && node scripts/gen-brand-index.mjs --check && node scripts/check-i18n.mjs && node scripts/gen-editor-i18n.mjs --check && npm run check:motion && npm run check:visual-design",
+    "gen:motion": "node scripts/gen-motion-tokens.mjs",
+    "check:motion": "node scripts/gen-motion-tokens.mjs --check && node scripts/check-motion.mjs",
     "check:i18n": "node scripts/check-i18n.mjs && node scripts/gen-editor-i18n.mjs --check",
     "check:deps": "node scripts/check-deps.mjs",
     "check:em-home": "node scripts/check-em-home-paths.mjs",
@@ -29,6 +34,7 @@
     "check:brands": "node scripts/gen-brand-index.mjs --check",
     "typecheck": "concurrently --kill-others-on-fail --names main,preload,renderer \"tsc --noEmit -p app/main/tsconfig.json\" \"tsc --noEmit -p app/preload/tsconfig.json\" \"tsc --noEmit -p app/renderer/tsconfig.json\"",
     "test": "vitest run",
+    "test:perf": "vitest run --maxWorkers=1 --disableConsoleIntercept --reporter=verbose app/main/services/stream-pipeline.test.ts app/renderer/src/components/chat-performance.test.ts app/main/services/composer-drafts.test.ts",
     "check:visual-brands": "node scripts/gen-visual-brands.cjs --check",
     "check:visual-design": "node scripts/build-liquid-webgl.mjs --check && node scripts/gen-visual-brands.cjs --check && node scripts/gen-visual-templates.mjs --check",
     "install:deps": "node scripts/install-deps.cjs",
@@ -36,13 +42,15 @@
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.83",
-    "@earendil-works/pi-agent-core": "1.7.0",
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-codemode": "1.7.0",
-    "@earendil-works/pi-coding-agent": "1.7.0",
-    "@earendil-works/pi-mcp": "1.7.0",
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-codemode": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-mcp": "1.8.0",
+    "@types/cross-spawn": "6.0.6",
     "archiver": "^8.0.0",
     "bonjour-service": "^1.4.4",
+    "cross-spawn": "7.1.2",
     "diff": "8.0.4",
     "electron-updater": "^6.8.9",
     "exceljs": "^4.4.0",
@@ -77,6 +85,7 @@
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^6.1.1",
     "7zip-bin": "5.2.0",
+    "beautiful-mermaid": "1.1.3",
     "concurrently": "^10.0.7",
     "dompurify": "^3.4.18",
     "electron": "^43.8.10",
@@ -85,6 +94,7 @@
     "eslint": "^10.11.0",
     "happy-dom": "21.0.4",
     "marked": "^18.0.13",
+    "misans-vf-4web": "^1.1.1",
     "monaco-editor": "^0.56.0",
     "postcss": "^8.5.28",
     "qrcode": "^1.5.4",
@@ -132,14 +142,18 @@
     ],
     "asarUnpack": [
       "app/main/dist/windows-sandbox-worker.cjs",
+      "app/main/dist/windows-mxc-worker.cjs",
       "app/main/dist/memory-worker.cjs",
+      "app/main/dist/chat-diagram-worker.cjs",
       "node_modules/@anthropic-ai/sandbox-runtime/vendor/**",
       "node_modules/@earendil-works/pi-tui/native/**",
       "node_modules/@oh-my-pi/**",
       "node_modules/quickjs-wasi/**"
     ],
     "publish": {
-      "provider": "github"
+      "provider": "github",
+      "owner": "FBxiaomo",
+      "repo": "Momentum"
     },
     "extraResources": [
       {
@@ -186,6 +200,9 @@
       "entitlementsInherit": "build/entitlements.mac.plist",
       "artifactName": "${productName}-macOS-${arch}.${ext}",
       "notarize": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Momentum uses the microphone to transcribe speech into a chat draft."
+      },
       "signIgnore": [
         "skills/brand-tokens/brands/linear.app"
       ]
@@ -195,6 +212,20 @@
     },
     "win": {
       "extraResources": [
+        {
+          "from": "temp/runtime-resources/windows/${arch}/mxc-sdk",
+          "to": "windows-mxc",
+          "filter": ["package.json"]
+        },
+        {
+          "from": "temp/runtime-resources/windows/${arch}/mxc-sdk/node_modules",
+          "to": "windows-mxc/node_modules",
+          "filter": ["**/*", "!.bin/**", "!.package-lock.json"]
+        },
+        {
+          "from": "temp/runtime-resources/windows/${arch}/toolchain",
+          "to": "windows-toolchain"
+        },
         {
           "from": "temp/runtime-resources/windows/${arch}",
           "to": "windows-runtime",

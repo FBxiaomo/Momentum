@@ -4,6 +4,7 @@ export interface TurnFileChange {
   added: number | null;
   removed: number | null;
   hasDiff: boolean;
+  canUndo?: boolean;
 }
 
 export interface TurnFileChangeSummary {
@@ -21,6 +22,7 @@ export interface TurnFileChangeDetail {
 }
 
 export interface TurnFileChangesApi {
+  undo(project: string, sessionId: string, id: string, file?: string): Promise<number>;
   list(project: string, sessionId: string): Promise<TurnFileChangeSummary[]>;
   details(project: string, sessionId: string, id: string): Promise<TurnFileChangeDetail[]>;
   onChange(listener: (event: { projectPath: string; sessionId: string }) => void): () => void;

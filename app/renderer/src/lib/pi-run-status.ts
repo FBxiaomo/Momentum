@@ -16,7 +16,8 @@ export function applyPiRunStatus(sessionId: string, event: { type: string; waiti
   } else if (event.type === "turn_end") {
     clearPiRunSignals(sessionId);
     // Older/notification-only events do not prove a successful model run.
-    if (event.outcome) status.pushSignal(sessionId, "outcome", uiText(event.outcome === "cancelled" ? "pi.cancelled" : event.outcome === "failed" ? "pi.failed" : "pi.completed"), 4000);
+    const outcome = stopped && event.outcome === "completed" ? "cancelled" : event.outcome;
+    if (outcome) status.pushSignal(sessionId, "outcome", uiText(outcome === "cancelled" ? "pi.cancelled" : outcome === "failed" ? "pi.failed" : "pi.completed"), 4000, undefined, outcome);
   } else if (event.type === "compaction_finished") {
     status.setCompacting(sessionId, false);
     status.popSignal(sessionId, "compact");

@@ -45,8 +45,9 @@ it("does not inject foreign, missing-index, stale or unreadable facts",()=>{
 });
 
 it("restores a historical activity as an active complete fact rather than claiming success and dropping it",async()=>{
- const {db,file}=setup(),item=db.save({kind:"activity",text:"ProjectMilestoneDone"},{projectId:"p",confirmed:true,source:{type:"manual",ref:"milestone"}}).item;
+ const {db,file,root}=setup(),item=db.save({kind:"activity",text:"ProjectMilestoneDone"},{projectId:"p",confirmed:true,source:{type:"manual",ref:"milestone"}}).item;
+ const projectFile=path.join(root,"projects","p","MEMORY.md");
  const archived=db.update(item.key,"p",item.revision,{lifecycle:"archived"});const {managePatch}=await import("./manage-patch");
  const patch=managePatch("restore",db.get(item.key,"p")!,{kind:"activity",text:"ProjectMilestoneDone"});db.update(item.key,"p",archived.revision,patch);
- expect(db.get(item.key,"p")?.lifecycle).toBe("active");expect(db.get(item.key,"p")?.text).toBe("ProjectMilestoneDone");expect(readDocument(file)).toContain("ProjectMilestoneDone");expect(db.query({projectId:"p",view:"current"}).items.map(item=>item.key)).toContain(item.key);
+ expect(db.get(item.key,"p")?.lifecycle).toBe("active");expect(db.get(item.key,"p")?.text).toBe("ProjectMilestoneDone");expect(readDocument(projectFile)).toContain("ProjectMilestoneDone");expect(readDocument(file) ?? "").not.toContain("ProjectMilestoneDone");expect(db.query({projectId:"p",view:"current"}).items.map(item=>item.key)).toContain(item.key);
 });

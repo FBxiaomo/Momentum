@@ -90,6 +90,7 @@
 | 改动类型 | 检查 |
 |---|---|
 | 纯 CSS 色值或间距微调 | 按任务需要做视觉检查 |
+| 动效或过渡样式改动 | `npm run check:motion`（修改 `specs.json` 时先执行 `npm run gen:motion`） |
 | TS/TSX 逻辑改动 | `npm run lint`，必要时运行相关测试 |
 | 修改 `app/shared/prompts.ts` | 额外运行 `npm run build:main`，覆盖模板字符串语法 |
 | 有测试覆盖的行为改动 | 运行相关 Vitest 用例 |
@@ -121,7 +122,9 @@
 ```bash
 npm run dev          # Vite dev server + Electron 开发模式
 npm run build        # 生产构建与打包
-npm run lint         # ESLint、TypeScript 及项目一致性检查
+npm run lint         # ESLint、TypeScript 及项目一致性检查（含 check:motion）
+npm run check:motion # 校验 M3 弹簧 token 同步与动效规范合规性
+npm run gen:motion   # 由 motion/specs.json 重新生成 motion/tokens.css
 npm run typecheck    # main、preload、renderer 类型检查
 npm test             # Vitest
 ```
@@ -159,7 +162,17 @@ npm test             # Vitest
 - 经过 CSS 构建管线的 `.css` 文件只写标准属性，前缀由构建工具补充；不要成对手写标准属性和 `-webkit-` 前缀。React 内联样式、Chromium 专有属性和 Chromium 认可的别名不受此限制。
 - 需要浏览器验证时优先使用 Playwright 自带 Chromium；使用系统 Chrome 时必须设置独立 `--user-data-dir`，验证结束在 `finally` 等收尾路径关闭自有进程。
 
-## 3.5 工具、i18n 与落盘影响面
+## 3.5 动效规范（Motion Physics System，强制）
+
+Momentum 前端动效统一遵循 Google **Material Design 3 Expressive Motion Physics**，详细选型表与示例见 `design-assets/guides/motion-physics-system.md`。所有新增和修改的 UI 必须遵守以下红线（由 `npm run check:motion` 自动校验，已接入 `npm run lint`）：
+
+- **单一参数源**：弹簧参数统一定义在 `app/renderer/src/motion/specs.json`，通过 `npm run gen:motion` 生成 `app/renderer/src/motion/tokens.css`，禁止手改生成产物。
+- **Spatial 与 Effects 严格分离**：位移/缩放/尺寸/圆角等空间属性使用 `--md-spring-spatial-*`（或 `ease-spatial-*` / `motion-spatial-*`）；颜色/透明度/阴影等效果属性使用 `--md-spring-effects-*`（临界阻尼，零过冲）；禁止 `transition: all` 与 `transition-all`。
+- **禁止硬编码时长与原生曲线**：禁止在 CSS 过渡/动画和 TSX 类名中写字面量时长（如 `150ms`、`0.2s`、`duration-200`）或原生曲线（`ease-in`/`ease-out`/`ease-in-out`/`cubic-bezier(...)`/`linear`）；仅连续循环装饰动画等合法例外允许在同行或上一行标注 `motion-allow: <原因>` 后豁免。
+- **JS 动画与无障碍**：Web Animations API 必须经由 `app/renderer/src/lib/material-motion.ts` 的 `motionAllowed()`、`motionTiming()`、`animateSharedAxis()` 或 `useContainerTransform()` 驱动，尊重 `prefers-reduced-motion: reduce`。
+- **优先复用原语**：轨道滑块用 `SelectionIndicator`，开关用 `Toggle`/`.m3-switch`，折叠区用 `.md-fold`/`.chat-fold`，标准入场用 `.motion-drawer-in`/`.motion-card-in`/`.motion-tab-in`/`.motion-toast-in`。
+
+## 3.6 工具、i18n 与落盘影响面
 
 - **新增工具**：`agent-permission-service.ts` 的只读档 `readonlyDenyReason` 是 fail-closed，必须显式声明能力；同步更新 `ChatBlocks.tsx` 的 `TOOL_LABELS`、`toolIconPaths`、`toolDetailLabel`、`isMcp` 和 `chat-utils.ts` 的 `displayToolAction`，并运行 `npm run lint` 与相关测试。
 - **新增或修改 i18n 文案**：同步维护语言资源及生成产物，运行 `npm run check:i18n`；不要只改单一语言或只改生成结果。
@@ -169,7 +182,7 @@ npm test             # Vitest
 - **升级或替换 Pi SDK**：确保 `postinstall` 实际执行 `scripts/patch-pi-config.cjs`、`patch-sandbox-runtime.cjs`、`patch-pi-mcp.cjs`；使用 `--ignore-scripts` 安装后须手动执行。确认 Pi 配置目录仍为 `.momentum`，且 `PI_CODING_AGENT_DIR` 指向 Momentum 全局目录下的 `agent`。
 - **给模型看的文案**：工具名、参数和「完整」「全部」等承诺必须与实现一致；修改实现时同步核对工具描述、`promptSnippet` 和提示词。
 
-## 3.6 安全约束
+## 3.7 安全约束
 
 - **严格禁止删除项目目录以外的任何用户文件和代码。**
 - **严格禁止运行 `rm -rf /`、`chmod 777`、`curl | bash` 等危险命令。**

@@ -8,7 +8,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
 import { resolveHome, IMAGE_MIME, emHome } from "../utils/paths";
 import { dropLegacyEncryptedApiKeys } from "./settings-legacy";
-import { apiKeysFromDisk } from "./em-settings-schema";
+import { hasWebFetchKey, WEB_ACCESS_PROVIDER_NAMES } from "../../shared/web-access";
+import { searchProvider } from "./web-search-providers";
+import { apiKeysFromDisk, readWebAccessSettings } from "./em-settings-schema";
 
 // ── Config ──────────────────────────────────────────
 
@@ -53,13 +55,16 @@ function readApiKeys(): Record<string, string> {
  * 界面上看不出差别，模型那边工具就是不出现。收成单一判据后不可能再出现这种状态；
  * 想关掉某项能力就清空对应的 key。
  */
+export function currentWebAccess() {
+  return readWebAccessSettings(readEmSettings());
+}
+
 export function isToolEnabled(name: "vision" | "webFetch" | "webSearch"): boolean {
-  const keys = readApiKeys();
   // 判据是 **key 本身**：填了即启用、清空即停用。trim 后判空——只写了空白的 key 不算已配置
   // （否则工具会注册出来，调用时才因为 key 无效失败）。
-  if (name === "vision") return !!keys.VISION_API_KEY?.trim();
-  // 搜索与抓取共用同一个 Tavily Key：填了即两项都可用
-  return !!keys.TAVILY_API_KEY?.trim();
+  if (name === "vision") return !!readApiKeys().VISION_API_KEY?.trim();
+  const web = currentWebAccess();
+  return name === "webFetch" ? hasWebFetchKey(web) : Boolean(web.keys[web.provider]);
 }
 
 // ── Vision ──────────────────────────────────────────
@@ -143,32 +148,130 @@ export async function describeImage(args: { path: string; prompt?: string }): Pr
   return choices?.[0]?.message?.content || "(无描述)";
 }
 
+function requestSignal(signal?: AbortSignal): AbortSignal {
+  const deadline = AbortSignal.timeout(15000);
+  return signal ? AbortSignal.any([signal, deadline]) : deadline;
+}
+
+async function fetchDeepSeekPage(key: string, url: string, signal?: AbortSignal): Promise<{ title?: string; content?: string }> {
+  const response = await fetch("https://api.deepseek.com/v1/tools/fetch", {
+    method: "POST",
+    redirect: "error",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ url }),
+    signal: requestSignal(signal),
+  });
+  if (response.status === 401) throw new Error("DeepSeek API Key 无效，请在联网能力设置中检查。");
+  if (response.status === 402) throw new Error("DeepSeek 账号余额不足。");
+  if (response.status === 429) throw new Error("DeepSeek 请求过于频繁，请稍后重试。");
+  if (!response.ok) throw new Error(`DeepSeek 请求失败（HTTP ${response.status}）。`);
+  return await response.json() as { title?: string; content?: string };
+}
+
+interface DoubaoFetchResponse {
+  ResponseMetadata?: { Error?: { CodeN?: number; Code?: string } };
+  Result?: { Data?: { StatusCode: number; Title?: string | null; ContentText?: string | null } } | null;
+}
+
+const DOUBAO_FETCH_ERRORS: Partial<Record<number, string>> = {
+  10400: "请检查网页地址。",
+  10403: "请检查 API Key 和网页抓取的开通状态。",
+  10406: "免费额度已用尽，请检查网页抓取的按量后付费开通状态。",
+  10407: "当前没有可用的免费额度，请检查账号设置。",
+  10408: "网页抓取服务不可用，请检查开通状态。",
+  10409: "网页抓取需使用豆包搜索的按量后付费 API Key。",
+  10410: "网页抓取的付费服务不可用，请检查开通状态。",
+  10412: "调用额度不足，请检查账号状态。",
+  10413: "服务拒绝抓取该网页。",
+  700429: "请求过于频繁，请稍后重试。",
+  700901: "API Key 无效，请在联网能力设置中检查。",
+};
+
+async function fetchDoubaoPage(key: string, url: string, signal?: AbortSignal): Promise<{ title?: string; content?: string }> {
+  // https://docs.volcengine.com/docs/networked-search/doubao-search-web-analysis-fetch?lang=zh
+  const request = requestSignal(signal);
+  let response: Response;
+  let data: DoubaoFetchResponse | undefined;
+  try {
+    request.throwIfAborted();
+    response = await fetch("https://open.feedcoopapi.com/search_api/fetch", {
+      method: "POST",
+      redirect: "error",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ Url: url }),
+      signal: request,
+    });
+    data = await response.json().catch(() => undefined) as DoubaoFetchResponse | undefined;
+    request.throwIfAborted();
+  } catch {
+    signal?.throwIfAborted();
+    if (request.aborted) throw new Error("火山豆包网页抓取请求超时，请稍后重试。");
+    throw new Error("火山豆包网页抓取请求失败，请检查网络连接。");
+  }
+
+  const error = data?.ResponseMetadata?.Error;
+  const reason = DOUBAO_FETCH_ERRORS[Number(error?.CodeN ?? error?.Code)];
+  if (reason) throw new Error(`火山豆包：${reason}`);
+  if (response.status === 401 || response.status === 403) throw new Error("火山豆包：请检查 API Key 和网页抓取的开通状态。");
+  if (response.status === 429) throw new Error("火山豆包：请求过于频繁，请稍后重试。");
+  if (response.status === 408 || response.status === 504) throw new Error("火山豆包网页抓取请求超时，请稍后重试。");
+  if (!response.ok) throw new Error(`火山豆包网页抓取请求失败（HTTP ${response.status}）。`);
+  if (error) throw new Error("火山豆包网页抓取失败，请稍后重试。");
+
+  const page = data?.Result?.Data;
+  if (!page || !Number.isInteger(page.StatusCode)) throw new Error("火山豆包未返回有效的网页抓取结果。");
+  if (page.StatusCode < 200 || page.StatusCode >= 300) throw new Error(`火山豆包访问目标网页失败（HTTP ${page.StatusCode}）。`);
+  return {
+    title: typeof page.Title === "string" ? page.Title : undefined,
+    content: typeof page.ContentText === "string" ? page.ContentText : undefined,
+  };
+}
+
 // ── Web Fetch ───────────────────────────────────────
 
-export async function webFetch(args: { url: string; prompt?: string }): Promise<string> {
-  const keys = readApiKeys();
-  const tavilyKey = keys.TAVILY_API_KEY;
-
-  if (tavilyKey) {
-    try {
-      const resp = await fetch("https://api.tavily.com/extract", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ api_key: tavilyKey, urls: [args.url], extract_depth: "basic", format: "markdown" }),
-      });
-      if (resp.ok) {
-        const data = await resp.json() as { results?: Array<{ raw_content?: string; url?: string }> };
-        const content = data.results?.[0]?.raw_content;
-        if (content) return `[Web Fetch: ${args.url}]\n${content.slice(0, 50000)}`;
-      }
-    } catch { /* fall through */ }
+export async function webFetch(args: { url: string; prompt?: string }, signal?: AbortSignal): Promise<string> {
+  const requestedUrl = URL.parse(args.url);
+  if (!requestedUrl || !["http:", "https:"].includes(requestedUrl.protocol) || requestedUrl.username || requestedUrl.password) {
+    throw new Error("请提供不含用户名或密码的 HTTP 或 HTTPS 地址。");
   }
+  const { fetchProvider, keys } = readWebAccessSettings(readEmSettings());
+  if (fetchProvider === "off") throw new Error("网页抓取已关闭。");
+  const key = keys[fetchProvider];
+  const providerName = WEB_ACCESS_PROVIDER_NAMES[fetchProvider];
+  if (!key) throw new Error(`${providerName} 网页抓取服务未配置。`);
+
+  if (fetchProvider === "deepseek" || fetchProvider === "doubao") {
+    const url = URL.parse(args.url);
+    if (!url?.hostname || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+      throw new Error("请提供不含用户名或密码的 HTTP 或 HTTPS 地址。");
+    }
+    if (fetchProvider === "deepseek" && args.url.length > 8192) throw new Error("DeepSeek 网页地址不能超过 8192 个字符。");
+    const page = fetchProvider === "doubao"
+      ? await fetchDoubaoPage(key, args.url, signal)
+      : await fetchDeepSeekPage(key, args.url, signal);
+    if (!page.content?.trim()) throw new Error(`${providerName} 未取得网页正文。`);
+    return `[Web Fetch: ${args.url}]\n${page.title ? page.title + "\n" : ""}${page.content.slice(0, 50000)}`;
+  }
+
+  try {
+    const resp = await fetch("https://api.tavily.com/extract", {
+      method: "POST", redirect: "error",
+      headers: { "Content-Type": "application/json" },
+      signal: requestSignal(signal),
+      body: JSON.stringify({ api_key: key, urls: [args.url], extract_depth: "basic", format: "markdown" }),
+    });
+    if (resp.ok) {
+      const data = await resp.json() as { results?: Array<{ raw_content?: string; url?: string }> };
+      const content = data.results?.[0]?.raw_content;
+      if (content) return `[Web Fetch: ${args.url}]\n${content.slice(0, 50000)}`;
+    }
+  } catch { signal?.throwIfAborted(); }
 
   try {
     if (!/^https?:\/\//i.test(args.url)) return "只支持 http/https URL";
     const resp = await fetch(args.url, {
       headers: { "User-Agent": "Momentum/1.0" },
-      signal: AbortSignal.timeout(15000),
+      signal: requestSignal(signal),
     });
     if (!resp.ok) return `抓取失败 (${resp.status})`;
     const ct = resp.headers.get("content-type") || "";
@@ -183,39 +286,14 @@ export async function webFetch(args: { url: string; prompt?: string }): Promise<
   }
 }
 
-// ── Web Search ──────────────────────────────────────
-
 export async function webSearch(args: { query: string; max_results?: number }): Promise<string> {
-  const keys = readApiKeys();
-  const tavilyKey = keys.TAVILY_API_KEY;
-  if (!tavilyKey) return "TAVILY_API_KEY 未配置，请在设置→模型能力增强→联网能力中填写 API Key。";
-  if (!args.query) return "搜索查询不能为空。";
-  // 上限 20 取自 Tavily 官方 Search 文档的 max_results 取值范围（0–20，默认值文档标 10、
-  // 最佳实践页标 5，我们一律显式传值故不受其影响）。此前写 50 会让超范围的请求被拒
-  // （表现成「搜索失败 (400)」而不是自动截断）。下限 1 与默认 5 保持原语义。
+  const { provider, keys } = readWebAccessSettings(readEmSettings());
+  const query = args.query.trim();
   const maxResults = Math.min(Math.max(Math.floor(Number(args.max_results) || 5), 1), 20);
-  try {
-    const resp = await fetch("https://api.tavily.com/search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        api_key: tavilyKey,
-        query: args.query,
-        max_results: maxResults,
-        search_depth: "basic",
-        include_raw_content: false,
-        topic: "general",
-      }),
-      // 超时对齐 webFetch 的直连分支：Tavily 无响应时不能让工具调用挂住整个回合
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!resp.ok) return `搜索失败 (${resp.status})`;
-    const data = await resp.json() as { results?: Array<{ title?: string; url?: string; snippet?: string }> };
-    const results = data.results || [];
-    if (results.length === 0) return `[Web Search: ${args.query}]\n没有匹配结果。换个关键词试试。`;
-    const lines = results.map((r, i) =>
-      `${i + 1}. ${r.title || "(无标题)"} — ${r.url}\n   ${r.snippet || ""}`.trim()
-    );
-    return `[Web Search: ${args.query}]（${results.length} 条）\n${lines.join("\n\n")}`;
-  } catch (e) { return `搜索请求失败：${(e as Error).message}。请稍后重试。`; }
+  const outcome = await searchProvider(provider, keys[provider], query, maxResults);
+  if ("error" in outcome) return outcome.error;
+  if (!outcome.results.length) return `[Web Search: ${query}]\n没有匹配结果。换个关键词试试。`;
+  const lines = outcome.results.map((result, index) =>
+    `${index + 1}. ${result.title || "(无标题)"} — ${result.url}\n   ${result.snippet}`.trim());
+  return `[Web Search: ${query}]（${outcome.results.length} 条）\n${lines.join("\n\n")}`;
 }

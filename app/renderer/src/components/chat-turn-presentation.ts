@@ -1,3 +1,4 @@
+import { hasVisibleProcessFailure } from "./execution-process-model";
 import { uiI18n } from "../lib/i18n";
 import type { ChatMessage } from "./chat-utils";
 import type { StreamEntry } from "./StreamPanel";
@@ -96,35 +97,23 @@ function selectFinalEntries(messages: readonly ChatMessage[], indices: number[],
   const finalIndex = taggedIndex ?? lastAi;
   for (const index of indices) {
     if (messages[index]!.role !== 'ai' || index !== finalIndex) continue;
-    const selected = (messages[index]!.entries ?? []).filter(e => e.kind === 'text' &&
+    const entries = messages[index]!.entries ?? [];
+    const selected = entries.filter(e => e.kind === 'text' &&
       (taggedIndex !== undefined ? e.phase === 'final_answer' : !interrupted && e.phase !== 'commentary'));
-    if (selected.length) result.set(index, selected);
+    // 普通历史回复保持原引用，流式尾部变化时不让每条历史消息重新排版。
+    if (selected.length) result.set(index, selected.length === entries.length ? entries : selected);
   }
   return result;
 }
 
-/** Shared with folding, including plain replies that do not need an execution heading. */
+type TurnTiming = { first: number; startedAt: number; durationMs?: number; active: boolean };
+
 export function buildFinalAnswerEntries(messages: readonly ChatMessage[], busy: boolean): Map<number, StreamEntry[]> {
-  const result = new Map<number, StreamEntry[]>();
-  for (const group of presentationGroups(messages, busy)) {
-    for (const [i, entries] of selectFinalEntries(messages, group.indices, group.active)) result.set(i, entries);
-  }
-  return result;
+  return buildChatPresentation(messages, busy).finalAnswerEntries;
 }
 
-/** Timing is independent of process folding, including plain replies and failed runs. */
-export function buildTurnTimings(messages: readonly ChatMessage[], busy: boolean): Map<number, { first: number; startedAt: number; durationMs?: number; active: boolean }> {
-  const result = new Map<number, { first: number; startedAt: number; durationMs?: number; active: boolean }>();
-  for (const group of presentationGroups(messages, busy)) {
-    const indices = group.indices.filter(index => messages[index]!.role === "ai");
-    const first = indices[0];
-    const lastIndex = indices.at(-1);
-    if (first === undefined || lastIndex === undefined) continue;
-    const timing = { first, startedAt: messageTime(group.start ?? messages[first]!),
-      durationMs: group.active ? undefined : turnDuration(messages, first, lastIndex, group.start), active: group.active };
-    for (const index of indices) result.set(index, timing);
-  }
-  return result;
+export function buildTurnTimings(messages: readonly ChatMessage[], busy: boolean): Map<number, TurnTiming> {
+  return buildChatPresentation(messages, busy).turnTimings;
 }
 
 function messageTime(message: ChatMessage): number {
@@ -142,6 +131,13 @@ function turnDuration(messages: readonly ChatMessage[], first: number, lastIndex
 
 /** Presentation only: original messages, entry IDs and tool associations stay intact. */
 export function buildTurnPresentations(messages: readonly ChatMessage[], busy: boolean): Map<number, TurnPresentation> {
+  return buildChatPresentation(messages, busy).turnPresentations;
+}
+
+/** 一次划分执行轮次，让用时、结论、过程折叠使用同一份边界和条目。 */
+export function buildChatPresentation(messages: readonly ChatMessage[], busy: boolean) {
+  const turnTimings = new Map<number, TurnTiming>();
+  const finalAnswerEntries = new Map<number, StreamEntry[]>();
   const result = new Map<number, TurnPresentation>();
   const finish = (indices: number[], userStart: ChatMessage | undefined, active: boolean) => {
     if (!indices.length) return;
@@ -149,29 +145,80 @@ export function buildTurnPresentations(messages: readonly ChatMessage[], busy: b
     const lastAi = [...indices].reverse().find(i => messages[i]!.role === "ai");
     if (lastAi === undefined) return;
     indices = indices.filter(i => i <= lastAi);
-    const group = indices.map(i => messages[i]!);
+    const first = indices[0]!;
+    const durationMs = active ? undefined : turnDuration(messages, first, lastAi, userStart);
+    const timing = { first, startedAt: messageTime(userStart ?? messages[first]!), durationMs, active };
+    for (const index of indices) if (messages[index]!.role === "ai") turnTimings.set(index, timing);
+    const finalEntries = selectFinalEntries(messages, indices, active);
+    for (const [index, entries] of finalEntries) finalAnswerEntries.set(index, entries);
     const last = messages[lastAi]!;
     if (active) {
-      const first = indices[0]!;
-      const turn = { key: String(messages[first]!.id), first, last: indices.at(-1)!, indices, finalEntries: new Map<number, StreamEntry[]>(), active: true };
+      const turn = { key: String(messages[first]!.id), first, last: lastAi, indices, finalEntries, active: true };
       for (const i of indices) result.set(i, turn);
       return;
     }
     const interrupted = last.turnOutcome ? last.turnOutcome === "cancelled" : last.stopReason === "aborted";
     const terminal = (!last.stopReason || last.stopReason === "stop") && (last.turnOutcome === "completed" || (!last.streaming && last.stopReason === "stop"));
     if (!interrupted && ((last.turnOutcome && last.turnOutcome !== "completed") || !terminal)) return;
-    if (group.some(m => m.agentRole || m.forwarded || m.outOfContext || m.imageStripped)) return;
-    const finalEntries = selectFinalEntries(messages, indices, active);
+    if (indices.some(i => {
+      const m = messages[i]!;
+      return m.agentRole || m.forwarded || m.outOfContext || m.imageStripped;
+    })) return;
     const hasProcess = indices.some(i => messages[i]!.customType || (messages[i]!.entries ?? []).some(e => !finalEntries.get(i)?.includes(e)));
     if (!hasProcess) return;
     // Missing tool results stay explicit as unfinished records inside the replay.
-    const first = indices[0]!;
-    const durationMs = turnDuration(messages, first, lastAi, userStart);
     const turn = { key: String(messages[first]!.id), first, last: indices.at(-1)!, indices, finalEntries, durationMs, interrupted, preserveSegments: finalEntries.size === 0 };
     for (const i of indices) result.set(i, turn);
   };
   for (const group of presentationGroups(messages, busy)) finish(group.indices, group.start, group.active);
-  return result;
+  return { turnTimings, turnPresentations: result, finalAnswerEntries };
+}
+
+/** An active turn has no final entries. Its text may change without invalidating
+ * the boundaries or durations of any earlier turn. Never reuse across a reorder. */
+export function createPresentationSelector() {
+  let previous: readonly ChatMessage[] | undefined;
+  let presentation: ReturnType<typeof buildChatPresentation> | undefined;
+  return (messages: readonly ChatMessage[], busy: boolean) => {
+    const tail = messages.at(-1);
+    const old = previous?.at(-1);
+    const end = messages.length - 1;
+    if (busy && presentation?.turnPresentations.get(end)?.active && previous?.length === messages.length &&
+        tail?.role === "ai" && old?.role === "ai" && old.streaming && tail.streaming &&
+        tail.id === old.id && tail.timestamp === old.timestamp && tail.piTs === old.piTs &&
+        !tail.turnOutcome && !tail.stopReason && messages.every((row, i) => i === end || previous![i] === row)) {
+      previous = messages;
+      return presentation;
+    }
+    previous = messages;
+    presentation = buildChatPresentation(messages, busy);
+    return presentation;
+  };
+}
+
+/** Mlin 顶部已表达思考状态。只有可回看的操作、说明或中断才需要过程入口。 */
+export function hasMlinReplay(messages: readonly ChatMessage[], turn: TurnPresentation): boolean {
+  if (turn.active || turn.preserveSegments) return false;
+  if (turn.interrupted) return true;
+  return turn.indices.some(index => {
+    const row = messages[index]!;
+    const final = turn.finalEntries.get(index);
+    return row.customType || row.entries?.some(entry => entry.kind !== "thinking" && !final?.includes(entry));
+  });
+}
+
+/** 只延续本次刚刚显示过的公开说明，历史轮次和失败步骤仍默认收起。 */
+export function retainVisibleProgress(messages: readonly ChatMessage[], turn: TurnPresentation): boolean {
+  if (turn.active || turn.interrupted || turn.preserveSegments || !turn.finalEntries.size) return false;
+  let prose = false;
+  for (const index of turn.indices) {
+    for (const entry of messages[index]?.entries ?? []) {
+      if (hasVisibleProcessFailure(entry)) return false;
+      if ((entry.kind === "text" && entry.text.trim() && !turn.finalEntries.get(index)?.includes(entry))
+          || (entry.kind === "tool_use" && entry.name === "ask_user")) prose = true;
+    }
+  }
+  return prose;
 }
 
 export function executionLabel(durationMs: number | undefined, english: boolean, running = false, interrupted = false): string {

@@ -120,7 +120,8 @@ describe("`***` 归属：EM 脱敏不会改写授权链接", () => {
   });
 });
 
-describe("命令执行路径上的交接（本地模拟，无真实 npm 登录）", () => {
+// 需要真实 bash 进程跑子命令：Windows 单元测试环境未自带便携 Git/Bash 时跳过真实执行段（前面 10 条规则检测仍全部运行）
+describe.skipIf(process.platform === "win32")("命令执行路径上的交接（本地模拟，无真实 npm 登录）", () => {
   const dirs: string[] = [];
   const mkdir = (): string => {
     const d = mkdtempSync(path.join(os.tmpdir(), "em-human-action-"));

@@ -1,4 +1,6 @@
-import type { MouseEvent } from "react";
+import { useContext, type MouseEvent } from "react";
+import { WorkView } from "./chat-work-context";
+import { WorkProcess } from "./WorkProgress";
 import { AssistantContent } from "./AssistantContent";
 import { ExecutionProcess } from "./ExecutionProcess";
 import type { ChatMessage } from "./chat-utils";
@@ -17,7 +19,10 @@ export function RunningAssistantContent({ slices, sessionId, messageId, toolInpu
   onInspect?: () => void;
   onContextMenu?: (message: ChatMessage, event: MouseEvent) => void;
 }): JSX.Element {
-  return <div className="assistant-flow">{slices.map((slice, index) => slice.key && slice.key === omitProcessKey ? null : slice.key
+  const workView = useContext(WorkView);
+  return <div className="assistant-flow">{slices.map((slice, index) => slice.key && slice.key === omitProcessKey ? null : slice.key && workView
+    ? <WorkProcess key={slice.key} entries={slice.entries} active={active && !!slice.live} interrupted={interrupted} />
+    : slice.key
     ? <ExecutionProcess key={slice.key} id={`${sessionId}:${slice.key}`} chunks={slice.chunks!} active={active} interrupted={interrupted} onInspect={onInspect} onContextMenu={onContextMenu} />
     : <AssistantContent key={`text:${index}`} entries={slice.entries} conclusions={[]} messageId={`${messageId}:${index}`} toolInputs={toolInputs} streaming={streaming && index === slices.length - 1} readOnlyQuestions={readOnlyQuestions} />
   )}</div>;

@@ -1,5 +1,14 @@
-import { toolPresentation, type ToolPresentation } from "@shared/tool-presentation";
+import { protectionRule, toolPresentation, type ToolPresentation } from "@shared/tool-presentation";
 import { appText, uiText, uiI18n } from "./i18n";
+
+/** Keep the existing quiet handling for background system protection. */
+export function isQuietSystemProtectionBlock(content: string | undefined, isError: boolean | undefined, presentation?: ToolPresentation): boolean {
+  return !!isError && /^core\.(?:protected_write|credential_read|privileged_operation)$/.test(protectionRule(content, presentation) ?? "");
+}
+
+export function isFullAccessRequiredBlock(content: string | undefined, isError: boolean | undefined, presentation?: ToolPresentation): boolean {
+  return !!isError && protectionRule(content, presentation) === "standard.write_scope";
+}
 
 export function toolResultText(content: string, presentation?: ToolPresentation, isError = false): string {
   const block = presentation ?? toolPresentation(content, undefined, isError);

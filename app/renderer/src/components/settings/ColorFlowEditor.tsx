@@ -159,7 +159,7 @@ export function ColorFlowEditor({ colors, onChange, addColor = "#22c55e", readon
           onDragOver={(e: DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }}
           onDragEnd={(e: DragEvent) => handleDragEnd(e)}
           onDrop={event => { event.stopPropagation(); handleDrop(i); }}
-          className={`group relative w-8 h-8 rounded-[var(--radius-lg)] cursor-grab border border-border shadow-sm transition-transform ${
+          className={`group relative w-8 h-8 rounded-[var(--radius-lg)] cursor-grab border border-border shadow-sm transition-transform duration-spatial-fast ease-spatial-fast ${
             dragIdx === i ? "opacity-50 scale-90" : "hover:scale-105"
           }`}
           style={{ background: c }}
@@ -198,7 +198,7 @@ export function ColorFlowEditor({ colors, onChange, addColor = "#22c55e", readon
       <button
         type="button"
         onClick={() => onChange([...colors, addColor])}
-        className="w-8 h-8 rounded-[var(--radius-lg)] text-text-muted hover:text-text-secondary em-hover-control text-lg flex items-center justify-center transition-all"
+        className="w-8 h-8 rounded-[var(--radius-lg)] text-text-muted hover:text-text-secondary em-hover-control text-lg flex items-center justify-center motion-effects-fast"
        
       >+</button>
       {/* 取色面板:锚定被点色块;拖拽/移除会收面板(见 handleDragStart/移除后兜底) */}

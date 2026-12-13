@@ -66,9 +66,11 @@ export function useGlowCanvas(
       resize();
       const ro = new ResizeObserver(resize);
       ro.observe(canvas);
+      let painted = -Infinity;
       let raf = requestAnimationFrame(function loop(now: number) {
         raf = requestAnimationFrame(loop);
-        if (size.cssW === 0 || size.cssH === 0) return;
+        if (size.cssW === 0 || size.cssH === 0 || now - painted < 31) return;
+        painted = now;
         drawGlow(ctx, preset, now, size, colorsRef.current);
       });
       return () => {

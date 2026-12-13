@@ -30,7 +30,7 @@ export interface ActiveChat {
   promptDone?: Promise<void>;
   /** 本会话用户选择的思考等级（切模型后由 SDK 按模型能力推导默认值，需用它恢复用户意图） */
   thinkingLevel?: string;
-  /** 本会话使用的供应商（查「按模型思考等级」用；缺省时按模型名全局匹配） */
+  /** 与 currentModel 共同确定会话请求使用的供应商和模型 */
   provider?: string;
   agentType?: "mint" | "builder" | "evaluator" | "designer";
   firstUserMessage: string;

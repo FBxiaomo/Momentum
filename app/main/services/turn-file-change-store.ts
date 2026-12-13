@@ -22,6 +22,7 @@ export interface StoredFile {
   removed: number | null;
   patch?: StructuredPatch;
   hasPatch?: true;
+  undo?: { before: string; after: string; mode: number };
 }
 export interface StoredTurn {
   id: string;

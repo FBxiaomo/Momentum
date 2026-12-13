@@ -1,3 +1,4 @@
+import { M3_SPRINGS } from "../../motion/tokens";
 import { useState, useRef, useCallback, useLayoutEffect, useEffect } from "react";
 
 /** 折叠展开区内容挂载控制(通用,供工具块等手动折叠用):
@@ -23,7 +24,7 @@ export function useFoldBody(open: boolean, setOpen: (v: boolean) => void): {
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) setBodyMounted(false);
     else hideTimerRef.current = setTimeout(() => {
       if (!requestedOpen.current) setBodyMounted(false);
-    }, 230);
+    }, M3_SPRINGS.exit.durationMs);
   }, []);
   // Also handles automatic thinking expansion/collapse, not just pointer toggles.
   useLayoutEffect(() => {

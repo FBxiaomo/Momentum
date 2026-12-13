@@ -242,6 +242,7 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
     // 先按 SDK 规则（同一份 SDK 实例）造出旧目录与会话文件——此时 pi-session-dir 尚未预热
     const { SessionManager } = await import("@earendil-works/pi-coding-agent");
     const oldDir = SessionManager.create(oldCwd).getSessionDir();
+    fs.mkdirSync(oldDir, { recursive: true });
     fs.writeFileSync(path.join(oldDir, "s.jsonl"), "{}\n");
 
     const { ProjectService: FreshSvc } = await import("./project-service");
@@ -352,4 +353,47 @@ it("refuses stale-list deletion of a project still open in a hidden workspace be
   await expect(svc.delete("open")).rejects.toThrow("open in a window");
   expect(vi.mocked(shell.trashItem).mock.calls).toHaveLength(prior);expect(fs.readFileSync(path.join(project,"keep.txt"),"utf8")).toBe("用户文件");expect(store.getProjects().map(p=>p.id)).toContain("open");
  } finally {window.emit("closed");}
+});
+
+describe("ProjectService.import_ — 目录校验与路径去重", () => {
+  it("拒绝不存在路径、普通文件与系统内部 workspace 目录", () => {
+    const file = path.join(tmpDir, "note.txt");
+    fs.writeFileSync(file, "hello", "utf8");
+    const defaultRoot = path.join(tmpDir, "default-projects");
+    const workspaceDir = path.join(defaultRoot, "workspace");
+    fs.mkdirSync(workspaceDir, { recursive: true });
+    store.saveSettings({ ...store.getSettings(), defaultProjectDir: defaultRoot });
+
+    expect(() => svc.import_(path.join(tmpDir, "missing-dir"))).toThrow("不存在或不是文件夹");
+    expect(() => svc.import_(file)).toThrow("不存在或不是文件夹");
+    expect(() => svc.import_(workspaceDir)).toThrow("workspace");
+    expect(store.getProjects()).toHaveLength(0);
+  });
+
+  it("重复导入同一目录（含大小写差异）时复用已有项目而不重复登记", () => {
+    const template = path.join(tmpDir, "template");
+    fs.mkdirSync(template, { recursive: true });
+    fs.writeFileSync(path.join(template, "AGENTS.md"), "# {{PROJECT_NAME}}\n", "utf8");
+    const service = new ProjectService(store, template);
+
+    const repoDir = path.join(tmpDir, "MyRepo");
+    fs.mkdirSync(repoDir);
+
+    const first = service.import_(repoDir);
+    expect(first.isNew).toBe(true);
+    expect(first.exists).toBe(true);
+
+    const second = service.import_(repoDir);
+    expect(second.isNew).toBe(false);
+    expect(second.id).toBe(first.id);
+    expect(store.getProjects()).toHaveLength(1);
+
+    if (process.platform === "win32") {
+      const differentCase = path.join(tmpDir, "myrepo");
+      const third = service.import_(differentCase);
+      expect(third.isNew).toBe(false);
+      expect(third.id).toBe(first.id);
+      expect(store.getProjects()).toHaveLength(1);
+    }
+  });
 });

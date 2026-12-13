@@ -42,6 +42,7 @@ export function SessionBar(props: SessionBarProps): JSX.Element {
   const [showArchive, setShowArchive] = useState(false);
   const [archived, setArchived] = useState<ArchivedSession[]>([]);
   const barRef = useRef<HTMLDivElement>(null);
+  const archiveButton = useRef<HTMLButtonElement>(null);
 
   // 加载归档会话(复用 conv.list 返回的 archivedAt 过滤)
   const loadArchived = () => {
@@ -72,21 +73,28 @@ export function SessionBar(props: SessionBarProps): JSX.Element {
   }, [showArchive]);
 
   return (
-    <div ref={barRef} className="sb-label flex items-center justify-between" style={{ padding: "var(--s3) var(--s2) var(--s1)" }}>
+    <div ref={barRef} className="sb-label flex items-center justify-between"
+      onKeyDown={event => {
+        if (event.key !== "Escape" || !showArchive) return;
+        event.preventDefault();
+        setShowArchive(false);
+        archiveButton.current?.focus();
+      }} style={{ padding: "var(--s3) var(--s2) var(--s1)" }}>
       {/* 归档按钮(仅时钟图标) */}
       <button
-        className={`flex items-center justify-center w-6 h-6 rounded-[var(--radius-lg)] transition-colors ${showArchive ? "bg-surface-hover text-text-primary" : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"}`}
-       
+        ref={archiveButton}
+        type="button"
+        aria-label={t("ui.SessionHistory.archive")}
+        className="sb-menu-btn"
+        aria-expanded={showArchive}
         onClick={() => { setShowArchive(!showArchive); }}
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       </button>
 
-      {/* 新建按钮:直接新建会话(无菜单)。盒子与左侧归档按钮同为 24×24（w-6）：两者都是无边框图标按钮，
-          静止态只差悬停高亮块的大小，不一致会在鼠标左右移动时看出来 */}
+      {/* 新建会话 */}
       <button
-        className="flex items-center justify-center w-6 h-6 rounded-[var(--radius-lg)] text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
-       
+        className="sb-menu-btn" type="button" aria-label={t("ui.App.newSession")}
         onClick={() => { onNewSession?.(); setShowArchive(false); }}
       >
         {/* 圆角气泡 + 加号。图形几乎填满 viewBox（墨迹占 90%，原方角气泡仅 82%），
@@ -100,22 +108,23 @@ export function SessionBar(props: SessionBarProps): JSX.Element {
 
       {/* 归档列表:浮层底色 + 行圆角块(标题 + 下方时间 + 悬停恢复) */}
       {showArchive && (
-        <div className="archive-panel-in absolute top-full left-3 right-3 mt-1 max-h-48 overflow-y-auto rounded-[var(--radius-lg)] border border-border bg-surface-elevated shadow-lg z-dropdown p-1.5">
+        <div className="md-menu absolute top-full left-3 right-3 mt-1 max-h-48 overflow-y-auto z-dropdown">
           {archived.length > 0 ? (
             archived.map((s) => (
               <div
                 key={s.sessionId}
-                data-state-layer="" className="group flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--radius-lg)] hover:bg-surface-hover transition-colors cursor-pointer"
-                onClick={() => { onSessionClick?.(s.sessionId); setShowArchive(false); }}
-               
+                className="group flex items-center gap-1"
               >
-                <div className="flex-1 min-w-0 leading-tight">
-                  <div className="text-xs text-text-primary truncate">{s.title}</div>
-                  <div className="text-[length:var(--text-2xs)] text-text-muted mt-0.5">{s.archivedAt ? fmtArchiveTime(s.archivedAt) : ""}</div>
-                </div>
+                <button type="button" className="md-menu-item min-w-0 flex-1"
+                  onClick={() => { onSessionClick?.(s.sessionId); setShowArchive(false); }}>
+                  <span className="min-w-0 leading-tight">
+                    <span className="block text-xs truncate">{s.title}</span>
+                    <span className="block text-[length:var(--text-2xs)] text-text-secondary mt-0.5">{s.archivedAt ? fmtArchiveTime(s.archivedAt) : ""}</span>
+                  </span>
+                </button>
                 <button
                   type="button"
-                  className="shrink-0 px-1.5 py-0.5 rounded-[var(--radius-lg)] text-[length:var(--text-11)] text-text-secondary border border-border/50 bg-surface/60 hover:text-text-primary hover:bg-surface-hover transition-all opacity-0 group-hover:opacity-100"
+                  className="shrink-0 px-1.5 py-0.5 rounded-[var(--radius-lg)] text-[length:var(--text-11)] text-text-secondary border border-border/50 bg-surface/60 hover:text-text-primary hover:bg-surface-hover motion-effects-fast opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                  
                   onClick={(e) => { e.stopPropagation(); handleRestore(s.sessionId); }}
                 >

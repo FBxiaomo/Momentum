@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { THINKING_ORDER, THINKING_LABEL_KEYS, resolveThinkingLevel } from "@shared/thinking-levels";
 import { COMPACTION_SUMMARY_HEADER, compactionCardFields, compactionSummaryNotice } from "@shared/prompts";
 import { uiI18n } from "./i18n";
-import { thinkingLevelLabel, thinkingLevelOptions } from "./thinking-options";
+import { thinkingLevelLabel, thinkingLevelOptions, UI_THINKING_ORDER } from "./thinking-options";
 import { displayCompactionSummary } from "../components/chat-utils";
 
 afterEach(async () => { await uiI18n.changeLanguage("zh-CN"); });
@@ -11,9 +11,9 @@ describe("shared display data localization", () => {
   it("keeps supported levels and adaptation independent of translated labels", async () => {
     await uiI18n.changeLanguage("en");
     expect(thinkingLevelOptions(["high", "low"])).toEqual([{ value: "low", label: "Low" }, { value: "high", label: "High" }]);
-    expect(thinkingLevelOptions(["off"])).toEqual([{ value: "off", label: "Off" }]);
-    expect(thinkingLevelOptions([]).map(option => option.value)).toEqual(THINKING_ORDER);
-    expect(thinkingLevelOptions(null).map(option => option.value)).toEqual(THINKING_ORDER);
+    expect(thinkingLevelOptions(["off"]).map(option => option.value)).toEqual(UI_THINKING_ORDER);
+    expect(thinkingLevelOptions([]).map(option => option.value)).toEqual(UI_THINKING_ORDER);
+    expect(thinkingLevelOptions(null).map(option => option.value)).toEqual(UI_THINKING_ORDER);
     expect(resolveThinkingLevel("medium", ["high", "low"])).toBe("low");
     for (const level of THINKING_ORDER) {
       expect(uiI18n.exists(THINKING_LABEL_KEYS[level], { lng: "en" })).toBe(true);

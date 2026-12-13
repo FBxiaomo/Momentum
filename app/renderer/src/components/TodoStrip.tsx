@@ -100,7 +100,7 @@ export const TodoStrip = memo(function TodoStrip({ sessionId }: { sessionId: str
   const summary = current ? current.content : (done === list.length ? uiText("ui.TodoStrip.allDone") : uiText("ui.TodoStrip.notStarted"));
 
   return (
-    <div className="shrink-0 px-[var(--chat-content-inset)] pt-2">
+    <div className="shrink-0 pl-[var(--chat-content-inset)] pr-[var(--chat-content-inset-right)] pt-2">
       <div className="flex items-center gap-1 rounded-[var(--radius-lg)] bg-surface-alt/60 border border-border/60 hover:bg-surface-hover transition-colors">
         <button
           type="button"
@@ -135,7 +135,7 @@ export const TodoStrip = memo(function TodoStrip({ sessionId }: { sessionId: str
 
           onClick={() => setExpanded((v) => !v)}
         >
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`transition-transform ${expanded ? "rotate-180" : ""}`}><path d="M6 9l6 6 6-6"/></svg>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`transition-transform duration-spatial-fast ease-spatial-fast ${expanded ? "rotate-180" : ""}`}><path d="M6 9l6 6 6-6"/></svg>
         </button>
       </div>
       {expanded && (

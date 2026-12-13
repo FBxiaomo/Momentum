@@ -108,7 +108,7 @@ export function AboutTab(): JSX.Element {
                 : ""}
             </span>
             <div className="w-full h-1 rounded-full bg-surface-hover overflow-hidden">
-              <div className="h-full bg-accent transition-all" style={{ width: `${updateStatus.percent ?? 0}%` }} />
+              <div className="h-full bg-accent transition-[width] duration-spatial-default ease-spatial-default" style={{ width: `${updateStatus.percent ?? 0}%` }} />
             </div>
           </div>
         )}
@@ -145,12 +145,12 @@ export function AboutTab(): JSX.Element {
       <div className="flex items-center gap-2 text-sm">
         <span className="text-text-secondary">{t("about.repository")}</span>
         <a
-          href="https://github.com/tianemon/Momentum"
+          href="https://github.com/FBxiaomo/Momentum"
           target="_blank"
           rel="noopener noreferrer"
           className="text-accent hover:underline"
         >
-          github.com/tianemon/Momentum
+          github.com/FBxiaomo/Momentum
         </a>
       </div>
 

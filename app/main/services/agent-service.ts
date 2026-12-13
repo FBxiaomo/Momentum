@@ -1,4 +1,5 @@
 import os from "node:os";
+import { StreamReplay } from "./stream-pipeline";
 import path from "node:path";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -32,7 +33,7 @@ import { discoverSessions } from "./memory/tool-sessions";
 import { MemoryService, type MemorySessionContext } from "./memory/service";
 import { estimateMemoryTokens } from "./memory/context";
 import {
-  registerSessionIdMapping,
+  registerSessionIdMapping, releaseSessionMapping,
   abortDelegations,
   abortTask,
   getRunningSummary,
@@ -46,6 +47,7 @@ import { formatShellResult, formatHumanAction } from "./background-shell/tool";
 import type { HumanAction } from "./background-shell/human-action";
 import { backgroundShellRegistry, type BackgroundShell } from "./background-shell/registry";
 import { closeMcpContexts } from "./mcp-runtime";
+import { stopOwnedWindowsCommands } from "./sandbox/windows-command";
 import { revokeWindowsExecutionOwners } from "./sandbox/windows-execution-manager";
 import { getWindowsSessionPrewarm, hasWindowsSessionPrewarm, stopWindowsSessionPrewarm } from "./sandbox/windows-session-prewarm";
 import { bridgeSessionEvents, type PiChatEvent } from "./event-bridge";
@@ -122,15 +124,21 @@ export class AgentService {
       getBackend: async sessionId => {
         const id = resolveParentSessionId(sessionId);
         const config = await getNativeConfig(store);
-        const selection = () => this.findActiveChat(id)?.session?.model?.id ?? readCache(id)?.model;
+        const selection = () => {
+          const active = this.findActiveChat(id)?.session?.model;
+          return active ? { model: active.id, provider: active.provider } : readCache(id);
+        };
         const preferred = selection();
         const revision = config.modelConfigRevision();
         const routeRevision = config.modelConfigRevision(false);
         const runtime = await config.getRuntime();
         return {
-          runtime, model: await this.getModel(this.store, preferred),
-          isCurrent: (beforeRequest: boolean) =>
-            config.modelConfigRevision(beforeRequest) === (beforeRequest ? revision : routeRevision) && selection() === preferred,
+          runtime, model: await this.getModel(this.store, preferred?.model, preferred?.provider),
+          isCurrent: (beforeRequest: boolean) => {
+            const now = selection();
+            return config.modelConfigRevision(beforeRequest) === (beforeRequest ? revision : routeRevision)
+              && now?.model === preferred?.model && now?.provider === preferred?.provider;
+          },
         };
       },
       // Task children may outlive their parent's active chat entry.
@@ -198,6 +206,8 @@ export class AgentService {
   /** 会话树修改与新回合启动互斥；并发操作保守拒绝，避免两窗口同时改写同一 JSONL 分支。 */
   private mutatingSessions = new Set<string>();
   private startingSessions = new Set<string>();
+  private startingSessionPromises = new Map<string, Promise<void>>();
+  private dispatchingQueueSessions = new Map<string, Promise<unknown>>();
   private pendingSends = new Map<Promise<void>, string>();
   private shuttingDown = false;
   private shutdownPromise: Promise<void> | undefined;
@@ -209,7 +219,7 @@ export class AgentService {
   private runCounter = 0;
   private chatCounter = 0;
   onWorkerComplete: ((projectPath: string) => void) | null = null;
-  private streamBuffer: Map<string, Array<PiChatEvent & { eventSequence: number }>> = new Map();
+  private streamBuffer = new StreamReplay();
   /** 委派完成通知积压：Mint 忙碌时记下,回合结束后以新回合发送 */
 
   // ── 内部辅助 ──────────────────────────────────────
@@ -218,8 +228,8 @@ export class AgentService {
     return path.join(emHome(), "agent");
   }
 
-  private async getModel(_store: Store, preferredModel?: string): ReturnType<ModelController["getModel"]> {
-    return this.modelControl.getModel(preferredModel);
+  private async getModel(_store: Store, preferredModel?: string, provider?: string): ReturnType<ModelController["getModel"]> {
+    return this.modelControl.getModel(preferredModel, provider);
   }
 
   private async buildExtraTools(
@@ -259,8 +269,8 @@ export class AgentService {
     this.promptBridge.launchPrompt(session, sessionId, chatId, text, chat, images, systemPayload);
   }
 
-  private async rebindToCurrentProvider(chat: ActiveChat): Promise<void> {
-    return this.modelControl.rebindToCurrentProvider(chat);
+  private ensureSessionModel(chat: ActiveChat, choice?: { model: string; provider: string }): Promise<void> {
+    return this.modelControl.ensureSessionModel(chat, choice?.model, choice?.provider);
   }
 
   private applyThinkingLevel(chat: ActiveChat, level: string): void {
@@ -291,7 +301,7 @@ export class AgentService {
   async runWorker(
     projectPath: string,
     prompt: string,
-    _mainWindow: BrowserWindow,
+    _mainWindow?: BrowserWindow,
   ): Promise<{ runId: string }> {
     this.assertAcceptingWork();
     const runId = `run-${++this.runCounter}`;
@@ -453,7 +463,7 @@ export class AgentService {
     }
     for (const id of ownedIds) backgroundShellRegistry.stopBySession(id);
     abortDelegations(parentId, "revoke");
-    await closeMcpContexts([...ownedIds]);
+    await Promise.all([closeMcpContexts([...ownedIds]), stopOwnedWindowsCommands([...ownedIds])]);
     // 切档不中止主会话正在跑的回合——用户 2026-09-18 明确要求「切换权限不打断回答」。
     // 这里曾按「降级后继续跑等于绕过刚做的收紧」在中止一行（原判据 chat.status !== "idle" 因字段恒 idle 从未生效），
     // 已按用户口径移除；不要加回来。旧权限执行上下文的撤销仍由下面 revokeWindowsExecutionOwners 与停后台任务承担。
@@ -512,6 +522,15 @@ export class AgentService {
 
 // ── Chat（长生命周期会话） ─────────────────────────
 
+  private async waitForSessionStart(sessionId: string): Promise<void> {
+    while (this.dispatchingQueueSessions.has(sessionId) || this.startingSessionPromises.has(sessionId)) {
+      const pendingDispatch = this.dispatchingQueueSessions.get(sessionId);
+      if (pendingDispatch) await pendingDispatch.catch(() => null);
+      const pendingStart = this.startingSessionPromises.get(sessionId);
+      if (pendingStart) await pendingStart.catch(() => null);
+    }
+  }
+
   /**
    * 发送聊天消息。如果 resumeSessionId 对应的会话已活跃 → 继续在该 session 上 prompt；
    * 否则创建新会话。
@@ -522,7 +541,7 @@ export class AgentService {
     resumeSessionId: string | null,
     permissionMode: string | undefined,
     _mainWindow: BrowserWindow | undefined,
-    model?: string,
+    model?: string | { model: string; provider: string },
     isDesigner?: boolean,
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
     thinkingLevel?: string,
@@ -536,13 +555,18 @@ export class AgentService {
     sandboxDraftKey?: string,
     sandboxStatusToOrigin?: (data: { sessionId: string; tabId?: string; state: import("./sandbox/windows-session-prewarm").WindowsPreparationStatus; error?: string; preparationId: string }) => void,
     queuedDelivery?: QueuedChatMessage,
+    requireIdle = false,
   ): Promise<{ chatId: string; sessionId: string }> {
-    if (resumeSessionId) await waitForSessionPermissionTransition(resumeSessionId);
+    if (resumeSessionId) {
+      await waitForSessionPermissionTransition(resumeSessionId);
+      if (!queuedDelivery) await this.waitForSessionStart(resumeSessionId);
+    }
     this.assertAcceptingWork();
     if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
     const resolvedPath = path.resolve(resolveHome(projectPath));
     if (resumeSessionId) {
       if (this.startingSessions.has(resumeSessionId) || this.mutatingSessions.has(resumeSessionId)) {
+        if (queuedDelivery) return { chatId: this.findActiveChat(resumeSessionId)?.chatId ?? "", sessionId: resumeSessionId };
         throw new Error("会话正在处理另一项操作，请稍后重试");
       }
       this.startingSessions.add(resumeSessionId);
@@ -550,6 +574,7 @@ export class AgentService {
     let finishSend!: () => void;
     const sending = new Promise<void>(resolve => { finishSend = resolve; });
     this.pendingSends.set(sending, resolvedPath);
+    if (resumeSessionId) this.startingSessionPromises.set(resumeSessionId, sending);
     try {
       const ready=onSessionReady ?? creationSessionReady({finishCreation:(...args)=>finishCreationOwnership(this.store,...args)},resolvedPath,resumeSessionId,systemPayload);
       const handoff=()=>{if(ready)ready();else releaseCreationOwnership(this.store,resolvedPath);};
@@ -568,13 +593,25 @@ export class AgentService {
       if (resumeSessionId) {
         await this.activationPromises.get(resumeSessionId)?.catch(() => null);
         this.assertAcceptingWork();
+        if (requireIdle && this.isSessionRunning(resumeSessionId)) {
+          throw new Error("目标会话正在回复，请稍后重新执行");
+        }
         const inFlight = this.findActiveChat(resumeSessionId);
         const guidance = inFlight && this.pendingQueueGuidance.get(inFlight);
-        if (guidance && inFlight?.abortController.signal.aborted) {
+        if (guidance && inFlight?.abortController?.signal.aborted) {
           const settled = await waitForAbortSettlement(Promise.resolve(), guidance, ABORT_SETTLEMENT_TIMEOUT_MS);
           if (!settled) throw new Error("上一轮仍未结束，请稍后重试");
         }
+        if (!queuedDelivery && inFlight?.session && !inFlight.minimal && !this.closingChats.has(inFlight.chatId)
+          && !inFlight.abortController?.signal.aborted && inFlight.session.isStreaming && this.activePromptSessions.has(resumeSessionId)) {
+          // 手动发送在途遇到队列刚启动的回合 → 转为插话，避免拒发或挤掉消息
+          await inFlight.session.steer(message, images as any);
+          return { chatId: inFlight.chatId, sessionId: inFlight.sessionId };
+        }
         if (inFlight?.promptDone && this.activePromptSessions.has(resumeSessionId)) {
+          if (queuedDelivery) {
+            return { chatId: inFlight.chatId, sessionId: resumeSessionId };
+          }
           // sendMessage 是新回合入口；运行中的插话走单独的 steer IPC。
           // 等上轮完整结算（含预处理期的补中止），避免两个 prompt 抢同一会话。
           const settled = await waitForAbortSettlement(Promise.resolve(), inFlight.promptDone, ABORT_SETTLEMENT_TIMEOUT_MS);
@@ -601,18 +638,19 @@ export class AgentService {
         const existing = this.findActiveChat(resumeSessionId);
         if (existing?.rebuildToolsOnNextMessage && existing.session && !existing.session.isStreaming) {
           await disposePiSession(existing.session);
+          releaseSessionMapping(existing.tempSessionId);
           this.activeChats.delete(existing.chatId);
           console.log(`[agent] 权限从只读放宽，重建会话工具集 ${resumeSessionId}`);
         }
         // 按需激活的历史操作会话（minimal，无工具/系统提示）不能用于对话——丢弃后用完整配置重建
         else if (existing?.minimal) {
           if (existing.session) await disposePiSession(existing.session);
+          releaseSessionMapping(existing.tempSessionId);
           this.activeChats.delete(existing.chatId);
           console.log(`[agent] 丢弃按需激活的会话 ${existing.chatId}，按完整配置重建`);
         } else if (existing && existing.session) {
-          // 供应商统一到全局 current（2026-10-29）：复用的会话若还绑着旧供应商（切供应商时它正在输出、
-          // 或当时新供应商没有可回退的模型），发消息前必须纠正——否则请求会静默打到旧供应商
-          await this.rebindToCurrentProvider(existing);
+          const choice = typeof model === "object" ? model : undefined;
+          await this.ensureSessionModel(existing, choice);
           this.assertAcceptingWork();
           // 应用思考等级(prompt 前同步设置,与新建分支一致)——前端切等级不再立即 IPC,
           // 等级统一随发送应用,消除"切等级 IPC 与发送 IPC 并发"的 SDK 竞态窗口
@@ -639,15 +677,14 @@ export class AgentService {
 
       // 新会话
       const chatId = `chat-${++this.chatCounter}`;
-      // 恢复旧会话时优先用它自己记过的模型名（cache），在当前供应商下解析；
-      // 没有记录就用当前供应商的默认模型——供应商始终跟随全局，见 getModel 注释
-      const cachedModel = resumeSessionId ? readCache(resumeSessionId)?.model : undefined;
+      const cached = resumeSessionId ? readCache(resumeSessionId) : null;
+      const provider = typeof model === "object" ? model.provider : cached?.provider;
+      const preferred = typeof model === "object" ? model.model : model ?? cached?.model;
       this.assertAcceptingWork();
-      const piModel = await this.getModel(this.store, model ?? cachedModel);
+      const piModel = await this.getModel(this.store, preferred, provider);
       this.assertAcceptingWork();
-      // 恢复旧会话也一样要解析到模型：解析不到就不能拿 JSONL 里的旧模型顶上——
-      // 那是旧供应商的模型，会把请求发回去（供应商已统一为全局 current）
       if (!piModel) {
+        if (provider) throw new Error("本会话的供应商或模型不可用，请重新选择模型");
         throw new Error(resumeSessionId ? "当前供应商没有可用模型，请在设置里配置" : "未配置 AI 模型，请在设置中配置 API");
       }
 
@@ -733,7 +770,6 @@ export class AgentService {
               return resumePiSession({
                 cwd: resolvedPath,
                 agentDir: this.getAgentDir(),
-                // 总是按当前供应商解析（JSONL 里记的是旧供应商/旧模型，直接沿用会把请求发回去）
                 model: piModel ?? undefined,
                 thinkingLevel: thinkingLevel as Parameters<typeof resumePiSession>[0]["thinkingLevel"],
                 store: this.store,
@@ -808,7 +844,8 @@ export class AgentService {
           if (tmp?.permissionMode !== undefined) migrate.permissionMode = tmp.permissionMode;
           if (tmp?.thinkingLevel !== undefined) migrate.thinkingLevel = tmp.thinkingLevel;
           if (tmp?.memoryMode !== undefined) migrate.memoryMode = tmp.memoryMode;
-          writeCache(session.sessionId, migrate);
+          const selected = session.model ?? piModel;
+          writeCache(session.sessionId, { ...migrate, model: selected.id, provider: selected.provider });
         }
 
         const created: ActiveChat = {
@@ -859,11 +896,10 @@ export class AgentService {
       // 显示并显式传递会话选择；首次恢复绝不能先用全局默认覆盖这两个值。
       if (resumeSessionId) {
         writeCache(resumeSessionId, {
-          ...(session.model ? { model: session.model.id } : {}),
+          ...(session.model ? { model: session.model.id, provider: session.model.provider } : {}),
           thinkingLevel: session.thinkingLevel,
         });
         if (session.model) {
-          // 必须带上 provider：恢复时会按当前供应商重解析模型，UI 的供应商显示要一起跟上
           broadcast("agent:model-changed", { sessionId: resumeSessionId, provider: session.model.provider, model: session.model.id });
         }
         this.broadcastThinkingLevel(chat);
@@ -892,8 +928,13 @@ export class AgentService {
       return { chatId, sessionId: chat.sessionId };
     } finally {
       this.pendingSends.delete(sending);
+      if (resumeSessionId) {
+        if (this.startingSessionPromises.get(resumeSessionId) === sending) {
+          this.startingSessionPromises.delete(resumeSessionId);
+        }
+        this.startingSessions.delete(resumeSessionId);
+      }
       finishSend();
-      if (resumeSessionId) this.startingSessions.delete(resumeSessionId);
     }
   }
 
@@ -946,13 +987,7 @@ export class AgentService {
   }
 
   private bufferEvent(key: string, event: PiChatEvent, eventSequence: number): void {
-    let buf = this.streamBuffer.get(key);
-    if (!buf) {
-      buf = [];
-      this.streamBuffer.set(key, buf);
-    }
-    buf.push({ ...event, eventSequence });
-    if (buf.length > 500) buf.splice(0, buf.length - 500);
+    this.streamBuffer.push(key, { ...event, eventSequence });
   }
 
   getBufferedStream(sessionId: string): unknown[] {
@@ -983,16 +1018,16 @@ export class AgentService {
     return this.modelControl.refreshActiveSessionsModel();
   }
 
-  async getModelThinkingSupport(modelId: string): Promise<string[] | null> {
-    return this.modelControl.getModelThinkingSupport(modelId);
+  async getModelThinkingSupport(modelId: string, provider?: string): Promise<string[] | null> {
+    return this.modelControl.getModelThinkingSupport(modelId, provider);
   }
 
   getThinkingInfo(sessionId: string): { level?: string; available?: string[] } | null {
     return this.modelControl.getThinkingInfo(sessionId);
   }
 
-  async setModel(sessionId: string, modelName: string): Promise<void> {
-    return this.modelControl.setModel(sessionId, modelName);
+  async setModel(sessionId: string, modelName: string, provider?: string): Promise<void> {
+    return this.modelControl.setModel(sessionId, modelName, provider);
   }
 
   async killChat(chatId: string): Promise<void> {
@@ -1009,6 +1044,7 @@ export class AgentService {
       if (stopped.stopTimedOut) throw new Error("会话尚未停止，已保留会话，请稍后重试");
       this.activeChats.delete(chatId);
       this.cancelReclaim(chat.sessionId);
+      releaseSessionMapping(chat.tempSessionId);
       if (chat.session) await disposePiSession(chat.session);
       clearPendingAsks(chat.sessionId);
       // 会话已关，没人再读这份补看缓冲——留着等于把工具结果正文永久压在内存里
@@ -1036,7 +1072,7 @@ export class AgentService {
   /** 关闭标签后保留两分钟；运行中的回合、委派和后台命令完成后才回收。 */
   reclaimChat(sessionId: string): void {
     const chat = this.findActiveChat(sessionId);
-    if (!chat?.session) return;
+    if (!chat?.session || this.shuttingDown) return;
     if (this.reclaims.has(sessionId)) return;
     const timer = setTimeout(() => this.finishReclaim(sessionId), 2 * 60 * 1000);
     this.reclaims.set(sessionId, timer);
@@ -1145,6 +1181,8 @@ export class AgentService {
   }
 
   async steer(sessionId: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>): Promise<void> {
+    // 若队列自动发送或新回合启动正在准备中，先等它完成 launchPrompt，避免抢占并挤掉在途消息
+    await this.waitForSessionStart(sessionId);
     // 插话 = 软打断：Mint 响应新消息,运行中的子 Agent 继续后台执行（对齐 cc 实测行为）
     const chat = this.findActiveChat(sessionId);
     if (!chat?.session) return;
@@ -1155,8 +1193,16 @@ export class AgentService {
     // 会话实际空闲时 steer 只入队不落盘(Pi agent core 的 steering 队列仅在回合循环内消费,
     // 空闲入队永不投递→"消息发出去了但 SDK 没落盘没响应")→ 改走正常发送路径
     if (!chat.session.isStreaming) {
-      this.launchPrompt(chat.session, chat.sessionId, chat.chatId, text, chat, images);
-      return;
+      if (!this.activePromptSessions.has(sessionId)) {
+        this.launchPrompt(chat.session, chat.sessionId, chat.chatId, text, chat, images);
+        return;
+      }
+      // 回合刚启动（preflight）或刚收尾（finally）：等待收尾确认，绝不与 activePromptSessions 并发 launchPrompt
+      await Promise.race([chat.promptDone ?? Promise.resolve(), new Promise(resolve => setTimeout(resolve, 50))]);
+      if (!this.activePromptSessions.has(sessionId) && !chat.session.isStreaming) {
+        this.launchPrompt(chat.session, chat.sessionId, chat.chatId, text, chat, images);
+        return;
+      }
     }
     // isStreaming=true 但 EM 无进行中回合 → SDK 残留（如超时中断后 isStreaming 未复位，
     // 实际回合已死）→ 强制 abort 复位，再走正常发送，避免消息入队永不消费
@@ -1324,7 +1370,20 @@ export class AgentService {
     return true;
   }
 
-  private async dispatchQueuedMessage(sessionId: string, item: QueuedChatMessage, guide: boolean): Promise<boolean> {
+  private dispatchQueuedMessage(sessionId: string, item: QueuedChatMessage, guide: boolean): Promise<boolean> {
+    const task = this.runDispatchQueuedMessage(sessionId, item, guide);
+    if (!guide) {
+      this.dispatchingQueueSessions.set(sessionId, task);
+      void task.finally(() => {
+        if (this.dispatchingQueueSessions.get(sessionId) === task) {
+          this.dispatchingQueueSessions.delete(sessionId);
+        }
+      });
+    }
+    return task;
+  }
+
+  private async runDispatchQueuedMessage(sessionId: string, item: QueuedChatMessage, guide: boolean): Promise<boolean> {
     this.publishChatQueue(sessionId);
     try {
       await waitForSessionPermissionTransition(sessionId);
@@ -1364,6 +1423,11 @@ export class AgentService {
         item.projectPath, item.prompt, sessionId, undefined, undefined, undefined, undefined, item.images,
         undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, item,
       );
+      if (this.chatQueue.owns(sessionId, item)) {
+        // 手动发送抢先占用了新回合 → 退回队列，等待本轮结束后再自动发送
+        if (this.chatQueue.settle(sessionId, item, false)) this.publishChatQueue(sessionId, false);
+        return false;
+      }
       return true;
     } catch (error) {
       if (this.chatQueue.settle(sessionId, item, false)) {
@@ -1401,7 +1465,7 @@ export class AgentService {
       return null;
     }
     const cached = readCache(sessionId);
-    const piModel = await this.getModel(this.store, cached?.model);
+    const piModel = await this.getModel(this.store, cached?.model, cached?.provider);
     this.assertAcceptingWork();
     // 历史编辑操作（撤回/移出上下文）不应因原供应商已删除而无法打开会话。
     // SDK 的 summarize:false 树导航可在无模型会话上运行；真正重发时再由 sendMessage 校验模型。
@@ -1428,6 +1492,7 @@ export class AgentService {
       abortController: new AbortController(),
       projectPath,
       currentModel: cached?.model,
+      provider: cached?.provider,
       firstUserMessage: "",
       assistantUuid: randomUUID(),
       eventBuffer: [],
@@ -1460,6 +1525,15 @@ export class AgentService {
   }
 
   /** 只读会话创建时不会连接 MCP；放宽后在下一条消息前重建会话工具集。 */
+  sendScheduledMessage(projectPath: string, message: string, sessionId: string): Promise<{ chatId: string; sessionId: string }> {
+    return this.sendMessage(projectPath, message, sessionId, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, true);
+  }
+
+  scheduleWebToolRebuild(): void {
+    for (const chat of this.activeChats.values()) chat.rebuildToolsOnNextMessage = true;
+  }
+
   schedulePermissionToolRebuild(sessionId: string, closeWhenIdle = false): void {
     const chat = this.findActiveChat(sessionId);
     if (!chat) return;
@@ -1516,6 +1590,8 @@ export class AgentService {
       clearPendingAsks(chat.sessionId);
       broadcast("agent:exit", { runId: id, sessionId: chat.sessionId, code: -1 });
     }
+    for (const timer of this.reclaims?.values() ?? []) clearTimeout(timer);
+    this.reclaims?.clear();
     this.activeChats.clear();
     for (const [id, run] of this.activeRuns) {
       run.abortController.abort();

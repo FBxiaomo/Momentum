@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useId } from "react";
 import { createPortal } from "react-dom";
+import { navigateMenu, useAnchoredPanel } from "./ui/menu";
 
 export interface SelectOption {
   value: string;
@@ -13,7 +14,7 @@ interface SelectProps {
   "aria-describedby"?: string;
   value: string;
   onChange: (value: string) => void;
-  options: SelectOption[];
+  options: readonly SelectOption[];
   className?: string;
   /** block 模式:触发器撑满 + input 样式(表单字段用),否则紧凑 inp-sel */
   block?: boolean;
@@ -26,62 +27,25 @@ interface SelectProps {
   borderless?: boolean;
 }
 
-const MAX_PANEL_H = 280;
-
 /** 自绘下拉选择：触发器 + fixed 面板（与 ContextMenu 同风格），点击外部/Escape/失焦关闭 */
 export function Select({ id, "aria-describedby": describedBy, value, onChange, options, className, block, placeholder, disabled, align = "left", borderless = false }: SelectProps): JSX.Element {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number; minWidth: number } | null>(null);
+  const generatedId = useId();
+  const triggerId = id ?? generatedId;
+  const panelId = useId();
+  const close = () => setOpen(false);
+  const focusTrigger = () => ref.current?.focus({ preventScroll: true });
+  const toggle = () => { if (options.length) setOpen(current => !current); };
 
-  const close = () => { setOpen(false); setPos(null); };
-  const focusTrigger = () => ref.current?.querySelector("button")?.focus();
-
+  useAnchoredPanel(open, ref, panelRef, align === "center" ? "center" : "start");
   useEffect(() => {
-    if (open) {
-      const selected = panelRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
-      (selected ?? panelRef.current?.querySelector<HTMLButtonElement>("button"))?.focus();
-    }
-  }, [open]);
-
-  // 打开时计算 fixed 坐标：先按触发器左缘定位；minWidth 用触发器宽度（fixed 元素 min-w-full 会解析为视口宽度）
-  const toggle = () => {
-    // 无选项时不展开:空面板只剩上下边框,渲染成一条横线(如自定义供应商未添加模型时)
-    if (options.length === 0) return;
-    setOpen((o) => {
-      if (!o && ref.current) {
-        const r = ref.current.getBoundingClientRect();
-        setPos({ left: align === "center" ? r.left + r.width / 2 : r.left, top: r.bottom + 4, minWidth: r.width });
-      }
-      return !o;
-    });
-  };
-
-  // 面板渲染后测量实际尺寸修正位置：
-  // ① 右缘超出视口 → 左移（保持右缘贴边，且与按钮左缘脱开最少）
-  // ② 底部空间不足 → 向上弹出（菜单在窗口底部工具栏，向下会被截断）
-  useEffect(() => {
-    if (!open || !pos || !panelRef.current) return;
-    const rect = panelRef.current.getBoundingClientRect();
-    const r = ref.current?.getBoundingClientRect();
-    if (!r) return;
-    let nextLeft = pos.left;
-    let nextTop = pos.top;
-    if (align === "center" && rect.left < 8) {
-      nextLeft = rect.width / 2 + 8;
-    } else if (align === "center" && rect.right > window.innerWidth - 8) {
-      nextLeft = window.innerWidth - rect.width / 2 - 8;
-    } else if (rect.right > window.innerWidth - 8) {
-      nextLeft = window.innerWidth - rect.width - 8;
-    }
-    if (rect.bottom > window.innerHeight) {
-      nextTop = Math.max(4, r.top - rect.height - 4);
-    }
-    if (nextLeft !== pos.left || nextTop !== pos.top) {
-      setPos({ ...pos, left: nextLeft, top: nextTop });
-    }
-  }, [align, open, pos]);
+    if (!open) return;
+    if (disabled || !options.length) { close(); return; }
+    const selected = panelRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
+    (selected ?? panelRef.current?.querySelector("button"))?.focus();
+  }, [open, disabled, options.length]);
 
   // 点击外部 / Escape / 失焦关闭
   // 注意:面板 Portal 到 body,须把 panelRef 也视为内部——否则点击面板 option 会先触发
@@ -108,9 +72,11 @@ export function Select({ id, "aria-describedby": describedBy, value, onChange, o
   const current = options.find((o) => o.value === value);
 
   return (
-    <div ref={ref} className={`relative ${block ? "w-full" : "inline-block"} ${className ?? ""}`}>
+    <div className={`relative ${block ? "w-full" : "inline-block"} ${className ?? ""}`}>
       <button
-        id={id}
+        ref={ref}
+        id={triggerId}
+        aria-controls={open ? panelId : undefined}
         type="button"
         aria-describedby={describedBy}
         aria-haspopup="listbox"
@@ -131,43 +97,35 @@ export function Select({ id, "aria-describedby": describedBy, value, onChange, o
           {current?.icon && <img src={current.icon} className="w-3.5 h-3.5 shrink-0 object-contain" alt="" />}
           <span className={block ? "truncate" : "truncate max-w-[160px]"}>{current?.label ?? placeholder ?? value}</span>
         </span>
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 text-text-secondary ${block ? "" : ""}`}><path d="M2 3.5l3 3 3-3" /></svg>
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="md-select-arrow shrink-0" aria-hidden="true"><path d="M2 3.5l3 3 3-3" /></svg>
       </button>
-      {open && pos && createPortal(
+      {open && createPortal(
         <div
           ref={panelRef}
           role="listbox"
-          aria-labelledby={id}
-          onKeyDown={(event) => {
-            const buttons = Array.from(panelRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []);
-            const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-            const next = event.key === "ArrowDown" ? (index + 1) % buttons.length
-              : event.key === "ArrowUp" ? (index - 1 + buttons.length) % buttons.length
-              : event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : -1;
-            if (next >= 0) { event.preventDefault(); buttons[next]?.focus(); }
+          id={panelId}
+          aria-labelledby={triggerId}
+          onKeyDown={event => {
+            if (event.key === "Tab") { close(); focusTrigger(); return; }
+            navigateMenu(event);
           }}
-          className={`em-menu-enter fixed z-dropdown w-max py-0 overflow-hidden rounded-[var(--radius-lg)] bg-surface-elevated shadow-xl ${borderless ? "" : "border border-border"}`}
-          style={{ left: pos.left, top: pos.top, minWidth: pos.minWidth, maxHeight: MAX_PANEL_H, transform: align === "center" ? "translateX(-50%)" : undefined }}
+          className={`md-menu md-select-options fixed z-dropdown no-drag ${borderless ? "is-borderless" : ""}`}
         >
-          <div className="overflow-y-auto" style={{ maxHeight: MAX_PANEL_H }}>
-            {options.map((o) => (
-              <button
-                key={o.value}
-                type="button"
-                role="option"
-                aria-selected={o.value === value}
-                className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left transition-colors ${
-                  o.value === value
-                    ? "bg-accent-bg text-accent font-medium"
-                    : "text-text-primary hover:bg-surface-hover"
-                }`}
-                onClick={() => { onChange(o.value); close(); focusTrigger(); }}
-              >
-                {o.icon && <img src={o.icon} className="w-3.5 h-3.5 shrink-0 object-contain" alt="" />}
-                <span className="truncate">{o.label}</span>
-              </button>
-            ))}
-          </div>
+          {options.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              role="option"
+              aria-selected={o.value === value}
+              tabIndex={-1}
+              className="md-menu-item"
+              onClick={() => { onChange(o.value); close(); focusTrigger(); }}
+            >
+              {o.icon && <img src={o.icon} className="w-3.5 h-3.5 shrink-0 object-contain" alt="" />}
+              <span className="min-w-0 flex-1 truncate">{o.label}</span>
+              <span className="md-option-check" aria-hidden="true" />
+            </button>
+          ))}
         </div>,
         document.body
       )}

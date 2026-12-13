@@ -22,23 +22,23 @@ function deps(tree: Record<string, string[]>, times: Record<string, number>): To
 
 it("claude 用路径编码作目录名", () => {
   expect(claudeProjectDir("/home/me", "/Users/tester/projects/sample-app")).toBe(
-    "/home/me/.claude/projects/-Users-tester-projects-sample-app",
+    path.join("/home/me", ".claude", "projects", "-Users-tester-projects-sample-app"),
   );
 });
 
 it("按日期目录扫描 codex 会话，只取最近 N 天", () => {
-  const today = path.join("/h/.codex/sessions/2026/11/16");
-  const yesterday = path.join("/h/.codex/sessions/2026/11/15");
+  const today = path.join("/h", ".codex", "sessions", "2026", "11", "16");
+  const yesterday = path.join("/h", ".codex", "sessions", "2026", "11", "15");
   const probe = deps(
     { [today]: ["rollout-a.jsonl"], [yesterday]: ["rollout-b.jsonl", "readme.txt"] },
     {
-      [`${today}/rollout-a.jsonl`]: NOW - 1000,
-      [`${yesterday}/rollout-b.jsonl`]: NOW - DAY,
+      [path.join(today, "rollout-a.jsonl")]: NOW - 1000,
+      [path.join(yesterday, "rollout-b.jsonl")]: NOW - DAY,
     },
   );
   const hits = listToolSessions({ home: "/h", projectPath: "/p", days: 2, now: NOW }, probe);
   expect(hits.map((hit) => hit.tool)).toEqual(["codex", "codex"]);
-  expect(hits[0]!.file).toContain("2026/11/16");
+  expect(hits[0]!.file).toContain(path.join("2026", "11", "16"));
   expect(hits.every((hit) => hit.file.endsWith(".jsonl"))).toBe(true);
 });
 
@@ -46,7 +46,7 @@ it("同时收集 claude 的项目目录，并按时间倒序取前 5 条", () =>
   const dir = claudeProjectDir("/h", "/p/x");
   const probe = deps(
     { [dir]: ["s1.jsonl", "s2.jsonl"] },
-    { [`${dir}/s1.jsonl`]: NOW - 2 * DAY, [`${dir}/s2.jsonl`]: NOW - 3 * 3600_000 },
+    { [path.join(dir, "s1.jsonl")]: NOW - 2 * DAY, [path.join(dir, "s2.jsonl")]: NOW - 3 * 3600_000 },
   );
   probe.projectOf=()=>"/p/x";
   const hits = listToolSessions({ home: "/h", projectPath: "/p/x", days: 1, now: NOW }, probe);

@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ensureSandbox, releaseSandbox, wrapForSandbox } from "./manager";
 import { createExecutionContext } from "../permission/execution-context";
 
-describe("执行策略真实 I/O", () => {
+// 第 55 行声明本文件只覆盖 shell 规格（darwin/linux）的真实 OS 沙盒行为
+describe.skipIf(process.platform === "win32")("执行策略真实 I/O", () => {
   // 放项目内的 `temp/`（已 gitignore），**不能用 os.tmpdir()**。
   //
   // 两件约束一起决定这个位置：

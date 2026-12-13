@@ -617,6 +617,10 @@ export default function App(): React.ReactElement {
     frameRunning={frameRunning} frameResult={frameResult} previousFrameResult={previousFrameResult} computerResources={computerResources} onFrameDiagnostic={startFrameDiagnostic}
     themeMode={themeMode} onThemeMode={setThemeMode}
     onDiagnose={() => client ? client.command('project.listOpen') : Promise.reject(new Error('电脑尚未连接'))}
+    mlinDocuments={client ? {
+      list: () => client.command('mlin.documents.list'),
+      read: (projectId, paths) => client.command('mlin.documents.read', { projectId, data: { paths } }),
+    } : undefined}
     onBack={() => setPage('home')} onRepair={() => setPage('scanner')} onForget={forgetPc} />;
   else if (page === 'projects') content = <ProjectsScreen projects={projects} statusLabel={statusLabel}
     onBack={() => setPage('home')} onOpenProject={(item) => void refreshSessions(item)} />;

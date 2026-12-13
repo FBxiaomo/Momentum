@@ -2,6 +2,8 @@ export const PROTOCOL_VERSION = 1 as const;
 
 export type PermissionMode = 'readonly' | 'standard' | 'full';
 export type CommandName =
+  | 'mlin.documents.list'
+  | 'mlin.documents.read'
   | 'project.listOpen'
   | 'diagnostic.sample'
   | 'project.list'

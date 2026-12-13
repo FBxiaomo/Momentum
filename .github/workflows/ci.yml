@@ -14,6 +14,11 @@ on:
   pull_request:
     paths-ignore: ['**/*.md', 'docs/**']
 
+# Lockfiles may contain developer mirror URLs. Keep package integrity pins.
+env:
+  npm_config_replace_registry_host: always
+  npm_config_registry: https://registry.npmjs.org/
+
 permissions:
   contents: read
 

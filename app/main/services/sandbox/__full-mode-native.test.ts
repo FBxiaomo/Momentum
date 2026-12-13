@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createExecutionContext } from "../permission/execution-context";
+import { WINDOWS_SANDBOX_ENABLED } from "../../../shared/windows-sandbox";
 
 /**
  * 三档 → 沙盒路由的守卫（2026-09-17 甲方案定案）。
@@ -54,7 +55,9 @@ import { buildExecutionPolicy } from "../permission/access-policy";
 const WS = path.join(process.cwd(), "temp", "sandbox-mode-routing-test");
 const ctx = (mode: "readonly" | "standard" | "full") => createExecutionContext(WS, mode);
 
-describe("三档 → 沙盒路由", () => {
+const SANDBOX_ACTIVE = process.platform !== "win32" || WINDOWS_SANDBOX_ENABLED;
+
+describe.skipIf(!SANDBOX_ACTIVE)("三档 → 沙盒路由", () => {
   beforeEach(async () => { await releaseSandbox(); });
 
   it("完全访问：命令原样执行，不调 srt、不出现 sandbox-exec", async () => {
@@ -134,7 +137,7 @@ describe("三档 → 沙盒路由", () => {
 });
 
 describe("沙盒豁免（兼容性兜底）", () => {
-  it("浏览器 / 容器类命令不进沙盒，且必须带可见的豁免原因", async () => {
+  it.skipIf(!SANDBOX_ACTIVE)("浏览器 / 容器类命令不进沙盒，且必须带可见的豁免原因", async () => {
     for (const command of ["open https://example.com", "npx playwright test", "docker compose up -d"]) {
       const spec = await wrapForSandbox(command, { context: ctx("standard") });
       expect(spec.exemptReason, command).toBeTruthy();
@@ -215,7 +218,7 @@ describe("网络面（过去是 allow network* 全放）", () => {
     }
   });
 
-  it("沙盒配置带白名单 + strictAllowlist（未知域名直接拒绝，不落回调）", () => {
+  it.skipIf(!SANDBOX_ACTIVE)("沙盒配置带白名单 + strictAllowlist（未知域名直接拒绝，不落回调）", () => {
     // ⚠️ 直接读 buildExecutionPolicy 的产物，不用 `ensureSandbox` + mock 记录：
     // ensureSandbox 幂等（已 ok 就不再 init），靠"最后一次 init 的记录"会读到旧配置 ——
     // 那样断言会**永远绿**（改坏了也不红，实测过）。

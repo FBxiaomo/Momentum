@@ -64,17 +64,33 @@ export function turnFileChangeRows(
   return rows;
 }
 
-export function TurnFileChangesCard({ root, sessionId, record }: {
+export function TurnFileChangesCard({ root, sessionId, record, summaryOnly = false, onOpenFile }: {
   root: string;
   sessionId: string;
   record: TurnFileChangeSummary;
+  summaryOnly?: boolean;
+  onOpenFile?: (path: string, name: string) => void;
 }) {
   useUiLocale();
+  const [restored, setRestored] = useState<string[]>([]);
+  const [notice, setNotice] = useState("");
+  const [pending, setPending] = useState(false);
+  async function undo(file?: string) {
+    setPending(true);
+    try {
+      const count = await window.electronAPI.turnFileChanges?.undo(root, sessionId, record.id, file);
+      if (count) {
+        setRestored(old => file ? [...old, file] : record.files.map(f => f.path));
+        setNotice(uiText("turnFileChanges.restored", { v0: count }));
+      }
+    } catch (error) { setNotice(String(error)); }
+    finally { setPending(false); }
+  }
   const filesId = useId();
   const [expanded, setExpanded] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [diffs, setDiffs] = useState<ReadonlyMap<string, string>>();
-  const hasDiff = record.files.some(file => file.hasDiff);
+  const hasDiff = !summaryOnly && record.files.some(file => file.hasDiff);
   useEffect(() => {
     const api = window.electronAPI?.turnFileChanges;
     if (!expanded || !hasDiff || !api) return;
@@ -91,18 +107,21 @@ export function TurnFileChangesCard({ root, sessionId, record }: {
   const title = uiText(record.source === "delegated" ? "turnFileChanges.delegatedTitle" : "turnFileChanges.title", { v0: record.files.length });
   const added = record.files.reduce((sum, file) => sum + (file.added ?? 0), 0);
   const removed = record.files.reduce((sum, file) => sum + (file.removed ?? 0), 0);
-  const partial = record.truncated || record.files.some(file => file.added === null || file.removed === null);
+  const partial = record.truncated || record.files.some(file =>
+    file.added === null || file.removed === null || (!file.hasDiff && file.added + file.removed > 0));
   const visibleFiles = showAll ? record.files : record.files.slice(0, FILE_PREVIEW_LIMIT);
   const hiddenCount = record.files.length - FILE_PREVIEW_LIMIT;
 
   return (
-    <section aria-label={title} className="mx-[var(--chat-content-inset)] mt-2 min-w-0 rounded-[var(--radius-lg)] border border-border bg-surface-alt/50 text-sm">
+    <section aria-label={title} className="ml-[var(--chat-content-inset)] mr-[var(--chat-content-inset-right)] mt-2 min-w-0 rounded-[var(--radius-lg)] border border-border bg-surface-alt/50 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="font-medium">{title}</span>
-          <span className="tabular-nums text-xs"><span className="text-success">+{added}</span>{" "}<span className="text-danger">−{removed}</span></span>
+          {!summaryOnly && <span className="tabular-nums text-xs"><span className="text-success">+{added}</span>{" "}<span className="text-danger">−{removed}</span></span>}
           {partial && <span className="text-xs text-text-muted">{uiText("turnFileChanges.partial")}</span>}
         </div>
+        {!summaryOnly && expanded && !restored.length && !record.truncated && record.files.every(f => f.canUndo) &&
+          <button type="button" disabled={pending} className="text-xs text-accent hover:underline" onClick={() => void undo()}>{uiText("turnFileChanges.undoAll")}</button>}
         {hasDiff && (
           <button type="button" aria-controls={filesId} aria-expanded={expanded}
             className="rounded-[var(--radius-sm)] px-2 py-1 text-xs text-accent hover:bg-accent-bg focus-visible:outline focus-visible:outline-accent"
@@ -111,19 +130,29 @@ export function TurnFileChangesCard({ root, sessionId, record }: {
           </button>
         )}
       </div>
+      {notice && <p role="status" className="px-3 pb-2 text-xs break-words">{notice}</p>}
       <ul id={filesId} className="divide-y divide-border border-t border-border">
         {visibleFiles.map(file => {
-          const diff = expanded ? diffs?.get(file.path) : undefined;
+          const showDiff = hasDiff && expanded;
+          const diff = showDiff ? diffs?.get(file.path) : undefined;
+          const separator = root.includes("\\") ? "\\" : "/";
+          const parts = file.path.split(/[\\/]/);
+          const canOpen = !!root && file.kind !== "deleted" && parts.every(part => part && part !== "." && part !== ".." && !part.includes(":"));
           return (
             <li key={file.path} className="min-w-0 px-3 py-1.5">
               <div className="flex items-center gap-2 text-xs">
-                <span className="min-w-0 flex-1 truncate" title={file.path}>{file.path}</span>
+                {showDiff && file.canUndo && !restored.includes(file.path) &&
+                  <button type="button" disabled={pending} className="text-accent hover:underline" onClick={() => void undo(file.path)}>{uiText("turnFileChanges.undo")}</button>}
+                {summaryOnly && onOpenFile && canOpen
+                  ? <button type="button" className="min-w-0 flex-1 truncate rounded text-left text-link hover:underline focus-visible:outline focus-visible:outline-accent"
+                      title={file.path} onClick={() => onOpenFile(`${root.replace(/[\\/]+$/, "")}${separator}${parts.join(separator)}`, parts.at(-1)!)}>{file.path}</button>
+                  : <span className="min-w-0 flex-1 truncate" title={file.path}>{file.path}</span>}
                 <span className="shrink-0 text-text-muted">{uiText(`turnFileChanges.kind.${file.kind}`)}</span>
-                {file.added !== null && file.removed !== null && (
+                {!summaryOnly && file.added !== null && file.removed !== null && (
                   <span className="shrink-0 tabular-nums"><span className="text-success">+{file.added}</span>{" "}<span className="text-danger">−{file.removed}</span></span>
                 )}
               </div>
-              {expanded && (
+              {showDiff && (
                 <div className="mt-1 min-w-0 rounded-[var(--radius-sm)] bg-surface">
                   {diff ? <DiffView text={diff} filePath={file.path} format="unified" />
                     : <p className="px-2 py-1 text-xs text-text-muted">{uiText(file.hasDiff && !diffs ? "turnFileChanges.loading" : "turnFileChanges.unavailable")}</p>}

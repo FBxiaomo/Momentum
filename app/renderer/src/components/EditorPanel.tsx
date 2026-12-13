@@ -15,6 +15,9 @@ import { toast } from "./ui/Toast";
 // Load Monaco from local bundle, not CDN.
 // Worker loading handled by @dvaji/vite-plugin-monaco-editor
 loader.config({ monaco });
+// Shared by every editor in this renderer, including Markdown source/preview switches.
+monaco.languages.setMonarchTokensProvider("markdown", mdLanguage);
+monaco.languages.setLanguageConfiguration("markdown", mdConf);
 
 interface EditorPanelProps {
   filePath?: string;
@@ -263,7 +266,7 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
                 key={o.id}
                 type="button"
                 onClick={() => switchView(o.id)}
-                className={`px-2.5 h-6 rounded-[var(--radius-lg)] text-xs transition-all ${
+                className={`px-2.5 h-6 rounded-[var(--radius-lg)] text-xs motion-effects-fast ${
                   view === o.id
                     ? "bg-[var(--preset-active)] text-text-primary"
                     : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"
@@ -292,9 +295,6 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
               value={content}
               loading={<div className="flex items-center justify-center h-full text-text-secondary text-sm">{uiText("ui.EditorPanel.loading")}</div>}
               beforeMount={(monaco) => {
-                // 使用本地修正版 markdown 定义（标题 token = markup.heading）
-                monaco.languages.setMonarchTokensProvider("markdown", mdLanguage);
-                monaco.languages.setLanguageConfiguration("markdown", mdConf);
                 monaco.editor.defineTheme("momentum", buildMonacoTheme());
               }}
               onMount={handleMount}
@@ -302,7 +302,8 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
               theme="momentum"
               options={{
                 fontSize: readPx("--text-detail", 13), // 阅读档(13px 基准,与旧 --text-sm 等值,默认 100% 视觉不变)
-                fontFamily: "'SF Mono', 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace",
+                // 与 --font-mono 同构：拉丁/数字用等宽字体，中文回落到 MiSans
+                fontFamily: "'SF Mono', 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, 'MiSans VF', monospace",
                 lineHeight: Math.round(readPx("--text-detail", 13) * 1.7), // 13px→22px 原比例,随字号缩放
                 lineNumbersMinChars: 4,
                 // 行号与代码间距 = lineDecorationsWidth(默认10) + folding(16) = 26px

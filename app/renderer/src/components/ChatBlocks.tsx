@@ -1,14 +1,20 @@
-import { toolResultText } from "../lib/tool-result-text";
-import { diffBody, protectionRule, toolPresentation, type ToolPresentation } from "@shared/tool-presentation";
+import { isFullAccessRequiredBlock, isQuietSystemProtectionBlock, toolResultText } from "../lib/tool-result-text";
+import { diffBody, toolPresentation, type ToolPresentation } from "@shared/tool-presentation";
 import { appText } from "../lib/i18n";
 import { uiText, useUiLocale } from "../lib/i18n";
-import { useState, useMemo, useEffect, useRef, memo } from "react";
+import { WorkView } from "./chat-work-context";
+import { useContext, useState, useMemo, useEffect, useLayoutEffect, useRef, memo } from "react";
+import { burstFrame, packetWindow, planProseBurst, type ProseBurst } from "./stream-burst-paint";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { knowledgeToolLabel } from "./tool-activity";
+import { useCodeToolDisclosure } from "./code-tool-disclosure";
 import { useFoldBody } from "./ui/useFoldBody";
 import type { StreamEntry } from "./StreamPanel";
 import { inferLang, tokenizeLines } from "../lib/diff-highlight";
 import { MARKDOWN_PROSE_CLASS, renderMarkdownToHtml } from "../lib/markdown";
+import { ChatDiagram } from "./ChatDiagram";
+import { ChatHtmlPreview } from "./ChatHtmlPreview";
+import { PlainFenceBlock } from "./PlainFenceBlock";
 import { fadeTailChars, splitTailText, TAIL_FADE_CHARS } from "../lib/tail-fade";
 import { useTabStore } from "../stores/tab-store";
 import { useViewerStore } from "../stores/viewer-store";
@@ -271,6 +277,7 @@ const LANG_LABELS: Record<string, string> = {
   markdown: "Markdown", md: "Markdown",
   vue: "Vue", svelte: "Svelte",
   dockerfile: "Dockerfile", makefile: "Makefile",
+  mermaid: "Mermaid",
   plaintext: "Plain Text", text: "Text",
 };
 
@@ -284,40 +291,73 @@ const LANG_LABELS: Record<string, string> = {
 /** markdown 单段 HTML 渲染(parse 按 content 字符串缓存);管线与编辑器预览共用(见 lib/markdown)。
  *  fadeTail > 0 时把末尾这几个可见字符包成渐隐 span(流式尾块专用,见 fadeTailChars)。 */
 const MarkdownHtml = memo(function MarkdownHtml({ content, fadeTail }: { content: string; fadeTail?: number }): JSX.Element {
-  const html = useMemo(() => {
+  // 普通段落直接更新文本节点，含 Markdown、自动链接或 HTML 的内容仍走完整净化管线。
+  const plain = !!fadeTail && !!content && !/^[\s+=>-]|[\r\n\x60*_[\]\\|<>#~&@:]|^\d+[.)]\s|\bwww\./iu.test(content);
+  const inner = useMemo(() => {
+    if (plain) return null;
     const raw = renderMarkdownToHtml(content);
-    return fadeTail ? fadeTailChars(raw, fadeTail) : raw;
-  }, [content, fadeTail]);
-  // 对象必须 memo：React 判定 dangerouslySetInnerHTML 变没变比的是对象身份，不是 __html 字符串
-  // （react-dom 的 props diff 用 !== 比对象），字面量每次渲染都是新对象 → 每次都重写 innerHTML
-  // → 内部 DOM 整体重建。内容没变时重建纯属浪费，还会打断内部状态（选中、动画、图片加载结果）。
-  const inner = useMemo(() => ({ __html: html }), [html]);
-  return <div dangerouslySetInnerHTML={inner} />;
+    return { __html: fadeTail ? fadeTailChars(raw, fadeTail) : raw };
+  }, [plain, content, fadeTail]);
+  if (inner) return <div className="chat-markdown-part" dangerouslySetInnerHTML={inner} />;
+  const [head, end] = splitTailText(content.trimEnd(), fadeTail!);
+  return <div className="chat-markdown-part"><p>{head}<span className="stream-tail-fade">{end}</span></p></div>;
 });
 
-type MdRawPart = { type: "html" | "code"; content: string; lang?: string };
+type MdRawPart = { start: number; type: "html" | "code"; content: string; lang?: string; preview?: boolean; diagram?: boolean; openFence?: boolean };
+
+function fenceLanguage(raw: string | undefined): string {
+  const key = raw?.toLowerCase() ?? "";
+  return Object.hasOwn(LANG_LABELS,key) ? LANG_LABELS[key]! : "TEXT";
+}
+function isPlainFence(language: string | undefined): boolean {
+  const label=language?.toLowerCase();
+  return !label || label==="text" || label==="plain text";
+}
 
 /** 代码块(memo:同内容重渲染不重建——流式中已完成代码块不再变化) */
-const CodeBlock = memo(function CodeBlock({ language, children }: { language?: string; children: string }): JSX.Element {
+const CodeBlock = memo(function CodeBlock({ language, children, preview, diagram, openFence }: { language?: string; children: string; preview?: boolean; diagram?: boolean; openFence?: boolean }): JSX.Element {
   useUiLocale();
   const [copied, setCopied] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const workView = useContext(WorkView);
   const handleCopy = () => {
     navigator.clipboard.writeText(children).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }).catch(() => {});
   };
-  return (
-    <div className="not-prose mt-1.5 mb-1 rounded-[var(--radius-lg)] border border-border overflow-hidden">
-      <div className="flex items-center justify-between px-3 py-1 border-b border-border" style={{ background: 'var(--color-code-block-header)' }}>
-        <span className="text-text-muted tracking-wider" style={{ fontSize: "var(--text-caption)" }}>{language || "TEXT"}</span>
-        <button onClick={handleCopy} className="text-text-secondary hover:text-text-primary transition-colors" style={{ fontSize: "var(--text-caption)" }}>
-          {copied ? uiText("common.copied") : uiText("common.copy")}
-        </button>
-      </div>
+  if (isPlainFence(language)) return <PlainFenceBlock text={children} copied={copied} onCopy={handleCopy} streaming={openFence} />;
+  // 未闭合的代码从第一行起预留标题栏，不让半屏代码在收到闭合标记时突然消失。
+  const lines = workView ? (children.match(/\n/g)?.length ?? 0) + (children.endsWith("\n") ? 0 : 1) : 0;
+  const foldable = workView && !diagram && (openFence || lines > 4 || children.length > 240);
+  const code = (
       <pre className="m-0 px-3 py-2 overflow-x-auto x-thin-scroll leading-relaxed font-mono text-text-primary whitespace-pre" style={{ background: 'var(--color-code-block-bg)', fontSize: "var(--text-detail)" }}>
         <code>{children}</code>
       </pre>
+  );
+  return (
+    <div className="not-prose mt-1.5 mb-1 rounded-[var(--radius-lg)] border border-border overflow-hidden">
+      <div className={`flex items-center justify-between gap-2 px-3 py-1${!foldable || expanded ? " border-b border-border" : ""}`} style={{ background: 'var(--color-code-block-header)' }}>
+        {foldable ? <button type="button" className="work-code-toggle" aria-expanded={expanded} onClick={() => {
+          workView.onInspect?.();
+          setExpanded(value => !value);
+        }}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 3 5 5-5 5" stroke="currentColor" strokeWidth="1.5" /></svg>
+          <span>{language}</span>
+          <span className="text-text-muted tabular-nums">{uiText("workChat.codeLines", { count: lines })}</span>
+        </button> : <span className="text-text-muted tracking-wider" style={{ fontSize: "var(--text-caption)" }}>{language || "TEXT"}</span>}
+        <div className="flex items-center gap-3" style={{ fontSize: "var(--text-caption)" }}>
+          {preview && <button type="button" className="text-accent hover:underline" onClick={() => setPreviewing(true)}>{uiText("chatHtmlPreview.open")}</button>}
+          <button type="button" onClick={handleCopy} className="text-text-secondary hover:text-text-primary transition-colors">
+            {copied ? uiText("common.copied") : uiText("common.copy")}
+          </button>
+        </div>
+      </div>
+      {diagram && <ChatDiagram key={children} source={children} />}
+      {diagram && <details className="border-t border-border"><summary className="cursor-pointer px-3 py-1 text-xs text-text-secondary">{uiText("diagram.source")}</summary>{code}</details>}
+      {!diagram && (!foldable || expanded) && code}
+      {previewing && preview && <ChatHtmlPreview html={children} onClose={() => setPreviewing(false)} />}
     </div>
   );
 });
@@ -327,16 +367,25 @@ const CodeBlock = memo(function CodeBlock({ language, children }: { language?: s
  *  避免闭合瞬间整段跳变(用户感知的"闪一下") */
 function splitMarkdownParts(text: string, streaming: boolean): MdRawPart[] {
   const parts: MdRawPart[] = [];
-  const codeRegex = /```([\w+#-]*)\n([\s\S]*?)```/g;
+  // 隔开围栏的空行不生成空容器，否则流式冻结时会多出一段正文间距。
+  const appendMarkdown = (start: number, end: number) => {
+    const content = text.slice(start, end);
+    if (content.trim()) parts.push({ start, type: "html", content });
+  };
+  const codeRegex = /```([\w+#-]*)\r?\n([\s\S]*?)```/g;
   let lastIdx = 0;
   let match: RegExpExecArray | null;
   while ((match = codeRegex.exec(text)) !== null) {
-    if (match.index > lastIdx) parts.push({ type: "html", content: text.slice(lastIdx, match.index) });
-    // 语言:映射表能准确识别 → 标准名称;未知/无法识别 → TEXT;代码块内容 trim 首尾换行(避免 pre 顶部/底部空行空隙)
+    appendMarkdown(lastIdx, match.index);
+    const lang = fenceLanguage(match[1]);
+    const raw = match[2]!;
     parts.push({
-      type: "code",
-      lang: match[1] ? (LANG_LABELS[match[1]] || "TEXT") : "TEXT",
-      content: match[2]!.replace(/^\n+/, "").replace(/\n+$/, ""),
+      start:match.index, type: "code",
+      lang,
+      diagram: match[1]?.toLowerCase() === "mermaid",
+      preview: match[1]?.toLowerCase() === "html" && /\n[ \t]*$/.test(match[2]!),
+      // Keep content whitespace in text excerpts; only remove the newline that introduces the closing fence.
+      content: isPlainFence(lang) ? raw.replace(/\r?\n$/, "") : raw.replace(/^\n+/, "").replace(/\n+$/, ""),
     });
     lastIdx = match.index + match[0].length;
   }
@@ -344,19 +393,21 @@ function splitMarkdownParts(text: string, streaming: boolean): MdRawPart[] {
     const tail = text.slice(lastIdx);
     const openAt = tail.indexOf("```");
     if (openAt !== -1) {
-      const open = tail.slice(openAt).match(/^```([\w+#-]*)\n([\s\S]*)$/);
+      const open = tail.slice(openAt).match(/^```([\w+#-]*)\r?\n([\s\S]*)$/);
       if (open) {
-        if (openAt > 0) parts.push({ type: "html", content: tail.slice(0, openAt) });
+        appendMarkdown(lastIdx, lastIdx + openAt);
+        const lang = fenceLanguage(open[1]);
         parts.push({
-          type: "code",
-          lang: open[1] ? (LANG_LABELS[open[1]] || "TEXT") : "TEXT",
-          content: open[2]!.replace(/^\n+/, ""),
+          start:lastIdx+openAt, type: "code",
+          lang,
+          openFence: true,
+          content: isPlainFence(lang) ? open[2]! : open[2]!.replace(/^\n+/, ""),
         });
         return parts;
       }
     }
   }
-  if (lastIdx < text.length) parts.push({ type: "html", content: text.slice(lastIdx) });
+  appendMarkdown(lastIdx, text.length);
   return parts;
 }
 
@@ -364,7 +415,7 @@ function splitMarkdownParts(text: string, streaming: boolean): MdRawPart[] {
  *  流式尾块的最后一段传进来，让它的末尾几个字符渐隐 */
 function renderMdPart(p: MdRawPart, key: string, fadeChars?: number): JSX.Element {
   return p.type === "code"
-    ? <CodeBlock key={key} language={p.lang}>{p.content}</CodeBlock>
+    ? <CodeBlock key={key} language={p.lang} preview={p.preview} diagram={p.diagram} openFence={p.openFence}>{p.content}</CodeBlock>
     : <MarkdownHtml key={key} content={p.content} fadeTail={fadeChars} />;
 }
 
@@ -423,7 +474,7 @@ function buildStreamDisp(text: string, cache: StreamCache | null, prefix: string
   if (end > covered0) {
     // 冻结区段:边界在段落/闭合围栏之后,按静态规则分段并固化为元素(此后不再变化)
     const parts = splitMarkdownParts(text.slice(covered0, end), false);
-    for (const p of parts) els.push(renderMdPart(p, `${prefix}-f${els.length}`));
+    for (const p of parts) els.push(renderMdPart(p, `${prefix}:${p.type}:${covered0+p.start}`));
   }
   const covered = Math.max(covered0, end);
   // 开放尾部:每帧只 parse 这段(通常 1 个未完段落/未闭合围栏)。
@@ -435,56 +486,77 @@ function buildStreamDisp(text: string, cache: StreamCache | null, prefix: string
     // 末尾渐隐只给**最后一段**：同一尾部里更靠前的段后面还有内容，不是"正在写的位置"。
     // 若最后一段是未闭合围栏（code），renderMdPart 会忽略它——代码块不做字符级淡出
     const fade = tail && idx === tailParts.length - 1 ? TAIL_FADE_CHARS : undefined;
-    dispEls.push(renderMdPart(p, `${prefix}-t${idx}`, fade));
+    dispEls.push(renderMdPart(p, `${prefix}:${p.type}:${covered+p.start}`, fade));
   });
   return { disp: { text, els: dispEls }, cache: { covered, coveredText: text.slice(0, covered), els } };
 }
 
-/** 流式尾块:rAF 帧合并(高频内容帧只在下一帧提交一次渲染)+ 已渲染前缀冻结 */
-function StreamingMarkdown({ text, prefix, tail }: { text: string; prefix: string; tail?: boolean }): JSX.Element {
+/** 只对正在增长的尾块分帧，原始消息不排队，复制、中断和结束始终能拿到完整快照。 */
+function BurstMarkdown({ text, prefix, tail, streaming }: { text: string; prefix: string; tail?: boolean; streaming?: boolean }): JSX.Element {
   const cacheRef = useRef<StreamCache | null>(null);
   const [disp, setDisp] = useState<StreamDisp>(() => {
+    if (!streaming) return { text, els: [] };
     const built = buildStreamDisp(text, null, prefix, tail);
     cacheRef.current = built.cache;
     return built.disp;
   });
-  const dispRef = useRef(disp);
-  const latestRef = useRef(text);
-  latestRef.current = text;
-  const rafRef = useRef(0);
-  const pendingRef = useRef(false);
-  // tail 参与"要不要重渲染"的判断:它单独变化(尾块易主)时 text 未必变，
-  // 但末尾渐隐必须跟着搬走——否则渐隐会留在上一块已完成的内容上
-  const tailRef = useRef(tail);
-
-  // 内容增长 → 合并到下一帧统一提交(同帧内多次增长只 parse 一次;rAF 延迟 ≤1 帧不可感知)
-  useEffect(() => {
-    if (pendingRef.current) return;
-    if (dispRef.current.text === latestRef.current && tailRef.current === tail) return;
-    pendingRef.current = true;
-    rafRef.current = requestAnimationFrame(() => {
-      pendingRef.current = false;
-      const target = latestRef.current;
-      if (target === dispRef.current.text && tailRef.current === tail) return;
-      tailRef.current = tail;
-      // text 未变时 cache 会命中:已冻结前缀原样复用,只重算尾部(渐隐跟着搬走)
-      const built = buildStreamDisp(target, cacheRef.current, prefix, tail);
-      cacheRef.current = built.cache;
-      dispRef.current = built.disp;
-      setDisp(built.disp);
-    });
-  }, [text, prefix, tail]);
-  // 卸载清理:虚拟列表行回收/流式结束时取消挂起 rAF(防泄漏/卸载后 setState)
-  useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
-
-  return <>{disp.els}</>;
+  const shown = useRef({ text: disp.text, prefix, tail, streaming });
+  const latest = useRef({ text, prefix, tail, streaming });
+  const raf = useRef<number | null>(null);
+  const burst = useRef<ProseBurst | undefined>(undefined);
+  const cadence = useRef({ last: 0, windowMs: 76 });
+  useLayoutEffect(() => {
+    const incoming = latest.current;
+    latest.current = { text, prefix, tail, streaming };
+    if (incoming.text !== text) {
+      const now = performance.now();
+      const prev = cadence.current;
+      cadence.current = { last: now, windowMs: prev.last ? packetWindow(prev.windowMs, now - prev.last) : 76 };
+      burst.current = undefined;
+    }
+    if (!streaming) {
+      if (raf.current !== null) cancelAnimationFrame(raf.current);
+      raf.current = null;
+      cacheRef.current = null;
+      burst.current = undefined;
+      shown.current = latest.current;
+      return;
+    }
+    const paint = (now: number) => {
+      raf.current = null;
+      const next = latest.current, old = shown.current;
+      if (!next.streaming || (old.streaming && old.text === next.text && old.tail === next.tail && old.prefix === next.prefix)) return;
+      const smooth = next.tail && old.tail && old.streaming && old.prefix === next.prefix &&
+        !document.hidden && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      if (!smooth) burst.current = undefined;
+      else burst.current ??= planProseBurst(old.text, next.text, now, cadence.current.windowMs);
+      const frameText = burst.current ? burstFrame(burst.current, now) : next.text;
+      if (frameText !== old.text || next.tail !== old.tail || old.prefix !== next.prefix || !old.streaming) {
+        const built = buildStreamDisp(frameText, old.prefix === next.prefix ? cacheRef.current : null, next.prefix, next.tail);
+        cacheRef.current = built.cache;
+        shown.current = { ...next, text: frameText };
+        setDisp(built.disp);
+      }
+      if (frameText !== next.text) raf.current = requestAnimationFrame(paint);
+      else burst.current = undefined;
+    };
+    const old = shown.current;
+    if (!old.streaming || !tail || old.prefix !== prefix || !text.startsWith(old.text) || document.hidden) {
+      if (raf.current !== null) cancelAnimationFrame(raf.current);
+      paint(performance.now());
+    } else if (raf.current === null && (old.text !== text || old.tail !== tail)) {
+      raf.current = requestAnimationFrame(paint);
+    }
+  }, [text, prefix, tail, streaming]);
+  useLayoutEffect(() => () => {
+    if (raf.current !== null) cancelAnimationFrame(raf.current);
+    raf.current = null;
+    burst.current = undefined;
+  }, []);
+  const full = useMemo(() => streaming ? null : splitMarkdownParts(text, false).map(p =>
+    renderMdPart(p, `${prefix}:${p.type}:${p.start}`)), [streaming, text, prefix]);
+  return <>{full ?? disp.els}</>;
 }
-
-/** 静态文本块:完整 markdown 一次 parse(内容不变时 memo 跳过,不重跑 parse) */
-const StaticMarkdown = memo(function StaticMarkdown({ text, prefix }: { text: string; prefix: string }): JSX.Element {
-  const parts = useMemo(() => splitMarkdownParts(text, false), [text]);
-  return <>{parts.map((p, i) => renderMdPart(p, `${prefix}-${i}`))}</>;
-});
 
 /** 文本块。tail = 流式中且本块是消息尾块（正文正在逐字增长）：末尾几个可见字符渐隐
  *  （见 lib/markdown 的 fadeTailChars）。判据必须用"尾块"而不是 streaming——同一条流式消息里
@@ -493,9 +565,7 @@ export function TextBlockView({ block, streaming, tail }: { block: TextBlock; st
   const prefix = block.keyPrefix || "md";
   return (
     <div className={MARKDOWN_PROSE_CLASS}>
-      {streaming
-        ? <StreamingMarkdown text={block.text} prefix={prefix} tail={tail} />
-        : <StaticMarkdown text={block.text} prefix={prefix} />}
+      <BurstMarkdown text={block.text} prefix={prefix} tail={tail} streaming={streaming} />
     </div>
   );
 }
@@ -567,14 +637,14 @@ function ThinkingBlockView({ block, active, initiallyExpanded = false }: { block
           </svg>
         )}
         {/* 折叠箭头在文字右侧:展开时常显 ▼(向下),折叠态 hover 才出现 >(提示可展开) */}
-        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary transition-all duration-150 ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary motion-surface ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
           <path d="M3.5 2l3 3-3 3"/>
         </svg>
       </button>
       {/* 展开动画:grid-rows 0fr↔1fr 平滑展开/收起。折叠时 body 不渲染(bodyMounted)——
           思考内容不参与气泡宽度计算;收起时 0fr 过渡播放完才卸载,宽度随动画收窄 */}
       {bodyMounted && (
-      <div inert={!open} className={`chat-fold grid transition-[grid-template-rows] duration-200 ease-out ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+      <div inert={!open} className="md-fold">
         <div className="overflow-hidden">
           {/* 展开区:纯色块(无左竖线),底色比气泡深一档;封顶 6 行超出滚动(溢出时外层 1fr 轨匹配内层 maxHeight) */}
           <div
@@ -601,8 +671,9 @@ function ThinkingBlockView({ block, active, initiallyExpanded = false }: { block
 
 function ToolGroupView({ block, streaming, initiallyExpanded = false }: { block: ToolGroupBlock; streaming?: boolean; initiallyExpanded?: boolean }): JSX.Element {
   const items = block.items;
-  // 默认折叠(含 diff 组——用户要求不自动展开,点击才展开)
-  const [open, setOpen] = useState(initiallyExpanded);
+  const [openChoice, setOpen] = useCodeToolDisclosure("group", items[0]?.id);
+  // 失败不再触发默认展开：工具组默认折叠，失败状态仍由行内样式标出
+  const open = openChoice ?? initiallyExpanded;
   // 展开区内容挂载控制:折叠时 body 不渲染,宽度不被隐藏内容撑开(见 useFoldBody)
   const fold = useFoldBody(open, setOpen);
   if (items.length === 1) {
@@ -633,14 +704,14 @@ function ToolGroupView({ block, streaming, initiallyExpanded = false }: { block:
           </svg>
         )}
         {/* 折叠箭头在文字右侧(对齐思考块):展开常显 ▼(旋转朝下),折叠态 hover 才出现 > */}
-        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary transition-all duration-150 ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary motion-surface ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
           <path d="M3.5 2l3 3-3 3"/>
         </svg>
       </div>
       {/* 展开动画:grid rows 0fr↔1fr 高度过渡;宽度块级自适应——气泡内其他内容更宽则铺满,
           组内容更宽则撑开气泡;折叠时 body 不渲染(bodyMounted)宽度零贡献 */}
       {fold.bodyMounted && (
-      <div inert={!open} className={`chat-fold grid transition-[grid-template-rows] duration-200 ease-out ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+      <div inert={!open} className="md-fold">
         <div className="overflow-hidden min-w-0">
           {/* 组展开容器:深色块 padding 左右 8px + 上下 1px(用户确认:上下边距主要由工具行自身 mt/mb 贡献,
               容器 padding 只做微调,2px→1px 后视觉仍均匀);折叠时高度 0 背景自然不可见 */}
@@ -863,14 +934,9 @@ function truncateResult(text: string, maxLines = 30, keep = 20): string {
   return lines.slice(-keep).join("\n") + uiText("ui.ChatBlocks.outputTruncatedToTheLastLinesSee", { v0: keep });
 }
 
-/** 共同底线拦截属于后台系统保护，不渲染成红色命令错误。
- *  结果仍以 error 传回 Agent，保证它知道操作没有成功，也不会把拒绝当成执行成功。 */
-function isQuietSystemProtectionBlock(content: string | undefined, isError: boolean | undefined, presentation?: ToolPresentation): boolean {
-  return !!isError && /^core\.(?:protected_write|credential_read|privileged_operation)$/.test(protectionRule(content, presentation) ?? "");
-}
-
-function isFullAccessRequiredBlock(content: string | undefined, isError: boolean | undefined, presentation?: ToolPresentation): boolean {
-  return !!isError && protectionRule(content, presentation) === "standard.write_scope";
+function isToolFailure(item: ToolItem): boolean {
+  return !!item.resultError && !isQuietSystemProtectionBlock(item.result, true, item.presentation)
+    && !isFullAccessRequiredBlock(item.result, true, item.presentation);
 }
 
 /** 带行号格式化(等宽对齐):write 内容预览用,参照 cc 的显示方式 */
@@ -943,8 +1009,9 @@ function toolDetailLabel(item: ToolItem): string | null {
 function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: ToolItem; streaming?: boolean; initiallyExpanded?: boolean }): JSX.Element {
   useUiLocale();
   const isDiffResult = (item.presentation ?? toolPresentation(item.result))?.kind === "edit_diff";
-  // 默认折叠(含 diff——用户要求不自动展开,点击才展开);例外:提问卡默认展开(问题内容需要可见)
-  const [showInput, setShowInput] = useState(initiallyExpanded || item.name === "ask_user");
+  const visualError = isToolFailure(item);
+  const [inputChoice, setShowInput] = useCodeToolDisclosure("tool", item.id);
+  const showInput = inputChoice ?? (initiallyExpanded || (item.name === "ask_user" && !visualError));
   // 展开区内容是否渲染:收起动画结束后卸载 body——折叠时隐藏内容不再撑开气泡宽度(仅高度隐藏时
   // 不可断行长行/diff 仍把宽度撑到展开态);展开时先挂载下一帧再播 grid 动画(见 useFoldBody)
   const fold = useFoldBody(showInput, setShowInput);
@@ -957,7 +1024,8 @@ function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: 
   const bashTitle = item.name === "bash" ? getBashTitle(item.input) : undefined;
   // 输出优先用实时累积;增量未到达时回退到工具结果(内容即输出,可带退出码)——
   // 保证任何情况下展开都能看到命令输出,而不是只有命令本身
-  const bashOutput = item.liveOutput || (item.name === "bash" ? item.result : undefined);
+  const bashOutput = item.name === "bash" && visualError ? item.result || item.liveOutput
+    : item.liveOutput || (item.name === "bash" ? item.result : undefined);
   // 文件工具 → 绝对路径 + 文件名(标题行只显文件名,链接点击在 tab 打开;悬停 title 提示完整路径)
   const filePath = item.name === "generate_image" ? item.imagePath : isPathTool ? editFilePath(item) : undefined;
   // 动作词:查 TOOL_LABELS 映射表(自定义工具各配中文名),MCP 标题只显「MCP」(不带工具二字),skill 类显示动作词
@@ -993,18 +1061,14 @@ function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: 
   };
 
   const contentErr = item.resultError;
-  const quietProtectionBlock = isQuietSystemProtectionBlock(item.result, contentErr, item.presentation);
   const fullAccessRequired = isFullAccessRequiredBlock(item.result, contentErr, item.presentation);
-  const visualError = contentErr && !quietProtectionBlock && !fullAccessRequired;
-  // 展开区有可显示内容:bash 命令来自 input(工具调用即带)——执行阶段/失败都可就展开看命令
-  // (命令是输入,失败更需看到它排查;输出本来就不展示);其他工具(diff/write 内容等)内容来自 result,仍等结果到达
   const hasExpandable = item.name === "bash"
     ? (!!bashCmd || !!bashOutput)
-    : !!item.result && !contentErr;
+    : !!item.result && (!contentErr || visualError);
 
   // read(查看)特例:文件内容已在链接中(点击文件名在 tab 打开即可看),结果不再展示、无需展开——
   // 只渲染「查看 + 文件链接」标题行(无折叠箭头/无展开区)
-  if (item.name === "read") {
+  if (item.name === "read" && !visualError) {
     return (
       <div className="mt-1.5 mb-1 flex items-center gap-1.5 group">
         <span className="shrink-0 flex items-center gap-1.5 min-w-0 text-[var(--color-tool-title)] group-hover:text-text-primary transition-colors">
@@ -1016,8 +1080,6 @@ function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: 
               <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" opacity="0.25" />
               <path d="M14 8a6 6 0 00-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
             </svg>
-          ) : !item.pending && visualError ? (
-            <svg className="shrink-0 text-danger" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
           ) : !item.pending && fullAccessRequired ? (
             <span className="text-text-muted normal-case font-normal" style={{ fontSize: "var(--text-caption)" }}>{uiText("ui.ChatBlocks.fullAccessRequired")}</span>
           ) : !item.pending && item.result !== undefined && !contentErr ? (
@@ -1048,6 +1110,7 @@ function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: 
         role="button"
         tabIndex={0}
         onClick={fold.toggle}
+        aria-expanded={hasExpandable ? showInput : undefined}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fold.toggle(); } }}
         className="flex w-fit items-center gap-1.5 cursor-pointer select-none group py-0.5"
       >
@@ -1102,7 +1165,7 @@ function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: 
         )}
         {item.durationMs !== undefined && <span className="text-text-muted tabular-nums" title={uiText("pi.toolDuration")} style={{ fontSize: "var(--text-caption)" }}>{(item.durationMs / 1000).toFixed(1)}s</span>}
         {/* 折叠箭头在文字右侧(对齐思考块):展开常显 ▼(旋转朝下),折叠态 hover 才出现 > */}
-        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary transition-all duration-150 ${showInput ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary motion-surface ${showInput ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
           <path d="M3.5 2l3 3-3 3"/>
         </svg>
       </div>
@@ -1110,12 +1173,11 @@ function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: 
           气泡内其他内容(文本等)更宽则展开区铺满气泡,展开内容更宽则撑开气泡(max-w 75% 内)。
           折叠时 body 不渲染(bodyMounted)——隐藏内容不再撑开气泡宽度 */}
       {fold.bodyMounted && (
-      <div inert={!showInput} className={`chat-fold grid transition-[grid-template-rows] duration-200 ease-out ${showInput && hasExpandable ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+      <div inert={!showInput || !hasExpandable} className="md-fold">
         <div className="overflow-hidden min-w-0">
           {hasExpandable && (
             // 展开区:纯色块,底色比气泡深一档;内容随工具类型
-            // 失败(contentErr)时不渲染任何正文——标题已标红即失败提示(报错/状态文案都不展示)
-            isDiffResult ? (
+            isDiffResult && !visualError ? (
               <div className="msg-process-detail mt-[2px] rounded-[var(--radius-lg)]" style={{ background: "var(--thinking-body)" }}>
                 <div className="px-3 py-2"><DiffView text={item.result!} filePath={filePath} presentation={item.presentation} /></div>
               </div>
@@ -1130,7 +1192,7 @@ function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: 
                     <pre className="text-text-secondary font-mono whitespace-pre-wrap break-all" style={{ fontSize: "var(--text-detail)" }}>{bashCmd ?? ""}</pre>
                   </div>
                   {bashOutput ? (
-                    <pre className="mt-1.5 text-text-secondary font-mono whitespace-pre-wrap break-all leading-[1.625]" style={{ fontSize: "var(--text-detail)" }}>{bashOutput}</pre>
+                    <pre className={`mt-1.5 ${visualError ? "text-danger" : "text-text-secondary"} font-mono whitespace-pre-wrap break-all leading-[1.625]`} style={{ fontSize: "var(--text-detail)" }}>{visualError ? toolResultText(bashOutput, item.presentation, true) : bashOutput}</pre>
                   ) : null}
                 </div>
               </div>
@@ -1138,7 +1200,7 @@ function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: 
               // 有结果就铺结果——具体名(server/tool、技能名)已提到标题行,展开看结果更有信息量
               <div className="msg-process-detail mt-[2px] rounded-[var(--radius-lg)]" style={{ background: "var(--thinking-body)" }}>
                 <div className="px-3 py-2">
-                  <pre className="text-text-secondary font-mono overflow-x-auto x-thin-scroll whitespace-pre-wrap min-h-[1.625em]" style={{ fontSize: "var(--text-detail)" }}>
+                  <pre className={`${visualError ? "text-danger" : "text-text-secondary"} font-mono overflow-x-auto x-thin-scroll whitespace-pre-wrap min-h-[1.625em]`} style={{ fontSize: "var(--text-detail)" }}>
                     {truncateResult(toolResultText(item.result, item.presentation, !!item.resultError))}
                   </pre>
                 </div>
@@ -1191,7 +1253,7 @@ function ToolResultOnlyView({ block }: { block: ToolResultOnlyBlock }): JSX.Elem
   if (isFullAccessRequiredBlock(block.content, block.isError, block.presentation)) {
     return <div className="mt-1.5 mb-1 text-text-muted" style={{ fontSize: "var(--text-caption)" }}>{uiText("ui.ChatBlocks.fullAccessRequired")}</div>;
   }
-  const isDiff = (block.presentation ?? toolPresentation(block.content))?.kind === "edit_diff";
+  const isDiff = !block.isError && (block.presentation ?? toolPresentation(block.content))?.kind === "edit_diff";
   // 标签:工具原名(与工具卡片一致);缺省"工具结果"
   const label = block.name || uiText("ui.ChatBlocks.toolResult");
   const stats = isDiff ? diffCount(block.content, block.presentation) : null;
@@ -1204,7 +1266,7 @@ function ToolResultOnlyView({ block }: { block: ToolResultOnlyBlock }): JSX.Elem
     : block.name === "bash" && typeof inp?.command === "string" ? inp.command
     : undefined;
   // write:从工具调用参数取写入内容渲染带行号预览——新建/整体重写无旧内容可对比,显示内容而非 diff
-  const writeContent = block.name === "write" && typeof inp?.content === "string" ? inp.content : undefined;
+  const writeContent = !block.isError && block.name === "write" && typeof inp?.content === "string" ? inp.content : undefined;
   const writeLines = writeContent ? writeContent.split("\n").length : 0;
   return (
     <div className={`mt-1.5 mb-1 rounded-[var(--radius-lg)] border overflow-hidden ${block.isError ? "border-danger-border" : "border-border"}`}>
@@ -1236,7 +1298,7 @@ function ToolResultOnlyView({ block }: { block: ToolResultOnlyBlock }): JSX.Elem
           <pre className="text-text-secondary font-mono leading-relaxed" style={{ fontSize: "var(--text-detail)" }}>{numberLines(writeContent)}</pre>
         </div>
       )}
-      {!isDiff && !summary && writeContent === undefined && (
+      {!isDiff && (!summary || block.isError) && writeContent === undefined && (
         <div className="bg-surface px-3 py-2">
           <pre className={`text-text-secondary font-mono whitespace-pre-wrap ${block.isError ? "text-danger" : ""}`} style={{ fontSize: "var(--text-detail)" }}>{truncateResult(toolResultText(block.content, block.presentation, !!block.isError))}</pre>
         </div>

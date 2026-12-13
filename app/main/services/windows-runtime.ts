@@ -10,6 +10,7 @@ import { trackChild, untrackChild } from "./process-registry";
 import runtimeManifest from "../../shared/windows-runtime.json";
 import { emHome, getResourcesDir } from "../utils/paths";
 import { logProvisioning } from "./provisioning/log";
+import { sanitizeInheritedEnvironment } from "./permission/env-sanitizer";
 
 export interface WindowsRuntimePaths { root: string; git: string; bash: string }
 export interface WindowsRuntimeProbe {
@@ -114,10 +115,8 @@ export function windowsRuntimeEnvironment(env: NodeJS.ProcessEnv, paths: Windows
   return result;
 }
 function probeEnvironment(paths: WindowsRuntimePaths): NodeJS.ProcessEnv {
-  const env = windowsRuntimeEnvironment(process.env, paths);
-  for (const name of Object.keys(env)) {
-    if (["BASH_ENV", "ENV", "NODE_OPTIONS", "GIT_EXEC_PATH", "ELECTRON_RUN_AS_NODE"].includes(name.toUpperCase())) delete env[name];
-  }
+  const sanitized = sanitizeInheritedEnvironment(process.env, { scope: "strict", stripUnsafeExecution: true });
+  const env = windowsRuntimeEnvironment(sanitized, paths);
   return { ...env, LANG: "C", LC_ALL: "C" };
 }
 
@@ -371,7 +370,7 @@ export class WindowsRuntimeService {
 let service: WindowsRuntimeService | undefined;
 function runtime(): WindowsRuntimeService {
   if (!service) {
-    const resources = app.isPackaged ? path.join(getResourcesDir(), "windows-runtime")
+    const resources = app?.isPackaged ? path.join(getResourcesDir(), "windows-runtime")
       : path.resolve(getResourcesDir(), "..", "temp", "runtime-resources", "windows", process.arch);
     service = new WindowsRuntimeService({ arch: process.arch, dataRoot: path.join(emHome(), "runtime-tools"), resources, manifest: runtimeManifest, run });
   }

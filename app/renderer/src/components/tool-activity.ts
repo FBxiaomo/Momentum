@@ -8,6 +8,10 @@ const aliases: Record<string, ToolAction> = {
   bash: "command", powershell: "command", web_fetch: "fetch", webfetch: "fetch", web_search: "webSearch", websearch: "webSearch",
   use_skill: "skill", task: "delegate", ask_user: "ask", generate_image: "image", describe_image: "image", codemode: "script",
 };
+export function toolAction(name: string): ToolAction {
+  return aliases[name.toLowerCase()] ?? "external";
+}
+
 const icons: Record<ToolAction, string> = { read: "read", edit: "edit", write: "write", search: "grep", list: "ls", find: "find", command: "bash", fetch: "web_fetch", webSearch: "web_search", skill: "use_skill", delegate: "task", ask: "ask_user", image: "generate_image", script: "bash", external: "call_mcp_tool" };
 const rawText = (value: unknown): string => typeof value === "string" ? value : "";
 const oneLine = (value: unknown): string => typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
@@ -43,7 +47,7 @@ export function toolActivity(name: string, input: unknown, state: ActivityState 
     return { text, fullText: text, icon: name.toLowerCase() === "memory" ? "memory" : "experience", action: "external" as const, label: knowledge };
   }
   const args = toolArguments(input);
-  const action = aliases[name.toLowerCase()] ?? "external";
+  const action = toolAction(name);
   const path = rawText(args.path ?? args.file_path ?? args.directory);
   const query = rawText(args.pattern ?? args.query ?? args.search_pattern);
   let target = "", fullTarget = "";

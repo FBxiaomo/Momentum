@@ -111,7 +111,11 @@ function contextArchitecture(context) {
 
 exports.default = async function (context) {
   if (context.electronPlatformName !== "win32") return;
-  await prepareWindowsRuntime(contextArchitecture(context), { projectDir: context.packager.projectDir });
+  const arch = contextArchitecture(context);
+  const options = { projectDir: context.packager.projectDir };
+  require("./prepare-windows-mxc.cjs").prepareWindowsMxc(options.projectDir, arch);
+  await prepareWindowsRuntime(arch, options);
+  await require("./prepare-windows-toolchain.cjs").prepareWindowsToolchain(arch, options);
 };
 exports.prepareWindowsRuntime = prepareWindowsRuntime;
 exports.verifyPackagedWindowsRuntime = verifyPackagedWindowsRuntime;

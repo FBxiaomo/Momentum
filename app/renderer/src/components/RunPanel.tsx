@@ -362,13 +362,13 @@ export function RunPanel({ projectPath }: RunPanelProps): JSX.Element {
                               }}
                             >{uiText("ui.RunPanel.details")}</button>
                             {showDetail[r.id] && (
-                              <span data-port-detail className="absolute top-full mt-1 text-[length:var(--text-3xs)] text-text-primary bg-surface-elevated rounded-[var(--radius-lg)] px-2 py-1 shadow-lg z-dropdown"
+                              <span data-port-detail role="tooltip" className="md-tip absolute top-full mt-1 z-dropdown"
                                 style={{ maxWidth: "200px", wordBreak: "break-all", lineHeight: "1.4" }}>
                                 {ps.name || "PID " + ps.pid} (PID {ps.pid})
                               </span>
                             )}
                             <button
-                              className="text-[length:var(--text-3xs)] px-1.5 py-0.5 rounded-[var(--radius-lg)] bg-danger-soft text-danger hover:bg-danger-bg transition-colors duration-100"
+                              className="text-[length:var(--text-3xs)] px-1.5 py-0.5 rounded-[var(--radius-lg)] bg-danger-soft text-danger hover:bg-danger-bg transition-colors duration-effects-fast ease-effects-fast"
                               onClick={function() { handleKillPort(r.id, r.url); }}
                             >{uiText("ui.RunPanel.release")}</button>
                           </>

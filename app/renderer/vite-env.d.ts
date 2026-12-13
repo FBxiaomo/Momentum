@@ -218,7 +218,35 @@ interface MobileWebStatus {
   bridgeReady: boolean;
 }
 
+/** 微信 ClawBot 通道状态（与 main/services/wechat-controller.ts 的 WechatStatus 对齐）。 */
+interface WechatStatus {
+  enabled: boolean;
+  connected: boolean;
+  accountId: string | null;
+  hasCredentials: boolean;
+  running: boolean;
+  lastError: string | null;
+  lastInboundAt: number | null;
+  loggingIn: boolean;
+  login:
+    | { state: "idle" }
+    | { state: "waiting"; qrContent: string }
+    | { state: "scanned" }
+    | { state: "need-verify-code" }
+    | { state: "refreshing"; attempt: number }
+    | { state: "failed"; reason: string }
+    | { state: "cancelled" };
+  projectId: string | null;
+  accounts: Array<{ accountId: string; userId: string; savedAt: string }>;
+}
+
 interface ElectronAPI {
+  optimizePrompt(request: import("../shared/prompt-optimization").PromptOptimizationRequest): Promise<string>;
+  cancelPromptOptimization(id: string): Promise<void>;
+  voiceInput: import("../shared/voice-input").VoiceInputApi;
+  webAccess: import("../shared/web-access").WebAccessApi;
+  projectDeliveries: { list(project: string, offset: number): Promise<import("../shared/project-deliveries").ProjectDeliveryPage> };
+  chatDiagram: { render(source: string): Promise<{ svg: string; summary: string }> };
   memory: import("../shared/memory").MemoryApi;
   platform: string;
   piExtension: {
@@ -233,7 +261,10 @@ interface ElectronAPI {
   };
   window: {
     openProject: (projectId: string, sessionId?: string, init?: boolean) => Promise<void>;
+    focusProject: (projectId: string) => Promise<boolean>;
     newWindow: () => Promise<void>;
+    /** 打开（或聚焦）Mlin 独立聊天窗 */
+    openMlin: (showActivity?: boolean) => Promise<void>;
   };
   editor: {
     open: (filePath?: string) => Promise<void>;
@@ -243,6 +274,10 @@ interface ElectronAPI {
     openDirectory: () => Promise<string | null>;
   };
   project: {
+    hasGit(id: string): Promise<boolean>;
+    desk(request: import("../shared/workbench").DeskAction): Promise<import("../shared/workbench").DeskState>;
+    worktree(id: string): Promise<string | null>;
+    interrupted(project: string, sessionId: string): Promise<Array<{ id: string; title: string; phase: string }>>;
     list: () => Promise<Project[]>;
     create: (opts: { name: string; path: string; directoryName?: string; kind?: "blank" }) => Promise<Project>;
     checkDir: (dir: string, name: string, projectName?: string) => Promise<{
@@ -254,6 +289,7 @@ interface ElectronAPI {
     update: (id: string, patch: { name?: string; path?: string }) => Promise<Project | undefined>;
     relocate: (id: string) => Promise<Project | null>;
     import: (dirPath: string) => Promise<Project & { isNew: boolean; warning?:string }>;
+    inspectDrop: (paths: string[]) => Promise<{ directory?: string }>;
     renameExec: (oldPath: string, newName: string) => Promise<{ ok: boolean; error?: string }>;
     saveProfile: (projectPath: string, platformSpec: string, visualSelection?: import("../shared/visual-design/spec").VisualSelection) => Promise<{ ok: boolean; error?: string;creationRulesHash?:string;creationRevision?:string }>;
   };
@@ -263,13 +299,15 @@ interface ElectronAPI {
     writeContent: (filePath: string, content: string, expectedHash: string) => Promise<import("../shared/file-read").FileWriteResult>;
     createFile: (filePath: string, content?: string) => Promise<void>;
     createFolder: (dirPath: string) => Promise<void>;
-    saveUpload: (name: string, data: Uint8Array) => Promise<{ path: string; dataUrl: string }>;
+    saveUpload: (name: string, data: Uint8Array, preview?: boolean) => Promise<{ path: string; dataUrl: string }>;
     readUpload: (filePath: string) => Promise<string | null>;
+    previewAttachment: (filePath: string) => Promise<import("../shared/attachment-preview").AttachmentPreview>;
     readImage: (filePath: string) => Promise<string | null>;
+    getPathForFile: (file: File) => string;
   };
   todos: {
-    list: (projectPath: string) => Promise<{ ok: boolean; error?: string; data?: { todos: Array<{ id: number; title: string; note?: string; status: "open" | "done"; createdAt: number; doneAt: number | null }>; migrated?: boolean; migratedCount?: number } }>;
-    add: (projectPath: string, title: string, note?: string) => Promise<{ ok: boolean; error?: string }>;
+    list: (projectPath: string) => Promise<{ ok: boolean; error?: string; data?: { todos: Array<{ id: number; title: string; source?: "mlin"; note?: string; status: "open" | "done"; createdAt: number; doneAt: number | null }>; migrated?: boolean; migratedCount?: number } }>;
+    add: (projectPath: string, title: string, note?: string, source?: "mlin") => Promise<{ ok: boolean; error?: string }>;
     update: (projectPath: string, id: number, title?: string, note?: string) => Promise<{ ok: boolean; error?: string }>;
     toggle: (projectPath: string, id: number) => Promise<{ ok: boolean; error?: string }>;
     remove: (projectPath: string, id: number) => Promise<{ ok: boolean; error?: string }>;
@@ -284,7 +322,7 @@ interface ElectronAPI {
     cancelFormAssist: (requestId: string) => Promise<void>;
     nativeAiModels: () => Promise<{ chat: Array<import("@shared/native-ai").ModelReference & { name: string }>; image: Array<import("@shared/native-ai").ModelReference & { name: string }> }>;
     runWorker: (projectPath: string, prompt: string) => Promise<{ runId: string }>;
-    sendMessage: (projectPath: string, message: string, opts?: { sessionId?: string | null; permissionMode?: string; model?: string; isDesigner?: boolean; collaborationModeIds?: string[]; memoryMode?: import("../shared/memory").MemoryMode; images?: Array<{ type: "image"; data: string; mimeType: string }>; thinkingLevel?: string; systemPayload?: { customType: string; content: string; display: boolean; details: Record<string, unknown> }; tabId?: string }) => Promise<{ chatId: string; sessionId: string }>;
+    sendMessage: (projectPath: string, message: string, opts?: { sessionId?: string | null; permissionMode?: string; model?: string; provider?: string; isDesigner?: boolean; collaborationModeIds?: string[]; memoryMode?: import("../shared/memory").MemoryMode; images?: Array<{ type: "image"; data: string; mimeType: string }>; thinkingLevel?: string; systemPayload?: { customType: string; content: string; display: boolean; details: Record<string, unknown> }; tabId?: string }) => Promise<{ chatId: string; sessionId: string }>;
     steer: (sessionId: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>, tabId?: string) => Promise<void>;
     stopDelegation: (delegationId: string, taskIndex: number) => Promise<void>;
     getDelegations: (sessionId: string) => Promise<DelegationSnapshotItem[]>;
@@ -320,7 +358,7 @@ interface ElectronAPI {
     contextImageStats: (sessionId: string, projectPath?: string) => Promise<{ ok: boolean; error?: string; candidates?: Array<{ entryId: string; imageCount: number; encodedBytes: number; preview: string; timestamp: number }>; encodedBytes?: number; maxRequestBytes?: number }>;
     removeContextImages: (sessionId: string, selectedEntryIds: string[], projectPath?: string) => Promise<{ ok: boolean; error?: string; reloadRequired?: boolean; removedBytes?: number; removedImages?: number }>;
     prepareImageRetry: (sessionId: string, failedEntryId: string, selectedEntryIds: string[], omitCurrentImages: boolean, projectPath?: string) => Promise<{ ok: boolean; error?: string; reloadRequired?: boolean; removedBytes?: number; removedImages?: number }>;
-    setModel: (sessionId: string, model: string) => Promise<void>;
+    setModel: (sessionId: string, model: string, provider?: string) => Promise<void>;
     chatStatus: (sessionId: string) => Promise<string | null>;
     /** 忙碌态兜底：busy=主进程登记的占用态（唯一判据），sdkIdle 仅供日志排查 */
     busyState: (sessionId: string) => Promise<import("../shared/agent-status").AgentBusyState>;
@@ -329,9 +367,9 @@ interface ElectronAPI {
     /** 供应商级静态参数：官方名 / 官方 Base URL / 接入协议（内置供应商只读展示用） */
     getPiProviderInfo: (providerName: string) => Promise<{ name: string; baseUrl?: string; apis: string[] } | null>;
     getThinkingLevels: (sessionId: string) => Promise<{ level?: string; available?: string[] } | null>;
-    getModelThinkingSupport: (modelId: string) => Promise<string[] | null>;
-    /** 按模型 id（含自添加/官方）查模型定义：恒用全局当前供应商 */
-    getModelInfo: (modelId: string) => Promise<{ name: string; contextWindow: number; maxTokens: number } | null>;
+    getModelThinkingSupport: (modelId: string, provider?: string) => Promise<string[] | null>;
+    /** 按模型 id（含自添加/官方）查模型定义：优先使用会话供应商 */
+    getModelInfo: (modelId: string, provider?: string) => Promise<{ name: string; contextWindow: number; maxTokens: number } | null>;
     sessionStats: (sessionId: string, projectPath?: string) => Promise<Record<string, unknown> | null>;
     getBufferedStream: (sessionId: string) => Promise<unknown[]>;
     killChat: (chatId: string) => Promise<void>;
@@ -370,7 +408,7 @@ interface ElectronAPI {
     onSessionRenamed: (callback: (data: { sessionId: string; title: string }) => void) => () => void;
     onModelChanged: (callback: (data: { sessionId: string; model: string; provider?: string }) => void) => () => void;
     onThinkingLevelChanged: (callback: (data: { sessionId: string; level: string; available?: string[] }) => void) => () => void;
-    onPermissionModeChanged: (callback: (data: { sessionId: string; mode: "readonly" | "standard" | "full" }) => void) => () => void;
+    onPermissionModeChanged: (callback: (data: { sessionId: string; mode: "readonly" | "standard" | "auto-review" | "full" }) => void) => () => void;
   };
   device: {
     getSelf: () => Promise<{ id: string; name: string; discoverable: boolean }>;
@@ -450,6 +488,46 @@ interface ElectronAPI {
     setEnabled: (enabled: boolean) => Promise<MobileWebStatus>;
     setPort: (port: number) => Promise<MobileWebStatus>;
     onStatusChanged: (callback: (status: MobileWebStatus) => void) => () => void;
+  };
+  mlin: {
+    generateBot: (request: import("../shared/mlin-bot").BotRequest) => Promise<import("../shared/mlin-bot").BotDesign>;
+    cancelBot: (id: string) => Promise<void>;
+    pendingApprovalCount: () => Promise<number>;
+    automation: import("../shared/mlin-project-capabilities").MlinAutomationApi;
+    capabilityProjects: () => Promise<import("../shared/mlin-project-capabilities").MlinCapabilityProject[]>;
+    capabilityGrants: () => Promise<import("../shared/mlin-project-capabilities").MlinProjectGrant[]>;
+    grantProjectFiles: (projectId:string,paths:string[],ttlMinutes:number) => Promise<void>;
+    revokeProjectFiles: (projectId:string) => Promise<void>;
+    capabilityJobs: () => Promise<import("../shared/mlin-project-capabilities").MlinCapabilityJob[]>;
+    readProjectFiles: (projectId:string,paths:string[],grantRevision:number,requestId:string) => Promise<void>;
+    capabilityWebhookStatus: () => Promise<import("../shared/mlin-project-capabilities").MlinWebhookStatus>;
+    startCapabilityWebhook: () => Promise<import("../shared/mlin-project-capabilities").MlinWebhookReceipt>;
+    stopCapabilityWebhook: () => Promise<import("../shared/mlin-project-capabilities").MlinWebhookStatus>;
+    listManagedRuns: () => Promise<import("../shared/mlin-managed-runtime").MlinManagedRun[]>;
+    decideManagedRun: (id:string,revision:number,decision:import("../shared/mlin-managed-runtime").MlinManagedDecision) => Promise<void>;
+    onShowPrivateActivity: (callback:()=>void) => () => void;
+    listLocalRuns: () => Promise<import("../shared/mlin-runtime").MlinLocalRun[]>;
+    enqueueLocalRun: (id: string) => Promise<void>;
+    getStatus: () => Promise<import("../shared/mlin").MlinStatus>;
+    updateConfig: (patch: import("../shared/mlin").MlinConfigPatch) => Promise<import("../shared/mlin").MlinStatus>;
+    setPrimarySession: (sessionId: string | null) => Promise<import("../shared/mlin").MlinStatus>;
+    resetPrimarySession: () => Promise<import("../shared/mlin").MlinStatus>;
+    addSchedule: (input: import("../shared/mlin").MlinScheduleInput) => Promise<import("../shared/mlin").MlinStatus>;
+    updateSchedule: (id: string, patch: Partial<import("../shared/mlin").MlinScheduleInput>) => Promise<import("../shared/mlin").MlinStatus>;
+    removeSchedule: (id: string) => Promise<import("../shared/mlin").MlinStatus>;
+    runSchedule: (id: string) => Promise<import("../shared/mlin").MlinStatus>;
+    openWorkspace: () => Promise<void>;
+    onStatusChanged: (callback: (status: import("../shared/mlin").MlinStatus) => void) => () => void;
+  };
+  wechat: {
+    getStatus: () => Promise<WechatStatus>;
+    setEnabled: (enabled: boolean) => Promise<WechatStatus>;
+    setProject: (projectId: string | null) => Promise<WechatStatus>;
+    startLogin: () => Promise<WechatStatus>;
+    cancelLogin: () => Promise<WechatStatus>;
+    submitVerifyCode: (code: string) => Promise<WechatStatus>;
+    logout: (accountId?: string) => Promise<WechatStatus>;
+    onStatusChanged: (callback: (status: WechatStatus) => void) => () => void;
   };
   migration: {
     accept: (transferId: string, targetPath: string) => Promise<{ ok: boolean; error?: string }>;
@@ -560,7 +638,7 @@ interface ElectronAPI {
     onChanged: (callback: (state: import("../shared/environment").EnvironmentState) => void) => () => void;
   };
   conv: {
-    list: (projectPath: string) => Promise<{ sessionId: string; title: string; createdAt: number; updatedAt: number; pinnedAt?: number }[]>;
+    list: (projectPath: string) => Promise<{ sessionId: string; title: string; createdAt: number; updatedAt: number; pinnedAt?: number; archivedAt?: number }[]>;
 	    listDesign: (projectPath: string) => Promise<{ sessionId: string; title: string; createdAt: number; updatedAt: number; pinnedAt?: number }[]>;
     get: (id: string, projectPath: string) => Promise<{ sessionId: string; title: string; createdAt: number; updatedAt: number; pinnedAt?: number } | null>;
     messages: (id: string, projectPath: string) => Promise<{ type: string; uuid: string; session_id: string; message: unknown; parent_tool_use_id: string | null; out_of_context?: boolean; image_stripped?: boolean }[]>;
@@ -579,7 +657,7 @@ interface ElectronAPI {
   win: {
     trayReady:(ready:boolean)=>Promise<void>;
     respondToTray:(response:import("../shared/window-tray").TrayCloseResponse)=>Promise<void>;
-    onTrayPrompt:(callback:(request:import("../shared/window-tray").TrayCloseRequest)=>void)=>()=>void;
+    onTrayPrompt:(callback:(request:import("../shared/window-tray").TrayCloseRequest|null)=>void)=>()=>void;
     minimize: () => Promise<void>;
     maximize: () => Promise<void>;
     close: () => Promise<void>;
@@ -593,13 +671,17 @@ interface ElectronAPI {
     delete: (projectId: string, sessionId: string) => Promise<void>;
   };
   turnFileChanges?: import("../shared/turn-file-changes").TurnFileChangesApi;
+  chatHtmlPreview: {
+    open: (html: string) => Promise<string>;
+    close: (url: string) => Promise<void>;
+  };
   composerDrafts?: {
     read: (key: string) => Promise<string>;
     save: (key: string, text: string) => Promise<void>;
     move: (from: string, to: string) => Promise<string>;
   };
   sessionCache: {
-    read: (sessionId: string) => Promise<{ permissionMode: string; model?: string; thinkingLevel?: string; collaborationModeIds?: string[]; contextUsage: number | null; updatedAt: number } | null>;
+    read: (sessionId: string) => Promise<{ permissionMode: string; model?: string; provider?: string; thinkingLevel?: string; collaborationModeIds?: string[]; contextUsage: number | null; updatedAt: number } | null>;
     write: (sessionId: string, data: Record<string, unknown>) => Promise<void>;
     delete: (sessionId: string) => Promise<void>;
   };
@@ -620,7 +702,7 @@ interface ElectronAPI {
       importExternalSkills?: boolean;
       availableModels?: string[]; contextThreshold?: number;
       chatThinkingLevel?: string;
-      chatPermissionMode?: "standard" | "full";
+      chatPermissionMode?: "standard" | "auto-review" | "full";
       sandboxDisabled?: boolean;
       chatFontLevel?: number;
       chatFontScale?: number;
@@ -648,6 +730,7 @@ interface ElectronAPI {
     }>;
     set: (key: string, value: unknown) => Promise<void>;
     setLastProject: (projectId: string) => Promise<void>;
+    discoverModels: (input: import("@shared/provider-test").ModelDiscoveryInput) => Promise<import("@shared/provider-test").ModelDiscoveryResult>;
     testProvider: (input: { baseUrl: string }) => Promise<import("@shared/provider-test").ProviderTestResult>;
     fetchBalance: () => Promise<{ balance_infos?: { currency: string; total_balance: string; granted_balance: string }[] } | null>;
   };

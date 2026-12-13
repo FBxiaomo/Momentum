@@ -216,9 +216,9 @@ export class RemoteCommandRouter {
     const data = dataObject(command);
     const model = z.string().min(1).max(200).parse(data.model);
     await this.agentService.activateSession(sessionId, project.path);
-    // 供应商已恒为全局 current（2026-10-29）：远端命令里的 provider 字段不再参与，也不落盘
-    await this.agentService.setModel(sessionId, model);
-    writeCache(sessionId, { model });
+    // 远程模型列表只展示全局默认厂商，显式传入它，避免与桌面会话的同名模型混淆。
+    const provider = this.store.getSettings().apiProviders?.current ?? undefined;
+    await this.agentService.setModel(sessionId, model, provider);
     broadcast("agent:remote-settings-changed", { sessionId, model, revision: readCache(sessionId)?.updatedAt });
     return { ok: true };
   }
@@ -362,7 +362,7 @@ export class RemoteCommandRouter {
     const currentProvider = providers?.current;
     const config = currentProvider ? providers?.configs?.[currentProvider] : undefined;
     return {
-      // 手机端与桌面聊天输入栏一致：模型选择只暴露当前生效供应商的配置，
+      // 手机端模型选择只暴露当前生效供应商的配置，
       // 不让远程端切到未选中的供应商或看到无关模型。
       features: { sessionView: true, projectBrowse: true },
       currentProvider: currentProvider ?? null,

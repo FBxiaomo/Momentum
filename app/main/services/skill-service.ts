@@ -17,6 +17,7 @@ import { getResourcesDir, emHome } from "../utils/paths";
 import { readExternalField, writeExternalField } from "./em-settings-schema";
 import { atomicWrite, lockConfigDirectory } from "./native-config-storage";
 import { preparedWindowsRuntime, windowsRuntimeEnvironment } from "./windows-runtime";
+import { sanitizeInheritedEnvironment } from "./permission/env-sanitizer";
 
 // ── Types ──────────────────────────────────────────
 
@@ -733,7 +734,13 @@ export function importSkillFromUrl(url: string, opts?: { name?: string; overwrit
   const tmp = path.join(os.tmpdir(), "em-skill-import-" + Date.now());
   try {
     const runtime = process.platform === "win32" ? preparedWindowsRuntime() : undefined;
-    execFileSync(runtime?.git ?? "git", ["clone", "--depth", "1", u, tmp], { timeout: 120_000, stdio: "pipe", windowsHide: true, env: runtime ? windowsRuntimeEnvironment(process.env, runtime) : undefined });
+    const baseEnv = sanitizeInheritedEnvironment(process.env, { scope: "strict", stripUnsafeExecution: true });
+    execFileSync(runtime?.git ?? "git", ["clone", "--depth", "1", u, tmp], {
+      timeout: 120_000,
+      stdio: "pipe",
+      windowsHide: true,
+      env: runtime ? windowsRuntimeEnvironment(baseEnv, runtime) : baseEnv,
+    });
     rmSync(path.join(tmp, ".git"), { recursive: true, force: true }); // 仓库元数据不进 skill 目录
     if (existsSync(path.join(tmp, "SKILL.md"))) {
       return importSkillFromDir(tmp, { ...opts, name: opts?.name || path.basename(u).replace(/\.git$/, "") });

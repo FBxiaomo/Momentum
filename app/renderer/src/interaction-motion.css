@@ -1,7 +1,7 @@
-.sb-tabs { position: relative; isolation: isolate; }
+:is(.sb-tabs, .sb-seg-control, .creation-device-switch) { position: relative; isolation: isolate; }
 .selection-indicator {
   position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none;
-  border-radius: var(--radius-lg); background: var(--color-sidebar-active); box-shadow: var(--shadow-xs);
+  border-radius: var(--radius-lg); background: var(--md-selected);
   will-change: transform, width;
 }
 .selection-indicator[data-positioned="true"] {
@@ -10,48 +10,55 @@
     width var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track),
     height var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track);
 }
-.sb-tabs .sb-tab { position: relative; z-index: 1; }
-.sb-tabs:has(.selection-indicator[data-positioned="true"]) .sb-tab.active { background: transparent; box-shadow: none; }
+:is(.sb-tabs, .sb-seg-control, .creation-device-switch) > button { position: relative; z-index: 1; }
+:is(.sb-tabs, .sb-seg-control, .creation-device-switch):has(> .selection-indicator[data-positioned="true"])
+  > button:is(.active, [aria-pressed="true"]) { background: transparent; box-shadow: none; }
 
 /* M3 开关控件（Toggle 组件）：轨道色用 Fast Effects，滑块位移与按压微延展用 Fast Spatial 弹簧 */
 .m3-switch {
+  width: 38px; height: 22px; padding: 0;
   cursor: pointer;
-  transition: background-color var(--md-motion-duration-state) var(--md-motion-ease-standard), opacity var(--md-motion-duration-state) var(--md-motion-ease-standard);
+  border: 2px solid var(--md-outline);
+  background: var(--md-hover);
+  transition: var(--md-control-feedback);
 }
+.m3-switch[aria-checked="true"] { background: var(--md-primary); border-color: var(--md-primary); }
 .m3-switch:disabled { cursor: not-allowed; }
 .m3-switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 9999px;
-  background: var(--color-surface-elevated);
-  box-shadow: var(--shadow-xs);
-  transform: translate3d(0, 0, 0);
+  position: absolute; top: 1px; left: 1px;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: var(--md-outline);
+  transform: translateX(0) scale(.75);
   transition:
     transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
-    width var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+    background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
 }
 .m3-switch[aria-checked="true"] .m3-switch-thumb {
-  transform: translate3d(16px, 0, 0);
+  background: var(--color-text-inverse);
+  transform: translateX(16px);
 }
-.m3-switch:active:not(:disabled) .m3-switch-thumb {
-  width: 15px;
-}
-.m3-switch[aria-checked="true"]:active:not(:disabled) .m3-switch-thumb {
-  transform: translate3d(13px, 0, 0);
+.m3-switch:enabled:hover .m3-switch-thumb { box-shadow: 0 0 0 6px var(--md-hover); }
+.m3-switch:enabled:active .m3-switch-thumb { transform: scale(1.1); }
+.m3-switch[aria-checked="true"]:enabled:active .m3-switch-thumb { transform: translateX(16px) scale(1.1); }
+
+@supports (interpolate-size: allow-keywords) {
+  :is(.settings-lighting, .work-chat-disclosure, .execution-process-record)::details-content {
+    interpolate-size: allow-keywords;
+    block-size: 0; overflow: clip; opacity: 0;
+    transition:
+      block-size var(--md-motion-duration-exit) var(--md-motion-ease-exit),
+      opacity var(--md-motion-duration-exit) var(--md-motion-ease-exit),
+      content-visibility var(--md-motion-duration-exit) allow-discrete;
+  }
+  :is(.settings-lighting, .work-chat-disclosure, .execution-process-record)[open]::details-content {
+    block-size: auto; opacity: 1;
+    transition:
+      block-size var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default),
+      opacity var(--md-spring-effects-default-dur) var(--md-spring-effects-default);
+  }
 }
 
-.chat-fold[inert] { transition-timing-function: var(--md-motion-ease-exit); }
-.chat-fold:not([inert]) { transition-timing-function: var(--md-motion-ease-enter); }
-.sb-dropdown.open,.permission-mode-menu,.model-thinking-popover,.em-menu-enter,[data-context-menu] {
-  animation: em-menu-enter var(--md-motion-duration-state) var(--md-motion-ease-enter) both;
-}
-@keyframes em-menu-enter {
-  from { opacity: 0; translate: 0 4px; }
-  to { opacity: 1; translate: 0 0; }
-}
 .msg-avatar-spacer { width: 40px; height: 40px; flex-shrink: 0; }
 .msg-avatar-spacer.is-agent { width: 34px; height: 34px; }
 /* Reserve the existing heading line, so finishing a stream never shifts the text beneath it. */
@@ -62,7 +69,7 @@
   .selection-indicator[data-positioned="true"],.sidebar,.m3-switch,.m3-switch-thumb,.settings-action,.dialog-close-button {
     transition: none !important;
   }
-  .sb-dropdown.open,.permission-mode-menu,.model-thinking-popover,.em-menu-enter,[data-context-menu],.msg-in,
+  .msg-in,
   .mint-live .mint-avatar .mom-trail-slit,
   .mint-live .mint-avatar .mom-arrow-slit,
   .mint-live .mint-avatar .mom-foot-echo,
@@ -91,24 +98,36 @@
   font-size: var(--text-xs);
   text-align: left;
   cursor: pointer;
-  transition: color 140ms var(--md-motion-ease-standard);
+  transition: color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
 }
 .execution-process-toggle:hover { color: var(--color-text-primary); }
-.execution-process-toggle svg { transition: transform 180ms var(--md-motion-ease-standard); }
+.execution-process-toggle svg { transition: transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast); }
 @media (prefers-reduced-motion: reduce) {
   .execution-process-toggle, .execution-process-toggle svg { transition: none; }
 }
 
 /* Match the composer edge even when the message scroller reserves a scrollbar gutter. */
-.msg-in.msg-in-user { padding-right: max(0px, calc(min(var(--s8), var(--chat-content-inset)) - var(--chat-scrollbar-width, 0px))); }
+.msg-in.msg-in-user { padding-right: max(0px, calc(min(var(--s8), var(--chat-content-inset-right)) - var(--chat-scrollbar-width, 0px))); }
 
 /* Keep matching horizontal insets for the message area and composer across narrow & wide viewports. */
 :root { --chat-block-gap: 12px; }
-.chat-message-content { padding-inline: max(0px, calc(var(--chat-content-inset) - var(--s8))); padding-block: var(--chat-block-gap) 0; }
+/* 虚拟列表与尾部跟随已维护阅读位置，避免浏览器再做一次锚定。
+   回看时重挂的历史行也不应重复滑入。 */
+.chat-messages { overflow-anchor: none; }
+.chat-messages .msg-in:is(.msg-ai-flow, .msg-assistant-identity) { animation: none; }
+.chat-message-content {
+  padding-left: max(0px, calc(var(--chat-content-inset) - var(--s8)));
+  padding-right: max(0px, calc(var(--chat-content-inset-right) - var(--s8)));
+  padding-block: var(--s8) 0;
+}
 .chat-flow-row { display: flex; flex-direction: column; gap: var(--chat-block-gap); padding-bottom: var(--chat-block-gap); }
 .assistant-flow, .assistant-content-flow, .completed-execution, .execution-transcript { display: flex; flex-direction: column; gap: var(--chat-block-gap); min-width: 0; }
 .assistant-flow:empty, .assistant-content-flow:empty { display: none; }
 .msg-conclusion .prose > :last-child { margin-bottom: 0; }
+/* 分帧冻结产生相邻的 Markdown 容器，跨容器段落也沿用 prose-sm 的 16/14 em 间距。 */
+.prose > .chat-markdown-part + .chat-markdown-part > p:first-child {
+  margin-block-start: calc(16em / 14);
+}
 
 /* Actions keep their layout space while hidden, so following status/process rows cannot overlap. */
 .bubble-actions-with-meta {
@@ -148,6 +167,12 @@
   width: 100%; margin: 0; padding: 0; min-height: 26px; border-bottom: 0;
 }
 .execution-process-viewport:not([hidden]) { margin-top: var(--chat-block-gap); }
+.execution-process-viewport:not([hidden]), .completed-execution > .execution-transcript {
+  animation:
+    execution-reveal var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default) backwards,
+    fadeIn var(--md-spring-effects-default-dur) var(--md-spring-effects-default) backwards;
+}
+@keyframes execution-reveal { from { translate: 0 -4px; } to { translate: 0 0; } }
 .execution-process-viewport {
   max-height: 240px; overflow-y: auto; overflow-x: hidden;
   overscroll-behavior: contain; scrollbar-gutter: stable;
@@ -168,10 +193,13 @@
 .execution-process-detail { padding: 4px 0 8px 22px; color: var(--color-text-secondary); }
 .process-record-running {
   flex-shrink: 0; width: 10px; height: 10px; border: 1px solid currentColor;
-  border-right-color: transparent; border-radius: 50%; animation: spin 1s var(--md-motion-ease-standard) infinite;
+  border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; /* motion-allow: continuous loop */
 }
 @media (prefers-reduced-motion: reduce) { .process-record-running { animation: none; } }
-.execution-process-completed { margin-inline: calc(min(var(--s8), var(--chat-content-inset)) + var(--s4)); }
+.execution-process-completed {
+  margin-left: calc(min(var(--s8), var(--chat-content-inset)) + var(--s4));
+  margin-right: calc(min(var(--s8), var(--chat-content-inset-right)) + var(--s4));
+}
 .execution-time-heading, .execution-turn-time {
   display: flex; align-items: center; gap: 6px; width: 100%;
   padding: 0; margin-bottom: 0; min-height: 26px;
@@ -179,8 +207,9 @@
   color: var(--color-text-muted); font-size: var(--text-xs); text-align: left;
 }
 .execution-time-heading {
-  margin-inline: calc(min(var(--s8), var(--chat-content-inset)) + var(--s4));
-  width: calc(100% - 2 * (min(var(--s8), var(--chat-content-inset)) + var(--s4)));
+  margin-left: calc(min(var(--s8), var(--chat-content-inset)) + var(--s4));
+  margin-right: calc(min(var(--s8), var(--chat-content-inset-right)) + var(--s4));
+  width: calc(100% - min(var(--s8), var(--chat-content-inset)) - min(var(--s8), var(--chat-content-inset-right)) - 2 * var(--s4));
 }
 .execution-turn-time:enabled { cursor: pointer; }
 .execution-turn-time:enabled:hover { color: var(--color-text-primary); }
@@ -190,8 +219,43 @@
 .execution-transcript .msg-system-row { padding-inline: 0; }
 .execution-process-toggle[data-state="failed"] { color: var(--color-danger); }
 
+/* 预留区计入消息行的实测高度，状态栏占用这块空间。结算时由操作栏接替，
+   无需等待下一帧虚拟列表重测来补回被浏览器提前扣除的高度。 */
+.chat-messages { --chat-reply-footer: calc(var(--s6) + var(--s1)); }
+.chat-flow-row[data-writing] { padding-bottom: calc(var(--chat-block-gap) + var(--chat-reply-footer)); }
+.chat-live-tail[data-writing] {
+  min-height: var(--chat-reply-footer);
+  margin-top: calc(-1 * var(--chat-reply-footer));
+}
+
+/* The real textarea glyph starts at the input card inset + its --s4 inner padding.
+   These rules scope the shared rhythm to the transcript tail, not embedded subagent cards. */
+.chat-live-tail > :is(.work-chat-disclosure,.work-chat-progress,.statusbar,.execution-live-process) {
+  margin: 0 calc(var(--chat-content-inset-right) + var(--s4)) 0 calc(var(--chat-content-inset) + var(--s4));
+  padding-inline: 0;
+}
+.chat-live-tail > .work-chat-disclosure > .work-chat-progress,
+.chat-live-tail > :is(.work-chat-progress,.statusbar),
+.chat-live-tail > .execution-live-process > .execution-process > .statusbar {
+  min-height: 26px;
+  align-items: center;
+}
+/* Virtualized history already carries max(0, inset - --s8) outer padding. */
+.chat-message-content .chat-flow-row > :is(.work-chat-disclosure,.work-chat-progress) {
+  margin-inline: calc(min(var(--s8), var(--chat-content-inset)) + var(--s4)) calc(min(var(--s8), var(--chat-content-inset-right)) + var(--s4));
+}
+.chat-live-identity > .msg-in.msg-assistant-identity {
+  padding-inline: calc(var(--chat-content-inset) + var(--s4)) calc(var(--chat-content-inset-right) + var(--s4));
+  margin-block: var(--s2);
+}
+
 /* The current segment is one live status disclosure at the transcript tail. */
-.execution-live-process { margin-inline: var(--chat-content-inset); padding-inline: var(--s4); min-width: 0; }
+.execution-live-process {
+  margin-left: var(--chat-content-inset);
+  margin-right: var(--chat-content-inset-right);
+  padding-inline: var(--s4);
+  min-width: 0;
+}
 .execution-process > .statusbar.execution-process-toggle {
   width: 100%; margin: 0; padding: 0; border: 0;
 }
@@ -205,3 +269,9 @@
 .subagent-ai-content { margin-left: calc(34px + 0.75rem); min-width: 0; }
 .subagent-ai-content .execution-time-heading { margin-inline: 0; width: 100%; }
 .subagent-ai-content > .statusbar { margin-inline: 0; padding-inline: 0; }
+
+.work-chat-progress,.work-chat-decision {margin:3px var(--chat-content-inset-right,var(--s4)) 3px var(--chat-content-inset,var(--s4));font-size:var(--text-sm);line-height:1.55;color:var(--color-text-secondary);}
+.work-chat-progress {display:flex;align-items:center;min-height:22px;}
+.work-chat-decision {color:var(--color-text-primary);}
+.work-chat-decision a {color:var(--color-link);text-decoration:underline;}
+.work-chat-decision ul {padding-inline-start:1.3em;list-style:disc;}

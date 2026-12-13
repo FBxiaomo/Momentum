@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import "../lib/i18n";
 import "./settings/settings-layout.css";
@@ -7,19 +7,22 @@ import { readVersion, markRead } from "../lib/update-notice";
 import { DialogCloseButton } from "./ui/DialogCloseButton";
 import { Modal } from "./ui/Modal";
 import { SelectionIndicator } from "./ui/SelectionIndicator";
-import { GeneralTab, MaintenanceTab } from "./settings/GeneralTab";
+import { Workbench } from "./settings/Workbench";
+import { DataTab, GeneralTab, MaintenanceTab } from "./settings/GeneralTab";
+import { ProjectSettingsPage } from "./settings/ProjectSettingsPage";
 import { AppearanceTab } from "./settings/AppearanceTab";
 import { PluginsTab } from "./settings/PluginsTab";
 import { AgentTab } from "./settings/AgentTab";
 import { MemoryTab } from "./settings/MemoryTab";
-import { ConversationTab, ProvidersTab } from "./settings/ProvidersTab";
+import { CapabilitiesTab, ConversationTab, ProvidersTab } from "./settings/ProvidersTab";
 import { AboutTab } from "./settings/AboutTab";
 import { useDiscardChanges } from "./settings/useDiscardChanges";
 
 const GROUPS = [
   { label: "settings.navigation.preferences", pages: ["general", "appearance"] },
-  { label: "settings.navigation.ai", pages: ["providers", "conversation", "agent", "memory"] },
-  { label: "settings.navigation.system", pages: ["plugins", "maintenance", "about"] },
+  { label: "settings.navigation.workspace", pages: ["project", "runs", "files"] },
+  { label: "settings.navigation.ai", pages: ["providers", "conversation", "agent", "memory", "capabilities", "plugins"] },
+  { label: "settings.navigation.system", pages: ["maintenance", "data", "about"] },
 ] as const;
 
 export type SettingsTab = (typeof GROUPS)[number]["pages"][number];
@@ -29,7 +32,14 @@ interface SettingsDialogProps {
   onClose: () => void;
   initialTab?: SettingsTab;
   environmentTarget?: string;
+  projectId?: string;
   projectPath?: string;
+  onProjectNameChanged?: (id: string, name: string) => void;
+  onDeleteProject?: (projectId: string) => void;
+  /** 新建项目（列表页的「添加项目」） */
+  onAddProject?: () => void;
+  /** 重新定位项目目录（目录丢失时） */
+  onRelocateProject?: (projectId: string) => void;
 }
 
 export function SettingsDialog({ open, ...props }: SettingsDialogProps): JSX.Element | null {
@@ -56,7 +66,18 @@ export function SettingsDialog({ open, ...props }: SettingsDialogProps): JSX.Ele
   return open ? <SettingsPanel {...props} updateVersion={updateVersion} /> : null;
 }
 
-function SettingsPanel({ onClose, initialTab, projectPath, environmentTarget, updateVersion }: Omit<SettingsDialogProps, "open"> & {
+function SettingsPanel({
+  onClose,
+  initialTab,
+  projectId,
+  projectPath,
+  onProjectNameChanged,
+  onDeleteProject,
+  onAddProject,
+  onRelocateProject,
+  environmentTarget,
+  updateVersion,
+}: Omit<SettingsDialogProps, "open"> & {
   updateVersion: string | null;
 }): JSX.Element {
   const { t } = useTranslation();
@@ -78,7 +99,11 @@ function SettingsPanel({ onClose, initialTab, projectPath, environmentTarget, up
   }, [activeTab, updateVersion]);
 
   const aboutDot = activeTab !== "about" && updateVersion != null && updateVersion !== readVersion("tab");
-  const pageLabel = (page: SettingsTab) => t(`settings.navigation.${page}`);
+  const navigation = useRef<HTMLElement>(null);
+  useEffect(() => {
+    navigation.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [activeTab]);
+  const pageLabel = (page: SettingsTab) => page === "runs" ? t("desk.runs") : page === "files" ? t("desk.files") : t(`settings.navigation.${page}`);
   const selectPage = async (page: SettingsTab) => {
     if (page === activeTab || saving || !(await confirmDiscard())) return;
     setDirty(false);
@@ -92,6 +117,20 @@ function SettingsPanel({ onClose, initialTab, projectPath, environmentTarget, up
   };
 
   const pages: Record<SettingsTab, () => JSX.Element> = {
+    project: () => (
+      <ProjectSettingsPage
+        projectId={projectId}
+        onProjectNameChanged={onProjectNameChanged}
+        onProjectDeleted={onDeleteProject}
+        onRelocateProject={onRelocateProject}
+        onAddProject={onAddProject}
+        onRequestClose={() => void requestClose()}
+      />
+    ),
+    runs: () => <Workbench page="runs" />,
+    files: () => <Workbench page="files" />,
+    data: () => <DataTab />,
+    capabilities: () => <CapabilitiesTab />,
     general: () => <GeneralTab />,
     appearance: () => <AppearanceTab />,
     providers: () => <ProvidersTab onSavingChange={setSaving} onDirtyChange={setDirty} />,
@@ -118,7 +157,7 @@ function SettingsPanel({ onClose, initialTab, projectPath, environmentTarget, up
           </select>
           <DialogCloseButton disabled={saving} onClick={() => void requestClose()} />
         </header>
-        <nav className="settings-navigation" aria-label={t("environment.settings")}>
+        <nav ref={navigation} className="settings-navigation" aria-label={t("environment.settings")}>
           <SelectionIndicator value={activeTab} selector='button[aria-current="page"]' className="settings-nav-indicator" />
           {GROUPS.map(group => {
             const labelId = `${titleId}-${group.pages[0]}`;

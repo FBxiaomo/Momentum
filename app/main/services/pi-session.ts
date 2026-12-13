@@ -1,3 +1,4 @@
+import { usesRequestScheduler } from "./request-recovery";
 /**
  * Pi 单会话封装 — create/resume/prompt/steer/abort/dispose
  *
@@ -134,6 +135,9 @@ async function buildSession(
 ): Promise<AgentSession> {
   const settingsMgr = await getSettingsManager(opts.cwd, opts.agentDir);
   const modelRuntime = await getModelRuntime(opts.store);
+  // The physical stream owns retries. Never restart the agent loop or replay tools.
+  // A settings reload replaces applied overrides. Keep this session-local rule across reloads.
+  if (usesRequestScheduler(modelRuntime)) settingsMgr.getRetryEnabled = () => false;
   const DRL = await getDefaultResourceLoaderClass();
   const createTools = await getCreateCodingTools();
   const sdk = await import("@earendil-works/pi-coding-agent");
@@ -178,7 +182,7 @@ async function buildSession(
     createFindToolDefinition,
     createLsToolDefinition,
   } = await getCreateExtraBuiltinTools();
-  const enhancedPowerShell = process.platform === "win32" ? await createEnhancedPowerShellTool(opts.cwd) : undefined;
+  const enhancedPowerShell = process.platform === "win32" ? await createEnhancedPowerShellTool(opts.cwd, { onExit: opts.onShellExit, onHumanAction: opts.onShellHumanAction }) : undefined;
   // 统一权限包装：extraTools 与基础 coding 工具、额外内置工具全部生效
   const wrapAll = (tools: ToolDefinition[]): ToolDefinition[] =>
     opts.canUseTool ? tools.map((t) => wrapToolWithPermission(t, { canUseTool: opts.canUseTool, changeOwner: opts.changeOwner })) : tools;

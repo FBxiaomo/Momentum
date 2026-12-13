@@ -4,7 +4,22 @@ import { useSettingsStore } from "../../stores/settings-store";
 import { useThemeStore } from "../../stores/theme-store";
 import { GlowGroupManager } from "./GlowGroupManager";
 import { ColorPickerField } from "../ColorPicker";
+import { DiscreteSlider } from "../ui/ThinkingEffortSlider";
 import { SelectionIndicator } from "../ui/SelectionIndicator";
+
+const fontStops = Array.from({ length: 9 }, (_, index) => {
+  const percent = 90 + index * 5;
+  return { value: String(percent), label: percent + "%" };
+});
+
+function FontScaleSlider({ id, label, value, onChange }: {
+  id: string; label: string; value: number; onChange: (value: number) => void;
+}) {
+  // 兼容旧版的非整档字号，仅将手柄定位到最近刻度，用户操作前不改原设置。
+  const percent = Math.max(90, Math.min(130, Math.round(value * 20) * 5));
+  return <DiscreteSlider id={id} ariaLabel={label} options={fontStops} numericValues
+    value={String(percent)} onChange={next => onChange(Number(next) / 100)} />;
+}
 
 /** 外观设置涵盖主题、阅读布局与状态光效。 */
 export function AppearanceTab(): JSX.Element {
@@ -35,21 +50,9 @@ export function AppearanceTab(): JSX.Element {
   const setActiveGlowGroupLight = useSettingsStore((s) => s.setActiveGlowGroupLight);
   const activeGlowGroupDark = useSettingsStore((s) => s.activeGlowGroupDark);
   const setActiveGlowGroupDark = useSettingsStore((s) => s.setActiveGlowGroupDark);
-  // Mint 状态文本配置(独立于光效色)
+  // Chat status animation is separate from the input card's lighting.
   const statusTextStyle = useSettingsStore((s) => s.statusTextStyle);
   const setStatusTextStyle = useSettingsStore((s) => s.setStatusTextStyle);
-  const statusColorLight = useSettingsStore((s) => s.statusColorLight);
-  const setStatusColorLight = useSettingsStore((s) => s.setStatusColorLight);
-  const statusColorDark = useSettingsStore((s) => s.statusColorDark);
-  const setStatusColorDark = useSettingsStore((s) => s.setStatusColorDark);
-  const statusTextGroupsLight = useSettingsStore((s) => s.statusTextGroupsLight);
-  const setStatusTextGroupsLight = useSettingsStore((s) => s.setStatusTextGroupsLight);
-  const statusTextGroupsDark = useSettingsStore((s) => s.statusTextGroupsDark);
-  const setStatusTextGroupsDark = useSettingsStore((s) => s.setStatusTextGroupsDark);
-  const activeStatusGroupLight = useSettingsStore((s) => s.activeStatusGroupLight);
-  const setActiveStatusGroupLight = useSettingsStore((s) => s.setActiveStatusGroupLight);
-  const activeStatusGroupDark = useSettingsStore((s) => s.activeStatusGroupDark);
-  const setActiveStatusGroupDark = useSettingsStore((s) => s.setActiveStatusGroupDark);
 
   // 亮/暗编辑模式切换(两套独立配置):打开设置时按当前主题自动选中对应模式
   const isDark = useThemeStore((s) => s.effective) === "dark";
@@ -62,12 +65,6 @@ export function AppearanceTab(): JSX.Element {
   const setActiveGlowGroup = editMode === "light" ? setActiveGlowGroupLight : setActiveGlowGroupDark;
   const glowColor = editMode === "light" ? glowColorLight : glowColorDark;
   const setGlowColor = editMode === "light" ? setGlowColorLight : setGlowColorDark;
-  const statusGroups = editMode === "light" ? statusTextGroupsLight : statusTextGroupsDark;
-  const setStatusGroups = editMode === "light" ? setStatusTextGroupsLight : setStatusTextGroupsDark;
-  const activeStatusGroup = editMode === "light" ? activeStatusGroupLight : activeStatusGroupDark;
-  const setActiveStatusGroup = editMode === "light" ? setActiveStatusGroupLight : setActiveStatusGroupDark;
-  const statusColor = editMode === "light" ? statusColorLight : statusColorDark;
-  const setStatusColor = editMode === "light" ? setStatusColorLight : setStatusColorDark;
 
   const GLOW_PRESETS: Array<{ id: import("../../../../shared/glow-effect").GlowEffect; label: string; desc: string }> = [
     { id: "orbit", label: uiText("ui.AppearanceTab.orbit"), desc: uiText("ui.AppearanceTab.rotatingLightAroundTheBorder") },
@@ -98,24 +95,22 @@ export function AppearanceTab(): JSX.Element {
         </div>
         <div className="settings-row">
           <div className="settings-row-copy">
-            <label htmlFor="settings-reading-font" className="settings-row-label">{uiText("ui.AppearanceTab.readingFont")}</label>
+            <h3 className="settings-row-label">{uiText("ui.AppearanceTab.readingFont")}</h3>
             <p className="settings-row-description">{uiText("ui.AppearanceTab.scaleChatTextCodeBlocksTheEditor")}</p>
           </div>
           <div className="settings-row-control flex items-center gap-3">
-            <input id="settings-reading-font" type="range" min="0.9" max="1.3" step="0.05" value={chatFontScale}
-              onChange={event => setChatFontScale(Number(event.target.value))} className="min-w-0 flex-1 accent-accent" />
-            <output htmlFor="settings-reading-font" className="w-12 text-right text-xs tabular-nums">{Math.round(chatFontScale * 100)}%</output>
+            <FontScaleSlider id="settings-reading-font" label={uiText("ui.AppearanceTab.readingFont")} value={chatFontScale} onChange={setChatFontScale} />
+            <output htmlFor="settings-reading-font" className="w-12 shrink-0 text-right text-xs tabular-nums">{Math.round(chatFontScale * 100)}%</output>
           </div>
         </div>
         <div className="settings-row">
           <div className="settings-row-copy">
-            <label htmlFor="settings-interface-font" className="settings-row-label">{uiText("ui.AppearanceTab.interfaceFont")}</label>
+            <h3 className="settings-row-label">{uiText("ui.AppearanceTab.interfaceFont")}</h3>
             <p className="settings-row-description">{uiText("ui.AppearanceTab.scaleFileListsSidebarsButtonsAndDialogs")}</p>
           </div>
           <div className="settings-row-control flex items-center gap-3">
-            <input id="settings-interface-font" type="range" min="0.9" max="1.3" step="0.05" value={uiFontScale}
-              onChange={event => setUiFontScale(Number(event.target.value))} className="min-w-0 flex-1 accent-accent" />
-            <output htmlFor="settings-interface-font" className="w-12 text-right text-xs tabular-nums">{Math.round(uiFontScale * 100)}%</output>
+            <FontScaleSlider id="settings-interface-font" label={uiText("ui.AppearanceTab.interfaceFont")} value={uiFontScale} onChange={setUiFontScale} />
+            <output htmlFor="settings-interface-font" className="w-12 shrink-0 text-right text-xs tabular-nums">{Math.round(uiFontScale * 100)}%</output>
           </div>
         </div>
         <div className="settings-row">
@@ -169,7 +164,7 @@ export function AppearanceTab(): JSX.Element {
                   type="button"
                   aria-pressed={glowEffect === p.id}
                   onClick={() => setGlowEffect(p.id)}
-                  className={`text-left px-3 py-2 rounded-[var(--radius-lg)] transition-all ${
+                  className={`text-left px-3 py-2 rounded-[var(--radius-lg)] ${
                     glowEffect === p.id
                       ? "bg-[var(--preset-active)] text-text-primary"
                       : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"
@@ -218,7 +213,7 @@ export function AppearanceTab(): JSX.Element {
                 )}
               </div>
 
-              {/* 状态文本颜色:单色/流光模式切换 */}
+              {/* Status remains grayscale; only its motion is configurable. */}
               <div className="space-y-2">
                 <span className="text-[length:var(--text-2xs)] text-text-secondary block">{uiText("ui.AppearanceTab.statusTextColor")}</span>
                 <div className="settings-segments settings-segments--compact" role="group" aria-label={uiText("ui.AppearanceTab.statusTextColor")}>
@@ -230,18 +225,11 @@ export function AppearanceTab(): JSX.Element {
                       aria-pressed={statusTextStyle === s}
                       onClick={() => setStatusTextStyle(s)}
                     >
-                      {s === "solid" ? uiText("ui.AppearanceTab.singleColor") : uiText("ui.AppearanceTab.shimmer")}
+                      {s === "solid" ? uiText("ui.AppearanceTab.staticStatusText") : uiText("ui.AppearanceTab.shimmer")}
                     </button>
                   ))}
                 </div>
-                {/* 单色 = 取色器;流光 = 分组管理(内置「默认」不可删 + 自定义 ≤4) */}
-                {statusTextStyle === "solid" ? (
-                  <div className="flex items-center">
-                    <ColorPickerField value={statusColor} onChange={setStatusColor} />
-                  </div>
-                ) : (
-                  <GlowGroupManager groups={statusGroups} activeId={activeStatusGroup} onChangeGroups={setStatusGroups} onChangeActive={setActiveStatusGroup} />
-                )}
+                <p className="text-[length:var(--text-2xs)] text-text-muted">{uiText("ui.AppearanceTab.neutralStatusTextHint")}</p>
               </div>
             </div>
           </div>

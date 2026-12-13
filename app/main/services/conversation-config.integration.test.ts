@@ -86,9 +86,9 @@ it("does not seed design resources for a readonly active session", async () => {
   const seed = await import("./designer-seed");
   const seeded = vi.spyOn(seed, "ensureDesignerTemplates");
   const service = new AgentService(new Store(root));
-  const internals = service as unknown as { activeChats: Map<string, unknown>; rebindToCurrentProvider(): Promise<void>; launchPrompt(): void };
-  internals.activeChats.set("chat-test", { chatId: "chat-test", sessionId: "mode-session", projectPath: root, session: { isStreaming: false }, eventBuffer: [] });
-  vi.spyOn(internals, "rebindToCurrentProvider").mockResolvedValue();
+  const internals = service as unknown as { activeChats: Map<string, unknown>; ensureSessionModel(): Promise<void>; launchPrompt(): void };
+  internals.activeChats.set("chat-test", { chatId: "chat-test", sessionId: "mode-session", projectPath: root, abortController: new AbortController(), session: { isStreaming: false }, eventBuffer: [] });
+  vi.spyOn(internals, "ensureSessionModel").mockResolvedValue();
   vi.spyOn(internals, "launchPrompt").mockImplementation(() => {});
   writeCache("mode-session", { permissionMode: "readonly", collaborationModeIds: [UI_DESIGN_MODE_ID], collaborationModesLocked: true });
   await service.sendMessage(root, "review UI", "mode-session", "readonly", {} as never, undefined, false, undefined, undefined, undefined, undefined, [UI_DESIGN_MODE_ID]);

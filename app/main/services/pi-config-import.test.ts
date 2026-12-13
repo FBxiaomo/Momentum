@@ -85,7 +85,7 @@ describe("pi import", () => {
       { type: "thinking_level_change", id: "b", parentId: "a", thinkingLevel: "low", timestamp: new Date().toISOString() },
       { type: "session_info", id: "c", parentId: "b", name: "Imported", timestamp: new Date().toISOString() },
     ].map(x => JSON.stringify(x)).join("\n") + "\n";
-    const relative = path.join(`--${cwd.slice(1).replaceAll("/", "-")}--`, "session-one.jsonl");
+    const relative = path.join(`--${cwd.replace(/^[/\\]/, "").replace(/[:/\\]/g, "-")}--`, "session-one.jsonl");
     atomicWrite(path.join(source, "sessions", relative), transcript);
     const preview = await repo.importPi(source);
     expect(preview).toMatchObject({ providers: 1, sessions: 1, projects: 1, providerConflictSessions: 0, skippedSettings: ["extensions", "sessionDir"] });
@@ -134,7 +134,7 @@ describe("pi import", () => {
     const source = path.join(root, "pi", "agent"); const target = path.join(root, "em");
     const store = new Store(target); const repo = await NativeConfig.create(store);
     const cwd = path.join(root, "project");
-    const dirName = `--${cwd.slice(1).replaceAll("/", "-")}--`;
+    const dirName = `--${cwd.replace(/^[/\\]/, "").replace(/[:/\\]/g, "-")}--`;
     const transcript = [
       { type: "session", version: 3, id: "dup-one", cwd, timestamp: new Date().toISOString() },
       { type: "model_change", id: "a", parentId: null, provider: "local", modelId: "m", timestamp: new Date().toISOString() },

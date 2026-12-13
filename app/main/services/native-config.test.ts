@@ -1,5 +1,7 @@
 /** Integration tests against the installed SDK, with explicit temporary paths. */
 import fs from "node:fs";
+import { createServer } from "node:http";
+import { requestPolicy } from "../../shared/request-policy";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -35,6 +37,45 @@ const custom = {
 afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe("pi-native configuration", () => {
+  it("honors HTTP retry headers and reloads policy on the existing SDK runtime", async () => {
+    const calls: number[] = [];
+    const server = createServer((req, res) => {
+      req.resume();
+      calls.push(Date.now());
+      if (calls.length !== 2) {
+        res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "1.2" });
+        res.end(JSON.stringify({ error: { message: "Too many requests" } }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end('data: {"id":"test","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw Error("No HTTP port");
+      const local = { ...custom, baseUrl: `http://127.0.0.1:${address.port}/v1`, requestPolicy: requestPolicy({ retries: 1 }) };
+      const { store, file } = await seeded({ apiProviders: { current: local.id, configs: { [local.id]: local } } });
+      const repo = await NativeConfig.create(store);
+      const runtime = await repo.getRuntime();
+      const config = repo.view().apiProviders;
+      expect(config.configs[local.id]?.requestPolicy).toEqual(local.requestPolicy);
+      expect(read(file("models")).providers[local.id]).not.toHaveProperty("requestPolicy");
+      const model = runtime.getModel(local.id, local.model)!;
+      const send = () => runtime.completeSimple(model, { messages: [{ role: "user", content: "test", timestamp: Date.now() }] }, { maxRetries: 3 });
+      expect(await send()).toMatchObject({ stopReason: "stop", content: [{ type: "text", text: "ok" }] });
+      expect(calls).toHaveLength(2);
+      expect(calls[1]! - calls[0]!).toBeGreaterThanOrEqual(1190);
+      config.configs[local.id]!.requestPolicy = requestPolicy({ retries: 0 });
+      await repo.saveProviders(config);
+      expect(await repo.getRuntime()).toBe(runtime);
+      expect((await send()).stopReason).toBe("error");
+      expect(calls).toHaveLength(3);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  }, 30000);
   it("keeps the model route fingerprint stable across OAuth token refreshes", async () => {
     const { store, file } = fixture();
     const config = await NativeConfig.create(store);

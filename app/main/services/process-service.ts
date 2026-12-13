@@ -11,6 +11,7 @@ import http from "node:http";
 import { BrowserWindow } from "electron";
 import { resolveHome } from "../utils/paths";
 import { createCodingAwareDecoder } from "./background-shell/encoding";
+import { sanitizeInheritedEnvironment } from "./permission/env-sanitizer";
 
 /** 已知 platform 值（前端配色用），未列出的用默认色 */
 export type RunPlatform =
@@ -57,13 +58,18 @@ interface ProcessInfo {
 const processes = new Map<string, ProcessInfo>(); // key = run_command
 const MAX_LOG = 500;
 
-/** 补全 PATH - 打包 app 的 process.env.PATH 不含 node/npm 所在目录 */
+/** 补全 PATH 并清洗 AI 供应商/引擎内部凭据，避免运行面板子进程继承主进程密钥 */
 function buildEnv(): NodeJS.ProcessEnv {
   const extra = process.platform === "win32"
     ? [`${process.env.ProgramFiles}\\nodejs`, `${process.env.APPDATA}\\npm`]
     : ["/opt/homebrew/bin", "/usr/local/bin"];
   const sep = process.platform === "win32" ? ";" : ":";
-  return { ...process.env, PATH: `${extra.join(sep)}${sep}${process.env.PATH}` };
+  const base = sanitizeInheritedEnvironment(process.env, { scope: "provider" });
+  const existingPath = base.PATH ?? Object.entries(base).find(([key]) => key.toUpperCase() === "PATH")?.[1] ?? "";
+  for (const key of Object.keys(base)) {
+    if (key.toUpperCase() === "PATH") delete base[key];
+  }
+  return { ...base, PATH: [...extra, existingPath].filter(Boolean).join(sep) };
 }
 
 function broadcast(commandId: string, line: string, stream: "stdout" | "stderr"): void {

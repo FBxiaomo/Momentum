@@ -28,7 +28,10 @@ it("首次写入自动建目录与文件，条目落成索引格式", () => {
   const result = upsertDocumentEntry(target, { key: "global/abc", text: "别先给方案再问", dbRevision: 3 });
   expect(result.changed).toBe(true);
   expect(readDocument(target)).toContain("- 别先给方案再问 <!-- memory:global/abc r:3 -->");
-  expect(fs.statSync(target).mode & 0o777).toBe(0o600);
+  // Windows NTFS 不支持 POSIX 0o600 权限位（statSync().mode & 0o777 固定返回 0o666）
+  if (process.platform !== "win32") {
+    expect(fs.statSync(target).mode & 0o777).toBe(0o600);
+  }
 });
 
 it("同一 key 覆盖正文，文件里不出现重复条目", () => {
@@ -68,8 +71,13 @@ it("拒绝符号链接与非普通文件，拒绝超限内容", () => {
   const real = path.join(root, "real.md");
   fs.writeFileSync(real, "# MEMORY\n");
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.symlinkSync(real, target);
-  expect(() => writeDocument(target, DOCUMENT_SEED)).toThrow(/符号链接/u);
-  fs.unlinkSync(target);
+  // Windows 非管理员默认禁止创建文件符号链接，遇到 EPERM 时保留后续超限校验
+  try {
+    fs.symlinkSync(real, target);
+    expect(() => writeDocument(target, DOCUMENT_SEED)).toThrow(/符号链接/u);
+    fs.unlinkSync(target);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EPERM" && process.platform !== "win32") throw err;
+  }
   expect(() => writeDocument(target, "x".repeat(DOCUMENT_MAX_BYTES + 1))).toThrow(/大小上限/u);
 });

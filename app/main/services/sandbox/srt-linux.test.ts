@@ -17,7 +17,8 @@ describe("Linux trusted helper", () => {
     fs.writeFileSync(path.join(r, "app.asar"), "archive-file");
     expect(linuxSandboxHelper(path.join(r, "app.asar/node_modules/@anthropic-ai/sandbox-runtime/dist/index.js"), "x64")).toBe(helper);
   });
-  it("rejects missing/nonexecutable helpers instead of falling back to global npm", () => {
+  // Windows NTFS 不保留 POSIX 可执行权限位（0o755 vs 0o644），该校验仅适用于 POSIX 系统
+  it.skipIf(process.platform === "win32")("rejects missing/nonexecutable helpers instead of falling back to global npm", () => {
     const r = root(), entry = path.join(r, "pkg/dist/index.js");
     expect(() => linuxSandboxHelper(entry, "x64")).toThrow();
     const helper = path.join(r, "pkg/vendor/seccomp/x64/apply-seccomp");
@@ -32,7 +33,7 @@ describe("Linux trusted helper", () => {
   });
 });
 
-describe("Linux package verification", () => {
+describe.skipIf(process.platform === "win32")("Linux package verification", () => {
   const { verifyPackagedLinuxSandbox: verify } = createRequire(path.join(__dirname, "srt-linux.test.cjs"))(path.resolve("scripts/after-pack.cjs"));
   it("requires a real executable ELF of the selected architecture", () => {
     const r = root(), h = path.join(r, "app.asar.unpacked/node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/x64/apply-seccomp");

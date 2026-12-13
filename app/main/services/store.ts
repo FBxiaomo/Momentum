@@ -10,7 +10,8 @@ import { resolveHome, emHome } from "../utils/paths";
 import { dropLegacyEncryptedApiKeys, dropLegacyEncryptedProviderKeys } from "./settings-legacy";
 import { LEGACY_PERMISSION_MODE_ALIASES, type PermissionMode } from "./permission/execution-context";
 import { atomicWrite, lockConfigDirectory } from "./native-config-storage";
-import { EM_PATH, SETTINGS_FIELDS, PROJECTED_FIELDS, applyApiKeysToDisk, deletePath, flattenEmSettings, getPath, setPath } from "./em-settings-schema";
+import { hasWebFetchKey, type WebAccessChange, type WebAccessSettings } from "../../shared/web-access";
+import { EM_PATH, SETTINGS_FIELDS, PROJECTED_FIELDS, WEB_ACCESS_KEY_PATHS, apiKeysFromDisk, readWebAccessSettings, applyApiKeysToDisk, deletePath, flattenEmSettings, getPath, setPath } from "./em-settings-schema";
 
 /** 磁盘上的旧权限模式值归一到新三档（`restricted` / `sandbox` → `readonly`）。 */
 function normalizeStoredPermissionMode(raw: unknown): PermissionMode {
@@ -123,6 +124,13 @@ export interface Settings {
   mobileWebEnabled?: boolean;
   /** 手机浏览器访问：HTTP 服务端口（默认 47779，范围 1024-65535，C5） */
   mobileWebPort?: number;
+  /**
+   * 微信 ClawBot 通道开关。默认关闭——它会把本机 Agent 的完整工具能力暴露到微信，
+   * 属于「用户显式开启才生效」的能力。
+   */
+  wechatEnabled?: boolean;
+  /** 微信消息默认投递到的项目 ID；为空时回落到当前打开的项目。 */
+  wechatProjectId?: string;
 }
 
 /** 多色流光分组:一组命名色彩组合 */
@@ -270,6 +278,54 @@ export class Store {
     return projects[idx];
   }
 
+  getWebAccessSettings(): WebAccessSettings {
+    return readWebAccessSettings(this.readEmSettings());
+  }
+
+  updateWebAccessSettings(change: WebAccessChange): { settings: WebAccessSettings; availabilityChanged: boolean } {
+    const release = lockConfigDirectory(this.dataDir);
+    try {
+      const data: Record<string, unknown> = JSON.parse(fs.readFileSync(this.emSettingsPath, "utf-8"));
+      const previous = readWebAccessSettings(data);
+      if (change.action === "select") {
+        setPath(data, EM_PATH.capabilityWebFetchProvider, previous.fetchProvider);
+        setPath(data, EM_PATH.capabilityWebProvider, change.provider);
+      } else if (change.action === "selectFetch") {
+        setPath(data, EM_PATH.capabilityWebFetchProvider, change.provider);
+      } else if (change.provider === "tavily") {
+        const keys = { ...data.apiKeys as Record<string, string> | undefined, ...apiKeysFromDisk(data) };
+        applyApiKeysToDisk(data, { ...keys, TAVILY_API_KEY: change.key.trim() });
+        deletePath(data, "apiKeys");
+      } else if (change.key.trim()) {
+        setPath(data, WEB_ACCESS_KEY_PATHS[change.provider], change.key.trim());
+      } else {
+        deletePath(data, WEB_ACCESS_KEY_PATHS[change.provider]);
+      }
+      atomicWrite(this.emSettingsPath, JSON.stringify(data, null, 2));
+      const settings = readWebAccessSettings(data);
+      const availabilityChanged = previous.provider !== settings.provider || previous.fetchProvider !== settings.fetchProvider
+        || Boolean(previous.keys[previous.provider]) !== Boolean(settings.keys[settings.provider])
+        || hasWebFetchKey(previous) !== hasWebFetchKey(settings);
+      return { settings, availabilityChanged };
+    } finally { release(); }
+  }
+
+  getVoiceInputKey(): string | undefined {
+    const key = getPath(this.readEmSettings(), EM_PATH.capabilityVoiceApiKey);
+    return typeof key === "string" && key.trim() ? key.trim() : undefined;
+  }
+
+  saveVoiceInputKey(key: string): void {
+    // Speech credentials stay out of settings:get and out of the MCP environment pool.
+    const release = lockConfigDirectory(this.dataDir);
+    try {
+      const data: Record<string, unknown> = JSON.parse(fs.readFileSync(this.emSettingsPath, "utf-8"));
+      if (key) setPath(data, EM_PATH.capabilityVoiceApiKey, key);
+      else deletePath(data, EM_PATH.capabilityVoiceApiKey);
+      atomicWrite(this.emSettingsPath, JSON.stringify(data, null, 2));
+    } finally { release(); }
+  }
+
   private readEmSettings(): Record<string, unknown> {
     let data: Record<string, unknown> = {};
     if (fs.existsSync(this.emSettingsPath)) {
@@ -343,6 +399,8 @@ export class Store {
       mobileAppPort: (emData.mobileAppPort as number) ?? 47_778,
       mobileWebEnabled: (emData.mobileWebEnabled as boolean) ?? false,
       mobileWebPort: (emData.mobileWebPort as number) ?? 47_779,
+      wechatEnabled: (emData.wechatEnabled as boolean) ?? false,
+      wechatProjectId: (emData.wechatProjectId as string) || undefined,
     };
   }
 

@@ -70,7 +70,8 @@ describe("执行环境不被宿主回填（缺陷 B）", () => {
 });
 
 describe("执行目标一律携带编译后环境（缺陷 A）", () => {
-  it("三档都返回 context.environment（不依赖「是否进沙盒」——甲方案让标准档套沙盒后依然成立）", async () => {
+  // Windows 默认 bash 走内置便携 Git/Bash 运行时，未预装的单元测试环境下跳过真实 wrap
+  it.skipIf(process.platform === "win32")("三档都返回 context.environment（不依赖「是否进沙盒」——甲方案让标准档套沙盒后依然成立）", async () => {
     for (const mode of ["readonly", "standard", "full"] as const) {
       const context = createExecutionContext(WS, mode);
       const spec = await wrapForSandbox("echo hi", { context });

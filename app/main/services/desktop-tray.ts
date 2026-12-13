@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, Tray, type MenuItemConstructorOptions, type Point } from "electron";
 import { z } from "zod";
-import type { TrayCloseResponse } from "../../shared/window-tray";
+import type { TrayCloseRequest, TrayCloseResponse } from "../../shared/window-tray";
 import { mainUiI18n,t } from "./ui-language";
 import { getWindowProjectId } from "./window-manager";
 
@@ -17,6 +17,7 @@ interface TrayOptions {
 export class DesktopTray {
   private tray:Tray|undefined;
   private windows=new Set<BrowserWindow>();
+  private closing=new Set<BrowserWindow>();
   private ready=new Set<BrowserWindow>();
   private pending=new Map<BrowserWindow,string>();
   private replying=new Set<BrowserWindow>();
@@ -52,8 +53,21 @@ export class DesktopTray {
     if(!this.tray || this.tray.isDestroyed())return;
     try {this.tray.setImage(this.icon());}catch(error){console.warn("[tray] Icon update failed:",error);}
   };
+  canRestore(): boolean { return !!this.tray && !this.tray.isDestroyed(); }
   private liveWindows():BrowserWindow[] {
     return [...this.windows].filter(window=>!window.isDestroyed());
+  }
+  private sendPrompt(window: BrowserWindow, request: TrayCloseRequest | null): boolean {
+    if (window.isDestroyed()) return false;
+    const contents = window.webContents;
+    if (contents.isDestroyed() || contents.isCrashed()) return false;
+    try {
+      contents.send("win:tray-prompt", request);
+      return true;
+    } catch (error) {
+      console.warn("[tray] Prompt delivery failed:", error);
+      return false;
+    }
   }
   private buildMenu(windows:BrowserWindow[]):Menu {
     const items:MenuItemConstructorOptions[]=[];
@@ -127,21 +141,32 @@ export class DesktopTray {
   attach(window:BrowserWindow):void {
     if(this.windows.has(window))return;
     this.windows.add(window);
+    for (const pendingWindow of this.pending.keys()) {
+      this.pending.delete(pendingWindow);
+      this.sendPrompt(pendingWindow, null);
+    }
     window.on("close",event=>{
-      if(this.quitting)return;
+      if (this.quitting || event.defaultPrevented || this.closing.has(window)) return;
+      if (this.liveWindows().some(other => other !== window && !this.closing.has(other))) {
+        // 等待 Electron 销毁窗口期间，后续关闭请求仍要识别最后一个窗口。
+        this.closing.add(window);
+        return;
+      }
       event.preventDefault();this.lastWindow=window;
       // Do not make an unreachable window if the tray or renderer could not start.
       if(!this.ensureTray()){window.minimize();return;}
       if(this.options.noticeDismissed()){window.hide();return;}
-      if(!this.ready.has(window) || window.webContents.isDestroyed() || window.webContents.isCrashed()){window.minimize();return;}
       if(this.pending.has(window))return;
-      const id=randomUUID();this.pending.set(window,id);window.webContents.send("win:tray-prompt",{id});
+      const id = randomUUID();
+      if (this.ready.has(window) && this.sendPrompt(window, {id})) this.pending.set(window, id);
+      else window.minimize();
     });
     // A shutdown query may be cancelled by another app. Only the confirmed
     // session-end is terminal; Windows does not close these windows between them.
     // https://github.com/electron/electron/blob/v43.7.3/shell/browser/native_window_views_win.cc#L397-L427
     window.on("session-end",()=>this.beginQuit());
     window.on("closed",()=>{
+      this.closing.delete(window);
       this.windows.delete(window);this.ready.delete(window);this.pending.delete(window);this.replying.delete(window);
       if(this.lastWindow===window)this.lastWindow=undefined;
       this.refreshMenu();
@@ -152,6 +177,9 @@ export class DesktopTray {
     });
     window.webContents.on("did-start-navigation",(_event,_url,isInPlace,isMainFrame)=>{if(isMainFrame && !isInPlace){this.ready.delete(window);this.pending.delete(window);}});
     window.webContents.on("render-process-gone",()=>{this.ready.delete(window);this.pending.delete(window);});
+    window.webContents.on("will-prevent-unload", event => {
+      if (!event.defaultPrevented) this.closing.delete(window);
+    });
     this.refreshMenu();
   }
   private async respond(window:BrowserWindow,input:TrayCloseResponse):Promise<void> {

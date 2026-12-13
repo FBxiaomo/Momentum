@@ -33,7 +33,10 @@ exports.default = async function (context) {
   }
   if (context.electronPlatformName === "win32") {
     const { verifyPackagedWindowsRuntime, contextArchitecture } = require("./prepare-windows-runtime.cjs");
-    await verifyPackagedWindowsRuntime(path.join(appOutDir, "resources"), contextArchitecture(context));
+    const arch = contextArchitecture(context);
+    await verifyPackagedWindowsRuntime(path.join(appOutDir, "resources"), arch);
+    require("./prepare-windows-mxc.cjs").verifyWindowsMxc(path.join(appOutDir, "resources", "windows-mxc"), arch);
+    await require("./prepare-windows-toolchain.cjs").verifyWindowsToolchain(path.join(appOutDir, "resources", "windows-toolchain"), arch);
   }
   const resourcesDirs = [
     path.join(appOutDir, "resources"),
@@ -47,7 +50,7 @@ exports.default = async function (context) {
       // 按需加载：缺包时不要连带把整个打包打挂，降级成「校验跳过」
       const asar = require("@electron/asar");
       return JSON.parse(
-        asar.extractFile(archive, "node_modules/@earendil-works/pi-coding-agent/package.json").toString("utf-8"),
+        asar.extractFile(archive, path.join("node_modules", "@earendil-works", "pi-coding-agent", "package.json")).toString("utf-8"),
       );
     } catch {
       return null;

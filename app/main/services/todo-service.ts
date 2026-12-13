@@ -14,6 +14,7 @@ import path from "node:path";
 export interface UserTodo {
   id: number;
   title: string;
+  source?: "mlin";
   /** 补充说明（可空；历史导入 = 原 md 条目全文） */
   note?: string;
   status: "open" | "done";
@@ -77,7 +78,7 @@ export function listTodos(projectPath: string): TodoResult<{ todos: UserTodo[] }
   };
 }
 
-export function addTodo(projectPath: string, input: { title: string; note?: string }): TodoResult<UserTodo> {
+export function addTodo(projectPath: string, input: { title: string; note?: string; source?: "mlin" }): TodoResult<UserTodo> {
   const title = String(input.title || "").trim();
   if (!title) return { ok: false, error: "待办内容不能为空" };
   if (title.length > 200) return { ok: false, error: "待办内容超长（≤200 字符）" };
@@ -86,6 +87,7 @@ export function addTodo(projectPath: string, input: { title: string; note?: stri
   const todo: UserTodo = {
     id,
     title,
+    ...(input.source === "mlin" ? { source: "mlin" as const } : {}),
     note: input.note ? String(input.note).trim().slice(0, 5000) : undefined,
     status: "open",
     createdAt: Date.now(),

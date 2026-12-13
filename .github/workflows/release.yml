@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
 
+# Use the official registry on hosted runners, including nested npm ci calls.
+env:
+  npm_config_replace_registry_host: always
+  npm_config_registry: https://registry.npmjs.org/
+
 permissions:
   contents: write
 

@@ -6,7 +6,7 @@ import { Header } from '../components/Header';
 import { Glass } from '../components/Glass';
 import { AppearanceSlider } from '../components/AppearanceSlider';
 import { t } from '../i18n';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { measureConnection } from '../../core/connection-diagnostic';
 import type { FrameResult } from '../../core/connection-diagnostic';
 
@@ -14,10 +14,14 @@ import type { FrameResult } from '../../core/connection-diagnostic';
  * 设置页（照 App SettingsScreen）：三组「外观 / 电脑 / 关于」，没有环境背景、服务端口、提示文案。
  * 操作按钮直接压在「电脑」卡片里，不再各自包大按钮。
  */
-export function SettingsScreen({ device, connection, connectionAddress, themeMode, onThemeMode, onDiagnose,
+type DocumentGrant = { projectId: string; projectName: string; paths: string[]; expiresAt: number };
+type SharedDocument = { path: string; text: string; truncated: boolean };
+
+export function SettingsScreen({ device, connection, connectionAddress, themeMode, onThemeMode, onDiagnose, mlinDocuments,
   frameRunning, frameResult, previousFrameResult, computerResources, onFrameDiagnostic,
   onBack, onRepair, onForget }: {
   device: StoredDevice | null;
+  mlinDocuments?: { list(): Promise<DocumentGrant[]>; read(projectId: string, paths: string[]): Promise<SharedDocument[]> };
   connection: ConnectionStatus;
   connectionAddress: string | null;
   themeMode: ThemeMode;
@@ -48,6 +52,7 @@ export function SettingsScreen({ device, connection, connectionAddress, themeMod
     <div className="screen">
       <Header title={t('app.settings')} onBack={onBack} />
       <div className="screen-body settings-body">
+        {connection === 'connected' && mlinDocuments && <MlinDocuments key={device?.pcId} api={mlinDocuments} />}
         <div className="settings-group-label">外观</div>
         <AppearanceSlider value={themeMode} onChange={onThemeMode} />
 
@@ -118,4 +123,63 @@ export function SettingsScreen({ device, connection, connectionAddress, themeMod
       </div>
     </div>
   );
+}
+
+function MlinDocuments({ api }: { api: NonNullable<Parameters<typeof SettingsScreen>[0]['mlinDocuments']> }) {
+  const [grants, setGrants] = useState<DocumentGrant[]>();
+  const [files, setFiles] = useState<SharedDocument[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [expires, setExpires] = useState<number>();
+  const requestId = useRef(0);
+  useEffect(() => {
+    const clear = () => {
+      requestId.current++;
+      setFiles([]);
+      setGrants(undefined);
+      setPending(false);
+    };
+    const onVisibility = () => { if (document.hidden) clear(); };
+    window.addEventListener('pagehide', clear);
+    document.addEventListener('visibilitychange', onVisibility);
+    const expire = expires === undefined ? undefined : window.setTimeout(clear, Math.max(0, expires - Date.now()));
+    return () => {
+      window.removeEventListener('pagehide', clear);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (expire !== undefined) clearTimeout(expire);
+    };
+  }, [expires]);
+  async function action(grant?: DocumentGrant, file?: string) {
+    const id = ++requestId.current;
+    setExpires(undefined);
+    setPending(true);
+    setFailed(false);
+    setFiles([]);
+    try {
+      if (grant && file) {
+        const result = await api.read(grant.projectId, [file]);
+        if (id !== requestId.current || document.hidden) return;
+        setExpires(grant.expiresAt);
+        if (grant.expiresAt > Date.now()) setFiles(result);
+      } else {
+        const result = await api.list();
+        if (id === requestId.current && !document.hidden) setGrants(result);
+      }
+    } catch { if (id === requestId.current) setFailed(true); }
+    finally { if (id === requestId.current) setPending(false); }
+  }
+  return <section className="settings-card" style={{ padding: 12 }}>
+    <button type="button" className="settings-action-btn" disabled={pending} onClick={() => void action()}>Mlin 授权文档</button>
+    {failed && <p role="alert">无法读取授权文档。请在电脑端检查授权。</p>}
+    {grants?.length === 0 && <p>当前没有授权文档</p>}
+    {grants?.map(grant => <div key={grant.projectId}>
+      <strong>{grant.projectName}</strong>
+      {grant.paths.map(file => <button style={{ overflowWrap: 'anywhere' }} key={file} type="button" className="settings-action-btn"
+        disabled={pending || grant.expiresAt <= Date.now()} onClick={() => void action(grant, file)}>{file}</button>)}
+    </div>)}
+    {files.map(file => <div key={file.path}>
+      {file.truncated && <p>仅显示文档开头</p>}
+      <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '30vh', overflow: 'auto' }}>{file.text}</pre>
+    </div>)}
+  </section>;
 }

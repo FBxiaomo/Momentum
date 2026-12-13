@@ -1,84 +1,103 @@
-/* The chrome, state layers and Web Animations share these tokens. */
-:root {
-  --md-motion-ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1.0);
-  --md-motion-ease-exit: cubic-bezier(0.3, 0.0, 0.8, 0.15);
-  --md-motion-ease-standard: cubic-bezier(0.2, 0.0, 0, 1.0);
-  --md-motion-duration-state: 150ms;
-  --md-motion-duration-enter: 260ms;
-  --md-motion-duration-exit: 180ms;
-  --md-motion-duration-transform: 360ms;
-  --md-motion-axis-distance: 30px;
-  --md-motion-press-scale: 0.98;
+@import "./motion/tokens.css";
 
-  /* Sampled underdamped response, ζ = .8, stiffness = 560 (unit mass).
-     The same response can be retimed for a larger displacement. */
-  --md-spring-spatial-fast: linear(0, .0785, .2463, .4342, .6055, .7447, .8486, .9207, .9671, .9944, 1.0085, 1.0143, 1.015, 1.0133, 1.0106, 1.0078, 1.0053, 1.0034, 1);
-  --md-spring-spatial-fast-dur: 340ms;
-  --md-spring-spatial-track: var(--md-spring-spatial-fast);
-  --md-spring-spatial-track-dur: 380ms;
-  --md-spring-spatial-default: var(--md-spring-spatial-fast);
-  --md-spring-spatial-default-dur: 420ms;
+/* M3 语义化动效工具类（供 TSX 组件直接选用，替代 transition-all 与字面量 duration-* / ease-*） */
+@layer utilities {
+  .duration-spatial-fast { transition-duration: var(--md-spring-spatial-fast-dur); }
+  .duration-spatial-track { transition-duration: var(--md-spring-spatial-track-dur); }
+  .duration-spatial-default { transition-duration: var(--md-spring-spatial-default-dur); }
+  .duration-spatial-slow { transition-duration: var(--md-spring-spatial-slow-dur); }
+  .duration-effects-fast { transition-duration: var(--md-spring-effects-fast-dur); }
+  .duration-effects-default { transition-duration: var(--md-spring-effects-default-dur); }
+  .duration-effects-slow { transition-duration: var(--md-spring-effects-slow-dur); }
+  .duration-exit { transition-duration: var(--md-motion-duration-exit); }
 
-  --md-color-on-surface: var(--color-text-primary);
-  --md-color-on-primary: var(--color-text-inverse);
-  --md-state-hover-opacity: 0.08;
-  --md-state-focus-opacity: 0.10;
-  --md-state-pressed-opacity: 0.10;
-}
+  /* 空间属性（位移/缩放/尺寸）：Expressive 弹簧 */
+  .motion-spatial-fast {
+    transition-property: transform, translate, scale, rotate, width, height, border-radius;
+    transition-duration: var(--md-spring-spatial-fast-dur);
+    transition-timing-function: var(--md-spring-spatial-fast);
+  }
+  .motion-spatial-default {
+    transition-property: transform, translate, scale, rotate, width, height, border-radius;
+    transition-duration: var(--md-spring-spatial-default-dur);
+    transition-timing-function: var(--md-spring-spatial-default);
+  }
+  /* 效果属性（颜色/透明度/阴影）：临界阻尼，零过冲 */
+  .motion-effects-fast {
+    transition-property: color, background-color, border-color, opacity, box-shadow;
+    transition-duration: var(--md-spring-effects-fast-dur);
+    transition-timing-function: var(--md-spring-effects-fast);
+  }
+  .motion-effects-default {
+    transition-property: color, background-color, border-color, opacity, box-shadow;
+    transition-duration: var(--md-spring-effects-default-dur);
+    transition-timing-function: var(--md-spring-effects-default);
+  }
+  /* 复合交互表面：空间属性走 Spatial Fast 弹簧，色彩/透明度走 Effects Fast（严格解耦，不走 all） */
+  .motion-surface {
+    transition:
+      color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+      background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+      border-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+      opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+      box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+      transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+      scale var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+  }
 
-/* Base-layer positioning lets an existing absolute, fixed or sticky control
-   retain its positioning. ::before leaves tooltip and badge ::after intact. */
-@layer base {
-  :where(button, a[href], summary, [role="button"], [role="link"], [role="tab"], [role^="menuitem"], [role="option"], [role="treeitem"], [role="checkbox"], [role="radio"], [role="switch"], [data-state-layer]):where(:not(.monaco-editor *, [data-state-layer="off"])) {
-    position: relative;
+  /* M3 标准入场组合类（空间弹簧 + 效果淡入分离，替代 TSX 里的 animate-[..._200ms_...]） */
+  .motion-drawer-in {
+    animation:
+      md-drawer-slide var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default) both,
+      fadeIn var(--md-spring-effects-default-dur) var(--md-spring-effects-default) both;
+  }
+  .motion-card-in {
+    animation:
+      md-card-scale var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast) both,
+      fadeIn var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast) both;
+  }
+  .motion-tab-in {
+    animation:
+      md-tab-slide var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast) both,
+      fadeIn var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast) both;
+  }
+  .motion-toast-in {
+    animation:
+      md-toast-slide var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast) both,
+      fadeIn var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast) both;
   }
 }
 
+@keyframes md-drawer-slide {
+  from { translate: 16px 0; }
+  to { translate: 0 0; }
+}
+@keyframes md-card-scale {
+  from { scale: 0.95; }
+  to { scale: 1; }
+}
+@keyframes md-tab-slide {
+  from { translate: 8px 0; }
+  to { translate: 0 0; }
+}
+@keyframes md-toast-slide {
+  from { transform: translateY(-6px); }
+  to { transform: translateY(0); }
+}
+
+/* 仅保留键盘聚焦轮廓与轻按微缩反馈；不叠加全局深色 state-layer 遮罩，避免覆盖各按钮自身的悬停底色 */
 :where(button, a[href], summary, [role="button"], [role="link"], [role="tab"], [role^="menuitem"], [role="option"], [role="treeitem"], [role="checkbox"], [role="radio"], [role="switch"], [data-state-layer], select, input:is([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"], [type="color"], [type="file"])) {
-  --md-state-layer-color: var(--md-color-on-surface);
-  --md-state-alpha: 0;
-
   &:where(:not(:disabled, [aria-disabled="true"], [data-state-layer="off"], .monaco-editor *)) {
-    @media (hover: hover) {
-      &:hover { --md-state-alpha: var(--md-state-hover-opacity); }
-    }
-
     &:focus-visible {
-      --md-state-alpha: var(--md-state-focus-opacity);
       outline: 2px solid var(--color-accent);
       outline-offset: 2px;
     }
 
     &:active:not(:has(:active)) {
-      --md-state-alpha: var(--md-state-pressed-opacity);
       scale: var(--md-motion-press-scale);
-    }
-
-    &:where(:not(select, input, .creation-welcome-action))::before,
-    &.creation-welcome-action::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      z-index: 1;
-      border-radius: inherit;
-      background: var(--md-state-layer-color);
-      opacity: var(--md-state-alpha);
-      pointer-events: none;
-      transition: opacity var(--md-motion-duration-state) var(--md-motion-ease-standard);
-    }
-
-    /* Native form widgets don't paint generated content. */
-    &:where(select, input):is(:hover, :focus-visible, :active) {
-      box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--md-state-layer-color) calc(var(--md-state-alpha) * 100%), transparent);
     }
   }
 }
-
-:is(.bg-accent, .btn-accent, [data-state-layer="primary"]) {
-  --md-state-layer-color: var(--md-color-on-primary);
-}
-
-[data-theme="dark"] .btn-accent { --md-state-layer-color: var(--md-color-on-surface); }
 
 .md-shared-axis-viewport { position: relative; }
 .md-shared-axis-viewport[data-axis-moving] { overflow: clip; }
@@ -86,18 +105,21 @@
 .md-workspace-pane[aria-hidden="true"]:not([data-axis-outgoing]) { visibility: hidden; }
 .md-workspace-pane[aria-hidden="true"] { pointer-events: none; }
 
+/* 折叠面板：展开走 Default Spatial 弹簧 + Default Effects 淡入，收起走快速退场曲线 */
 .md-fold {
   display: grid;
   grid-template-rows: 1fr;
   opacity: 1;
-  transition: grid-template-rows var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
-              opacity var(--md-motion-duration-enter) var(--md-motion-ease-enter);
+  transition:
+    grid-template-rows var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default),
+    opacity var(--md-spring-effects-default-dur) var(--md-spring-effects-default);
 }
 .md-fold[inert] {
   grid-template-rows: 0fr;
   opacity: 0;
-  transition: grid-template-rows var(--md-motion-duration-exit) var(--md-motion-ease-exit),
-              opacity var(--md-motion-duration-exit) var(--md-motion-ease-exit);
+  transition:
+    grid-template-rows var(--md-motion-duration-exit) var(--md-motion-ease-exit),
+    opacity var(--md-motion-duration-exit) var(--md-motion-ease-exit);
 }
 .md-fold > div { min-height: 0; overflow: hidden; }
 
@@ -114,18 +136,6 @@
 .md-transform-origin { background: var(--color-surface-elevated); border-radius: var(--radius-lg); }
 
 @media (prefers-reduced-motion: reduce) {
-  :root {
-    --md-motion-press-scale: 1;
-    --md-motion-duration-state: 0ms;
-    --md-motion-duration-enter: 0ms;
-    --md-motion-duration-exit: 0ms;
-    --md-motion-duration-transform: 0ms;
-    --md-spring-spatial-fast-dur: 0ms;
-    --md-spring-spatial-track-dur: 0ms;
-    --md-spring-spatial-default-dur: 0ms;
-    --animate-spin: none;
-    --animate-pulse: none;
-    --animate-bounce: none;
-  }
-  .md-fold, .chat-fold[inert], .chat-fold:not([inert]) { transition: none; }
+  .md-fold, .md-fold[inert] { transition: none; }
+  .motion-drawer-in, .motion-card-in, .motion-tab-in, .motion-toast-in { animation: none; }
 }

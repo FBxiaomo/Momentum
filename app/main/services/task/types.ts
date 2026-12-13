@@ -13,6 +13,7 @@ export interface SingleResult {
   /** 关联的 task.json 任务 id(完成/中止自动回写状态) */
   taskId?: string;
   assignment?: string;
+  inspected?: boolean;
   exitCode: number;
   output: string;
   stderr: string;
@@ -79,6 +80,7 @@ export interface AgentProgress {
 
 /** 任务项 */
 export interface TaskItem {
+  dependsOn?: string[];
   name?: string;
   agent?: string;
   task: string;
@@ -93,6 +95,8 @@ export interface TaskItem {
   readOnly?: boolean;
   outputSchema?: unknown;
   isolated?: boolean;
+  verify?: boolean;
+  resumeId?: string;
   /** 委派指定模型(可选;优先于模板/子agent默认/全局) */
   model?: string;
   /** 委派指定供应商(可选;与 model 搭配指定) */

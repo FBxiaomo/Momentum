@@ -1,3 +1,4 @@
+import { SelectionIndicator } from "../ui/SelectionIndicator";
 import { DialogCloseButton } from "../ui/DialogCloseButton";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { uiText, useUiLocale } from "../../lib/i18n";
@@ -19,6 +20,7 @@ interface Props {
 }
 function DeviceSwitch({device,onChange}:{device:PreviewDevice;onChange:(value:PreviewDevice)=>void}):JSX.Element {
   return <div className="creation-device-switch" role="group" aria-label={uiText("creation.preview.device")}>
+    <SelectionIndicator value={device} />
     <button type="button" aria-pressed={device==="web"} onClick={()=>onChange("web")}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 21h8m-4-5v5"/></svg>{uiText("creation.preview.web")}</button>
     <button type="button" aria-pressed={device==="mobile"} onClick={()=>onChange("mobile")}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>{uiText("creation.preview.mobile")}</button>
   </div>;
@@ -43,7 +45,9 @@ export function StylePicker({layout,targets,value,onChange,appearance,onAppearan
   const visual=createVisualSpec({locale,projectName,projectDescription,styleId:value,palette:"default",effect:appearance.effect,layout,targets});
   const tools=()=> <div className="creation-scene-tools">
     <DeviceSwitch device={device} onChange={setDevice}/>
-    <div className="creation-device-switch creation-scene-effects" role="group" aria-label={uiText("catalog.effect")}>{STYLE_EFFECTS.map(effect=><button type="button" key={effect} aria-pressed={appearance.effect===effect} onClick={()=>onAppearanceChange({palette:"default",effect})}>{uiText(`catalog.effect.${base.id}.${effect}`)}</button>)}</div>
+    <div className="creation-device-switch creation-scene-effects" role="group" aria-label={uiText("catalog.effect")}>
+      <SelectionIndicator value={appearance.effect} />
+      {STYLE_EFFECTS.map(effect=><button type="button" key={effect} aria-pressed={appearance.effect===effect} onClick={()=>onAppearanceChange({palette:"default",effect})}>{uiText(`catalog.effect.${base.id}.${effect}`)}</button>)}</div>
   </div>;
   const content=(large:boolean)=> <ShowcasePreview spec={visual} device={device} active={active&&(large||!expanded)} scrollMemory={scrollMemory.current}/>;
   const preview=(large:boolean)=>device==="mobile"?<div className={large?"creation-scene-large-mobile":"creation-inline-layout-viewport"}><PreviewViewport device={device} width={390} height={780}>{content(large)}</PreviewViewport></div>:content(large);

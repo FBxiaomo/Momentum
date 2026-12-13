@@ -1,3 +1,4 @@
+import { navigateMenu } from "./ui/menu";
 import { appText, useUiLocale } from "../lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -27,10 +28,11 @@ export function ContextMenu({ menu, onClose }: { menu: ContextMenuData | null; o
   useLayoutEffect(() => {
     if (!menu) return;
     const place = () => {
-      const rect = ref.current?.getBoundingClientRect();
-      if (rect) setPosition(contextMenuPosition(menu.x, menu.y, rect.width, rect.height, window.innerWidth, window.innerHeight));
+      const rect = ref.current;
+      if (rect) setPosition(contextMenuPosition(menu.x, menu.y, rect.offsetWidth, rect.offsetHeight, window.innerWidth, window.innerHeight));
     };
     place();
+    ref.current?.querySelector("button")?.focus({ preventScroll: true });
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [menu, locale]);
@@ -56,14 +58,17 @@ export function ContextMenu({ menu, onClose }: { menu: ContextMenuData | null; o
     <div
       ref={ref}
       data-context-menu
-      className="fixed z-dropdown w-max max-w-[calc(100vw-8px)] max-h-[calc(100vh-8px)] py-0 overflow-x-hidden overflow-y-auto rounded-[var(--radius-lg)] border border-border bg-surface-elevated shadow-xl"
+      role="menu"
+      onKeyDown={navigateMenu}
+      className="md-menu fixed z-dropdown w-max max-w-[calc(100vw-8px)] max-h-[calc(100vh-8px)] overflow-x-hidden overflow-y-auto"
       style={position}
       onContextMenu={(e) => e.preventDefault()}
     >
       {menu.items.map((item, i) => (
         <button
           key={i}
-          className="w-full flex items-center px-3 py-1.5 text-xs text-text-primary hover:bg-surface-hover transition-colors text-left"
+          role="menuitem"
+          className="md-menu-item"
           onClick={() => { onClose(); item.onClick(); }}
         >
           {appText(item.label)}

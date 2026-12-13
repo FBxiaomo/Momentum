@@ -1,3 +1,4 @@
+import { navigateMenu } from "./ui/menu";
 import { toast } from "./ui/Toast";
 import { Checkbox } from "./ui/Checkbox";
 import { appMessage } from "../lib/i18n";
@@ -88,10 +89,16 @@ export function SessionHistory({
 
   // Close context menu on click outside or Escape
   useEffect(() => {
+    if (!menu.visible) return;
     const close = () => setMenu((m) => ({ ...m, visible: false }));
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
     window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
-  }, []);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menu.visible]);
 
   const handleContextMenu = (e: React.MouseEvent, s: SessionItem) => {
     e.preventDefault();
@@ -240,26 +247,24 @@ export function SessionHistory({
 
       {/* Context menu —— hover 项内缩圆角(圆角外不露尖角),无分隔线 */}
       {menu.visible && (
-        <div className="fixed z-dropdown bg-surface-elevated border border-border rounded-[var(--radius-lg)] shadow-xl py-1 px-1 min-w-[96px]" style={{ left: menu.x, top: menu.y }}
+        <div role="menu" onKeyDown={navigateMenu} className="md-menu fixed z-dropdown min-w-[96px] max-h-[calc(100vh-8px)] overflow-y-auto" style={{ left: menu.x, top: menu.y }}
           ref={(el) => {
             if (!el) return;
-            const h = el.offsetHeight;
-            if (menu.y + h > window.innerHeight) {
-              el.style.top = "auto";
-              el.style.bottom = `${window.innerHeight - menu.y}px`;
-            }
+            if (!el.contains(document.activeElement)) el.querySelector("button")?.focus({ preventScroll: true });
+            el.style.left = Math.max(4, Math.min(menu.x, window.innerWidth - el.offsetWidth - 4)) + "px";
+            el.style.top = Math.max(4, Math.min(menu.y, window.innerHeight - el.offsetHeight - 4)) + "px";
           }}>
-          <button className="w-full text-left px-1.5 py-1 text-sm text-text-primary hover:bg-surface-hover rounded-[var(--radius-lg)] transition-colors flex items-center gap-1.5" onClick={handlePin}>
+          <button role="menuitem" className="md-menu-item" onClick={handlePin}>
             <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="16" x2="12" y2="2"/><polyline points="6 8 12 2 18 8"/></svg>
             {menu.pinned ? uiText("ui.SessionHistory.unpin") : uiText("ui.SessionHistory.pinned")}
           </button>
-          <button className="w-full text-left px-1.5 py-1 text-sm text-text-primary hover:bg-surface-hover rounded-[var(--radius-lg)] transition-colors flex items-center gap-1.5" onClick={handleRename}>
+          <button role="menuitem" className="md-menu-item" onClick={handleRename}>
             <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
             {uiText("ui.SessionHistory.rename")}</button>
-          <button className="w-full text-left px-1.5 py-1 text-sm text-text-primary hover:bg-surface-hover rounded-[var(--radius-lg)] transition-colors flex items-center gap-1.5" onClick={handleArchive}>
+          <button role="menuitem" className="md-menu-item" onClick={handleArchive}>
             <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 8l-2-4H4L2 8"/><path d="M2 8v12h20V8"/><path d="M8 13h8"/></svg>
             {uiText("ui.SessionHistory.archive")}</button>
-          <button className="w-full text-left px-1.5 py-1 text-sm text-danger hover:bg-danger-bg rounded-[var(--radius-lg)] transition-colors flex items-center gap-1.5" onClick={handleDelete}>
+          <button role="menuitem" className="md-menu-item is-danger" onClick={handleDelete}>
             <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
             {uiText("ui.AgentTemplateSettings.delete")}</button>
         </div>

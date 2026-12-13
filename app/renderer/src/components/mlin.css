@@ -1,0 +1,88 @@
+/* Mlin companion launcher and unread badge. */
+
+.mlin-avatar {
+  display: inline-flex;
+  flex: none;
+  border-radius: 50%;
+}
+
+/* 悬浮层：覆盖整个窗口，只让伙伴本身接收指针事件 */
+.mlin-dock {
+  position: fixed;
+  inset: 32px 2px 15px;
+  z-index: var(--z-index-float);
+  pointer-events: none;
+}
+
+.mlin-floating-companion {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: inline-grid;
+  place-items: center;
+  width: max-content;
+  height: max-content;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  transition-property: background-color;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.mlin-floating-companion:focus-visible { background: var(--color-surface-hover); }
+.mlin-floating-companion[data-dragging] { cursor: grabbing; }
+.mlin-floating-companion .mlin-companion { padding: var(--s3); }
+
+.mlin-companion { display: block; }
+
+/* 未读气泡：挂在头顶锚点上，随形象一起移动 */
+.mlin-floating-unread {
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-end: 100%;
+  translate: -50% 0;
+  width: 29px;
+  height: 29px;
+  margin-block-end: 2px;
+  fill: var(--color-accent);
+}
+
+.mlin-floating-unread text {
+  fill: var(--color-text-inverse);
+  font: 600 12px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 侧栏行内的未读数：靠右对齐，与 .sb-action 的文字同基线 */
+.mlin-unread {
+  flex: none;
+  min-width: 18px;
+  margin-inline-start: auto;
+  padding: 2px var(--s1);
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
+  font: 600 var(--text-2xs)/1.2 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.mlin-sidebar-pet,.mlin-sidebar-open { background:transparent; border:0; color:inherit; cursor:pointer; }
+@media (prefers-reduced-motion: no-preference) {
+  .mlin-sidebar-pet .mai-wink {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: mai-wink var(--md-spring-spatial-default-dur) var(--md-spring-effects-fast);
+  }
+}
+@keyframes mai-wink {
+  0%, 100% { transform: scale(1); }
+  32%, 55% { transform: scale(1.45, .28); }
+}
+.mlin-sidebar-open { flex:1; min-width:0; align-self:stretch; display:flex; align-items:center; gap:6px; text-align:start; }
+.mlin-sidebar-pet:focus-visible,.mlin-sidebar-open:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
+.mlin-launcher[data-active="true"] { background:var(--color-sidebar-active); color:var(--color-text-primary); }

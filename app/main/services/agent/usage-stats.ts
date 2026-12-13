@@ -1,3 +1,4 @@
+import { estimateContextComposition } from "./context-composition";
 import fs from "node:fs";
 import path from "node:path";
 import { resolveHome } from "../../utils/paths";
@@ -31,6 +32,7 @@ export class UsageStats {
             total: stats.tokens.total + sub.input + sub.output + sub.cacheRead + sub.cacheWrite,
           },
           contextUsage: stats.contextUsage,
+          contextComposition: estimateContextComposition(chat.session.systemPrompt ?? "", chat.session.messages ?? []),
         };
       } catch { /* fall through to disk read */ }
     }
@@ -66,6 +68,7 @@ export class UsageStats {
       const usageTotals = sumUsage([...entries, ...subagentEntries] as UsageEntry[]);
       return {
         sessionId, sessionFile: info.path,
+        contextComposition: estimateContextComposition("", mgr.buildSessionProjection().messages),
         userMessages, assistantMessages, toolCalls, totalMessages,
         tokens: {
           input: usageTotals.input, output: usageTotals.output,

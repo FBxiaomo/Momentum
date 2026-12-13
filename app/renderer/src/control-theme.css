@@ -1,0 +1,96 @@
+/* 桌面和手机端共用颜色角色。主题入口提供底面、正文和主色。 */
+:root {
+  --md-brand-light: #7e5bef;
+  --md-brand-dark: #a78bfa;
+  --md-primary: var(--color-accent, var(--accent));
+  --md-ink: var(--color-text-primary, var(--text-primary));
+  --md-surface: var(--color-surface-elevated, var(--elevated));
+  --md-container: color-mix(in srgb, var(--md-surface), var(--md-primary) 4%);
+  --md-selected: color-mix(in srgb, var(--md-surface), var(--md-primary) 18%);
+  --md-on-selected: color-mix(in srgb, var(--md-primary), var(--md-ink) 48%);
+  --md-hover: color-mix(in srgb, var(--md-ink) calc(var(--md-state-hover-opacity) * 100%), transparent);
+  --md-pressed: color-mix(in srgb, var(--md-ink) calc(var(--md-state-pressed-opacity) * 100%), transparent);
+  --md-track: color-mix(in srgb, var(--md-surface), var(--md-primary) 23%);
+  --md-outline: color-mix(in srgb, var(--md-ink) 48%, var(--md-surface));
+  --md-inverse-surface: color-mix(in srgb, var(--md-ink), var(--md-primary) 9%);
+  --md-on-inverse: var(--color-text-inverse, var(--text-inverse));
+  --md-menu-shadow: 0 2px 5px rgb(0 0 0 / 9%), 0 8px 24px rgb(0 0 0 / 13%),
+    0 0 0 1px color-mix(in srgb, var(--md-ink) 8%, transparent);
+  --md-radius-menu: 16px;
+  --md-radius-item: 10px;
+  --md-radius-tip: 8px;
+  --md-control-feedback:
+    color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    border-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    scale var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    border-radius var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+}
+
+.md-menu, .md-floating {
+  background: var(--md-container);
+  color: var(--md-ink);
+  border-radius: var(--md-radius-menu);
+  box-shadow: var(--md-menu-shadow);
+  overscroll-behavior: contain;
+  transform-origin: var(--md-origin-x, left) top;
+  animation:
+    md-menu-reveal var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast) backwards,
+    md-menu-fade var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast) backwards;
+}
+.md-menu { padding: 6px; }
+:is(.md-menu, .md-floating)[data-side="above"] {
+  transform-origin: var(--md-origin-x, left) bottom;
+  --md-menu-offset: 4px;
+}
+@keyframes md-menu-reveal {
+  from { scale: .97 .94; translate: 0 var(--md-menu-offset, -4px); }
+  to { scale: 1; translate: 0 0; }
+}
+@keyframes md-menu-fade { from { opacity: 0; } to { opacity: 1; } }
+
+.md-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  gap: 10px;
+  padding: 7px 10px;
+  text-align: start;
+  font-size: var(--text-xs, var(--fs-body));
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--md-ink);
+  background: transparent;
+  border: 0;
+  border-radius: var(--md-radius-item);
+  cursor: pointer;
+  transition: var(--md-control-feedback);
+}
+.md-menu-item:not(:disabled):hover { background-color: var(--md-hover); }
+.md-menu-item:is([aria-checked="true"], [aria-selected="true"], [aria-pressed="true"]) {
+  background-color: var(--md-selected);
+  color: var(--md-on-selected);
+  font-weight: 600;
+}
+.md-menu-item:is([aria-checked="true"], [aria-selected="true"], [aria-pressed="true"]):hover {
+  background-color: color-mix(in srgb, var(--md-selected), var(--md-primary) 9%);
+}
+.md-menu-item.is-danger { color: var(--color-danger, var(--danger)); }
+.md-menu-item.is-danger:hover { background-color: var(--color-danger-bg, var(--danger-bg)); }
+.md-menu-item:enabled:active {
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 100vmax var(--md-pressed);
+  scale: var(--md-motion-press-scale);
+}
+.md-menu-item:disabled { opacity: .45; cursor: not-allowed; }
+.md-menu .md-menu-item:focus-visible, .md-floating .md-menu-item:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-menu, .md-floating { animation: none; }
+}

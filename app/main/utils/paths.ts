@@ -69,7 +69,7 @@ export function nearestExistingDir(dir: string | undefined): string | undefined 
 /** 资源目录:dev = 项目根 resources/;打包 = process.resourcesPath(extraResources 输出,asar 外)。
     打包后 __dirname 在 asar 内,../ 到不了 asar 外——必须走 process.resourcesPath */
 export function getResourcesDir(): string {
-  return app.isPackaged
+  return app?.isPackaged
     ? process.resourcesPath
     : path.join(__dirname, "..", "..", "..", "resources");
 }

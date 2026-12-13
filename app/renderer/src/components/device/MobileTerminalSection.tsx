@@ -1,3 +1,4 @@
+import { Toggle } from "../ui/Toggle";
 import { appText, uiText, useUiLocale } from "../../lib/i18n";
 import { confirmDialog } from "../ui/ConfirmDialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -29,21 +30,6 @@ function relativeTime(timestamp: number): string {
   if (diff < 3_600_000) return uiText("ui.DevicePanel.minutesAgo", { v0: Math.floor(diff / 60_000) });
   if (diff < 86_400_000) return uiText("ui.DevicePanel.hoursAgo", { v0: Math.floor(diff / 3_600_000) });
   return uiText("ui.DevicePanel.daysAgo", { v0: Math.floor(diff / 86_400_000) });
-}
-
-function Toggle({ checked, onChange, disabled = false }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
-  return (
-    <button
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`relative w-8 h-4 rounded-full transition-colors overflow-hidden shrink-0 ${checked ? "bg-accent" : "bg-surface-hover"}`}
-      role="switch"
-      aria-checked={checked}
-      aria-label={uiText("ui.MobileWebTab.enableLabel")}
-    >
-      <span className={`absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-surface-elevated shadow transition-all ${checked ? "left-[calc(100%-14px)]" : "left-0.5"}`} />
-    </button>
-  );
 }
 
 function message(error: unknown): string {
@@ -382,7 +368,7 @@ export function MobileTerminalSection(): JSX.Element {
             onBlur={() => void applyPort("app")}
             onKeyDown={(e) => { if (e.key === "Enter") void applyPort("app"); }}
           />
-          <Toggle checked={appStatus?.enabled ?? false} onChange={() => void toggleAppEnabled()} disabled={!appStatus} />
+          <Toggle ariaLabel={uiText("ui.MobileTerminalSection.appChannel")} checked={appStatus?.enabled ?? false} onChange={() => void toggleAppEnabled()} disabled={!appStatus} />
         </div>
 
         <div className="h-px bg-divider" />
@@ -409,7 +395,7 @@ export function MobileTerminalSection(): JSX.Element {
             onBlur={() => void applyPort("web")}
             onKeyDown={(e) => { if (e.key === "Enter") void applyPort("web"); }}
           />
-          <Toggle checked={status?.enabled ?? false} onChange={() => void toggleEnabled()} disabled={!status} />
+          <Toggle ariaLabel={uiText("ui.MobileWebTab.enableLabel")} checked={status?.enabled ?? false} onChange={() => void toggleEnabled()} disabled={!status} />
         </div>
       </div>
 

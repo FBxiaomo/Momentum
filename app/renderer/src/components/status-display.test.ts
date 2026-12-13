@@ -38,13 +38,37 @@ afterEach(() => {
 const render = () => renderToStaticMarkup(createElement(StatusBar, { sessionId: "session" }));
 
 describe("observable run status", () => {
-  it.each(["solid", "shimmer"] as const)("keeps terminal status text in the selected %s color without leading icon", style => {
+  it("uses a neutral text-only sweep for every active state without reusing configured colors",()=>{
+    const status=useStatusStore.getState();
+    useSettingsStore.setState({statusTextStyle:"shimmer",statusTextGroupsLight:[{id:"green",name:"Green",colors:["#00ff00","#ff00ff"]}],activeStatusGroupLight:"green"});
+    useTabStore.getState().setSessionRunning("session",true);
+    for(const cue of ["ui.ChatPanel.waitingForModel","ui.ChatPanel.thinking"]){
+      status.pushSignal("session","request",uiText(cue));
+      const html=render();expect(html).toContain('data-status-text-sweep="true"');
+      expect(html).not.toMatch(/shimmerSweep|--shimmer-|#00ff00|#ff00ff/);
+    }
+    status.pushSignal("session","request",uiText("pi.responding"),undefined,undefined,"text");
+    expect(render()).toContain('data-status-text-sweep="true"');
+    status.pushSignal("session","tool:read","Reading files");
+    expect(render()).toContain('data-status-text-sweep="true"');
+    status.pushSignal("session","retry","Restoring connection");
+    expect(render()).toContain('data-status-text-sweep="true"');
+    expect(render()).not.toMatch(/shimmerSweep|--shimmer-|#00ff00|#ff00ff/);
+    status.popSignal("session","retry");
+    status.pushSignal("session","dialog","waiting for approval");
+    expect(render()).not.toMatch(/data-status-text-sweep|shimmerSweep/);
+    status.popSignal("session","dialog");status.popSignal("session","tool:read");status.popSignal("session","request");
+    status.pushSignal("session","error","failure");
+    expect(render()).not.toMatch(/data-status-text-sweep|shimmerSweep/);
+  });
+  it.each(["solid", "shimmer"] as const)("keeps terminal text neutral and static in %s appearance without a leading icon", style => {
     useSettingsStore.setState({ statusTextStyle: style, statusColorLight: "#c05020", statusTextGroupsLight: [{id:"selected",name:"Selected",colors:["#8540c0","#3050b0"]}], activeStatusGroupLight:"selected" });
     for (const label of [uiText("pi.completed"), uiText("pi.cancelled")]) {
       useStatusStore.getState().pushSignal("session", "outcome", label, 4000);
       const html=render();
       expect(html).toContain(label);
-      expect(html.match(new RegExp(`color:${style === "solid" ? "#c05020" : "#8540c0"}`,"g"))).toHaveLength(1);
+      expect(html).toContain("text-text-secondary");
+      expect(html).not.toMatch(/#c05020|#8540c0|data-status-text-sweep/);
       expect(html).not.toContain("status-glyph-shimmer");
       expect(html).not.toContain("<svg");
     }

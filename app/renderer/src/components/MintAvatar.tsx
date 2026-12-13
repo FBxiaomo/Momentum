@@ -1,16 +1,19 @@
+import type { ActivityMotion } from "./activity-motion";
 import { MomentumMark } from "./MomentumMark";
 
 interface MintAvatarProps {
   size?: number;
+  animated?: boolean;
+  motion?: ActivityMotion;
   className?: string;
 }
 
 /**
- * xMo 头像：采用 Momentum「B · 切隙」单色矢量标志（自动随主题文字色适配浅色/深色）。
- * - 静态态（历史消息 / 设置页 / prefers-reduced-motion）：展示完整三段式 B · 切隙轮廓；
- * - 活跃态（祖先容器带 .mint-live）：触发「切隙原形飞出」循环动效（见 index.css）。
+ * xMo 头像：采用 Momentum「B · 切隙」品牌色思考标志（静止态为纯正单色，自动随主题适配浅/深色）。
+ * - animated=true：柔雾红紫品牌色「切隙原形飞出」循环动效；
+ * - animated 由 true → false：顺势停靠 54% 拼合点并平滑退火回纯正单色。
  */
-export function MintAvatar({ size = 40, className }: MintAvatarProps) {
+export function MintAvatar({ size = 40, animated = false, motion, className }: MintAvatarProps) {
   const classes = className && className.split(/\s+/).includes("mint-avatar")
     ? className
     : className
@@ -19,7 +22,8 @@ export function MintAvatar({ size = 40, className }: MintAvatarProps) {
 
   return (
     <div className={classes} style={{ width: size, height: size }}>
-      <MomentumMark size={size} />
+      <MomentumMark size={size} animated={motion ? motion === "think" : animated}
+        action={motion && motion !== "idle" && motion !== "think" ? motion : undefined} />
     </div>
   );
 }

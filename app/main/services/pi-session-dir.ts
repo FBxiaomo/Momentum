@@ -87,8 +87,7 @@ export async function ensureSessionManagerClass(): Promise<typeof SessionManager
  * 路径由 SDK 计算：`SM.create(cwd)` 内部走 `getDefaultSessionDir`，再由 `getSessionDir()` 读回。
  * EM 只负责调用，不参与编码。
  *
- * 副作用：该调用会 mkdir 目标目录（SDK 默认目录逻辑自带）——「删除/清理」类调用方需对空目录
- * 做回退（见 project-service 删项目、session-service cleanupProjectSessions）。
+ * 副作用：Pi 1.8 将建目录延迟到首次写入，此处显式 mkdir，供项目搬迁和清理调用方使用。
  */
 export function getPiSessionDir(cwd: string): string {
   if (!_sessionManagerClass) {
@@ -96,7 +95,9 @@ export function getPiSessionDir(cwd: string): string {
       "SessionManager 类未就绪：启动期需调用 primeSessionManagerClass()（见 app/main/index.ts）",
     );
   }
-  return _sessionManagerClass.create(cwd).getSessionDir();
+  const directory = _sessionManagerClass.create(cwd).getSessionDir();
+  fs.mkdirSync(directory, { recursive: true });
+  return directory;
 }
 
 /**
@@ -131,8 +132,7 @@ export function tryGetPiSessionDir(cwd: string): string | undefined {
 /**
  * 目标目录是否只是「算路径时被 mkdir 出来的空壳」。
  *
- * ⚠️ 为什么必须有这个判据：`getPiSessionDir(cwd)` **会把该目录建出来**（SDK 的
- * `getDefaultSessionDir` 自带 mkdir）。于是「先算新路径、再判 `!existsSync(新路径)`」这类
+ * ⚠️ 为什么必须有这个判据：`getPiSessionDir(cwd)` **会把该目录建出来**。于是「先算新路径、再判 `!existsSync(新路径)`」这类
  * 写法**恒为假** → 搬迁整段被跳过，且不报错。实测踩过（2026-09-20 审查）：改项目路径 /
  * 重命名项目时会话目录根本没搬，历史会话在新路径下不可见——正是 CHANGELOG 声称已修的那类现象。
  * 判据：目录不存在 → false（无需清理）；存在且为空 → true（空壳，可删后整体搬）。

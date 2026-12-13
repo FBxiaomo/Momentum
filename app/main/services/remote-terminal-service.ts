@@ -142,6 +142,7 @@ interface AuthenticatedConnection {
   keys: RemoteSessionKeys;
   receivedSequence: number;
   sentSequence: number;
+  mlinBinding?: string;
 }
 
 interface CachedCommandResult {
@@ -316,6 +317,12 @@ export class RemoteTerminalService extends EventEmitter {
       ...device,
       online: online.has(device.id),
     }));
+  }
+
+  mlinDeviceBinding(deviceId: string): string | undefined {
+    const paired = this.devices.find(device => device.id === deviceId);
+    if (!paired || !this.isDeviceAllowed(deviceId)) return;
+    return crypto.createHash("sha256").update(paired.sharedSecret).digest("hex");
   }
 
   listPendingPairs(): MobilePairRequest[] {
@@ -742,6 +749,7 @@ export class RemoteTerminalService extends EventEmitter {
       keys,
       receivedSequence: 0,
       sentSequence: 0,
+      mlinBinding: this.mlinDeviceBinding(deviceId),
     };
     this.connections.set(socket, connection);
     device.lastSeen = Date.now();
@@ -794,9 +802,14 @@ export class RemoteTerminalService extends EventEmitter {
     const navigation = command.payload.command === "session.snapshot" || command.payload.command === "session.send";
     const subscriptionVersion = navigation ? (this.subscriptionVersions.get(connection.deviceId) ?? 0) + 1 : undefined;
     if (subscriptionVersion !== undefined) this.subscriptionVersions.set(connection.deviceId, subscriptionVersion);
-    let cached = this.commandResults.get(cacheKey);
+    // Authorization for private documents must be checked afresh on every request.
+    const cacheable = !command.payload.command.startsWith("mlin.documents.");
+    let cached = cacheable ? this.commandResults.get(cacheKey) : undefined;
     if (!cached) {
       try {
+        if (!cacheable && (!connection.mlinBinding || connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) {
+          throw Error("Device pairing has changed");
+        }
         const handled = await this.commandHandler(connection.deviceId, command);
         // 快照生成与订阅正式生效之间的帧从应用事件环形缓冲补齐；之后的新帧走实时订阅。
         const data = command.payload.command === "session.snapshot" && command.sessionId
@@ -817,8 +830,10 @@ export class RemoteTerminalService extends EventEmitter {
           sessionId: command.sessionId,
         };
       }
-      this.commandResults.set(cacheKey, cached);
+      if (cacheable) this.commandResults.set(cacheKey, cached);
     }
+    if (!cacheable && (this.connections.get(connection.socket) !== connection ||
+      connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) return;
     const result = cached.payload as { ok?: boolean; data?: unknown };
     if (result.ok && (subscriptionVersion === undefined || subscriptionVersion === this.subscriptionVersions.get(connection.deviceId))) {
       this.updateSubscriptions(connection.deviceId, command, result.data);

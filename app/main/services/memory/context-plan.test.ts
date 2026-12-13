@@ -65,3 +65,13 @@ it("budgets the final serialized block including separators and uniquely identif
  expect(a.block).toContain("memory:A");expect(a.block).not.toBe(b.block);
  expect(planDelivery([],{delivered:new Map(a.items.map(item=>[item.key,item.revision])),removedKeys:["memory:A"]}).block).toBe("");
 });
+
+it("prioritizes related project memories inside the same tier while delivering revisions first", () => {
+  const items = [
+    { key: "memory:a", text: "Archived designs and drawings", revision: 1, priority: 1 },
+    { key: "memory:z", text: "Permissions for recurring release reports", revision: 1, priority: 1 },
+    { key: "memory:revision", text: "Corrected project objective", revision: 2, priority: 0 },
+  ];
+  const plan = planDelivery(items, { focus: "permissions for recurring release reports" });
+  expect(plan.items.map(item => item.key)).toEqual(["memory:revision", "memory:z", "memory:a"]);
+});

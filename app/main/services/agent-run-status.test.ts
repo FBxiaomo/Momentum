@@ -63,7 +63,7 @@ describe("desktop message queue", () => {
       await new Promise<void>(resolve => gates.push(resolve));
       emit({ type: "agent_settled", aborted: false });
     });
-    vi.spyOn(service as unknown as { rebindToCurrentProvider(): Promise<void> }, "rebindToCurrentProvider").mockResolvedValue();
+    vi.spyOn(service as unknown as { ensureSessionModel(): Promise<void> }, "ensureSessionModel").mockResolvedValue();
     try {
       service.injectSystemMessage("session", "starting", "delegation", { triggerTurn: true });
       for (const text of ["first", "second"]) {
@@ -199,6 +199,76 @@ describe("desktop message queue", () => {
     expect(dispatch).toHaveBeenCalledOnce();
     expect(service.getChatQueue("session")).toEqual([{ id, text: "recover me", filenames: [] }]);
     expect(stream().some(event => event.type === "user_message")).toBe(false);
+  });
+
+  it("preserves both messages when manual steer races with queued auto-dispatch", async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "momentum-queue-race-"));
+    vi.stubEnv("MOMENTUM_HOME", home);
+    const gates: (() => void)[] = [];
+    let releaseRebind!: () => void;
+    const { service, chat, session } = setup(async emit => {
+      session.isStreaming = true;
+      await new Promise<void>(resolve => gates.push(resolve));
+      session.isStreaming = false;
+      emit({ type: "agent_settled", aborted: false });
+    });
+    vi.spyOn(service as unknown as { ensureSessionModel(): Promise<void> }, "ensureSessionModel")
+      .mockImplementation(() => new Promise<void>(resolve => { releaseRebind = resolve; }));
+    try {
+      service.injectSystemMessage("session", "starting", "delegation", { triggerTurn: true });
+      expect(service.enqueueChatMessage("session", { text: "queued", prompt: "queued", attaches: [] })).toBe(true);
+      gates.shift()!();
+      await vi.waitFor(() => expect(releaseRebind).toBeTypeOf("function"));
+
+      const manualSteer = service.steer("session", "manual");
+      // steer 必须等待队列启动完成，不能抢先 launchPrompt 导致 queued 被丢弃
+      expect(session.prompt).not.toHaveBeenCalled();
+      releaseRebind();
+      await manualSteer;
+      await vi.waitFor(() => expect(session.prompt).toHaveBeenCalledTimes(1));
+      expect(session.prompt.mock.calls[0]?.[0]).toBe("queued");
+      expect(session.steer).toHaveBeenCalledWith("manual", undefined);
+      expect(service.getChatQueue("session")).toEqual([]);
+    } finally {
+      gates.splice(0).forEach(release => release());
+      await chat.promptDone;
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves both messages when manual sendMessage races with queued auto-dispatch", async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "momentum-queue-send-race-"));
+    vi.stubEnv("MOMENTUM_HOME", home);
+    const gates: (() => void)[] = [];
+    let releaseRebind!: () => void;
+    const { service, chat, session } = setup(async emit => {
+      session.isStreaming = true;
+      await new Promise<void>(resolve => gates.push(resolve));
+      session.isStreaming = false;
+      emit({ type: "agent_settled", aborted: false });
+    });
+    vi.spyOn(service as unknown as { ensureSessionModel(): Promise<void> }, "ensureSessionModel")
+      .mockImplementation(() => new Promise<void>(resolve => { releaseRebind = resolve; }));
+    try {
+      service.injectSystemMessage("session", "starting", "delegation", { triggerTurn: true });
+      expect(service.enqueueChatMessage("session", { text: "queued", prompt: "queued", attaches: [] })).toBe(true);
+      gates.shift()!();
+      await vi.waitFor(() => expect(releaseRebind).toBeTypeOf("function"));
+
+      const manualSend = service.sendMessage(process.cwd(), "manual", "session", undefined, undefined);
+      releaseRebind();
+      await expect(manualSend).resolves.toEqual({ chatId: "chat", sessionId: "session" });
+      expect(session.prompt).toHaveBeenCalledTimes(1);
+      expect(session.prompt.mock.calls[0]?.[0]).toBe("queued");
+      expect(session.steer).toHaveBeenCalledWith("manual", undefined);
+      expect(service.getChatQueue("session")).toEqual([]);
+    } finally {
+      gates.splice(0).forEach(release => release());
+      await chat.promptDone;
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 

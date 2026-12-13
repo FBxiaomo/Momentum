@@ -84,6 +84,14 @@ function preloadOptions(overrides = {}) {
   };
 }
 
+function chatDiagramWorkerOptions(overrides = {}) {
+  return mainOptions({
+    entryPoints: [path.join(ROOT, "app/main/services/chat-diagram-worker.ts")],
+    outfile: path.join(ROOT, "app/main/dist/chat-diagram-worker.cjs"),
+    ...overrides,
+  });
+}
+
 function memoryWorkerOptions(overrides = {}) {
   return mainOptions({
     entryPoints: [path.join(ROOT, "app/main/services/memory/worker.ts")],
@@ -102,7 +110,13 @@ function windowsSandboxWorkerOptions(overrides = {}) {
   };
 }
 
-module.exports = { EXTERNALS, mainOptions, preloadOptions, windowsSandboxWorkerOptions, memoryWorkerOptions, reportBundle };
+function windowsMxcWorkerOptions(overrides = {}) {
+  return windowsSandboxWorkerOptions({
+    entryPoints: [path.join(ROOT, "app/main/services/sandbox/windows-mxc-worker.ts")],
+    outfile: path.join(ROOT, "app/main/dist/windows-mxc-worker.cjs"), ...overrides,
+  });
+}
+module.exports = { EXTERNALS, mainOptions, preloadOptions, windowsSandboxWorkerOptions, windowsMxcWorkerOptions, memoryWorkerOptions, chatDiagramWorkerOptions, reportBundle };
 
 /**
  * esbuild 会给 **≥ 1 MiB** 的产物加 ⚠️。出处：esbuild `internal/logger/logger.go`
@@ -188,8 +202,10 @@ if (require.main === module) {
   if (target === "main") {
     Promise.all([
       esbuild.build(mainOptions({ logLevel: "info", metafile: true })),
+      esbuild.build(windowsMxcWorkerOptions({ logLevel: "info" })),
       esbuild.build(windowsSandboxWorkerOptions({ logLevel: "info", metafile: true })),
       esbuild.build(memoryWorkerOptions({ logLevel: "info", metafile: true })),
+      esbuild.build(chatDiagramWorkerOptions({ logLevel: "info", metafile: true })),
     ]).then(reportBundle).catch((e) => {
       console.error("[build] 构建失败:", e.message);
       process.exit(1);

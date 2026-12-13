@@ -1,0 +1,42 @@
+/* The session title begins at 30px; keep the pin, text and trailing controls in normal flow. */
+.pt-session-item:has(> .sidebar-session-loading-dots) {
+  position: relative;
+}
+.sidebar-session-loading-dots {
+  position: absolute;
+  inset-inline-start: 9px;
+  top: 50%;
+  margin-top: -1.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  inline-size: 13px;
+  block-size: 3px;
+  color: var(--color-text-secondary, currentColor);
+  pointer-events: none;
+  user-select: none;
+}
+.sidebar-session-loading-dots > i {
+  flex: none;
+  inline-size: 3px;
+  block-size: 3px;
+  border-radius: 50%;
+  background-color: currentColor;
+  /* motion-allow: 三点循环波形需要恒定节拍 */
+  animation: sidebar-session-dot-wave 1.32s ease-in-out infinite;
+}
+.sidebar-session-loading-dots > i:nth-child(1) { animation-delay: -.28s; }
+.sidebar-session-loading-dots > i:nth-child(2) { animation-delay: -.14s; }
+@keyframes sidebar-session-dot-wave {
+  0%, 54%, 100% { transform: translateY(0); opacity: .66; }
+  26% { transform: translateY(-1.75px); opacity: 1; }
+}
+.sidebar-session-loading-dots[data-motion-paused] > i,
+[inert] .sidebar-session-loading-dots > i,
+[hidden] .sidebar-session-loading-dots > i { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-session-loading-dots > i { animation: none; opacity: .88; }
+}
+@media (forced-colors: active) {
+  .sidebar-session-loading-dots > i { background-color: ButtonText; animation: none; opacity: 1; }
+}

@@ -32,7 +32,7 @@ export interface UpdateStatusPayload {
 
 const CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const INITIAL_DELAY_MS = 10 * 1000;
-const RELEASES_URL = "https://github.com/tianemon/Momentum/releases/latest";
+const RELEASES_URL = "https://github.com/FBxiaomo/Momentum/releases/latest";
 
 let detectedVersion: string | null = null;      // update-available 时记录的版本号
 let downloadedVersion: string | null = null;   // 已下载完成的版本号

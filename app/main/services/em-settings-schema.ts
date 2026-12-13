@@ -35,6 +35,8 @@
 
 // 仅类型导入（编译期擦除）——`store.ts` 值导入本模块，方向是单向的，运行时无循环依赖。
 import type { Settings } from "./store";
+import { dropLegacyEncryptedApiKeys } from "./settings-legacy";
+import { WEB_ACCESS_PROVIDERS, WEB_FETCH_PROVIDERS, type WebAccessProvider, type WebAccessSettings } from "../../shared/web-access";
 
 /** 当前支持的结构版本。文件里的值高于此值时拒绝加载——否则老程序会把新结构的字段读成"没有"。 */
 export const EM_SCHEMA_VERSION = 1;
@@ -59,7 +61,13 @@ export const EM_PATH = {
   capabilityVisionBaseUrl: "capabilities.vision.baseUrl",
   capabilityVisionModel: "capabilities.vision.model",
   capabilityVisionApiKey: "capabilities.vision.apiKey",
+  capabilityVoiceApiKey: "capabilities.voice.apiKey",
   capabilityWebApiKey: "capabilities.web.apiKey",
+  capabilityWebProvider: "capabilities.web.provider",
+  capabilityWebFetchProvider: "capabilities.web.fetchProvider",
+  capabilityWebDeepSeekKey: "capabilities.web.deepseekApiKey",
+  capabilityWebBaiduKey: "capabilities.web.baiduApiKey",
+  capabilityWebDoubaoKey: "capabilities.web.doubaoApiKey",
   /** 额外环境变量池：键名即注入给 MCP server 的环境变量名 */
   env: "env",
   // ── appearance.font ──
@@ -104,6 +112,9 @@ export const EM_PATH = {
   mobileAppPort: "mobileApp.port",
   mobileWebEnabled: "mobileWeb.enabled",
   mobileWebPort: "mobileWeb.port",
+  // ── wechat（微信 ClawBot 通道：开关与默认投递项目）──
+  wechatEnabled: "wechat.enabled",
+  wechatProjectId: "wechat.projectId",
   // ── migration（迁移标记）──
   migrationSchemaVersion: "migration.schemaVersion",
   migrationNativeVersion: "migration.nativeConfigVersion",
@@ -153,6 +164,8 @@ export const SETTINGS_FIELDS = [
   [EM_PATH.mobileAppPort, "mobileAppPort"],
   [EM_PATH.mobileWebEnabled, "mobileWebEnabled"],
   [EM_PATH.mobileWebPort, "mobileWebPort"],
+  [EM_PATH.wechatEnabled, "wechatEnabled"],
+  [EM_PATH.wechatProjectId, "wechatProjectId"],
   // 迁移记录：由 native-config 写入，但它在 `Settings` 接口内（`getSettings()` 要读给界面），
   // 故归主表——Store 写入时会带上它，两边写的是同一个值，不会打架。
   [EM_PATH.migrationNativeRecord, "nativeConfigMigration"],
@@ -268,6 +281,36 @@ export function apiKeysFromDisk(data: Record<string, unknown>): Record<string, s
   const webKey = getPath(data, EM_PATH.capabilityWebApiKey);
   if (typeof webKey === "string" && webKey) out[WEB_ENV_KEY] = webKey;
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export const WEB_ACCESS_KEY_PATHS = {
+  deepseek: EM_PATH.capabilityWebDeepSeekKey,
+  baidu: EM_PATH.capabilityWebBaiduKey,
+  doubao: EM_PATH.capabilityWebDoubaoKey,
+} satisfies Record<Exclude<WebAccessProvider, "tavily">, string>;
+
+export function readWebAccessSettings(data: Record<string, unknown>): WebAccessSettings {
+  const storedProvider = getPath(data, EM_PATH.capabilityWebProvider);
+  const provider = WEB_ACCESS_PROVIDERS.find(candidate => candidate === storedProvider) ?? "tavily";
+  const storedFetchProvider = getPath(data, EM_PATH.capabilityWebFetchProvider);
+  // Older settings selected one provider for both tools.
+  const fetchProvider = WEB_FETCH_PROVIDERS.find(candidate => candidate === storedFetchProvider)
+    ?? (provider === "deepseek" ? "deepseek" : "tavily");
+  const tavilyKey = dropLegacyEncryptedApiKeys(apiKeysFromDisk(data) ?? data.apiKeys as Record<string, string> | undefined)?.TAVILY_API_KEY;
+  const readKey = (path: string): string => {
+    const value = getPath(data, path);
+    return typeof value === "string" ? value.trim() : "";
+  };
+  return {
+    provider,
+    fetchProvider,
+    keys: {
+      tavily: tavilyKey?.trim() ?? "",
+      deepseek: readKey(WEB_ACCESS_KEY_PATHS.deepseek),
+      baidu: readKey(WEB_ACCESS_KEY_PATHS.baidu),
+      doubao: readKey(WEB_ACCESS_KEY_PATHS.doubao),
+    },
+  };
 }
 
 /** 内存 → 磁盘：按当前 Record 重建三处位置。先删后写——用户删掉某个 key 时要能反映到盘上。 */

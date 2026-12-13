@@ -5,7 +5,7 @@ import {afterEach,beforeEach,it,expect,vi} from "vitest";
 import type {TrayCloseRequest,TrayCloseResponse} from "@shared/window-tray";
 import {CloseToTrayPrompt} from "./CloseToTrayPrompt";
 import {uiI18n} from "../lib/i18n";
-let host:HTMLDivElement,root:Root,notify:(request:TrayCloseRequest)=>void;
+let host:HTMLDivElement,root:Root,notify:(request:TrayCloseRequest|null)=>void;
 const respond=vi.fn<(response:TrayCloseResponse)=>Promise<void>>(),ready=vi.fn(),off=vi.fn();
 beforeEach(async()=>{
  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);await uiI18n.changeLanguage("zh-CN");respond.mockReset().mockResolvedValue(undefined);ready.mockReset().mockResolvedValue(undefined);off.mockReset();
@@ -40,6 +40,11 @@ it("cancels with Escape without persisting a checked preference",async()=>{
  await open();await act(async()=>document.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click());
  await act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true})));
  expect(respond).toHaveBeenCalledExactlyOnceWith({id:"4c0f3f3c-b1cd-4527-b3ed-2cc7d501e588",hide:false,dontRemind:false});
+});
+it("dismisses a prompt invalidated by opening another window",async()=>{
+ await open();expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+ await act(async()=>notify(null));
+ expect(document.querySelector('[role="dialog"]')).toBeNull();expect(respond).not.toHaveBeenCalled();
 });
 it("places cancel separately and exits without saving the minimize preference",async()=>{
  await open();

@@ -14,7 +14,7 @@ const MIME: Record<string, string> = {
   ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".pdf": "application/pdf",
 };
 
-interface PreviewServer { server: Server; origin: string }
+interface PreviewServer { server: Server; origin: string; touch: () => void }
 const previews = new Map<string, Promise<PreviewServer>>();
 
 function inside(root: string, target: string): boolean {
@@ -75,7 +75,25 @@ async function startServer(root: string): Promise<PreviewServer> {
   server.unref();
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("无法创建本地预览地址");
-  return { server, origin: `http://127.0.0.1:${address.port}` };
+  let expiry: NodeJS.Timeout | undefined;
+  let connections = 0;
+  function touch() {
+    clearTimeout(expiry);
+    if (connections || !server.listening) return;
+    expiry = setTimeout(() => {
+      if (connections || !server.listening) return;
+      previews.delete(root);
+      server.close();
+    }, 30 * 60_000);
+    expiry.unref();
+  }
+  server.on("connection", socket => {
+    connections++;
+    clearTimeout(expiry);
+    socket.once("close", () => { connections--; touch(); });
+  });
+  server.once("close", () => clearTimeout(expiry));
+  return { server, origin: `http://127.0.0.1:${address.port}`, touch };
 }
 
 /** Serve saved HTML without running project code or requiring an external runtime. */
@@ -93,7 +111,8 @@ export async function createAssetPreview(projectPath: string, filePath: string):
     previews.set(root, pending);
     void pending.catch(() => { if (previews.get(root) === pending) previews.delete(root); });
   }
-  const { origin } = await pending;
+  const { origin, touch } = await pending;
+  touch();
   const relative = path.relative(root, requested).split(path.sep).map(encodeURIComponent).join("/");
   return { url: `${origin}/${relative}`, filePath: requested };
 }

@@ -126,7 +126,10 @@ function cleanupRaw(msg: string): string {
 export function classifyApiError(err: unknown): ApiErrorInfo {
   const raw = err instanceof Error ? err.message : String(err);
   const code = err && typeof err === "object" ? (err as { code?: unknown }).code : undefined;
-  const codedRule = RULES.find(rule => rule.code === code);
+  // Some compatible APIs call both rolling rate limits and exhausted balances “quota”.
+  const rolling = /quota exceeded/i.test(raw) && /per[ _-]?(minute|second)|\b[rt]pm\b|每分钟|每秒/i.test(raw)
+    && !/insufficient_quota|billing|insufficient balance/i.test(raw);
+  const codedRule = RULES.find(rule => rule.code === (code ?? (rolling ? "rate_limit" : undefined)));
   for (const rule of RULES) {
     if (codedRule ? rule === codedRule : rule.re.test(raw)) {
       return {

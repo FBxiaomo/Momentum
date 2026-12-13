@@ -1,3 +1,4 @@
+import { sanitizeInheritedEnvironment, stripUnsafeExecutionEnv } from "../permission/env-sanitizer";
 /**
  * 后台 shell 注册表 — 管理 Mint 以 background: true 启动的长驻命令进程
  *
@@ -23,6 +24,7 @@ import { preparedWindowsRuntime, windowsRuntimeEnvironment } from "../windows-ru
 import { annotateSandboxFailures } from "../sandbox/manager";
 import { trackChild, untrackChild } from "../process-registry";
 import { HumanActionDetector, type HumanAction } from "./human-action";
+import { ownWindowsCommand, stopWindowsCommand, type CommandChild, type WindowsSandboxChild } from "../sandbox/windows-command";
 // 纯类型导入（编译后擦除，不产生运行时循环：tool.ts 运行时依赖本文件）
 import type { ExecutionTarget } from "./tool";
 
@@ -45,7 +47,7 @@ export interface BackgroundShell {
   command: string;
   startedAt: number;
   /** spawn 失败时没有子进程：类型必须允许 null，否则只能靠断言糊过去。 */
-  child: ChildProcess | null;
+  child: CommandChild | null;
   /** 发起会话(前端按会话过滤:后台命令状态只显示在发起会话的 tab) */
   sessionId?: string;
   /** 累积输出(内存尾部截断,通知预览) */
@@ -99,7 +101,10 @@ function cleanupOldLogs(logDir: string): void {
  *  Unix 保持 shell:true(行为不变)。
  *  前台 bash(tool.ts)复用此配置。 */
 export function resolveSpawn(command: string, cwd: string, environment?: NodeJS.ProcessEnv): { file: string; args: string[]; opts: Parameters<typeof spawn>[2]; error?: string } {
-  const inherited = environment ?? { ...process.env, ...readManagedEnvironment() };
+  const inherited = environment ?? {
+    ...sanitizeInheritedEnvironment(process.env, { scope: "strict", stripUnsafeExecution: true }),
+    ...stripUnsafeExecutionEnv(readManagedEnvironment()),
+  };
   const prepared = process.platform === "win32" ? preparedWindowsRuntime() : undefined;
   const env = prepared ? windowsRuntimeEnvironment(inherited, prepared) : inherited;
   if (process.platform === "win32") {
@@ -130,9 +135,30 @@ export function resolveSpawn(command: string, cwd: string, environment?: NodeJS.
 
 class BackgroundShellRegistry {
   private shells = new Map<string, BackgroundShell>();
+  private waiters = new Map<string, Set<() => void>>();
+
+  waitForSession(sessionId: string): Promise<void> {
+    if (!this.list().some(shell => shell.sessionId === sessionId)) return Promise.resolve();
+    return new Promise(resolve => {
+      const waiting = this.waiters.get(sessionId) ?? new Set();
+      waiting.add(resolve);
+      this.waiters.set(sessionId, waiting);
+    });
+  }
 
   /** 广播当前 shell 列表给前端(ShellBar 显示/展开) */
+  private notifyExit(shell: BackgroundShell): void {
+    try { shell.onExit?.(shell); }
+    catch (error) { console.warn("[bg-shell] Exit receipt failed", error); }
+    finally { this.broadcastCount(); }
+  }
+
   private broadcastCount(): void {
+    for (const [id, waiting] of this.waiters) {
+      if (this.list().some(shell => shell.sessionId === id)) continue;
+      this.waiters.delete(id);
+      for (const resolve of waiting) resolve();
+    }
     broadcast("agent:shell-count", this.list().map((s) => ({
       id: s.id, command: s.command, startedAt: s.startedAt, status: s.status, logPath: s.logPath,
       sessionId: s.sessionId,
@@ -169,6 +195,7 @@ class BackgroundShellRegistry {
     sessionId?: string,
     displayCommand?: string,
     onHumanAction?: (shell: BackgroundShell, action: HumanAction) => void,
+    managedProcess?: WindowsSandboxChild,
   ): { id: string; logPath: string } {
     const display = displayCommand ?? (typeof command === "string" ? command : "command" in command ? command.command : "(沙盒命令)");
     const id = `shell-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -196,7 +223,8 @@ class BackgroundShellRegistry {
       ? resolveSpawn(command, cwd)
       : "argv" in command
         ? { file: command.argv[0] ?? "", args: command.argv.slice(1), opts: { cwd, env: command.env, windowsHide: true }, error: undefined }
-        : resolveSpawn(command.command, cwd, command.env);
+        : "command" in command ? resolveSpawn(command.command, cwd, command.env)
+          : { file: "", args: [], opts: undefined, error: managedProcess ? undefined : "Windows 沙箱进程尚未启动。" };
     const { file, args, opts, error } = spawnPlan;
     if (error) {
       // 构造已失败 shell:输出=错误信息,立即走退出注销路径(结果注入主会话,Mint 读到后自行调整)
@@ -216,13 +244,13 @@ class BackgroundShellRegistry {
           this.shells.delete(id);
           logStream?.end();
           void shell.releaseSandboxLease?.().catch(error => { console.warn(`[bg-shell] lease release failed ${id}:`, error); });
-          shell.onExit?.(shell);
-          this.broadcastCount();
+          this.notifyExit(shell);
         }
       }, 0);
       return { id, logPath };
     }
-    const child = spawn(file, args, opts);
+    const child: CommandChild = managedProcess ?? spawn(file, args, opts ?? {});
+    ownWindowsCommand(typeof command === "string" ? sessionId : command.ownerId ?? sessionId, child);
     // shell 父进程退出后可能仍有组内子进程；登记表按进程组存活期保留它，退出清场才能找到。
     if ((opts as { detached?: boolean } | undefined)?.detached) trackChild(child, { detached: true });
     const shell: BackgroundShell = {
@@ -301,8 +329,7 @@ class BackgroundShellRegistry {
       logStream?.end();
       void shell.releaseSandboxLease?.().catch(error => { console.warn(`[bg-shell] lease release failed ${id}:`, error); });
       console.log(`[bg-shell] exit ${id}: code=${code} stopped=${shell.stopped}`);
-      shell.onExit?.(shell);
-      this.broadcastCount();
+      this.notifyExit(shell);
     });
     child.on("error", (err) => {
       untrackChild(child);
@@ -317,8 +344,7 @@ class BackgroundShellRegistry {
         logStream?.end();
         void shell.releaseSandboxLease?.().catch(error => { console.warn(`[bg-shell] lease release failed ${id}:`, error); });
         console.log(`[bg-shell] spawn error ${id}: ${err.message}`);
-        shell.onExit?.(shell);
-        this.broadcastCount();
+        this.notifyExit(shell);
       }
     });
     return { id, logPath };
@@ -341,8 +367,7 @@ class BackgroundShellRegistry {
       if (!child) return;   // spawn 失败：没有进程可杀，退出走 onExit
       try {
         if (process.platform === "win32") {
-          const tk = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
-          tk.on("error", () => child.kill());
+          stopWindowsCommand(child);
         } else if (child.pid) {
           process.kill(-child.pid, signal);
         }

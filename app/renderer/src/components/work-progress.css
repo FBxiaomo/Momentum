@@ -1,0 +1,94 @@
+/* 会话边距由折叠容器统一承接，标题和展开列表共享正文宽度。 */
+.work-chat-disclosure { min-width: 0; }
+.chat-live-tail > .work-chat-disclosure > summary { margin-block: 0; }
+.work-chat-disclosure > summary {
+  cursor: pointer;
+  gap: var(--s2);
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: 0;
+  border-radius: var(--radius-md);
+  padding-inline-end: var(--s2);
+}
+
+.work-chat-disclosure > summary::-webkit-details-marker { display: none; }
+.work-chat-disclosure > summary:hover { background: var(--color-surface-hover); }
+.work-chat-disclosure > summary:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.work-chat-step-chevron {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  margin-inline-end: 2px;
+  border-inline-end: 1px solid currentColor;
+  border-block-end: 1px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+}
+
+.work-chat-disclosure[open] .work-chat-step-chevron { transform: rotate(45deg); }
+
+.work-chat-steps {
+  margin: var(--s1) 0 var(--s2);
+  padding-inline-start: 1.35em;
+  list-style: disc;
+  overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.work-chat-steps [data-step-state="failed"] { color: var(--color-fail); }
+
+.work-chat-progress[data-work-phase="done"] {
+  min-height: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+}
+
+.work-chat-command-action {
+  padding: var(--s2) var(--s3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-alt);
+  overflow-wrap: anywhere;
+}
+
+/* 嵌入助手消息时直接沿用正文左边界，避免再次计入会话外边距。 */
+:is(.assistant-flow, .assistant-content-flow, .subagent-ai-content) :is(.work-chat-progress, .work-chat-decision) {
+  margin-inline: 0;
+  max-width: 100%;
+}
+.work-chat-progress[data-step-state], .work-chat-disclosure > .work-chat-progress {
+  gap: var(--s2);
+  min-height: 24px;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+.work-chat-progress[data-work-phase="error"] { color: var(--color-danger); }
+.work-step-state { font-size: var(--text-xs); }
+.work-chat-progress:not([data-work-phase="error"]) .work-step-state { color: var(--color-text-muted); }
+.work-code-toggle {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  margin-inline-start: calc(-1 * var(--s2));
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+  transition: background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+.work-code-toggle:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+.work-code-toggle:is(:focus-visible, :active) { background: color-mix(in srgb, currentColor 10%, transparent); }
+.work-code-toggle:focus-visible { outline: 2px solid var(--color-accent); }
+.work-code-toggle:active { transform: scale(.98); }
+.work-code-toggle svg { transition: transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast); }
+.work-code-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) {
+  .work-code-toggle, .work-code-toggle svg, .work-chat-step-chevron { transition: none; }
+  .work-code-toggle:active { transform: none; }
+}

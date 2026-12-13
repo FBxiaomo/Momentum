@@ -1,10 +1,12 @@
+import { VoiceInputSettingsSection } from "./VoiceInputSettings";
 import { NativeAiSettings } from "./NativeAiSettings";
-import { thinkingLevelOptions } from "../../lib/thinking-options";
+import { thinkingLevelLabel, thinkingLevelOptions } from "../../lib/thinking-options";
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { useEffect, useId, useState } from "react";
 import { useSettingsStore } from "../../stores/settings-store";
 import { ProvidersManager } from "./ProviderSettings";
 import { Select } from "../Select";
+import { ThinkingEffortSlider } from "../ui/ThinkingEffortSlider";
 import { confirmFullAccess } from "../permission-confirmation";
 import { WebCapabilityConfig } from "./WebCapabilityConfig";
 
@@ -24,15 +26,19 @@ function ChatThinkingLevelSection(): JSX.Element {
         <p id={`${id}-hint`} className="settings-row-description">{uiText("ui.ProvidersTab.initialThinkingLevelForNewChatsAnd")}</p>
       </div>
       <div className="settings-row-control">
-        <Select
-          id={id}
-          aria-describedby={`${id}-hint`}
-          block
-          value={chatThinkingLevel}
-          onChange={setChatThinkingLevel}
-          options={thinkingLevelOptions()}
-         
-        />
+        <div className="flex items-center gap-3 w-full">
+          <ThinkingEffortSlider
+            id={id}
+            ariaDescribedBy={`${id}-hint`}
+            ariaLabel={uiText("ui.ProvidersTab.defaultThinkingLevelChat")}
+            value={chatThinkingLevel}
+            onChange={setChatThinkingLevel}
+            options={thinkingLevelOptions()}
+          />
+          <span className="shrink-0 text-xs font-medium text-text-secondary min-w-10 text-right">
+            {thinkingLevelLabel(chatThinkingLevel)}
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -45,7 +51,7 @@ function ChatPermissionModeSection(): JSX.Element {
   const chatPermissionMode = useSettingsStore((s) => s.chatPermissionMode);
   const setChatPermissionMode = useSettingsStore((s) => s.setChatPermissionMode);
   const handleChange = async (value: string): Promise<void> => {
-    const mode = value as "readonly" | "standard" | "full";
+    const mode = value as "readonly" | "standard" | "auto-review" | "full";
     if (mode === "full" && chatPermissionMode !== "full" && !(await confirmFullAccess())) return;
     setChatPermissionMode(mode);
   };
@@ -66,6 +72,7 @@ function ChatPermissionModeSection(): JSX.Element {
           options={[
             { value: "readonly", label: uiText("ui.ProvidersTab.readOnlyOrdinaryProjectContentExcludingCredentials") },
             { value: "standard", label: uiText("ui.ProvidersTab.standardOsSandboxWorkspaceWritesAllowed") },
+            { value: "auto-review", label: uiText("ui.ProvidersTab.autoReviewStandardBoundaryPlusReview") },
             { value: "full", label: uiText("ui.ProvidersTab.fullAccessUnrestrictedOrdinaryFiles") },
           ]}
         />
@@ -222,7 +229,15 @@ export function ConversationTab(): JSX.Element {
         <ChatPermissionModeSection />
         <ContextThresholdSection />
       </section>
+    </div>
+  );
+}
+
+export function CapabilitiesTab(): JSX.Element {
+  return (
+    <div className="space-y-6">
       <BuiltinToolsSection />
+      <VoiceInputSettingsSection />
     </div>
   );
 }

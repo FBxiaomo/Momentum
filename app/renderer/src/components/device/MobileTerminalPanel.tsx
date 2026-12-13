@@ -1,6 +1,7 @@
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { useEffect, useRef } from "react";
 import { MobileTerminalSection } from "./MobileTerminalSection";
+import { WechatChannelSection } from "./WechatChannelSection";
 
 /**
  * 连接手机悬浮浮层(内嵌 absolute 覆盖主界面):
@@ -36,7 +37,7 @@ export function MobileTerminalPanel({ open, onClose }: MobileTerminalPanelProps)
     <div className="no-drag fixed inset-0 z-dialog flex items-start justify-end bg-black/40" onMouseDown={onClose}>
       <div
         ref={ref}
-        className="em-glass w-[340px] h-full flex flex-col rounded-l-[var(--radius-lg)] shadow-2xl animate-[drawer-in_200ms_var(--md-motion-ease-enter)] overflow-hidden"
+        className="em-glass w-[340px] h-full flex flex-col rounded-l-[var(--radius-lg)] shadow-2xl motion-drawer-in overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -47,6 +48,7 @@ export function MobileTerminalPanel({ open, onClose }: MobileTerminalPanelProps)
 
         <div className="flex-1 overflow-y-auto px-3 pt-1 pb-6 space-y-4 flex flex-col">
           <MobileTerminalSection />
+          <WechatChannelSection />
         </div>
       </div>
     </div>

@@ -29,14 +29,22 @@ vi.mock("./ui-language",async()=>{
 });
 let nextWindowId=0;
 class FakeWindow extends EventEmitter {
- id=++nextWindowId;url="";
+ private windowId=++nextWindowId;
+ get id(){if(this.destroyed)throw new Error("Window is destroyed");return this.windowId;}
+ url="";
  hidden=false;minimized=false;destroyed=false;webContents=Object.assign(new EventEmitter(),{
   owner:this,isDestroyed:()=>false,isCrashed:()=>false,send:vi.fn(),getURL:()=>this.url,
  });
  hide=vi.fn(()=>{this.hidden=true;});show=vi.fn(()=>{this.hidden=false;});focus=vi.fn();restore=vi.fn(()=>{this.minimized=false;});minimize=vi.fn(()=>{this.minimized=true;});
  isMinimized(){return this.minimized;}isDestroyed(){return this.destroyed;}
  asWindow(){return this as unknown as BrowserWindow;}
- close(){const event={preventDefault:vi.fn()};this.emit("close",event);return event;}
+ close(defer=false){
+  const event={defaultPrevented:false,preventDefault:vi.fn(()=>{event.defaultPrevented=true;})};
+  this.emit("close",event);
+  if(!event.defaultPrevented && !defer)this.finishClose();
+  return event;
+ }
+ finishClose(){if(!this.destroyed){this.destroyed=true;this.emit("closed");}}
 }
 let tray:DesktopTray;const remember=vi.fn<()=>Promise<void>>(),createWindow=vi.fn<()=>Promise<void>>();let dismissed=false;
 const names=new Map<string,string>();
@@ -65,14 +73,78 @@ beforeEach(()=>{mocks.trays.length=0;mocks.iconMissing=false;mocks.menuBroken=fa
  tray=new DesktopTray(options);});
 afterEach(()=>{
  tray.dispose();
- for(const window of watched.splice(0))window.emit("closed");
+ for(const window of watched.splice(0))window.finishClose();
  Object.defineProperty(process,"platform",platformDescriptor);
 });
 describe("close to tray lifecycle",()=>{
- it("quits the application only for the matching window and ignores the notice preference",async()=>{
-  const window=new FakeWindow(),other=new FakeWindow();tray.attach(window.asWindow());tray.attach(other.asWindow());ready(window);window.close();
+ it.each([0,1,2])("closes workspace window %s directly and prompts only for the last survivor",(index)=>{
+  const windows=[track("one"),track("two"),track("three")];
+  for(const window of windows)ready(window);
+  const target=windows[index]!;
+  const [next,last]=windows.filter(window=>window!==target) as [FakeWindow,FakeWindow];
+  expect(target.close().preventDefault).not.toHaveBeenCalled();
+  expect(target.isDestroyed()).toBe(true);
+  expect(next.isDestroyed()).toBe(false);
+  expect(last.isDestroyed()).toBe(false);
+  expect(target.webContents.send).not.toHaveBeenCalled();
+  expect(next.close().preventDefault).not.toHaveBeenCalled();
+  expect(next.webContents.send).not.toHaveBeenCalled();
+  expect(last.close().preventDefault).toHaveBeenCalledOnce();
+  expect(last.webContents.send).toHaveBeenCalledWith("win:tray-prompt",expect.objectContaining({id:expect.any(String)}));
+  expect(mocks.quit).not.toHaveBeenCalled();
+ });
+ it("preserves the last-window prompt when native closes overlap",()=>{
+  const first=track(),last=track();ready(last);
+  expect(first.close(true).preventDefault).not.toHaveBeenCalled();
+  expect(last.close().preventDefault).toHaveBeenCalledOnce();
+  expect(last.webContents.send).toHaveBeenCalledOnce();
+  first.finishClose();
+  expect(last.isDestroyed()).toBe(false);
+  expect(mocks.quit).not.toHaveBeenCalled();
+ });
+ it("counts a window again after its page cancels closing",()=>{
+  const first=track(),second=track();ready(first);
+  expect(first.close(true).preventDefault).not.toHaveBeenCalled();
+  first.webContents.emit("will-prevent-unload",{defaultPrevented:false});
+  expect(second.close().preventDefault).not.toHaveBeenCalled();
+  expect(first.close().preventDefault).toHaveBeenCalledOnce();
+  expect(first.webContents.send).toHaveBeenCalledOnce();
+ });
+ it("closes a new window directly when the original window is hidden in the tray",async()=>{
+  dismissed=true;
+  const first=track();first.close();
+  const second=track();ready(second);
+  expect(second.close().preventDefault).not.toHaveBeenCalled();
+  expect(second.isDestroyed()).toBe(true);
+  expect(second.webContents.send).not.toHaveBeenCalled();
+  expect(first.isDestroyed()).toBe(false);
+  expect(first.hidden).toBe(true);
+  await tray.showWindows();
+  expect(first.hidden).toBe(false);
+  expect(mocks.quit).not.toHaveBeenCalled();
+ });
+ it("dismisses a pending prompt when another workspace window opens",async()=>{
+  const first=track();ready(first);first.close();const request=pending(first);
+  const second=track();
+  expect(first.webContents.send).toHaveBeenLastCalledWith("win:tray-prompt",null);
+  await invoke("win:tray-respond",first,{...request,hide:false,dontRemind:false,quit:true});
+  expect(mocks.quit).not.toHaveBeenCalled();
+  expect(first.close().preventDefault).not.toHaveBeenCalled();
+  expect(second.isDestroyed()).toBe(false);
+ });
+ it("still attaches a new window if the previous prompt's frame is gone",async()=>{
+  const first=track();ready(first);first.close();const request=pending(first);
+  first.webContents.send.mockImplementationOnce(()=>{throw new Error("frame disposed");});
+  const second=track();
+  await invoke("win:tray-respond",first,{...request,hide:false,dontRemind:false,quit:true});
+  expect(mocks.quit).not.toHaveBeenCalled();
+  expect(second.close().preventDefault).not.toHaveBeenCalled();
+  expect(first.isDestroyed()).toBe(false);
+ });
+ it("quits the application only for the matching prompt and ignores the notice preference",async()=>{
+  const window=track();ready(window);window.close();
   const request=pending(window);
-  await invoke("win:tray-respond",other,{...request,hide:false,dontRemind:false,quit:true});
+  await invoke("win:tray-respond",window,{id:"4c0f3f3c-b1cd-4527-b3ed-2cc7d501e588",hide:false,dontRemind:false,quit:true});
   expect(mocks.quit).not.toHaveBeenCalled();
   await invoke("win:tray-respond",window,{...request,hide:false,dontRemind:false,quit:true});
   expect(mocks.quit).toHaveBeenCalledOnce();expect(remember).not.toHaveBeenCalled();expect(window.hide).not.toHaveBeenCalled();
@@ -85,9 +157,10 @@ describe("close to tray lifecycle",()=>{
   window.close();await answer(window,{dontRemind:true});expect(remember).toHaveBeenCalledOnce();expect(window.hidden).toBe(true);
   dismissed=true;window.show();window.close();expect(window.hidden).toBe(true);expect(window.webContents.send).toHaveBeenCalledTimes(2);
  });
- it("rejects responses from other windows or stale tokens and preserves the prompt after a failed save",async()=>{
-  const first=new FakeWindow(),other=new FakeWindow();tray.attach(first.asWindow());tray.attach(other.asWindow());ready(first);first.close();const request=pending(first);
-  await invoke("win:tray-respond",other,{...request,hide:true,dontRemind:true});expect(remember).not.toHaveBeenCalled();expect(first.hidden).toBe(false);
+ it("rejects responses from other windows and preserves the prompt after a failed save",async()=>{
+  const first=track(),other=new FakeWindow();ready(first);first.close();const request=pending(first);
+  expect(()=>invoke("win:tray-respond",other,{...request,hide:true,dontRemind:true})).toThrow("Window is not managed");
+  expect(remember).not.toHaveBeenCalled();expect(first.hidden).toBe(false);
   remember.mockRejectedValueOnce(new Error("disk readonly"));await expect(answer(first,{dontRemind:true})).rejects.toThrow("disk readonly");expect(first.hidden).toBe(false);
   await answer(first,{dontRemind:true});expect(first.hidden).toBe(true);expect(remember).toHaveBeenCalledTimes(2);
  });
@@ -98,9 +171,10 @@ describe("close to tray lifecycle",()=>{
   tray.beginQuit();release();await saving;expect(window.hide).not.toHaveBeenCalled();expect(window.close().preventDefault).not.toHaveBeenCalled();
  });
  it("restores all workspace windows and allows quit, system logout and update exits to bypass hiding",async()=>{
-  const first=new FakeWindow(),second=new FakeWindow();tray.attach(first.asWindow());tray.attach(second.asWindow());dismissed=true;
-  first.close();expect(first.hidden).toBe(true);expect(second.hidden).toBe(false);
-  second.close();second.minimized=true;await tray.showWindows();expect(first.show).toHaveBeenCalledOnce();expect(second.restore).toHaveBeenCalledOnce();expect(second.focus).toHaveBeenCalledOnce();
+  dismissed=true;
+  const first=new FakeWindow();tray.attach(first.asWindow());first.close();expect(first.hidden).toBe(true);
+  const second=new FakeWindow();tray.attach(second.asWindow());second.minimize();
+  await tray.showWindows();expect(first.show).toHaveBeenCalledOnce();expect(second.restore).toHaveBeenCalledOnce();expect(first.focus).toHaveBeenCalledOnce();
   mocks.trays[0]!.menu.at(-1)!.click!();expect(mocks.quit).toHaveBeenCalledOnce();expect(first.close().preventDefault).not.toHaveBeenCalled();
   tray.dispose();tray=new DesktopTray(options);const shutdown=new FakeWindow();tray.attach(shutdown.asWindow());shutdown.emit("session-end",{} as ElectronEvent);expect(shutdown.close().preventDefault).not.toHaveBeenCalled();
  });
@@ -113,6 +187,12 @@ describe("close to tray lifecycle",()=>{
   const window=new FakeWindow();tray.attach(window.asWindow());window.close();expect(window.minimize).toHaveBeenCalledOnce();expect(window.hide).not.toHaveBeenCalled();
   ready(window);mocks.trays[0]!.destroyed=true;mocks.iconMissing=true;window.close();expect(window.minimize).toHaveBeenCalledTimes(2);expect(window.webContents.send).not.toHaveBeenCalled();
  });
+ it("falls back to the taskbar if the renderer cannot receive its prompt",()=>{
+  const window=track();ready(window);
+  window.webContents.send.mockImplementationOnce(()=>{throw new Error("frame disposed");});
+  window.close();expect(window.minimize).toHaveBeenCalledOnce();
+  window.close();expect(window.webContents.send).toHaveBeenCalledTimes(2);
+ });
  it("invalidates old renderer responses on reload but retains readiness across hash navigation",async()=>{
   const window=new FakeWindow();tray.attach(window.asWindow());ready(window);window.webContents.emit("did-start-navigation",{},"file:///index.html#/p",true,true);window.close();expect(window.webContents.send).toHaveBeenCalledOnce();
   window.webContents.emit("did-start-navigation",{},"file:///index.html",false,true);await answer(window);expect(window.hide).not.toHaveBeenCalled();window.close();expect(window.minimize).toHaveBeenCalledOnce();
@@ -121,6 +201,8 @@ describe("close to tray lifecycle",()=>{
   mocks.trays[0]!.destroyed=true;mocks.menuBroken=true;const window=new FakeWindow();tray.attach(window.asWindow());ready(window);window.close();
   expect(window.minimize).toHaveBeenCalledOnce();expect(mocks.trays.at(-1)!.destroyed).toBe(true);
   const auxiliary=new FakeWindow();expect(auxiliary.close().preventDefault).not.toHaveBeenCalled();
+  const anotherAuxiliary=new FakeWindow();window.close();
+  expect(window.minimize).toHaveBeenCalledTimes(2);expect(anotherAuxiliary.isDestroyed()).toBe(false);
  });
  it("merges concurrent launcher activations when no workspace window survives",async()=>{
   let release!:()=>void;createWindow.mockImplementationOnce(()=>new Promise<void>(resolve=>{release=resolve;}));
@@ -132,12 +214,12 @@ describe("tray window selection",()=>{
  it("opens a Windows menu for multiple windows and restores only the chosen one",()=>{
   usePlatform("win32");dismissed=true;
   names.set("one","研发");names.set("two","文档");
-  const first=track("one"),second=track("two");
-  first.close();second.close();second.minimized=true;
+  const first=track("one");first.close();
+  const second=track("two");second.minimize();
   nativeTray().emit("click",{}, {},{x:100,y:50});
   expect(nativeTray().popUpContextMenu).toHaveBeenCalledWith(nativeTray().menu,{x:100,y:50});
   expect(labels()).toEqual(["研发","文档","tray.showAll","tray.quit"]);
-  expect(first.hidden && second.hidden).toBe(true);
+  expect(first.hidden && second.minimized).toBe(true);
   select("文档");
   expect(first.hidden).toBe(true);expect(first.show).not.toHaveBeenCalled();
   expect(second.restore).toHaveBeenCalledOnce();expect(second.focus).toHaveBeenCalledOnce();
@@ -147,15 +229,15 @@ describe("tray window selection",()=>{
  it("refreshes the native Mac menu without automatically restoring all windows",()=>{
   usePlatform("darwin");dismissed=true;
   names.set("one","原名称");names.set("two","其他项目");
-  const first=track("one"),second=track("two");
-  first.close();second.close();
+  const first=track("one");first.close();
+  const second=track("two");second.minimize();
   names.set("one","研发 R&D");
   nativeTray().emit("mouse-down");
   nativeTray().emit("click");
   expect(labels()).toEqual(["研发 R&&D","其他项目","tray.showAll","tray.quit"]);
-  expect(first.hidden && second.hidden).toBe(true);
+  expect(first.hidden && second.minimized).toBe(true);
   select("研发 R&&D");
-  expect(first.focus).toHaveBeenCalledOnce();expect(second.hidden).toBe(true);
+  expect(first.focus).toHaveBeenCalledOnce();expect(second.minimized).toBe(true);
  });
  it("keeps named and unnamed windows distinct and ignores stale menu items",()=>{
   usePlatform("win32");dismissed=true;
@@ -163,11 +245,11 @@ describe("tray window selection",()=>{
   const first=track("one"),second=track("one"),workspace=track();
   expect(labels()).toEqual(["R&&D (Window 1)","R&&D (Window 2)","tray.workspace","tray.showAll","tray.quit"]);
   const stale=nativeTray().menu[1]!.click!;
-  second.destroyed=true;second.emit("closed");
+  second.finishClose();
   stale();
   expect(second.show).not.toHaveBeenCalled();
   expect(labels()).toEqual(["R&&D","tray.workspace","tray.showAll","tray.quit"]);
-  workspace.destroyed=true;workspace.emit("closed");first.close();
+  workspace.finishClose();first.close();
   nativeTray().emit("click",{}, {},{x:100,y:50});
   expect(first.hidden).toBe(false);expect(nativeTray().popUpContextMenu).not.toHaveBeenCalled();
  });

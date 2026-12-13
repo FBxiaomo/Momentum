@@ -5,6 +5,8 @@ import { uiText, useUiLocale } from "./lib/i18n";
 import { useState, useEffect } from "react";
 import { HashRouter, Routes, Route } from "react-router-dom";
 import { ProjectPage } from "./pages/ProjectPage";
+import { MlinTaskPage } from "./pages/MlinTaskPage";
+import { MlinWindowPage } from "./pages/MlinWindowPage";
 import { OnboardingPage } from "./pages/OnboardingPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MigrationIncomingModal } from "./components/device/MigrationIncomingModal";
@@ -13,6 +15,7 @@ import { ConfirmHost } from "./components/ui/ConfirmDialog";
 import {CloseToTrayPrompt} from "./components/CloseToTrayPrompt";
 import { MobilePairRequestModal } from "./components/device/MobilePairRequestModal";
 import { ToastHost, toast } from "./components/ui/Toast";
+import { SplashOverlay } from "./components/SplashOverlay";
 import { PiExtensionPromptHost } from "./components/settings/PiExtensionPromptHost";
 import { useSettingsStore } from "./stores/settings-store";
 import { shouldToastExtensionError } from "./lib/pi-extension-error";
@@ -175,6 +178,9 @@ export function App(): JSX.Element {
             <Routes>
               <Route path="/" element={<ProjectPage />} />
               <Route path="/project/:projectId" element={<ProjectPage />} />
+              {/* Mlin 独立聊天窗（主进程 window:open-mlin 打开） */}
+              <Route path="/mlin/task/:projectId/:todoId/:createdAt" element={<MlinTaskPage />} />
+              <Route path="/mlin" element={<MlinWindowPage />} />
             </Routes>
           )}
         </HashRouter>
@@ -190,7 +196,7 @@ export function App(): JSX.Element {
         {/* 迁移回执提示(发送端,3-5s 自动消失)。无描边:靠投影 + 底色分层;
             失败态保留 danger 描边——危险语义元素的描边按约定不参与去边框 */}
         {receipt && (
-          <div className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-toast px-4 py-2.5 rounded-[var(--radius-lg)] shadow-lg text-sm modal-card ${receipt.ok ? "bg-surface-alt text-text-primary" : "bg-surface-alt border border-danger-border text-danger"}`}>
+          <div role="status" className={`md-toast fixed bottom-6 left-1/2 -translate-x-1/2 z-toast motion-toast-in ${receipt.ok ? "" : "is-danger border border-danger-border"}`}>
             {appText(receipt.text)}
           </div>
         )}
@@ -252,9 +258,9 @@ export function App(): JSX.Element {
         )}
         {/* Windows 防火墙放行提示(项目迁移/连接手机端口,各通道一次) */}
         {firewallHint !== null && (
-          <div className="fixed top-3 left-1/2 -translate-x-1/2 z-toast flex items-center gap-3 px-4 py-2.5 rounded-[var(--radius-lg)] bg-surface-alt shadow-lg text-xs text-text-primary">
+          <div role="status" className="md-toast fixed top-3 left-1/2 -translate-x-1/2 z-toast flex items-center gap-3 motion-toast-in">
             <span>{uiText("ui.App.projectTransfersAndPhoneConnectionsRequireWindows")}{firewallHint}{uiText("ui.App.selectPrivateNetworksAndAllowAccessWhen")}</span>
-            <button className="text-text-secondary hover:text-text-primary shrink-0" onClick={() => setFirewallHint(null)}>✕</button>
+            <button className="opacity-80 hover:opacity-100 shrink-0" onClick={() => setFirewallHint(null)}>✕</button>
           </div>
         )}
         {/* 接收端迁移确认弹窗(全应用层) */}
@@ -270,6 +276,8 @@ export function App(): JSX.Element {
             setIncomingTransfer(null);
           }}
         />
+        {/* 启动模糊加载层：至少完整播放 1 次 1.8s 周期且设置就绪后平滑淡出 */}
+        <SplashOverlay ready={settingsLoaded} />
       </div>
     </ErrorBoundary>
   );

@@ -64,6 +64,8 @@ it("uses the same fallback as chat when the saved model is unavailable", async (
   await expect(setup("stale")).resolves.toMatchObject({ runtime: fixture.runtime, model: fixture.current });
 });
 
-it("follows the current supplier even when the active chat has not rebound yet", async () => {
-  await expect(setup("changed-supplier", fixture.old)).resolves.toMatchObject({ runtime: fixture.runtime, model: fixture.current });
+it("uses the bound provider independently of the global default", async () => {
+  await expect(setup("changed-supplier", fixture.old)).resolves.toMatchObject({ runtime: fixture.runtime, model: fixture.old });
+  writeCache("saved-supplier", { model: fixture.old.id, provider: fixture.old.provider });
+  await expect(setup("saved-supplier")).resolves.toMatchObject({ model: fixture.old });
 });

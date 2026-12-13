@@ -1,8 +1,7 @@
-/* 由手机 App src/theme/tokens.ts 生成：亮/深两套 CSS 变量（键集与 81 个色键一致）。
-   真值源：桌面端 app/renderer/src/index.css 的 :root / [data-theme="dark"]。 */
+/* 基础色来自手机 App，桌面和手机共用 control-theme.css 中的交互颜色角色。 */
 :root {
-  --accent: #16a34a;
-  --accent-hover: #15803d;
+  --accent: var(--md-brand-light);
+  --accent-hover: #6d48e5;
   --success: #17a34a;
   --success-bg: #f0fdf4;
   --success-soft: rgba(23,163,74,0.1);
@@ -44,19 +43,19 @@
   --code-surface: #fafaf8;
   --tool-title: #8a8a8a;
   --dot-gray: #c8ccd4;
-  --user-bubble-bg: #16a34a;
-  --user-bubble-text: #ffffff;
+  --user-bubble-bg: var(--accent);
+  --user-bubble-text: var(--text-inverse);
   --system-label: #777b77;
   --log-text: #777777;
   --project-chevron: #58655c;
   --chip-bg: #edf0ea;
-  --chip-selected-bg: #cfe2cc;
-  --chip-selected-border: #75a071;
+  --chip-selected-bg: var(--md-selected);
+  --chip-selected-border: var(--accent);
   --ask-bg: #fff5d8;
   --ask-text: #4f4221;
   --input-border: #d8dcd4;
-  --ambient-base: #edf2ec;
-  --ambient-green: #cfe8d8;
+  --ambient-base: #f2f0f7;
+  --ambient-green: #e0d8fa;
   --ambient-blue: #dbe6f8;
   --ambient-cool: #dce9f5;
   --glass-fill: rgba(255,255,255,0.28);
@@ -70,19 +69,19 @@
   --glass-shadow: rgba(14,38,26,0.20);
   --glass-press: rgba(255,255,255,0.50);
   --segment-bg: #ededeb;
-  --segment-thumb: #ffffff;
-  --floating-action-icon: #247549;
+  --segment-thumb: var(--md-selected);
+  --floating-action-icon: var(--md-on-selected);
   --frosted-sheet-fill: rgba(248,250,248,0.78);
   --frosted-selection: rgba(255,255,255,0.62);
   --sheet-bg: #f9faf6;
   --sheet-text: #28322b;
   --overlay: rgba(24,31,25,0.38);
-  --selected-row-bg: #e3efdf;
-  --selected-row-border: #84aa7e;
+  --selected-row-bg: var(--md-selected);
+  --selected-row-border: var(--accent);
   --scan-frame-border: #dcebd9;
   --scan-overlay-text: #ffffff;
   --shortcut-text: #6c766f;
-  --shortcut-action: #47724c;
+  --shortcut-action: var(--md-on-selected);
   --section-label: #59655c;
   --radius-lg: 8px;
   --radius-full: 9999px;
@@ -118,8 +117,8 @@
 /* prefers-color-scheme 默认跟随系统；页内切换用 data-theme 覆盖。 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --accent: #d4d4d4;
-    --accent-hover: #e5e5e5;
+    --accent: var(--md-brand-dark);
+    --accent-hover: #b8a1fc;
     --success: #22c55e;
     --success-bg: #12361c;
     --success-soft: #122616;
@@ -161,19 +160,19 @@
     --code-surface: #1b1b1c;
     --tool-title: #b0b0b0;
     --dot-gray: #444444;
-    --user-bubble-bg: #183e76;
-    --user-bubble-text: #f6fafe;
+    --user-bubble-bg: var(--accent);
+    --user-bubble-text: var(--text-inverse);
     --system-label: #8d948d;
     --log-text: #8a8a8a;
     --project-chevron: #9aa59c;
     --chip-bg: #262a27;
-    --chip-selected-bg: #2c3a2e;
-    --chip-selected-border: #5f8a63;
+    --chip-selected-bg: var(--md-selected);
+    --chip-selected-border: var(--accent);
     --ask-bg: #2a2415;
     --ask-text: #e3d6b4;
     --input-border: #3a403a;
-    --ambient-base: #0b1310;
-    --ambient-green: #17553d;
+    --ambient-base: #121118;
+    --ambient-green: #3e305d;
     --ambient-blue: #1b3557;
     --ambient-cool: #19334b;
     --glass-fill: rgba(255,255,255,0.10);
@@ -187,19 +186,19 @@
     --glass-shadow: rgba(0,0,0,0.55);
     --glass-press: rgba(255,255,255,0.07);
     --segment-bg: #1f1f1f;
-    --segment-thumb: #333333;
-    --floating-action-icon: #b1d7bf;
+    --segment-thumb: var(--md-selected);
+    --floating-action-icon: var(--md-on-selected);
     --frosted-sheet-fill: rgba(26,29,28,0.83);
     --frosted-selection: rgba(255,255,255,0.10);
     --sheet-bg: #1c1c1c;
     --sheet-text: #d4d4d4;
     --overlay: rgba(0,0,0,0.6);
-    --selected-row-bg: #243024;
-    --selected-row-border: #5f8a63;
+    --selected-row-bg: var(--md-selected);
+    --selected-row-border: var(--accent);
     --scan-frame-border: #dcebd9;
     --scan-overlay-text: #ffffff;
     --shortcut-text: #9aa59c;
-    --shortcut-action: #7fae84;
+    --shortcut-action: var(--md-on-selected);
     --section-label: #9aa59c;
     --radius-lg: 8px;
     --radius-full: 9999px;
@@ -234,8 +233,8 @@
 }
 
 :root[data-theme="dark"] {
-  --accent: #d4d4d4;
-  --accent-hover: #e5e5e5;
+  --accent: var(--md-brand-dark);
+  --accent-hover: #b8a1fc;
   --success: #22c55e;
   --success-bg: #12361c;
   --success-soft: #122616;
@@ -277,19 +276,19 @@
   --code-surface: #1b1b1c;
   --tool-title: #b0b0b0;
   --dot-gray: #444444;
-  --user-bubble-bg: #183e76;
-  --user-bubble-text: #f6fafe;
+  --user-bubble-bg: var(--accent);
+  --user-bubble-text: var(--text-inverse);
   --system-label: #8d948d;
   --log-text: #8a8a8a;
   --project-chevron: #9aa59c;
   --chip-bg: #262a27;
-  --chip-selected-bg: #2c3a2e;
-  --chip-selected-border: #5f8a63;
+  --chip-selected-bg: var(--md-selected);
+  --chip-selected-border: var(--accent);
   --ask-bg: #2a2415;
   --ask-text: #e3d6b4;
   --input-border: #3a403a;
-  --ambient-base: #0b1310;
-  --ambient-green: #17553d;
+  --ambient-base: #121118;
+  --ambient-green: #3e305d;
   --ambient-blue: #1b3557;
   --ambient-cool: #19334b;
   --glass-fill: rgba(255,255,255,0.10);
@@ -303,19 +302,19 @@
   --glass-shadow: rgba(0,0,0,0.55);
   --glass-press: rgba(255,255,255,0.07);
   --segment-bg: #1f1f1f;
-  --segment-thumb: #333333;
-  --floating-action-icon: #b1d7bf;
+  --segment-thumb: var(--md-selected);
+  --floating-action-icon: var(--md-on-selected);
   --frosted-sheet-fill: rgba(26,29,28,0.83);
   --frosted-selection: rgba(255,255,255,0.10);
   --sheet-bg: #1c1c1c;
   --sheet-text: #d4d4d4;
   --overlay: rgba(0,0,0,0.6);
-  --selected-row-bg: #243024;
-  --selected-row-border: #5f8a63;
+  --selected-row-bg: var(--md-selected);
+  --selected-row-border: var(--accent);
   --scan-frame-border: #dcebd9;
   --scan-overlay-text: #ffffff;
   --shortcut-text: #9aa59c;
-  --shortcut-action: #7fae84;
+  --shortcut-action: var(--md-on-selected);
   --section-label: #9aa59c;
   --radius-lg: 8px;
   --radius-full: 9999px;
@@ -349,8 +348,8 @@
 }
 
 :root[data-theme="light"] {
-  --accent: #16a34a;
-  --accent-hover: #15803d;
+  --accent: var(--md-brand-light);
+  --accent-hover: #6d48e5;
   --success: #17a34a;
   --success-bg: #f0fdf4;
   --success-soft: rgba(23,163,74,0.1);
@@ -392,19 +391,19 @@
   --code-surface: #fafaf8;
   --tool-title: #8a8a8a;
   --dot-gray: #c8ccd4;
-  --user-bubble-bg: #16a34a;
-  --user-bubble-text: #ffffff;
+  --user-bubble-bg: var(--accent);
+  --user-bubble-text: var(--text-inverse);
   --system-label: #777b77;
   --log-text: #777777;
   --project-chevron: #58655c;
   --chip-bg: #edf0ea;
-  --chip-selected-bg: #cfe2cc;
-  --chip-selected-border: #75a071;
+  --chip-selected-bg: var(--md-selected);
+  --chip-selected-border: var(--accent);
   --ask-bg: #fff5d8;
   --ask-text: #4f4221;
   --input-border: #d8dcd4;
-  --ambient-base: #edf2ec;
-  --ambient-green: #cfe8d8;
+  --ambient-base: #f2f0f7;
+  --ambient-green: #e0d8fa;
   --ambient-blue: #dbe6f8;
   --ambient-cool: #dce9f5;
   --glass-fill: rgba(255,255,255,0.28);
@@ -418,19 +417,19 @@
   --glass-shadow: rgba(14,38,26,0.20);
   --glass-press: rgba(255,255,255,0.50);
   --segment-bg: #ededeb;
-  --segment-thumb: #ffffff;
-  --floating-action-icon: #247549;
+  --segment-thumb: var(--md-selected);
+  --floating-action-icon: var(--md-on-selected);
   --frosted-sheet-fill: rgba(248,250,248,0.78);
   --frosted-selection: rgba(255,255,255,0.62);
   --sheet-bg: #f9faf6;
   --sheet-text: #28322b;
   --overlay: rgba(24,31,25,0.38);
-  --selected-row-bg: #e3efdf;
-  --selected-row-border: #84aa7e;
+  --selected-row-bg: var(--md-selected);
+  --selected-row-border: var(--accent);
   --scan-frame-border: #dcebd9;
   --scan-overlay-text: #ffffff;
   --shortcut-text: #6c766f;
-  --shortcut-action: #47724c;
+  --shortcut-action: var(--md-on-selected);
   --section-label: #59655c;
   --radius-lg: 8px;
   --radius-full: 9999px;

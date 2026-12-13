@@ -6,7 +6,7 @@ import { uiI18n } from "../lib/i18n";
 vi.mock("../stores/theme-store", () => ({ useThemeStore: (selector: (value: { mode: string; effective: string }) => unknown) => selector({ mode: "light", effective: "light" }) }));
 vi.stubGlobal("window", { electronAPI: { platform: "darwin", settings: { get: async () => ({}), set: async () => {} } } });
 
-const { ConversationTab, ProvidersTab } = await import("./settings/ProvidersTab");
+const { CapabilitiesTab, ConversationTab, ProvidersTab } = await import("./settings/ProvidersTab");
 const { PluginsTab } = await import("./settings/PluginsTab");
 const { AppearanceTab } = await import("./settings/AppearanceTab");
 const { GlowGroupManager } = await import("./settings/GlowGroupManager");
@@ -25,8 +25,9 @@ describe("English interface coverage", () => {
     const conversation = renderToStaticMarkup(createElement(ConversationTab));
     expect(conversation).toContain("Default thinking level (chat)");
     expect(conversation).toContain("Default permission mode (chat)");
-    expect(conversation).toContain("Web access");
-    expect(conversation).not.toContain("模型能力增强");
+    const capabilities = renderToStaticMarkup(createElement(CapabilitiesTab));
+    expect(capabilities).toContain("Web access");
+    expect(capabilities).not.toContain("模型能力增强");
     const plugins = renderToStaticMarkup(createElement(PluginsTab));
     expect(plugins).toContain("Discover external skills");
     expect(plugins).toContain("AI-managed");

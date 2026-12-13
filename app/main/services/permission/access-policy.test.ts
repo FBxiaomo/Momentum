@@ -78,7 +78,13 @@ describe("统一资源策略", () => {
     const standard = buildExecutionPolicy(context("standard")).filesystem!;
     const full = buildExecutionPolicy(context("full")).filesystem!;
     expect(full.allowWrite).toContain(process.platform === "win32" ? path.parse(os.homedir()).root : "/");
-    expect(standard.denyWrite).toEqual(expect.arrayContaining(full.denyWrite ?? []));
+    if (process.platform === "win32") {
+      // Windows 下 full 覆盖多卷根时会附加对应系统盘（如 C:\Windows）的防篡改条目，双方仍共享核心设备、凭据与控制面保护
+      expect(standard.denyWrite).toEqual(expect.arrayContaining(protectedCredentialPaths()));
+      expect(standard.denyWrite).toEqual(expect.arrayContaining(protectedControlPaths(cwd)));
+    } else {
+      expect(standard.denyWrite).toEqual(expect.arrayContaining(full.denyWrite ?? []));
+    }
     expect(standard.denyWrite).toContain(path.join(os.homedir(), ".npm", "_logs"));
     expect(full.denyRead).toEqual(protectedCredentialPaths());
   });

@@ -1,8 +1,10 @@
+import { VoiceInputButton } from "./VoiceInputButton";
+import { appendVoiceTranscript } from "../lib/voice-capture";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { memo, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, useId } from "react";
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
-import { createPortal } from "react-dom";
+import { navigateMenu } from "./ui/menu";
 import { useSettingsStore } from "../stores/settings-store";
 import { thinkingLevelLabel, thinkingLevelOptions } from "../lib/thinking-options";
 import { useStatusStore } from "../stores/status-store";
@@ -12,16 +14,17 @@ import { Tooltip } from "./ui/Tooltip";
 import { PlanUsageButton } from "./PlanUsageButton";
 import { TodoButton } from "./TodoButton";
 import { ComposerPopover } from "./ui/ComposerPopover";
-import { ProjectMenuIcon } from "./ui/ProjectMenuIcon";
 import { AgentBar } from "./AgentBar";
 import { ShellBar } from "./ShellBar";
 import { ActivityGlow } from "./ActivityGlow";
 import { ThinkingIcon } from "./ThinkingIcon";
-import { ModelGlyph } from "./ModelGlyph";
+import { ProviderModelMenu, useProviderLabels, type ChooseModel } from "./ProviderModelMenu";
 import { formatTokenWindow } from "../lib/token-format";
 import { useComposerDraft } from "../lib/use-composer-draft";
 import { QueuedChatMessages } from "./QueuedChatMessages";
 import { toast } from "./ui/Toast";
+import { BlurMorphText } from "./ui/BlurMorphText";
+import { ThinkingEffortSlider } from "./ui/ThinkingEffortSlider";
 import type { ChatQueueAction, ChatQueueDraft, ChatQueueItem } from "@shared/chat-message-queue";
 
 interface AttachItem { name: string; path: string; dataUrl?: string; kind: "image" | "doc"; }
@@ -31,7 +34,9 @@ interface ChatInputProps {
   draftKey: string;
   newConversationDraftKey: string;
   active?: boolean;
+  showUserTodo?: boolean;
   busy: boolean;
+  hasMessages?: boolean;
   attaches: AttachItem[];
   setAttaches: (a: AttachItem[] | ((prev: AttachItem[]) => AttachItem[])) => void;
   onSend: (text: string, onAccepted: () => void) => Promise<void>;
@@ -49,7 +54,8 @@ interface ChatInputProps {
   permissionMode: PermissionMode;
   onPermissionModeChange: (v: PermissionMode) => void;
   chatModel: string;
-  onModelChange: (m: string) => void;
+  providerId?: string;
+  onModelChange: ChooseModel;
   thinkingLevel: string;
   /** 被模型能力裁剪后实际生效的等级（与所选不同时非空，用于向用户说明） */
   thinkingCapped?: string | null;
@@ -58,8 +64,8 @@ interface ChatInputProps {
   onThinkingLevelChange: (v: string) => void;
 }
 
-/** 权限三档（主进程 PermissionMode 在渲染层的副本；三档定义见 permission/execution-context.ts） */
-export type PermissionMode = "readonly" | "standard" | "full";
+/** 权限四档（主进程 PermissionMode 在渲染层的副本；档位定义见 permission/execution-context.ts） */
+export type PermissionMode = "readonly" | "standard" | "auto-review" | "full";
 
 /** 档位文案：下拉菜单展示每档边界，避免用户把“标准”与“完全访问”混为一谈。 */
 const PERMISSION_LABEL: Record<PermissionMode, { text: string; tip: string; description: string }> = {
@@ -78,9 +84,15 @@ const PERMISSION_LABEL: Record<PermissionMode, { text: string; tip: string; desc
     get tip() { return uiText("ui.ChatInput.fullAccessNoSandboxOrWorkspaceRestriction"); },
     get description() { return uiText("ui.ChatInput.noSandboxOrWorkspaceRestrictionForOrdinary"); },
   },
+  "auto-review": {
+    get text() { return uiText("ui.ChatInput.autoReview"); },
+    get tip() { return uiText("ui.ChatInput.autoReviewTip"); },
+    get description() { return uiText("ui.ChatInput.autoReviewDescription"); },
+  },
 };
 
-const PERMISSION_MODES: PermissionMode[] = ["readonly", "standard", "full"];
+// 菜单按“放宽顺序”排列：只读 → 标准 → 自动审查 → 完全访问。
+const PERMISSION_MODES: PermissionMode[] = ["readonly", "standard", "auto-review", "full"];
 
 function PermissionShieldIcon({ mode, className }: { mode: PermissionMode; className?: string }): JSX.Element {
   return (
@@ -90,6 +102,11 @@ function PermissionShieldIcon({ mode, className }: { mode: PermissionMode; class
         <><path d="M12 8v4" /><path d="M12 16h.01" /></>
       ) : mode === "readonly" ? (
         <><rect x="9" y="11" width="6" height="5" rx="1" /><path d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11" /></>
+      ) : mode === "auto-review" ? (
+        <g data-permission-glyph="auto-review" strokeWidth="1.75">
+          <circle cx="11.3" cy="10.9" r="2.65" />
+          <path d="m13.2 12.8 2.65 2.65" />
+        </g>
       ) : (
         <path d="m9 12 2 2 4-4" />
       )}
@@ -97,82 +114,16 @@ function PermissionShieldIcon({ mode, className }: { mode: PermissionMode; class
   );
 }
 
-/** 输入栏权限选择器：用清晰的三项菜单替代循环开关，且固定定位避免被聊天容器裁切。 */
+/** 输入栏权限选择器：与模型、附件菜单共用浮层定位。 */
 function PermissionModePicker({ value, onChange }: { value: PermissionMode; onChange: (mode: PermissionMode) => void }): JSX.Element {
   useUiLocale();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState<{ left: number; top: number; above: boolean } | null>(null);
-
-  const close = useCallback(() => {
-    setOpen(false);
-    setPosition(null);
-  }, []);
-
-  const openMenu = useCallback(() => {
-    const rect = triggerRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    // 与模型选择器一致：默认向下展开；只有贴近窗口底部时才翻到上方。
-    // left 保存触发器中心点，菜单通过 translateX(-50%) 与它水平居中。
-    setPosition({ left: rect.left + rect.width / 2, top: rect.bottom + 4, above: false });
-    setOpen(true);
-  }, []);
-
-  const toggle = useCallback(() => {
-    if (open) close();
-    else openMenu();
-  }, [close, open, openMenu]);
-
+  const panelId = useId();
   useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (!triggerRef.current?.contains(target) && !panelRef.current?.contains(target)) close();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close();
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [close, open]);
-
-  // 菜单实际尺寸只在挂载后可得：钳制左右边距，窗口底部空间不足时改为向上展开。
-  useEffect(() => {
-    if (!open || !position || !panelRef.current || !triggerRef.current) return;
-    const panel = panelRef.current.getBoundingClientRect();
-    const trigger = triggerRef.current.getBoundingClientRect();
-    const enoughRoomBelow = trigger.bottom + panel.height + 4 <= window.innerHeight;
-    const nextAbove = !enoughRoomBelow;
-    const nextLeft = Math.max(panel.width / 2 + 8, Math.min(trigger.left + trigger.width / 2, window.innerWidth - panel.width / 2 - 8));
-    const nextTop = nextAbove ? trigger.top - 4 : trigger.bottom + 4;
-    if (nextLeft !== position.left || nextTop !== position.top || nextAbove !== position.above) {
-      setPosition({ left: nextLeft, top: nextTop, above: nextAbove });
-    }
-  }, [open, position]);
-
-  useEffect(() => {
-    if (!open) return;
-    const selectedIndex = PERMISSION_MODES.indexOf(value);
-    requestAnimationFrame(() => optionRefs.current[selectedIndex]?.focus());
-  }, [open, value]);
-
-  const moveFocus = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    const count = PERMISSION_MODES.length;
-    const next = (index + (event.key === "ArrowDown" ? 1 : -1) + count) % count;
-    optionRefs.current[next]?.focus();
-  };
+    if (open) panelRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
+  }, [open]);
 
   const current = PERMISSION_LABEL[value];
   const color = value === "full" ? "text-[var(--color-permission-on)]" : "text-text-secondary";
@@ -182,11 +133,12 @@ function PermissionModePicker({ value, onChange }: { value: PermissionMode; onCh
       <button
         ref={triggerRef}
         type="button"
-        onClick={toggle}
+        onClick={() => setOpen(current => !current)}
+        aria-controls={open ? panelId : undefined}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
-            if (!open) openMenu();
+            setOpen(true);
           }
         }}
         className={`permission-mode-trigger ${color}`}
@@ -196,29 +148,38 @@ function PermissionModePicker({ value, onChange }: { value: PermissionMode; onCh
       >
         <PermissionShieldIcon mode={value} />
         <span className="permission-mode-trigger-label">{current.text}</span>
-        <svg className={`permission-mode-chevron ${open ? "rotate-180" : ""}`} width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>
       </button>
-      {open && position && createPortal(
-        <div
-          ref={panelRef}
+      {open && (
+        <ComposerPopover
+          anchor={triggerRef}
+          panel={panelRef}
+          align="center"
           role="menu"
+          id={panelId}
           aria-label={uiText("ui.ChatInput.choosePermissionMode")}
           className="permission-mode-menu"
-          style={{ left: position.left, top: position.top, transform: position.above ? "translate(-50%, -100%)" : "translateX(-50%)" }}
+          onDismiss={reason => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); }}
+          onKeyDown={event => {
+            if (event.key === "Tab") {
+              setOpen(false);
+              triggerRef.current?.focus();
+              return;
+            }
+            navigateMenu(event);
+          }}
         >
-          {PERMISSION_MODES.map((mode, index) => {
+          {PERMISSION_MODES.map(mode => {
             const item = PERMISSION_LABEL[mode];
             const selected = mode === value;
             return (
               <button
                 key={mode}
-                ref={(node) => { optionRefs.current[index] = node; }}
+                tabIndex={-1}
                 type="button"
                 role="menuitemradio"
                 aria-checked={selected}
-                className={`permission-mode-option ${selected ? "is-selected" : ""} ${mode === "full" ? "is-full" : ""}`}
-                onClick={() => { onChange(mode); close(); }}
-                onKeyDown={(event) => moveFocus(event, index)}
+                className={`md-menu-item permission-mode-option ${mode === "full" ? "is-full" : ""}`}
+                onClick={() => { onChange(mode); setOpen(false); triggerRef.current?.focus(); }}
               >
                 <span className={`permission-mode-option-icon ${mode === "full" ? "text-[var(--color-permission-on)]" : "text-text-secondary"}`}><PermissionShieldIcon mode={mode} /></span>
                 <span className="min-w-0 flex-1 text-left">
@@ -230,8 +191,7 @@ function PermissionModePicker({ value, onChange }: { value: PermissionMode; onCh
             );
           })}
 
-        </div>,
-        document.body,
+        </ComposerPopover>
       )}
     </>
   );
@@ -242,9 +202,9 @@ function PermissionModePicker({ value, onChange }: { value: PermissionMode; onCh
 interface ModelThinkingPickerProps {
   active: boolean;
   chatModel: string;
-  availableModels: string[];
+  providerId?: string;
   modelLabels: Record<string, string>;
-  onModelChange: (m: string) => void;
+  onModelChange: ChooseModel;
   thinkingLevel: string;
   thinkingCapped?: string | null;
   thinkingLevels?: string[] | null;
@@ -255,7 +215,7 @@ interface ModelThinkingPickerProps {
 function ModelThinkingPicker({
   active,
   chatModel,
-  availableModels,
+  providerId,
   modelLabels,
   onModelChange,
   thinkingLevel,
@@ -271,29 +231,10 @@ function ModelThinkingPicker({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
-  const modelOptions = useMemo(
-    () => availableModels.map((m) => ({ value: m, label: modelLabels[m] ?? m })),
-    [availableModels, modelLabels],
-  );
-  const currentModelLabel = useMemo(() => {
-    const matched = modelOptions.find((o) => o.value === chatModel);
-    if (matched) return matched.label;
-    if (chatModel) return modelLabels[chatModel] ?? chatModel;
-    return uiText("ui.ChatInput.noModelsAvailable");
-  }, [chatModel, modelLabels, modelOptions]);
-
+  const currentModelLabel = chatModel ? modelLabels[chatModel] ?? chatModel : uiText("ui.ChatInput.noModelsAvailable");
   const thinkingOptions = useMemo(() => thinkingLevelOptions(thinkingLevels), [thinkingLevels]);
   const currentThinkingLabel = thinkingLevelLabel(thinkingLevel);
   const thinkingEnabled = thinkingLevel !== "off";
-
-  useEffect(() => {
-    if (!open) return;
-    const selected = panelRef.current?.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]');
-    const fallback = panelRef.current?.querySelector<HTMLButtonElement>("button");
-    const target = selected ?? fallback;
-    target?.focus();
-    selected?.scrollIntoView({ block: "nearest" });
-  }, [open]);
 
   const summaryText = `${uiText("settings.providers")}: ${currentModelLabel} · ${uiText("ui.ChatInput.thinkingLevel")}: ${currentThinkingLabel}`;
 
@@ -310,31 +251,17 @@ function ModelThinkingPicker({
         aria-controls={open ? panelId : undefined}
         onClick={() => setExpanded((v) => !v)}
       >
-        <span className="model-thinking-model">{currentModelLabel}</span>
+        <BlurMorphText text={currentModelLabel} className="model-thinking-model" />
         <span className="model-thinking-sep" aria-hidden="true" />
         <span className={`model-thinking-badge ${thinkingEnabled ? "is-active" : ""}`}>
-          <ThinkingIcon className="model-thinking-brain" />
-          <span>{currentThinkingLabel}</span>
+          <BlurMorphText text={currentThinkingLabel} />
         </span>
-        <svg
-          className={`permission-mode-chevron ${open ? "rotate-180" : ""}`}
-          width="11"
-          height="11"
-          viewBox="0 0 12 12"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M3 4.5 6 7.5 9 4.5" />
-        </svg>
       </button>
       {open && (
         <ComposerPopover
           anchor={triggerRef}
           panel={panelRef}
+          align="end"
           id={panelId}
           aria-label={`${uiText("settings.providers")} / ${uiText("ui.ChatInput.thinkingLevel")}`}
           className="model-thinking-popover"
@@ -343,82 +270,27 @@ function ModelThinkingPicker({
             if (reason === "escape") triggerRef.current?.focus();
           }}
         >
-          {/* 模型列表区 */}
-          <div className="model-thinking-section">
-            <div className="model-thinking-section-head">
-              <ModelGlyph size={12} className="shrink-0 opacity-75" />
-              <span>{uiText("settings.providers")}</span>
+          <ProviderModelMenu providerId={providerId} modelLabels={modelLabels} chatModel={chatModel} onModelChange={onModelChange} onReselect={() => {
+            setExpanded(false);
+            triggerRef.current?.focus();
+          }}>
+            <div className="model-thinking-section model-thinking-section--thinking">
+              <div className="model-thinking-section-head">
+                <ThinkingIcon className="w-3 h-3 shrink-0 opacity-75" />
+                <span>{uiText("ui.ChatInput.thinkingLevel")}</span>
+                {thinkingCapped && thinkingCapped !== thinkingLevel && (
+                  <span className="model-thinking-capped">{thinkingLevelLabel(thinkingCapped)}</span>
+                )}
+              </div>
+              <ThinkingEffortSlider
+                compact
+                options={thinkingOptions}
+                value={thinkingLevel}
+                onChange={onThinkingLevelChange}
+                ariaLabel={uiText("ui.ChatInput.thinkingLevel")}
+              />
             </div>
-            <div className="model-thinking-list" role="listbox" aria-label={uiText("settings.providers")}>
-              {modelOptions.length > 0 ? modelOptions.map((opt) => {
-                const selected = opt.value === chatModel;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    title={opt.label}
-                    className={`composer-option model-thinking-option ${selected ? "is-selected" : ""}`}
-                    onClick={() => {
-                      if (selected) {
-                        setExpanded(false);
-                        triggerRef.current?.focus();
-                      } else {
-                        onModelChange(opt.value);
-                      }
-                    }}
-                  >
-                    <span className="truncate">{opt.label}</span>
-                    {selected && (
-                      <svg
-                        className="shrink-0 text-accent"
-                        width="14"
-                        height="14"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.4"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-label={uiText("ui.ChatInput.selected")}
-                      >
-                        <path d="m5 12 4 4L19 6" />
-                      </svg>
-                    )}
-                  </button>
-                );
-              }) : (
-                <div className="model-thinking-empty">{uiText("ui.ChatInput.noModelsAvailable")}</div>
-              )}
-            </div>
-          </div>
-          {/* 思考强度分段选择区 */}
-          <div className="model-thinking-section model-thinking-section--thinking">
-            <div className="model-thinking-section-head">
-              <ThinkingIcon className="w-3 h-3 shrink-0 opacity-75" />
-              <span>{uiText("ui.ChatInput.thinkingLevel")}</span>
-              {thinkingCapped && thinkingCapped !== thinkingLevel && (
-                <span className="model-thinking-capped">{thinkingLevelLabel(thinkingCapped)}</span>
-              )}
-            </div>
-            <div className="model-thinking-levels" role="group" aria-label={uiText("ui.ChatInput.thinkingLevel")}>
-              {thinkingOptions.map((opt) => {
-                const selected = opt.value === thinkingLevel;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={selected}
-                    className={`composer-option model-thinking-chip ${selected ? "is-selected" : ""}`}
-                    onClick={() => onThinkingLevelChange(opt.value)}
-                  >
-                    <span>{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          </ProviderModelMenu>
         </ComposerPopover>
       )}
     </div>
@@ -483,31 +355,65 @@ function ctxTip(pct: number | null, windowTokens: number | null): string {
 }
 
 export const ChatInput = memo(function ChatInput({
-  projectPath, draftKey, newConversationDraftKey, active = true, busy, attaches, setAttaches, onSend, onQueue, queueItems, onQueueAction, onStop, onPaste,
+  projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, busy, hasMessages = false, attaches, setAttaches, onSend, onQueue, queueItems, onQueueAction, onStop, onPaste,
   imgInputRef, docInputRef, onImgChange, onDocChange, onPreviewImage,
-  permissionMode, onPermissionModeChange, chatModel, onModelChange,
+  permissionMode, onPermissionModeChange, chatModel, providerId, onModelChange,
   thinkingLevel, thinkingCapped, thinkingLevels, onThinkingLevelChange,
   sessionId, onStatsClick,
 }: ChatInputProps & { sessionId: string; onStatsClick: () => void }): JSX.Element {
   useUiLocale();
   const [input, setInput, captureForSend] = useComposerDraft(draftKey, newConversationDraftKey);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const optimization = useRef<string | undefined>(undefined);
+  const [optimizing, setOptimizing] = useState(false);
+  const [optimizationError, setOptimizationError] = useState(false);
+  useEffect(() => {
+    setOptimizing(false);
+    setOptimizationError(false);
+    return () => {
+      const id = optimization.current;
+      optimization.current = undefined;
+      if (id) void window.electronAPI.cancelPromptOptimization(id).catch(() => {});
+    };
+  }, [draftKey, active]);
+
+  const optimizeDraft = async () => {
+    if (optimization.current || !input.trim()) return;
+    const requestId = crypto.randomUUID();
+    const original = input;
+    optimization.current = requestId;
+    setOptimizing(true);
+    setOptimizationError(false);
+    try {
+      const result = await window.electronAPI.optimizePrompt({ requestId, prompt: original, model: chatModel, provider: providerId, thinkingLevel: thinkingLevel ?? "off" });
+      if (optimization.current === requestId && result) setInput(current => current === original ? result : current);
+    } catch {
+      if (optimization.current === requestId) setOptimizationError(true);
+    } finally {
+      if (optimization.current === requestId) {
+        optimization.current = undefined;
+        setOptimizing(false);
+      }
+    }
+  };
   const uiFontScale = useSettingsStore((s) => s.uiFontScale);
 
   // 输入框自适应行高（默认 1 行紧凑起步，随内容/折行/缩放平滑增高至上限后再内部滚动）
+  const hasInlineAttaches = !busy && attaches.length > 0;
   const syncTextareaHeight = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
-    const maxHeight = 220;
+    const maxHeight = 240;
     el.style.height = "auto";
-    const nextHeight = Math.min(el.scrollHeight, maxHeight);
+    const measured = el.scrollHeight;
+    const nextHeight = Math.min(measured, maxHeight);
     el.style.height = `${nextHeight}px`;
-    el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
+    el.style.overflowY = measured > maxHeight ? "auto" : "hidden";
   }, []);
 
   useIsomorphicLayoutEffect(() => {
     syncTextareaHeight();
-  }, [input, uiFontScale, syncTextareaHeight]);
+  }, [input, uiFontScale, hasInlineAttaches, syncTextareaHeight]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -528,7 +434,7 @@ export const ChatInput = memo(function ChatInput({
   useEffect(() => {
     if (!chatModel || !sessionId) return;
     let alive = true;
-    window.electronAPI?.agent?.getModelInfo?.(chatModel)
+    window.electronAPI?.agent?.getModelInfo?.(chatModel, providerId)
       .then((info) => {
         if (alive && info?.contextWindow) {
           useStatusStore.getState().setCtxPct(sessionId, undefined, info.contextWindow);
@@ -536,7 +442,7 @@ export const ChatInput = memo(function ChatInput({
       })
       .catch(() => {});
     return () => { alive = false; };
-  }, [chatModel, sessionId]);
+  }, [chatModel, sessionId, providerId]);
   // 附件菜单（回形针按钮弹出：图片/文档二选一）
   const [attachExpanded, setAttachMenuOpen] = useState(false);
   const attachMenuOpen = active && attachExpanded;
@@ -547,15 +453,22 @@ export const ChatInput = memo(function ChatInput({
   useEffect(() => {
     if (attachMenuOpen) attachMenuRef.current?.querySelector("button")?.focus();
   }, [attachMenuOpen]);
-  const availableModels = useSettingsStore((s) => s.availableModels);
   // 自添加模型用名称展示(值 = 请求标识),官方模型显示目录 name
-  const modelLabels = useSettingsStore((s) => s.modelLabels);
+  const modelLabels = useProviderLabels(providerId);
   const indicatorOrder = useDelegationStore((s) => s.order);
   const ctxPct = useStatusStore((s) => s.bySession[sessionId]?.ctxPct ?? null);
   const ctxWindow = useStatusStore((s) => s.bySession[sessionId]?.ctxWindow ?? null);
   const compacting = useStatusStore((s) => s.bySession[sessionId]?.compacting ?? false);
   const inputDisabled = compacting;
-  const instructionPlaceholder = uiText("ui.ChatInput.instructionPlaceholder");
+  // 渐变箭头图标 defs id：ChatInput 理论上可能多实例同时挂载，用 useId 避免重复 id
+  const sendArrowGradientId = useId();
+  // 忙碌且无输入 → 同一按钮形变为停止态（点击中止）；有输入 → 保持发送态（插话发送，Enter 默认排队）
+  const showStopState = !inputDisabled && busy && !input.trim() && attaches.length === 0;
+  const instructionPlaceholder = busy
+    ? uiText("ui.ChatInput.placeholderBusy")
+    : hasMessages
+      ? uiText("ui.ChatInput.placeholderFollowup")
+      : uiText("ui.ChatInput.instructionPlaceholder");
   // 状态指示光效配置
   const glowEffect = useSettingsStore((s) => s.glowEffect);
   const glowColorMode = useSettingsStore((s) => s.glowColorMode);
@@ -568,18 +481,18 @@ export const ChatInput = memo(function ChatInput({
   // 流光环绕动画活跃:回合进行 ∪ 子 Agent 运行 ∪ 后台 shell 运行(替代状态栏常驻符号动画)
   const agentActive = useDelegationStore((s) => s.agentTasks.some((t) => !t.sessionId || t.sessionId === sessionId));
   const shellActive = useDelegationStore((s) => s.shellTasks.some((t) => !t.sessionId || t.sessionId === sessionId));
-  const glowActive = busy || agentActive || shellActive;
+  const glowActive = active && (busy || agentActive || shellActive);
   // 按主题取亮/暗配置;单色模式用单色填满,多色模式用启用组的色彩组合
   const isDark = useThemeStore((s) => s.effective) === "dark";
   const glowColors = useMemo(() => {
     if (glowColorMode === "solid") {
       const single = isDark ? glowColorDark : glowColorLight;
-      return [single || "#16a34a"];
+      return [single || "#7e5bef"];
     }
     const groups = isDark ? glowGroupsDark : glowGroupsLight;
     const activeId = isDark ? activeGlowGroupDark : activeGlowGroupLight;
     const active = groups.find((g) => g.id === activeId);
-    const colors = active?.colors && active.colors.length > 0 ? active.colors : ["#16a34a"];
+    const colors = active?.colors && active.colors.length > 0 ? active.colors : ["#7e5bef"];
     return colors;
   }, [glowColorMode, isDark, glowColorLight, glowColorDark, glowGroupsLight, glowGroupsDark, activeGlowGroupLight, activeGlowGroupDark]);
 
@@ -593,7 +506,6 @@ export const ChatInput = memo(function ChatInput({
   const savedInputRef = useRef("");
   const pendingSubmit = useRef(false);
   const pendingQueueActions = useRef(new Set<string>());
-  const queueModifier = window.electronAPI?.platform === "darwin" ? "⌘" : "Ctrl";
 
   useIsomorphicLayoutEffect(() => {
     historyPosRef.current = -1;
@@ -666,10 +578,10 @@ export const ChatInput = memo(function ChatInput({
       }
     } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      const modifier = queueModifier === "⌘" ? e.metaKey : e.ctrlKey;
-      submit(true, busy && modifier && !e.altKey);
+      // 忙碌时按 Enter 默认加入待发队列；需要立即插话发送时手动点击发送按钮
+      submit(true, busy && Boolean(onQueue));
     }
-  }, [input, setInput, submit, busy, queueModifier]);
+  }, [input, setInput, submit, busy, onQueue]);
 
   return (
     <div className="input-card">
@@ -688,7 +600,11 @@ export const ChatInput = memo(function ChatInput({
       )}
       {/* 上半：输入框 */}
       <div className="input-top">
-        {!busy && attaches.length > 0 && <AttachPreview attaches={attaches} setAttaches={setAttaches} onPreview={onPreviewImage} />}
+        {hasInlineAttaches && (
+          <div className="input-top-attaches">
+            <AttachPreview attaches={attaches} setAttaches={setAttaches} onPreview={onPreviewImage} />
+          </div>
+        )}
         <div className="chat-input-field">
           <textarea
             ref={textareaRef}
@@ -702,11 +618,7 @@ export const ChatInput = memo(function ChatInput({
             className="chat-input"
           />
           {!input && !compacting && (
-            <div className="chat-input-placeholder" aria-hidden="true">
-              {instructionPlaceholder.split(/(☰)/u).map((part, index) =>
-                part === "☰" ? <span key={index} className="sb-menu-btn chat-input-menu-symbol"><ProjectMenuIcon /></span> : part
-              )}
-            </div>
+            <div className="chat-input-placeholder" aria-hidden="true">{instructionPlaceholder}</div>
           )}
         </div>
       </div>
@@ -718,6 +630,7 @@ export const ChatInput = memo(function ChatInput({
           <button
             ref={attachTrigger}
             type="button"
+            data-composer-action="attach"
             className="inp-icon-btn"
             disabled={!active}
             aria-label={uiText("ui.ChatInput.attachments")}
@@ -726,8 +639,7 @@ export const ChatInput = memo(function ChatInput({
             aria-controls={attachMenuOpen ? attachMenuId : undefined}
             onClick={() => setAttachMenuOpen((v) => !v)}
           >
-            {/* 回形针 */}
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" /></svg>
           </button>
           {attachMenuOpen && (
             <ComposerPopover anchor={attachTrigger} panel={attachMenuRef} id={attachMenuId} aria-label={uiText("ui.ChatInput.attachments")}
@@ -738,14 +650,11 @@ export const ChatInput = memo(function ChatInput({
                   setAttachMenuOpen(false);
                   return;
                 }
-                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-                event.preventDefault();
-                const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
-                buttons.find(button => button !== document.activeElement)?.focus();
+                navigateMenu(event);
               }}>
               <button
                 type="button"
-                className="composer-option flex w-full items-center gap-2.5 rounded-[var(--radius-md)] px-2.5 py-2 text-xs whitespace-nowrap text-text-primary hover:bg-surface-hover transition-colors"
+                className="md-menu-item whitespace-nowrap"
                 onClick={() => { setAttachMenuOpen(false); attachTrigger.current?.focus(); imgInputRef.current?.click(); }}
               >
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><circle cx="5" cy="6" r="1.2"/><path d="M1.5 11l3.5-3.5 2.5 2.5 3-4 4 5"/></svg>
@@ -753,7 +662,7 @@ export const ChatInput = memo(function ChatInput({
               </button>
               <button
                 type="button"
-                className="composer-option flex w-full items-center gap-2.5 rounded-[var(--radius-md)] px-2.5 py-2 text-xs whitespace-nowrap text-text-primary hover:bg-surface-hover transition-colors"
+                className="md-menu-item whitespace-nowrap"
                 onClick={() => { setAttachMenuOpen(false); attachTrigger.current?.focus(); docInputRef.current?.click(); }}
               >
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M3 2h7l4 4v9a1 1 0 01-1 1H3a1 1 0 01-1-1V3a1 1 0 011-1z"/><path d="M10 2v4h4M6 9h4M6 12h4"/></svg>
@@ -763,7 +672,24 @@ export const ChatInput = memo(function ChatInput({
           )}
         </div>
         {/* 用户待办：想法与计划清单（.momentum/todos.json）——与 Mint 执行追踪(session-todos)是两套 */}
-        <TodoButton projectPath={projectPath} active={active} />
+        {showUserTodo && <TodoButton projectPath={projectPath} active={active} />}
+        <VoiceInputButton active={active} owner={draftKey} onText={text => setInput(current => appendVoiceTranscript(current, text))} />
+        {active && <Tooltip tip={uiText(optimizing ? "prompt.optimizing" : "prompt.optimize")} className="shrink-0">
+          <button type="button" data-composer-action="optimize" className="inp-icon-btn"
+            disabled={!input.trim() || optimizing}
+            aria-label={uiText(optimizing ? "prompt.optimizing" : "prompt.optimize")}
+            aria-busy={optimizing} onClick={() => void optimizeDraft()}>
+            {optimizing ? (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className="motion-safe:animate-spin" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-8-8" /></svg>
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+                <path d="m4 18 11-11 3 3L7 21H4v-3Z" /><path d="m12.5 9.5 3 3M19 2v5m-2.5-2.5h5M6 5v4M4 7h4" />
+              </svg>
+            )}
+          </button>
+        </Tooltip>}
+        {optimizationError && <span role="status" className="text-xs text-danger">{uiText("prompt.failed")}</span>}
+        <PermissionModePicker value={permissionMode} onChange={onPermissionModeChange} />
         {/* 后台指示器胶囊:agent/shell 按出现顺序排列,谁先出现谁靠左;按会话过滤(委派是主会话发起的) */}
         {/* ml-[7px]:补偿左侧 TodoButton 角标 badge 的向右溢出(5px+ring 2px)——胶囊与角标视觉间距对齐其他按钮的 8px */}
         {/* gap-3:胶囊之间(agent/shell 并排)间距 12px,对称生效与排列顺序无关 */}
@@ -772,12 +698,11 @@ export const ChatInput = memo(function ChatInput({
         </div>
         <span className="inp-gap" />
         <PlanUsageButton />
-        <PermissionModePicker value={permissionMode} onChange={onPermissionModeChange} />
         {/* 模型与思考强度整合选择器：收束为一个紧凑胶囊按钮与单弹层 */}
         <ModelThinkingPicker
           active={active}
           chatModel={chatModel}
-          availableModels={availableModels}
+          providerId={providerId}
           modelLabels={modelLabels}
           onModelChange={onModelChange}
           thinkingLevel={thinkingLevel}
@@ -795,24 +720,30 @@ export const ChatInput = memo(function ChatInput({
             </svg>
           </button>
         </Tooltip>
-        {busy && !inputDisabled && onQueue && (input.trim() || attaches.length > 0) && (
-          <button type="button" className="chat-queued-action chat-queue-submit"
-            title={uiText("ui.ChatInput.queueShortcut", { v0: queueModifier })}
-            onClick={() => submit(true, true)}>{uiText("ui.ChatInput.queueSubmit")}</button>
-        )}
-        {!inputDisabled && busy && !input.trim() && attaches.length === 0 ? (
-          // 忙碌且无输入 → 打断按钮；有输入 → 发送按钮（插话打断）
-          <button type="button" onClick={onStop} className="stop-btn" aria-label={uiText("ui.AgentBar.stop")} title={uiText("ui.AgentBar.stop")}><svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1"/></svg></button>
-        ) : (
-          <button
-            type="button"
-            className="send-btn"
-            aria-label={uiText("ui.AskUserCard.send")}
-            title={uiText("ui.AskUserCard.send")}
-            disabled={inputDisabled || (!input.trim() && attaches.length === 0)}
-            onClick={() => submit(false)}
-          ><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1 1l14 7-14 7 4-7-4-7z"/></svg></button>
-        )}
+        <button
+          type="button"
+          className={`send-btn${showStopState ? " is-stop" : ""}`}
+          aria-label={showStopState ? uiText("ui.AgentBar.stop") : busy ? uiText("ui.ChatInput.sendNow") : uiText("ui.AskUserCard.send")}
+          title={showStopState ? uiText("ui.AgentBar.stop") : busy ? uiText("ui.ChatInput.sendNow") : uiText("ui.AskUserCard.send")}
+          disabled={inputDisabled || (!showStopState && !input.trim() && attaches.length === 0)}
+          onClick={() => (showStopState ? onStop() : submit(true, false))}
+        >
+          {/* 发送/停止真形变：箭头与方块写成等顶点（9 点）同结构 path，CSS d 属性连续插值；
+              渐变层与白色层共享同一形变几何，透明度交叉实现平滑变色（样式见 .send-morph） */}
+          <span className="send-btn-icon" aria-hidden="true">
+            <svg width="15" height="17" viewBox="0 0 30 34" fill="none">
+              <defs>
+                <linearGradient id={sendArrowGradientId} x1="0" y1="32" x2="29" y2="1" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#7E5BEF" />
+                  <stop offset="50%" stopColor="#B05AB5" />
+                  <stop offset="100%" stopColor="#DF5A74" />
+                </linearGradient>
+              </defs>
+              <path className="send-morph send-morph-grad" fill={`url(#${sendArrowGradientId})`} />
+              <path className="send-morph send-morph-solid" fill="currentColor" />
+            </svg>
+          </span>
+        </button>
       </div>
     </div>
   );

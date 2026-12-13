@@ -3,6 +3,8 @@ import { appEventBus } from "./app-event-bus";
 
 /** Track which BrowserWindow is showing which project */
 const projectWindows = new Map<number, string>();
+/** Track live watched BrowserWindow instances so CLI/drop can focus or reuse them */
+const trackedWindows = new Map<number, BrowserWindow>();
 
 function publishIfChanged(before: string[]): void {
   const after = listOpenProjectIds();
@@ -18,11 +20,13 @@ function projectIdFromUrl(url: string): string | null {
 
 /** 跟随 SPA hash 路由，维护真正处于打开状态的项目集合。 */
 export function watchProjectWindow(win: BrowserWindow): void {
+  const windowId = win.id;
+  trackedWindows.set(windowId, win);
   const sync = (url: string): void => {
     const before = listOpenProjectIds();
     const projectId = projectIdFromUrl(url);
-    if (projectId) projectWindows.set(win.id, projectId);
-    else projectWindows.delete(win.id);
+    if (projectId) projectWindows.set(windowId, projectId);
+    else projectWindows.delete(windowId);
     publishIfChanged(before);
   };
   win.webContents.on("did-navigate", (_event, url) => sync(url));
@@ -31,7 +35,8 @@ export function watchProjectWindow(win: BrowserWindow): void {
   });
   win.on("closed", () => {
     const before = listOpenProjectIds();
-    projectWindows.delete(win.id);
+    projectWindows.delete(windowId);
+    trackedWindows.delete(windowId);
     publishIfChanged(before);
   });
   sync(win.webContents.getURL());
@@ -47,6 +52,43 @@ export function getWindowProjectId(windowId: number): string | undefined {
 
 export function isProjectOpenInAnotherWindow(projectId: string, windowId: number): boolean {
   return [...projectWindows].some(([id, project]) => id !== windowId && project === projectId);
+}
+
+/** 查找当前已打开指定项目的窗口 */
+export function findProjectWindow(projectId: string): BrowserWindow | undefined {
+  for (const [windowId, openProjectId] of projectWindows) {
+    if (openProjectId !== projectId) continue;
+    const win = trackedWindows.get(windowId);
+    if (win && !win.isDestroyed()) return win;
+  }
+  return undefined;
+}
+
+/** 查找未打开任何项目且不在首次引导页的空闲窗口，供 CLI/拖放直接复用 */
+export function findEmptyWorkspaceWindow(): BrowserWindow | undefined {
+  for (const [windowId, win] of trackedWindows) {
+    if (win.isDestroyed() || projectWindows.has(windowId)) continue;
+    const url = win.webContents.getURL();
+    if (/#\/onboarding(?:[/?#]|$)/.test(url)) continue;
+    return win;
+  }
+  return undefined;
+}
+
+/** 将窗口恢复显示并前置聚焦 */
+export function focusWindow(win: BrowserWindow): void {
+  if (win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.focus();
+}
+
+/** 聚焦已打开指定项目的窗口；未找到时返回 false */
+export function focusProjectWindow(projectId: string): boolean {
+  const win = findProjectWindow(projectId);
+  if (!win) return false;
+  focusWindow(win);
+  return true;
 }
 
 /** 等窗口把 projectId 登记进 projectWindows（loadURL 是异步的，靠 did-navigate 触发 sync）。

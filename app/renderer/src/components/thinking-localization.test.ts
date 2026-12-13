@@ -35,7 +35,7 @@ describe("thinking level labels in the real chat input", () => {
 
   it("renders every selected level in both languages without changing the level value", async () => {
     const levels = [
-      ["off", "Off", "关闭"], ["minimal", "Minimal", "极低"], ["low", "Low", "轻度"],
+      ["low", "Low", "低"],
       ["medium", "Medium", "中"], ["high", "High", "高"], ["xhigh", "Very high", "极高"], ["max", "Maximum", "最高"],
     ] as const;
     for (const language of ["en", "zh-CN", "en"] as const) {

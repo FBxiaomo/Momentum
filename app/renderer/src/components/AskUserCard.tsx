@@ -137,7 +137,7 @@ export function AskUserCard({ request }: Props): JSX.Element | null {
 
   return (
     <div
-      className="rounded-[var(--radius-lg)] shadow-lg animate-[card-in_160ms_var(--md-motion-ease-enter)] overflow-hidden"
+      className="rounded-[var(--radius-lg)] shadow-lg motion-card-in overflow-hidden"
       style={{
         background: "color-mix(in oklab, var(--color-surface-elevated) 65%, transparent)",
         backdropFilter: "blur(20px)",
@@ -245,7 +245,7 @@ export function AskUserCard({ request }: Props): JSX.Element | null {
           <button
             type="button"
             onClick={draftNonEmpty ? proceedWithDraft : advance}
-            className={`shrink-0 px-3 py-1.5 rounded-[var(--radius-lg)] text-[length:var(--text-2xs)] font-medium transition-all duration-150 ${
+            className={`shrink-0 px-3 py-1.5 rounded-[var(--radius-lg)] text-[length:var(--text-2xs)] font-medium motion-effects-fast ${
               draftNonEmpty
                 ? "btn-accent"
                 : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
@@ -262,7 +262,7 @@ export function AskUserCard({ request }: Props): JSX.Element | null {
           <button
             type="button"
             onClick={advance}
-            className="px-3.5 py-1 rounded-[var(--radius-lg)] text-[length:var(--text-2xs)] font-medium text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-all duration-150"
+            className="px-3.5 py-1 rounded-[var(--radius-lg)] text-[length:var(--text-2xs)] font-medium text-text-secondary hover:text-text-primary hover:bg-surface-hover motion-effects-fast"
           >
             {mainLabel}
           </button>

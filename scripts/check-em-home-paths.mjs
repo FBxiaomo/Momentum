@@ -72,6 +72,13 @@ const DECLARED = [
   { entry: "agent/models.json", klass: "persistence", why: "模型清单，可把请求转发到别的端点" },
   { entry: "system-prompts.json", klass: "persistence", why: "旧格式提示词，保留以便回退和导入" },
   { entry: "system-prompts-v2.json", klass: "persistence", why: "现行角色、执行模板和协作模式配置" },
+  { entry: "workbench", klass: "credential", also: "persistence", why: "工作台评测、交付物与委派记录" },
+  { entry: "auto-review", klass: "credential", also: "persistence", why: "自动审查策略与历史记录" },
+  ...["mlin-managed-runtime.sqlite", "mlin-local-runtime.sqlite", "mlin-project-access.sqlite", "mlin-capabilities.sqlite"].map(entry => ({
+    entry, klass: "credential", also: "persistence", why: "助理运行状态、任务和设备授权",
+  })),
+  { entry: "mlin-config.json", klass: "credential", also: "persistence", why: "助理（Mlin）人设、规则、主会话绑定与定时任务配置，会进入系统提示词并触发后续执行" },
+  { entry: "molin-config.json", klass: "persistence", why: "旧版助理命名（Molin）的配置文件；兼容读取期间保留同档写保护" },
 
   // ── state：标准 / 只读档保护，完全访问放开 ──
   { entry: "session-cache", klass: "state", why: "会话状态（权限模式、思考等级）" },
@@ -95,6 +102,7 @@ const DECLARED = [
   { entry: "device-id.json", klass: "none", why: "本机标识" },
   { entry: "paired-devices.json", klass: "credential", also: "persistence", why: "含配对密钥，写入还会改变设备认证" },
   { entry: "paired-mobile-devices.json", klass: "credential", also: "persistence", why: "含 sharedSecret，写入还会改变设备认证" },
+  { entry: "wechat-ilink", klass: "credential", also: "persistence", why: "含 iLink bot_token 与 context_token；改写可换绑到他人 bot 或伪造游标导致消息丢失/重放" },
   { entry: "skills", klass: "none", why: "技能目录按普通路径处理" },
   { entry: "runtime-tools", klass: "persistence", why: "内置可执行运行时，改写会影响后续命令执行" },
   { entry: "managed-skills", klass: "none", why: "技能目录按普通路径处理" },
@@ -108,6 +116,8 @@ const DECLARED = [
   { entry: "archived-sessions.json", klass: "none", why: "会话归档（UI 状态）" },
   { entry: "session-titles.json", klass: "none", why: "会话标题（UI 状态）" },
   { entry: "runtimes", klass: "none", why: "沙盒运行区（标准档本来就在 allowWrite 里）" },
+  { entry: "mlin-workspace", klass: "none", why: "助理（Mlin）专属工作区目录，按普通项目工作区目录处理" },
+  { entry: "molin-workspace", klass: "none", why: "旧版助理（Molin）工作区目录；旧安装沿用，按普通项目工作区目录处理" },
   { entry: "logs", klass: "none", why: "日志" },
 ];
 
@@ -173,6 +183,7 @@ function collectFiles(dir) {
 /** 解析 access-policy.ts：条目 → 它出现在哪些 protectedXxx 函数里 */
 function policyIndex(content) {
   const index = new Map();
+  const mlinPaths = content.match(/export function privateMlinControlPaths\(\)[\s\S]*?\n\}/)?.[0] ?? "";
   let fn = null;
   for (const line of content.split("\n")) {
     const decl = line.match(/^export function (protected\w+)/);
@@ -180,7 +191,7 @@ function policyIndex(content) {
     if (decl) fn = Object.values(KLASS_FN).includes(decl[1]) ? decl[1] : null;
     else if (/^\}/.test(line)) fn = null;
     if (!fn) continue;
-    entriesIn(line, (entry) => {
+    entriesIn(line.includes("...privateMlinControlPaths()") ? mlinPaths : line, (entry) => {
       if (!index.has(entry)) index.set(entry, new Set());
       index.get(entry).add(fn);
     });

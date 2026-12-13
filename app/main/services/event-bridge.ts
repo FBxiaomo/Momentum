@@ -60,13 +60,13 @@ export interface PiChatEvent {
   title?: string;
   /** 重试态阶段(retry_state 事件):start = 进入退避等待;end = 重试链结束(成功/最终失败/被取消) */
   retryPhase?: "start" | "end";
-  /** 第几次尝试(retry_state 事件) */
+  /** 第几次重连，0 表示首次请求正在排队 */
   retryAttempt?: number;
-  /** 重试上限(retry_state start 事件;settings.retry.maxRetries,默认 3) */
+  /** 当前供应商的重试上限 */
   retryMaxAttempts?: number;
-  /** 退避等待时长 ms(retry_state start 事件;前端「约 N 秒后」文案用) */
+  /** 距下一次尝试的剩余毫秒数，0 表示没有倒计时 */
   retryDelayMs?: number;
-  /** 本次重试链是否成功(retry_state end 事件;false 时 message = 最终错误原文) */
+  /** 本次重连是否成功，最终错误经 error 事件传递 */
   retrySuccess?: boolean;
   /** 打断时丢弃的未投递插话原文(queue_dropped 事件) */
   queueDropped?: string[];
@@ -454,7 +454,7 @@ export function bridgeSessionEvents(
 
     case "auto_retry_start": {
       // SDK 正在自动重试(退避等待中)——不是回合失败,出错误卡是误报。改推重试态:
-      // 前端在状态栏显示「正在重试 N/M（约 X 秒后）」,失败卡只留到重试真正失败时(见 agent_end)
+      // 前端在状态栏显示「正在重连 N/M · X 秒后重试」,失败卡只留到重试真正失败时(见 agent_end)
       callbacks.onEvent({
         type: "retry_state", sessionId: "",
         retryPhase: "start",

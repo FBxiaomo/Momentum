@@ -1,0 +1,35 @@
+.sidebar .chat-view-switch {
+  display: inline-flex;
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--md-hover);
+  cursor: default;
+}
+.sidebar-collapsed .chat-view-switch { display: none; }
+.chat-view-option { position: relative; z-index: 1; color: var(--color-text-secondary); cursor: pointer; }
+.chat-view-option > input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.chat-view-option > span {
+  display: grid;
+  place-items: center;
+  padding: 0 10px;
+  min-height: 27px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.2;
+  font-weight: 600;
+  box-sizing: border-box;
+  transition: var(--md-control-feedback);
+}
+.chat-view-option:hover > input:not(:checked) + span { background: var(--md-hover); }
+.chat-view-option > input:checked + span, .chat-view-switch .selection-indicator {
+  color: var(--md-on-selected);
+  background: var(--md-selected);
+  border-radius: 8px;
+  box-shadow: none;
+}
+.chat-view-switch:has([data-positioned="true"]) input:checked + span { background: transparent; }
+.chat-view-option > input:focus-visible + span { outline: 2px solid var(--color-accent); outline-offset: -2px; }

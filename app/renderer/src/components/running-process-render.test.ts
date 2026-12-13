@@ -33,6 +33,23 @@ async function render(entries: StreamEntry[]): Promise<void> {
   await act(async () => root.render(createElement(RunningAssistantContent, { slices, sessionId: "s", messageId: "1", toolInputs: new Map(), streaming: true })));
 }
 
+it("keeps a failed step closed until inspected and respects closing it again", async () => {
+  const entries: StreamEntry[] = [
+    {kind:"tool_use", id:"a", name:"bash", input:{command:"npm test"}, collapsed:true, timestamp:0},
+    {kind:"tool_result", toolUseId:"a", content:"private failure details", isError:true, timestamp:1},
+  ];
+  await render(entries);
+  const control = () => container.querySelector<HTMLButtonElement>(".execution-process-toggle")!;
+  expect(control().dataset.state).toBe("failed");
+  expect(control().getAttribute("aria-expanded")).toBe("false");
+  expect(container.textContent).not.toContain("private failure details");
+  await act(async () => control().click());
+  expect(container.textContent).toContain("private failure details");
+  await act(async () => control().click());
+  await render([...entries]);
+  expect(control().getAttribute("aria-expanded")).toBe("false");
+});
+
 it("renders each conclusion between separate process controls and retains expansion during streaming", async () => {
   const entries: StreamEntry[] = [
     { kind: "thinking", text: "first reasoning", timestamp: 0 },
@@ -80,6 +97,7 @@ it("renders a nested failure's own arguments, error and duration instead of a pe
   await render([entry]);
   await act(async()=>container.querySelector<HTMLButtonElement>(".execution-process-toggle")!.click());
   const child=container.querySelector<HTMLDetailsElement>('[data-depth="1"]')!;
+  expect(child.open).toBe(false);
   await act(async()=>{child.open=true;child.dispatchEvent(new Event("toggle"));});
   const detail=child.querySelector('[data-nested-tool-details]')!;
   expect(detail.getAttribute("data-state")).toBe("failed");

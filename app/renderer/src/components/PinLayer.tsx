@@ -212,7 +212,7 @@ function PinCard({ pin, sessionId, layerRef, onMinimize, colorIdx }: PinCardProp
   // 让 mousedown 阶段 DOM 静止,与消息气泡的拖选路径一致;拖动/resize 路径仍按下即置顶
   return (
     <div
-      className="absolute rounded-[var(--radius-lg)] bg-surface-elevated shadow-xl overflow-hidden animate-[card-in_200ms_var(--md-motion-ease-enter)]"
+      className="absolute rounded-[var(--radius-lg)] bg-surface-elevated shadow-xl overflow-hidden motion-card-in"
       style={{ left: x, top: y, width: pin.width || CARD_W, zIndex: getPinZ(pin.id) ?? (pin.z || 0) }}
       ref={cardRef}
       data-pin-id={pin.id}
@@ -339,7 +339,7 @@ function PinTab({ pin, sessionId, layerRef, slotY, colorIdx }: PinTabProps): JSX
 
   return (
     <div
-      className={`absolute ${TAB_COLORS[colorIdx]} ${edge === "right" ? "rounded-l-[var(--radius-lg)]" : "rounded-r-[var(--radius-lg)]"} shadow-md cursor-pointer overflow-hidden animate-[tab-in_200ms_var(--md-motion-ease-enter)]`}
+      className={`absolute ${TAB_COLORS[colorIdx]} ${edge === "right" ? "rounded-l-[var(--radius-lg)]" : "rounded-r-[var(--radius-lg)]"} shadow-md cursor-pointer overflow-hidden motion-tab-in`}
       style={{
         left: x,
         top: y,
@@ -356,8 +356,8 @@ function PinTab({ pin, sessionId, layerRef, slotY, colorIdx }: PinTabProps): JSX
       onPointerLeave={() => setHovered(false)}
     >
       <div className="flex items-center gap-1.5 h-full px-1.5">
-        <PinIcon className={`w-3 h-3 text-white shrink-0 transition-opacity duration-200 ${hovered ? "opacity-100" : "opacity-0"}`} />
-        <span className={`text-[length:var(--text-11)] text-white truncate min-w-0 transition-opacity duration-200 ${hovered ? "opacity-100" : "opacity-0"}`}>{pin.title}</span>
+        <PinIcon className={`w-3 h-3 text-white shrink-0 transition-opacity duration-effects-default ease-effects-default ${hovered ? "opacity-100" : "opacity-0"}`} />
+        <span className={`text-[length:var(--text-11)] text-white truncate min-w-0 transition-opacity duration-effects-default ease-effects-default ${hovered ? "opacity-100" : "opacity-0"}`}>{pin.title}</span>
       </div>
     </div>
   );

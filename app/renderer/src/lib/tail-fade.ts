@@ -105,6 +105,11 @@ export function fadeTailChars(html: string, count: number): string {
   if (!segment || segment.includes("<")) return html;
 
   // ③ 自右向左数 count 个可见单元（实体 / emoji 序列各算一个）
+  if (!segment.includes("&")) {
+    const [head, tail] = splitTailText(segment, count);
+    return core.slice(0, textStart) + head
+      + `<span class="stream-tail-fade">${tail}</span>` + html.slice(end);
+  }
   const units = textUnits(segment);
   if (units.length === 0) return html;
   const start = Math.max(0, units.length - count);
@@ -121,6 +126,12 @@ export function fadeTailChars(html: string, count: number): string {
  *  同样按 grapheme 切——切在 emoji 中间会渲染出半个字符。 */
 export function splitTailText(text: string, count: number): [string, string] {
   if (count <= 0) return [text, ""];
+  if (segmenter) {
+    const segments = segmenter.segment(text);
+    let cut = text.length;
+    for (let i = 0; i < count && cut > 0; i++) cut = segments.containing(cut - 1)?.index ?? 0;
+    return [text.slice(0, cut), text.slice(cut)];
+  }
   const units = graphemes(text);
   if (units.length <= count) return ["", text];
   const cut = units.slice(0, units.length - count).reduce((n, u) => n + u.length, 0);

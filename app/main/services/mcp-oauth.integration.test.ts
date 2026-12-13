@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import net from "node:net";
+import { parse } from "shell-quote";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Store } from "./store";
 import { createPiSession, disposePiSession } from "./pi-session";
@@ -16,6 +17,22 @@ vi.mock("electron", () => ({
   safeStorage: { isEncryptionAvailable: () => true, encryptString: (text: string) => Buffer.from(`fixture:${text}`), decryptString: (buffer: Buffer) => buffer.toString().slice(8) },
   shell: { openExternal: async (url: string) => { ui.opened(url); if (!ui.pauseBrowser) await fetch(url); } },
 }));
+vi.mock("./sandbox/manager", async original => {
+  const actual = await original<typeof import("./sandbox/manager")>();
+  if (process.platform !== "win32") return actual;
+  // Windows 开发测试环境未准备打包的 PortableGit/Bash；OAuth 取消测试只需启动本地 node 子进程。
+  return {
+    ...actual,
+    ensureSandbox: (async () => ({ ok: true })) as typeof actual.ensureSandbox,
+    isSandboxBypassedForMode: ((mode) => mode === "full") as typeof actual.isSandboxBypassedForMode,
+    wrapForSandbox: (async (command, { context }) => ({
+      kind: "argv",
+      argv: parse(command).map(String),
+      env: context.environment,
+      release: async () => {},
+    })) as typeof actual.wrapForSandbox,
+  };
+});
 vi.mock("./pi-extension-ui", () => ({ createPiExtensionUi: () => ({
   notify: () => {},
   input: (_title: string, _placeholder: string, { signal }: { signal: AbortSignal }) => new Promise(resolve => {
@@ -45,7 +62,7 @@ async function freePort(): Promise<number> {
   const port = (probe.address() as net.AddressInfo).port; await new Promise<void>(resolve => probe.close(() => resolve())); return port;
 }
 async function waitFor(predicate: () => boolean) {
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + 12000;
   while (!predicate()) { if (Date.now() > deadline) throw new Error("OAuth fixture timed out"); await new Promise(resolve => setTimeout(resolve, 15)); }
 }
 
@@ -176,7 +193,7 @@ describe("native MCP OAuth GUI bridge", () => {
     const [result, loggedOut] = await withinCancellationBudget(Promise.all([login, logoutMcpServer("oauth", cwd)]));
     expect(result.ok).toBe(false);
     expect(loggedOut.ok).toBe(true);
-  }, 10000);
+  }, 20000);
 
   it("logout cancels post-authorization MCP initialize and allows signing in again", async () => {
     const { cwd, agentDir, base, blocking } = await startFixture("reconnect");

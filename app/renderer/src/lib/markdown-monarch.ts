@@ -3,7 +3,9 @@
  * 唯一修改：标题 token keyword → markup.heading（标准做法，标题独立于 keyword 上色）
  */
 
-const conf = {
+import type { languages } from "monaco-editor";
+
+const conf: languages.LanguageConfiguration = {
   comments: {
     blockComment: ["<!--", "-->"]
   },
@@ -30,7 +32,7 @@ const conf = {
     }
   }
 };
-const language = {
+const language: languages.IMonarchLanguage = {
   defaultToken: "",
   tokenPostfix: ".md",
   // escape codes

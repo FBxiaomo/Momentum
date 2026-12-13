@@ -37,11 +37,32 @@ export class ErrorBoundary extends Component<Props, State> {
             <p className="text-xs text-text-secondary mb-4">
               {this.state.error?.message || uiText("ui.ErrorBoundary.unknownError")}
             </p>
-            <button
-              className="px-4 py-1.5 text-xs rounded-[var(--radius-lg)] btn-accent"
-              onClick={() => this.setState({ hasError: false, error: null })}
-            >
-              {uiText("ui.ChatPanel.retry")}</button>
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                className="px-4 py-1.5 text-xs rounded-[var(--radius-lg)] btn-accent"
+                onClick={() => this.setState({ hasError: false, error: null })}
+              >
+                {uiText("ui.ChatPanel.retry")}
+              </button>
+              <button
+                type="button"
+                className="px-4 py-1.5 text-xs rounded-[var(--radius-lg)] border border-border bg-surface-alt hover:bg-surface-hover text-text-primary transition-colors"
+                onClick={() => {
+                  window.location.hash = "#/";
+                  this.setState({ hasError: false, error: null });
+                }}
+              >
+                {uiText("ui.ErrorBoundary.backHome")}
+              </button>
+              <button
+                type="button"
+                className="px-4 py-1.5 text-xs rounded-[var(--radius-lg)] border border-border bg-surface-alt hover:bg-surface-hover text-text-secondary hover:text-text-primary transition-colors"
+                onClick={() => window.location.reload()}
+              >
+                {uiText("ui.ErrorBoundary.reload")}
+              </button>
+            </div>
           </div>
         </div>
       );

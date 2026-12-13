@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { codegraphCandidates, codegraphEnvironment, codegraphInvocation } from "./codegraph-command";
+import { sanitizeInheritedEnvironment } from "../services/permission/env-sanitizer";
 
 export interface DetectResult {
   found: boolean;
@@ -47,8 +48,11 @@ function probe(p: string, env: NodeJS.ProcessEnv): ProbeOutcome {
 }
 
 export function detectCodegraph(): DetectResult {
-  const env = codegraphEnvironment();
-  for (const key of ["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE", "NODE_ENV"]) delete env[key];
+  const env = codegraphEnvironment(sanitizeInheritedEnvironment(process.env, {
+    scope: "strict",
+    stripUnsafeExecution: true,
+    extraDeny: ["NODE_ENV"],
+  }));
   // 绝对路径候选真实存在却拿不到版本号 = 装了但启不来（界面给「检测失败 + 重试」，不误报未安装）
   let installedButFailed = false;
   for (const p of codegraphCandidates(env)) {

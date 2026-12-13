@@ -96,7 +96,7 @@ export function BubbleActions({ text, pin, visible, regenerate, edit, fork, meta
   inline?: boolean;
 }): JSX.Element {
   return (
-    <div inert={!visible} className={`${inline ? "shrink-0" : "mt-1"} flex items-center ${metadata ? "bubble-actions-with-meta" : ""} transition-opacity duration-150 ${visible ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
+    <div inert={!visible} className={`${inline ? "shrink-0" : "mt-1"} flex items-center ${metadata ? "bubble-actions-with-meta" : ""} transition-opacity duration-effects-fast ease-effects-fast ${visible ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
       <div className="flex items-center shrink-0">
         <CopyBubbleBtn text={text} />
         {pin && <PinBubbleBtn text={text} {...pin} />}

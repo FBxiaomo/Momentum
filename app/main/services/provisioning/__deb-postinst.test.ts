@@ -126,7 +126,8 @@ describe("同步守卫：前段必须与 electron-builder 模板逐字一致", (
   });
 });
 
-describe("行为守卫：不适用就不动手", () => {
+// Linux Debian .deb 包 postinst 钩子（依赖 /bin/sh 假根脚本），Windows 跳过执行
+describe.skipIf(process.platform === "win32")("行为守卫：不适用就不动手", () => {
   it("AppArmor 未启用（enabled != Y）→ 不落 profile，exit 0", () => {
     const r = activeRoot();
     r.write(ENABLED, "N\n");
@@ -156,7 +157,7 @@ describe("行为守卫：不适用就不动手", () => {
   });
 });
 
-describe("行为守卫：该落就落", () => {
+describe.skipIf(process.platform === "win32")("行为守卫：该落就落", () => {
   it("限制生效 + 模板在 → 落 profile 并 apparmor_parser -r 加载", () => {
     const r = activeRoot();
     expect(r.run().status).toBe(0);
