@@ -8,6 +8,7 @@ name: CI
 # docs/（GitHub Pages 站点）是纯静态页面，也没有 lint 与单测可查，一并忽略。
 
 on:
+  workflow_dispatch:
   push:
     branches: ['**']
     paths-ignore: ['**/*.md', 'docs/**']
