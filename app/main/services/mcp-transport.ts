@@ -5,7 +5,7 @@ import os from "node:os";
 import type { AuthProvider, JsonRpcMessage, McpTransport } from "@earendil-works/pi-mcp";
 import type { McpServerEntry } from "@earendil-works/pi-coding-agent";
 import { ensureSandbox, isSandboxBypassedForMode, wrapForSandbox } from "./sandbox/manager";
-import { bindExecutionOwner, createExecutionContext, type PermissionMode } from "./permission/execution-context";
+import { bindExecutionOwner, createExecutionContext, usesNativeExecution, type PermissionMode } from "./permission/execution-context";
 import { sanitizeInheritedEnvironment } from "./permission/env-sanitizer";
 import { codegraphEnvironment, codegraphInvocation } from "../utils/codegraph-command";
 import { isPlaywrightMcpInvocation, playwrightMcpArgs } from "../utils/playwright-mcp";
@@ -100,7 +100,7 @@ export class ProtectedMcpTransport implements McpTransport {
         const context = bindExecutionOwner(createExecutionContext(this.options.cwd, mode, config.env), this.options.owner);
         // Playwright 0.0.83 的 socket 默认再套一层 pw-<user>；标准运行区路径较长，
         // macOS 会触及 Unix socket 上限。直接复用私有 tmp，保留显式覆盖。
-        if (mode !== "full" && isPlaywrightMcpInvocation(config.command, config.args)
+        if (!usesNativeExecution(mode) && isPlaywrightMcpInvocation(config.command, config.args)
           && !context.environment.PWTEST_SOCKETS_DIR && context.environment.TMPDIR) {
           context.environment.PWTEST_SOCKETS_DIR = context.environment.TMPDIR;
         }
@@ -126,7 +126,7 @@ export class ProtectedMcpTransport implements McpTransport {
         }
         this.check(mode);
         const spec = await wrapForSandbox([invocation.shellCommand ?? invocation.command, ...(invocation.args ?? [])].map(shellQuote).join(" "), { context, signal: this.preparation.signal,
-          ...(process.platform === "win32" && mode !== "full" ? { windowsArgv: [invocation.command, ...(invocation.args ?? [])] as [string, ...string[]] } : {}),
+          ...(process.platform === "win32" && !usesNativeExecution(mode) ? { windowsArgv: [invocation.command, ...(invocation.args ?? [])] as [string, ...string[]] } : {}),
           approvedBrowserMcp: !!this.options.validate && isPlaywrightMcpInvocation(config.command, config.args),
         });
         this.release = spec.release;

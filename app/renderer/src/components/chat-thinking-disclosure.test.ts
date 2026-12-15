@@ -31,6 +31,18 @@ async function render(text: string, active: boolean): Promise<void> {
 }
 
 describe("thinking disclosure after effects", () => {
+  it("keeps the spinner mounted until its own wrapper finishes exiting", async () => {
+    await render("thinking", true);
+    const spinner = container.querySelector('[data-mode="thinking"]')!;
+    let finish!: () => void;
+    const finished = new Promise<void>(resolve => { finish = resolve; });
+    Object.defineProperty(spinner, "getAnimations", { value: () => [{ finished }] });
+    await render("done", false);
+    expect(spinner.hasAttribute("data-exiting")).toBe(true);
+    expect(spinner.isConnected).toBe(true);
+    await act(async () => finish());
+    expect(spinner.isConnected).toBe(false);
+  });
   it("stays closed through mounting, stream growth, and stream completion", async () => {
     for (const [text, active] of [["internal reasoning", true], ["more internal reasoning", true], ["finished reasoning", false]] as const) {
       await render(text, active);

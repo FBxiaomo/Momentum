@@ -1,0 +1,78 @@
+/* Fixed hit area. Only the surface, glyph and activity arc move. */
+.send-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 11px;
+  cursor: pointer;
+  transition: opacity var(--md-spring-effects-default-dur) var(--md-spring-effects-default),
+    border-radius var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track);
+}
+.send-btn:enabled:active { scale: 1; }
+.send-btn:disabled { opacity: .4; pointer-events: none; }
+.send-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: color-mix(in srgb, var(--mom-brand-violet) 10%, transparent);
+  transition: background-color var(--md-spring-effects-default-dur) var(--md-spring-effects-default),
+    transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+}
+.send-btn:disabled:not(.is-stop)::before { background-color: transparent; }
+.send-btn:not(.is-stop):hover::before {
+  background-color: color-mix(in srgb, var(--mom-brand-violet) 16%, transparent);
+}
+.send-btn-icon {
+  position: relative;
+  pointer-events: none;
+  overflow: visible;
+}
+.send-btn stop {
+  stop-color: var(--mom-brand-violet);
+  transition: stop-color var(--md-spring-effects-default-dur) var(--md-spring-effects-default);
+}
+.send-btn stop:last-child { stop-color: var(--mom-brand-rose); }
+.send-btn:disabled:not(.is-stop) stop { stop-color: var(--color-text-secondary); }
+
+/* Matching line and quadratic segments allow reversal even midway through a transition. */
+.send-morph {
+  d: path("M8.6 21.15 Q8.6 21.15 9.3 20.45 L17.7 11.75 Q18.1 11.3 17.5 11.3 L13.9 11.3 Q12.25 11.3 12.25 9.55 L12.25 9.55 Q12.25 7.8 14 7.8 L21.8 7.8 Q24.2 7.8 24.2 10.2 L24.2 18 Q24.2 19.75 22.45 19.75 L22.45 19.75 Q20.7 19.75 20.7 18.1 L20.7 14.5 Q20.7 13.9 20.25 14.3 L11.15 23.7 Q9.85 25 8.6 23.7 L8.6 23.7 Q7.3 22.45 8.6 21.15 Z");
+  transform-origin: center;
+  transition: d var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track),
+    transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+}
+.send-btn.is-stop .send-morph {
+  d: path("M10.75 18.15 Q10.75 17.5 10.75 17 L10.75 14 Q10.75 13.75 10.75 13.5 L10.75 13.5 Q10.75 10.75 13.5 10.75 L14 10.75 Q15 10.75 16 10.75 L18.5 10.75 Q21.25 10.75 21.25 13.5 L21.25 18.5 Q21.25 21.25 18.5 21.25 L18 21.25 Q17.5 21.25 17 21.25 L16 21.25 Q15.5 21.25 15 21.25 L13.5 21.25 Q10.75 21.25 10.75 18.5 L10.75 18.5 Q10.75 18.35 10.75 18.15 Z");
+}
+.send-btn.is-stop { border-radius: 50%; }
+.send-btn.is-stop::before { background-color: var(--md-hover); }
+.send-btn.is-stop stop { stop-color: var(--color-text-primary); }
+.send-activity {
+  stroke: var(--mom-brand-violet);
+  opacity: 0;
+  transform-origin: center;
+  transition: opacity var(--md-spring-effects-default-dur) var(--md-spring-effects-default);
+}
+.send-btn[data-running="true"] .send-activity { opacity: .78; }
+.send-btn.is-stop:is([data-stop-hover="true"]:hover, :focus-visible)::before { background-color: var(--color-danger-soft); }
+.send-btn.is-stop:is([data-stop-hover="true"]:hover, :focus-visible) stop { stop-color: var(--color-danger); }
+.send-btn.is-stop:is([data-stop-hover="true"]:hover, :focus-visible) .send-activity { opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .send-activity {
+    animation: send-activity-turn 2.4s linear infinite paused; /* motion-allow: indeterminate activity */
+  }
+  .send-btn[data-running="true"]:not([data-stop-hover="true"]:hover, :focus-visible) .send-activity { animation-play-state: running; }
+  .send-btn:not(.is-stop):enabled:hover .send-morph { transform: translate(1px, -1px); }
+  .send-btn.is-stop[data-stop-hover="true"]:enabled:hover .send-morph { transform: scale(1.12); }
+  .send-btn:enabled:active::before { transform: scale(.89); }
+  .send-btn:enabled:active .send-btn-icon .send-morph { transform: scale(.86); }
+}
+@keyframes send-activity-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .send-btn, .send-btn::before, .send-btn stop, .send-morph, .send-activity { transition: none; }
+}

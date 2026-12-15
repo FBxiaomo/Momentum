@@ -1,13 +1,34 @@
 /* The session title begins at 30px; keep the pin, text and trailing controls in normal flow. */
-.pt-session-item:has(> .sidebar-session-loading-dots) {
+.pt-session-item {
   position: relative;
 }
-.sidebar-session-loading-dots {
+.pt-session-icon {
+  position: absolute;
+  inset-inline-start: 9px;
+  top: calc(50% - 7px);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+.pt-session-item:is(:hover, :focus-visible) .pt-session-icon { opacity: .72; }
+.pt-session-item.active .pt-session-icon { opacity: 1; }
+@starting-style {
+  .pt-session-item:is(:hover, :focus-visible, .active) .pt-session-icon { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pt-session-icon { transition: none; }
+}
+.sidebar-session-indicator {
   position: absolute;
   inset-inline-start: 9px;
   top: 50%;
   margin-top: -1.5px;
-  display: inline-flex;
+  inline-size: 13px;
+  block-size: 3px;
+}
+.sidebar-session-loading-dots {
+  position: relative;
+  display: flex;
   align-items: center;
   gap: 2px;
   inline-size: 13px;
@@ -22,6 +43,8 @@
   block-size: 3px;
   border-radius: 50%;
   background-color: currentColor;
+}
+.sidebar-session-loading-dots:where([data-session-loading-dots="reply"]) > i {
   /* motion-allow: 三点循环波形需要恒定节拍 */
   animation: sidebar-session-dot-wave 1.32s ease-in-out infinite;
 }
@@ -31,9 +54,32 @@
   0%, 54%, 100% { transform: translateY(0); opacity: .66; }
   26% { transform: translateY(-1.75px); opacity: 1; }
 }
-.sidebar-session-loading-dots[data-motion-paused] > i,
-[inert] .sidebar-session-loading-dots > i,
-[hidden] .sidebar-session-loading-dots > i { animation-play-state: paused; }
+/* 命名时三球围绕同一圆心转动，间距随呼吸收放。 */
+[data-session-loading-dots="naming"] > i {
+  position: absolute;
+  left: 5px;
+  top: 0;
+  transform: rotate(var(--dot-angle, 0deg)) translateY(-4.6px);
+}
+[data-session-loading-dots="naming"] > i:nth-child(2) { --dot-angle: 120deg; }
+[data-session-loading-dots="naming"] > i:nth-child(3) { --dot-angle: 240deg; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  [data-session-loading-dots="naming"] {
+    /* motion-allow: 连续匀速旋转，每圈同步两次呼吸 */
+    animation: sidebar-title-orbit 2.7s linear infinite, sidebar-title-breathe 1.35s ease-in-out infinite;
+  }
+}
+@keyframes sidebar-title-orbit {
+  to { rotate: 1turn; }
+}
+@keyframes sidebar-title-breathe {
+  0%, 100% { scale: 1; }
+  50% { scale: .8; }
+}
+.sidebar-session-loading-dots[data-motion-paused],
+[inert] .sidebar-session-loading-dots,
+[hidden] .sidebar-session-loading-dots { animation-play-state: paused; }
+.sidebar-session-loading-dots > i { animation-play-state: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .sidebar-session-loading-dots > i { animation: none; opacity: .88; }
 }

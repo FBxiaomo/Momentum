@@ -357,40 +357,6 @@
   width: 94%;
 }
 
-.settings-lighting {
-  padding-top: 12px;
-  box-shadow: inset 0 1px var(--color-border);
-}
-
-.settings-lighting summary {
-  width: fit-content;
-  display: flex; align-items: center; gap: 8px;
-  padding: 6px 8px; margin-inline-start: -8px;
-  border-radius: var(--md-radius-item);
-  transition: var(--md-control-feedback);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.settings-lighting summary:hover { background: var(--md-hover); }
-.settings-lighting summary::before {
-  content: "";
-  width: 7px; height: 7px;
-  border-top: 1.5px solid currentColor;
-  border-right: 1.5px solid currentColor;
-  transform: rotate(45deg);
-  transition: transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
-}
-.settings-lighting[open] summary::before { transform: rotate(135deg); }
-
-.settings-lighting-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
-}
-
-.settings-lighting-grid > button { transition: var(--md-control-feedback); }
-
 @media (prefers-reduced-motion: reduce) {
   .settings-overlay-v3,
   .settings-panel-v3,
@@ -402,8 +368,7 @@
   .settings-segment-indicator[data-positioned="true"],
   .settings-nav-button,
   .settings-segments > button,
-  .settings-reading-example,
-  .settings-lighting-grid > button {
+  .settings-reading-example {
     transition: none !important;
   }
 }

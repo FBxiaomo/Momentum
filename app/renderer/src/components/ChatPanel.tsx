@@ -1,4 +1,9 @@
+import { useHistoryHighlight } from "./use-history-highlight";
+import { SubagentIcon } from "./ui/SubagentIcon";
+import { subscribeChatStream } from "../lib/chat-stream";
 import { TaskRecovery } from "./TaskRecovery";
+import { SquadCard, useSquadReceipts } from "./squad/SquadReceipt";
+import { useSquadReference } from "./squad/reference";
 import type { MemoryMode } from "@shared/memory";
 import type { ChatQueueAction, ChatQueueDraft, ChatQueueSnapshot } from "@shared/chat-message-queue";
 import { useProcessDisclosure } from "./chat-process-disclosure";
@@ -78,6 +83,7 @@ import { IMAGE_PARTIAL_PATH_NOTE, IMAGE_PATH_ONLY_NOTE, encodeAttachedImages, pe
 
 
 interface ChatPanelProps {
+  historyAction?: React.ReactNode;
   projectPath: string;
   projectId?: string;
   draftScope?: string;
@@ -218,7 +224,7 @@ function FlowErrorCardView({ card, onRetry, onRecoverImages, onDismiss }: {
 /** 压缩弹窗「写交接提示词」:让 Mint 总结当前会话,输出可复制的交接内容(不压缩) */
 const HANDOFF_PROMPT = "请总结当前会话的全部内容，并写一份交接提示词（包含项目状态、已完成的工作、当前进度、遇到的问题、下一步计划），以便在新会话中继续工作。请直接输出交接提示词内容，使用用户所用的语言。";
 
-export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, isDesigner, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onDropDirectory }: ChatPanelProps): JSX.Element {
+export function ChatPanel({ historyAction, projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, isDesigner, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onDropDirectory }: ChatPanelProps): JSX.Element {
   const workView = useChatViewMode(isMlinChat ? "code" : undefined) === "work";
   const locale = useUiLocale();
   const mlinSessionHandler = useRef(onSessionCreated);
@@ -271,7 +277,7 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
 
   const emptyArr = useRef<ChatMessage[]>([]);
   const busy = useTabStore(state => state.runningSessions.has(sid));
-  const selectTimeline = useMemo(() => busy ? createTimelineSelector() : undefined, [sid, busy]);
+  const selectTimeline = useMemo(() => busy ? createTimelineSelector(active) : undefined, [sid, busy, active]);
   const rawMsgs = useChatStore(state => {
     const rows = state.messagesBySession[sid];
     return selectTimeline ? selectTimeline(rows) : rows;
@@ -332,9 +338,7 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
   // 点击回底或手动滚回底部消失
   const [showNewMsg, setShowNewMsg] = useState(false); // 输出结束且不在底部的"新消息"状态
   const showNewMsgRef = useRef(false); // 与 state 同步(handleScroll 空依赖闭包读 ref)
-  // 提问记录跳转高亮:跳转后给目标消息临时 tint 1.5s 渐隐
-  const [highlightMsgId, setHighlightMsgId] = useState<number | null>(null);
-  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [highlightMsgId, highlightQuestion] = useHistoryHighlight<number>(sid);
   const [awayFromBottom, setAwayFromBottom] = useState(false); // 用户是否离开底部(渲染驱动)
   const awayFromBottomRef = useRef(false); // 跨阈值去重(滚动高频时只在边界变化时 setState)
 
@@ -967,11 +971,9 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
     tailMotion.request();
   },[tailMotion]);
 
-  // 提问记录跳转:滚动到目标消息(顶部对齐) + 临时高亮 1.5s(重复点击重置计时)。
+  // 提问记录跳转：顶部对齐，只突出对应的提问气泡。
   // 跳转 = 离开底部模式:autoScrollRef 置 false 防止「内容增长跟随」effect 在测量变化时弹回底部
   // (程序性滚动不触发 handleScroll,标记不会被用户滚动逻辑清掉)。
-  // 高亮过渡限定 background-color/border-radius:transition-all 会过渡虚拟滚动的 translateY
-  // 导致滚动错乱;高亮矩形 mt-[5px] 与上方内容留间距
   // pendingJumpRef:首次打开会话时 [0,idx) 大量项未实测(估算 100px/项),一次定位偏差可达数千 px;
   // 且滚过头后目标不在渲染范围、测量不再推进,库的 reconcileScroll 会带着误差提前稳定——
   // 由下方校正 effect 接管:滚动让途经项被实测(估算区间缩短,2-3 轮收敛),目标入渲染范围后按 DOM 实测对齐
@@ -994,10 +996,11 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
     pendingJumpRef.current = idx;
     jumpStartedAtRef.current = Date.now();
     virtualizer.scrollToIndex(idx, { align: "start" });
-    setHighlightMsgId(msgId);
-    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
-    highlightTimerRef.current = setTimeout(() => setHighlightMsgId(null), 1500);
-  }, [messages, virtualizer, turnPresentations, expandedTurns, sid, toggleProcess, tailMotion]);
+    highlightQuestion(msgId);
+  }, [messages, virtualizer, turnPresentations, expandedTurns, sid, toggleProcess, tailMotion, highlightQuestion]);
+
+  const squadReceipts = useSquadReceipts(isMlinChat ? undefined : projectId, sid, active, messages, jumpToMessage);
+  const squadReference = useSquadReference(isMlinChat ? undefined : projectId, sid, active);
 
   // 跳转校正:测量推进(totalSize 变化)时重新对齐;目标进入渲染范围后按 DOM 实测位置
   // 精确对齐并结束。1.2s 超时保险(测量不再变化时 effect 不再触发,靠超时清理 pending)
@@ -1016,7 +1019,9 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
       if (inRange && c) {
         const el = c.querySelector(`[data-index="${idx}"]`);
         if (el) {
-          const delta = el.getBoundingClientRect().top - c.getBoundingClientRect().top;
+          // Use the same clear area as native scrolling under the floating history controls.
+          const inset = Number.parseFloat(getComputedStyle(c).scrollPaddingTop) || 0;
+          const delta = el.getBoundingClientRect().top - c.getBoundingClientRect().top - inset;
           if (Math.abs(delta) > 1) c.scrollBy({ top: delta });
           pendingJumpRef.current = null;
           return;
@@ -1603,7 +1608,7 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
   }, [existingSid]);
 
   useEffect(() => {
-    const unsub = window.electronAPI.agent.onStream((event: StreamEvent) => {
+    const unsub = subscribeChatStream((event: StreamEvent) => {
       if (event.source === "worker") return;
       // 用户消息由主进程确认后广播给其它终端。发送它的 tab 已做乐观追加，按 sourceTabId 跳过；
       // 其它窗口/手机发来的消息在这里补入，保证同一会话多终端一致。
@@ -2990,13 +2995,21 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
   const sendComposerText = async (text:string, accepted:(()=>void)|undefined, queueWhenBusy=false) => {
     const q=composerQuote;
     if (!text.trim() && !attaches.length) return;
-    return sendText(withMlinQuote(text,q,sid),{queueWhenBusy,onAccepted:()=>{
+    const attached = squadReference.selected ? await squadReference.attach(text) : text;
+    if (attached === undefined || squadReference.selected && sidRef.current !== sid) return;
+    return sendText(withMlinQuote(attached,q,sid),{queueWhenBusy,onAccepted:()=>{
+      if (squadReference.selected) squadReference.clear();
       if(q) setReplyQuote(current=>current===q ? undefined : current);
       accepted?.();
     }});
   };
   const renderChatInput = (
     <div ref={inputWrapRef} className="relative z-10">
+      {squadReference.selected && <aside className="mlin-reply-preview">
+        <div className="min-w-0"><strong>{uiText("squad.reference", { version: squadReference.selected.revision })}</strong>
+          <span className="mlin-reply-excerpt">{squadReference.selected.result}</span></div>
+        <button type="button" aria-label={uiText("squad.unquote")} onClick={squadReference.clear}>×</button>
+      </aside>}
       {composerQuote && <aside data-mlin-reply-preview className="mlin-reply-preview">
         <div className="min-w-0"><strong>{uiText("mlin.quote.to",{v0:composerQuote.role==="ai" ? mlinName : uiText("mlin.quote.you")})}</strong>
         <span className="mlin-reply-excerpt">{composerQuote.text}</span></div>
@@ -3032,6 +3045,7 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
         busy={busy} resume={text => sendText(text, { omitImages: true })} />}
       <ChatInput
         active={active}
+        waiting={!!pendingAsk}
         showUserTodo={!isMlinChat}
         projectPath={projectPath}
         draftKey={existingSid ? `session:${existingSid}` : newConversationDraftKey}
@@ -3162,7 +3176,7 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
         requestAnimationFrame(()=>pane.querySelector<HTMLButtonElement>("[data-context-menu] button")?.focus({preventScroll:true}));
       }} onDragOver={handleDragOver} onDrop={handleDrop}>
       {isMlinChat && <CatStage model={chatModel || storeModel} popout={mlinPopout} sid={sid} busy={busy} waiting={!!pendingAsk} active={active} />}
-      {hasMessages && !isMlinChat && <div className="chat-top-blur-mask" aria-hidden="true" />}
+      {hasMessages && <div className="chat-top-blur-mask" aria-hidden="true" />}
       <div
         ref={attachScrollRef}
         onScroll={handleScroll}
@@ -3211,6 +3225,7 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
                   <div
                     key={vi.key}
                     data-reader-row={msg.id}
+                    data-highlighted={msg.id === highlightMsgId || undefined}
                     data-writing={writingAtTail && vi.index === streamIndex || undefined}
                     data-index={vi.index}
                     ref={virtualizer.measureElement}
@@ -3218,12 +3233,6 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
                     // Identity owns animation lifetime independently of this virtual row.
                     className={!hidden || header ? "chat-flow-row" : undefined}
                   >
-                    {/* 跳转高亮层:常驻 absolute 不占布局(虚拟滚动测量零干扰)、opacity 过渡
-                        (圆角始终存在,消失只是淡出,无「圆角变直角」)、仅上边外扩 5px——
-                        高亮矩形上边框与消息内容(含头像)留 5px 间距,其余边贴合内容 */}
-                    <div
-                      className={`absolute -top-[5px] inset-x-[26px] bottom-0 rounded-[var(--radius-lg)] bg-accent-bg transition-opacity duration-effects-slow ease-effects-slow pointer-events-none ${msg.id === highlightMsgId ? "opacity-100" : "opacity-0"}`}
-                    />
                     {msg.role === "ai" && (header || vi.index === activeTurnFirst || !turn && !hidden && !!msg.entries?.length && startsMessageIdentity(messages, vi.index)) && (
                       <AssistantIdentity msg={msg} motionSid={motionRow === vi.index ? sid : undefined} waiting={!!pendingAsk} live={busy && vi.index === activeTurnFirst} />
                     )}
@@ -3252,7 +3261,7 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
                       processInterrupted={!!turn?.interrupted}
                       onInspectProcess={inspectProcess}
                       conclusions={finalAnswerEntries.get(vi.index) ?? legacyFinals?.get(vi.index)}
-                      streaming={busy && vi.index === streamIndex}
+                      streaming={active && busy && vi.index === streamIndex}
                       userBubble={userBubble}
                       onPin={handlePin}
                       onRegenerate={handleRegenerate}
@@ -3261,6 +3270,12 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
                       onContextMenu={handleMsgContextMenu}
                       sid={sid}
                     />}
+                    {msg.role === "user" && msg.entryId && squadReceipts.get(msg.entryId)?.map(item => (
+                      <SquadCard key={item.id} item={item} onReference={selected => {
+                        squadReference.choose(selected);
+                        inputWrapRef.current?.querySelector<HTMLTextAreaElement>("textarea.chat-input")?.focus();
+                      }} />
+                    ))}
                     {fileChangeCards.get(vi.index)?.map(record => (
                       <TurnFileChangesCard key={record.id} root={projectPath} sessionId={sid} record={record}
                         summaryOnly={workView} onOpenFile={onOpenFile} />
@@ -3397,7 +3412,7 @@ export function ChatPanel({ projectPath, projectId, draftScope = projectId, isMl
         <SentAttachmentPreview key={sentAttachment.file.path} file={sentAttachment.file} onClose={() => setSentAttachment(undefined)} />
       )}
       {/* 用户历史提问：宽屏右侧条形导航 / 窄屏右上角按钮 + 搜索抽屉 */}
-      <QuestionHistory sessionId={sid} messages={messages} scrollContainer={scrollEl} onJump={jumpToMessage} />
+      <QuestionHistory action={historyAction} sessionId={sid} messages={messages} scrollContainer={scrollEl} onJump={jumpToMessage} />
       <ContextMenu menu={ctxMenu} onClose={closeMenu} />
     </div></MlinIdentity.Provider>
     </WorkAnswers.Provider></WorkView.Provider>
@@ -3579,9 +3594,7 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclus
               >
                 {/* 头部图标按 kind:委派=bot、后台命令=终端,其余保持感叹号;颜色对齐工具标题(中性灰,不用蓝) */}
                 {kind === "delegation" ? (
-                  <svg className="shrink-0 text-[var(--color-tool-title)]" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" />
-                  </svg>
+                  <SubagentIcon size={14} className="text-[var(--color-tool-title)]" />
                 ) : kind === "shell" ? (
                   <svg className="shrink-0 text-[var(--color-tool-title)]" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="m7 11 2-2-2-2" /><path d="M11 13h4" /><rect width="18" height="18" x="3" y="3" rx="2" ry="2" />

@@ -3,8 +3,7 @@ import type { PermissionBlock } from "../../../shared/tool-presentation";
 /**
  * Agent 权限服务。
  *
- * 安全边界由实际执行时的 OS 沙盒承担；本文件只做确定目标的提前判定、阻止提权类命令，
- * 并把不可伪造的执行策略交给工具包装层。命令中的消息、正则和脚本文本不再扫描成路径。
+ * 标准模式使用 OS 沙盒。自动审查在原生执行前检查敏感操作，所有模式先检查硬性禁区。
  */
 
 import { ensureSandbox, isSandboxBypassedForMode } from "../sandbox/manager";
@@ -17,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import {
   canonicalPolicyPath,
   isStandardWritableTarget,
+  isWithin,
   pathHitsAny,
   protectedCredentialPaths,
   privateMlinControlPaths,
@@ -25,7 +25,8 @@ import {
 } from "./access-policy";
 import runtimeManifest from "../../../shared/windows-runtime.json";
 import { emHome } from "../../utils/paths";
-import { bindExecutionOwner, createExecutionContext, effectiveWindowsExecutionMode, isPermissionModeTightening, normalizePermissionMode, type ExecutionContext } from "./execution-context";
+import { bindExecutionOwner, createExecutionContext, isPermissionModeTightening, normalizePermissionMode, type ExecutionContext } from "./execution-context";
+import { isSensitiveFile, needsCommandReview, needsMcpReview } from "./auto-review-risk";
 import { autoReviewService, reviewBudgetExhausted } from "./auto-review";
 
 type PermissionBehavior = "allow" | "deny";
@@ -83,28 +84,24 @@ export class AgentPermissionService {
     sessionId: string,
     cwd: string,
     resolveSessionId?: (sid: string) => string,
+    // 无持久会话的群聊按本轮绑定的权限执行，绝不从其他会话借用权限或审批上下文。
+    turn?: { mode: PermissionMode; userGoal: string; guard(): void },
   ): (toolName: string, input: Record<string, unknown>, options: CanUseToolOptions) => Promise<PermissionResult> {
-    return async (toolName, input) => {
+    return async (toolName, input, options) => {
       const sid = resolveSessionId ? resolveSessionId(sessionId) : sessionId;
-      const nominal = normalizeMode(readCache(sid)?.permissionMode || "auto");
-      const mode = effectiveWindowsExecutionMode(nominal);
-      const executionMode = mode;
-      const allow = (executionPolicy?: ExecutionContext): PermissionResult => ({
-        behavior: "allow",
-        updatedInput: input,
-        executionPolicy,
-        assertExecutionCanStart: executionPolicy && (() => {
-          const currentSid = resolveSessionId?.(sessionId) ?? sessionId;
-          const currentMode = effectiveWindowsExecutionMode(normalizeMode(readCache(currentSid)?.permissionMode || "auto"));
-          if (isPermissionModeTightening(mode, currentMode)) throw new Error("命令准备期间会话权限已收紧，未启动命令");
-        }),
-      });
+      turn?.guard();
+      const mode = turn?.mode ?? normalizeMode(readCache(sid)?.permissionMode);
+      const currentMode = () => normalizeMode(readCache(resolveSessionId?.(sessionId) ?? sessionId)?.permissionMode);
+      const assertExecutionCanStart = () => {
+        if (turn) return turn.guard();
+        if (isPermissionModeTightening(mode, currentMode())) throw new Error("命令准备期间会话权限已收紧，未启动命令");
+      };
       const deny = (rule: string, operation: string, target: string, detail: string): PermissionResult => ({
         behavior: "deny",
-        block: { kind: "permission_denied", rule, mode: nominal, operation, target, detail },
+        block: { kind: "permission_denied", rule, mode, operation, target, detail },
         message: [
           `操作被阻止：${detail}`,
-          `模式：${permissionModeLabel(nominal)}`,
+          `模式：${permissionModeLabel(mode)}`,
           `操作：${operation}`,
           `目标：${target}`,
           `规则：${rule}`,
@@ -112,17 +109,34 @@ export class AgentPermissionService {
         ].join("\n"),
       });
 
-      /**
-       * 「可放开类」规则的统一出口。
-       * - 标准/只读/完全访问：保持原样直接拒绝（行为不变）。
-       * - 自动审查：先送审；批准返回 null（调用方继续走原 allow 路径），拒绝则返回带更强指令的 deny。
-       */
-      const escalate = async (rule: string, operation: string, target: string, detail: string): Promise<PermissionResult | null> => {
-        if (nominal !== "auto-review") return deny(rule, operation, target, detail);
-        const decision = await autoReviewService.decide({
-          sessionId: sid, toolName, rule, operation, target, detail, input, cwd, mode: nominal,
+      // 一次工具调用只审一次。先检查所有目标，硬性禁区始终优先。
+      const risks: { rule: string; operation: string; target: string; detail: string }[] = [];
+      const escalate = (rule: string, operation: string, target: string, detail: string) => {
+        if (mode !== "auto-review") return deny(rule, operation, target, detail);
+        risks.push({ rule, operation, target, detail });
+        return null;
+      };
+      const decide = async (execute = false): Promise<PermissionResult> => {
+        const approved = (): PermissionResult => ({
+          behavior: "allow", updatedInput: input,
+          ...(execute ? {
+            executionPolicy: bindExecutionOwner(createExecutionContext(cwd, mode), sid),
+            assertExecutionCanStart,
+          } : {}),
         });
-        if (decision.allow) return null;
+        if (!risks.length) return approved();
+        const { rule, operation, target } = risks[0]!;
+        const detail = risks.map(risk => risk.detail + "（" + risk.target + "）").join("、");
+        const decision = await autoReviewService.decide({
+          sessionId: sid, toolName, rule, operation, target, detail, input, cwd, mode,
+        }, turn && { userGoal: turn.userGoal });
+        if (decision.allow) {
+          turn?.guard();
+          if (options.signal.aborted || (!turn && isPermissionModeTightening(mode, currentMode()))) {
+            return deny(rule, operation, target, "审查期间操作已取消或权限已收紧");
+          }
+          return approved();
+        }
         const exhausted = reviewBudgetExhausted(sid);
         const tail = decision.unavailable
           ? "审查服务不可用，本次操作未获批准。请用户检查审查模型配置，或自行切换权限档。"
@@ -140,7 +154,7 @@ export class AgentPermissionService {
             "阶段：执行前",
           ].join("\n"),
           block: {
-            kind: "permission_denied", rule, mode: nominal, operation, target,
+            kind: "permission_denied", rule, mode, operation, target,
             detail: `自动审查拒绝：${decision.reason || "未给出理由"}`,
           },
           interrupt: exhausted,
@@ -148,11 +162,13 @@ export class AgentPermissionService {
       };
 
       const name = toolName.toLowerCase();
-      const explicitPaths = extractExplicitPaths(input);
+      const explicitPaths = extractExplicitPaths(input).map(file =>
+        mode === "auto-review" && (isReadTool(name) || isWriteTool(name)) ? file.replace(/^@/, "") : file);
+
       // A project session's permission mode is not authority over the private approval store.
-      const privateRoots=privateMlinControlPaths();
+      const privateRoots=[...privateMlinControlPaths(), path.join(emHome(), "squad")];
       for(const p of explicitPaths) {
-        if(pathHitsAny(p,privateRoots,cwd)) return deny("core.credential_read","read",p,"Mlin 私人任务和审批记录不向项目工具开放。");
+        if(pathHitsAny(p,privateRoots,cwd)) return deny("core.credential_read","read",p,"Mlin 和 Squad 私人记录不向项目工具开放。");
       }
 
       // 只读档使用纯读白名单，未知工具默认拒绝；不能靠“新增危险工具时记得补黑名单”。
@@ -165,22 +181,27 @@ export class AgentPermissionService {
             return deny("core.credential_read", "read", requested, "只读模式也不读取高度敏感凭据（内容会进入模型上下文）");
           }
         }
-        return allow();
+        return decide();
+      }
+
+      if (mode === "auto-review" && (isReadTool(name) || isWriteTool(name) || name.startsWith("mcp__") || name === "read_mcp_resource")) {
+        for (const requested of explicitPaths) {
+          const target = canonicalPolicyPath(requested, cwd);
+          if (isSensitiveFile(target)) escalate("review.sensitive_file", isReadTool(name) ? "read" : "access", target, "访问可能含有凭据的文件");
+        }
       }
 
       if (isReadTool(name)) {
-        // 高敏凭据的**读**检查只在标准模式生效（2026-09-16 用户口径：完全访问除系统核心与
-        // 危险操作外全放开）。此前完全访问也拦，导致 `read ~/.ssh/id_rsa` 被拒、而 shell 里
-        // `cat` 却能读——同一文件两套口径，属于不一致，已随本次改动统一。
+        // 标准档拒绝凭据读取，自动审查档交给独立审查器。
         if (mode !== "full") {
           for (const requested of explicitPaths) {
             if (pathHitsAny(requested, protectedCredentialPaths(), cwd)) {
-              const gate = await escalate("core.credential_read", "read", requested, "读取高度敏感凭据（标准模式限制，切完全访问可放开）");
+              const gate = escalate("core.credential_read", "read", requested, "读取高度敏感凭据");
               if (gate) return gate;
             }
           }
         }
-        return allow();
+        return decide();
       }
 
       if (isWriteTool(name)) {
@@ -190,32 +211,36 @@ export class AgentPermissionService {
           if (pathHitsAny(target, protectedTargets, cwd)) {
             return deny("core.protected_write", "write", target, "修改系统核心、原始设备或持久化执行配置（完全访问也不允许）");
           }
-          if (mode !== "full" && !isStandardWritableTarget(cwd, target)) {
-            const gate = await escalate("standard.write_scope", "write", target, "写入工作区外文件");
+          // 普通会话的开发运行区还包含系统临时目录。群聊文件工具只把明确选中的目录视为工作区。
+          if (mode !== "full" && !(turn ? isWithin(cwd, target) : isStandardWritableTarget(cwd, target))) {
+            const gate = escalate("standard.write_scope", "write", target, "写入工作区外文件");
             if (gate) return gate;
           }
         }
-        return allow();
+        return decide();
       }
 
       if (name === "install_dependency") {
-        if (!usesWindowsMxc(process.platform, executionMode) && !isSandboxBypassedForMode(executionMode)) {
-          const sandbox = await ensureSandbox(cwd, executionMode);
+        if (mode === "auto-review") escalate("review.install", "execute", name, "安装依赖或开发工具，可能执行安装脚本");
+        if (!usesWindowsMxc(process.platform, mode) && !isSandboxBypassedForMode(mode)) {
+          const sandbox = await ensureSandbox(cwd, mode);
           if (!sandbox.ok) {
             return deny("backend.sandbox_unavailable", "execute", "install_dependency", `安全执行后端不可用：${sandbox.reason}`);
           }
         }
-        return allow(bindExecutionOwner(createExecutionContext(cwd, executionMode), sid));
+        return decide(true);
       }
 
       if (isShellTool(name)) {
         const command = String(input.command || "");
-        const targets=collectCommandTargets(command);
+        // shell-quote 会把未加引号的 Windows 反斜杠当作转义字符。
+        const inspected = mode === "auto-review" && name === "powershell" ? command.replaceAll("\\", "/") : command;
+        const targets = collectCommandTargets(inspected);
         for(const raw of [...targets.reads,...targets.writes,...targets.destructive]) {
           const token=cleanTarget(raw);
-          if(token && pathHitsAny(canonicalCommandPath(token,cwd),privateRoots,cwd)) return deny("core.credential_read","execute",token,"Mlin 私人任务和审批记录不向项目工具开放。");
+          if(token && pathHitsAny(canonicalCommandPath(token,cwd),privateRoots,cwd)) return deny("core.credential_read","execute",token,"Mlin 和 Squad 私人记录不向项目工具开放。");
         }
-        if (!command.trim()) return allow();
+        if (!command.trim()) return decide();
         if (isSystemMutationCommand(command)) {
           return deny("core.privileged_operation", "execute", firstCommand(command), "执行提权或系统控制命令（完全访问也不允许）");
         }
@@ -223,32 +248,31 @@ export class AgentPermissionService {
         if (unsafeScript) {
           return deny("core.privileged_operation", "execute", unsafeScript, "执行包含提权或系统控制命令的本地脚本（完全访问也不允许）");
         }
-        // 标准 / 只读档的强制力来自**内核沙盒**（见 sandbox/manager.isSandboxEnabledForMode）；
-        // 下面三条线是**纵深**：给出更早、更可读的拒绝理由，并接住完全访问档（那里没有内核兜底）。
-        // 三条线各对应沙盒原来扛的一件事：
-        // ① 保护面（原 denyWrite/allowWrite 的禁区）② 标准模式的区外写（原 allowWrite 的白名单）
-        // ③ 标准模式的凭据读（原 denyRead）。都是启发式，边界见各函数注释。
-        const protectedTarget = findProtectedWriteTarget(command, cwd, mode);
+        // 先拒绝受保护目标，再收集需要审批的风险。
+        const protectedTarget = findProtectedWriteTarget(inspected, cwd, mode);
         if (protectedTarget) {
           return deny("core.protected_write", "write", protectedTarget, "写入系统核心、原始设备或持久化执行配置（不可放开）");
         }
-        const outOfScope = mode !== "full" ? findOutOfScopeWriteTarget(command, cwd) : null;
+        const outOfScope = mode !== "full" ? findOutOfScopeWriteTarget(inspected, cwd) : null;
         if (outOfScope) {
-          const gate = await escalate("standard.write_scope", "write", outOfScope, "写入工作区与开发运行区之外（切完全访问可放开）");
+          const gate = escalate("standard.write_scope", "write", outOfScope, "写入工作区与开发运行区之外");
           if (gate) return gate;
         }
-        const secretRead = mode !== "full" ? findProtectedReadTarget(command, cwd) : null;
+        const secretRead = mode !== "full" ? findProtectedReadTarget(inspected, cwd) : null;
         if (secretRead) {
-          const gate = await escalate("core.credential_read", "read", secretRead, "读取高度敏感凭据（标准模式限制，切完全访问可放开）");
+          const gate = escalate("core.credential_read", "read", secretRead, "读取高度敏感凭据");
           if (gate) return gate;
         }
-        if (!usesWindowsMxc(process.platform, executionMode) && !isSandboxBypassedForMode(executionMode)) {
-          const sandbox = await ensureSandbox(cwd, executionMode);
+        if (mode === "auto-review" && needsCommandReview(command)) {
+          escalate("review.command", "execute", firstCommand(command), "命令可能修改数据、执行脚本或向外部发送信息");
+        }
+        if (!usesWindowsMxc(process.platform, mode) && !isSandboxBypassedForMode(mode)) {
+          const sandbox = await ensureSandbox(cwd, mode);
           if (!sandbox.ok) {
             return deny("backend.sandbox_unavailable", "execute", firstCommand(command), `安全执行后端不可用：${sandbox.reason}`);
           }
         }
-        return allow(bindExecutionOwner(createExecutionContext(cwd, executionMode), sid));
+        return decide(true);
       }
 
       if ((name.startsWith("mcp__") || name === "read_mcp_resource") && explicitPaths.length > 0) {
@@ -258,19 +282,26 @@ export class AgentPermissionService {
         for (const requested of explicitPaths) {
           const target = canonicalPolicyPath(requested, cwd);
           if (readLike && mode !== "full" && pathHitsAny(target, protectedCredentialPaths(), cwd)) {
-            const gate = await escalate("core.credential_read", "read", target, "读取高度敏感凭据（标准模式限制，切完全访问可放开）");
+            const gate = escalate("core.credential_read", "read", target, "读取高度敏感凭据");
             if (gate) return gate;
           }
           if (writeLike && pathHitsAny(target, protectedTargets, cwd)) {
             return deny("core.protected_write", "write", target, "修改系统核心、原始设备或持久化执行配置（完全访问也不允许）");
           }
           if (writeLike && mode !== "full" && !isStandardWritableTarget(cwd, target)) {
-            const gate = await escalate("standard.write_scope", "write", target, "写入工作区外文件");
+            const gate = escalate("standard.write_scope", "write", target, "写入工作区外文件");
             if (gate) return gate;
           }
         }
       }
-      return allow();
+      if (mode === "auto-review") {
+        if (name.startsWith("mcp__") && needsMcpReview(name)) {
+          escalate("review.external_action", "execute", name, "第三方工具可能写入数据或触发外部操作");
+        } else if (name === "set_environment" || name === "manage_skill" || name === "create_agent_template") {
+          escalate("review.configuration", "write", name, "修改后续任务使用的环境、技能或代理模板");
+        }
+      }
+      return decide();
     };
   }
 }
@@ -664,7 +695,7 @@ function findUnsafeExecutedScript(command: string, cwd: string): string | null {
 
 /** 参数即目标（可多个）的写入类命令 */
 const WRITE_ALL_ARG_COMMANDS = new Set([
-  "rm", "rmdir", "unlink", "shred", "truncate", "touch", "mkdir",
+  "remove-item", "clear-content", "del", "erase", "rd", "rm", "rmdir", "unlink", "shred", "truncate", "touch", "mkdir",
   "chmod", "chown", "chgrp", "chflags", "tee", "setfacl",
 ]);
 /** 末位参数是写入目标、前面参数是读取来源的命令 */
@@ -699,7 +730,7 @@ function nestedScript(token: string, rawArgs: readonly string[]): string | null 
 }
 /** 参数即读取来源的命令（用来接住"读凭据"这条原来由沙盒 denyRead 扛的线） */
 const READ_ALL_ARG_COMMANDS = new Set([
-  "cat", "less", "more", "head", "tail", "strings", "xxd", "od", "base64",
+  "get-content", "get-item", "get-childitem", "get-filehash", "select-string", "gc", "type", "cat", "less", "more", "head", "tail", "strings", "xxd", "od", "base64",
   "wc", "sort", "uniq", "md5", "md5sum", "shasum", "cksum", "file", "stat",
   "grep", "rg", "ag", "awk", "sed", "perl", "diff", "du", "ls", "find", "tar", "zip", "ditto",
 ]);
@@ -747,7 +778,11 @@ function collectCommandTargets(command: string, depth = 0): CommandTargets {
       const token = commandBasename(words[index] || "");
       const rawArgs = words.slice(index + 1);
       const args = rawArgs.filter((arg) => !arg.startsWith("-"));
-      if (token === "dd") {
+      if (["set-content", "add-content", "out-file", "new-item"].includes(token)) {
+        const pos = rawArgs.findIndex(arg => /^-(?:literalpath|path|filepath)$/i.test(arg));
+        const destination = pos >= 0 ? rawArgs[pos + 1] : args[0];
+        if (destination) result.writes.push(destination);
+      } else if (token === "dd") {
         for (const arg of rawArgs) {
           if (arg.startsWith("of=")) result.writes.push(arg.slice(3));
           if (arg.startsWith("if=")) result.reads.push(arg.slice(3));

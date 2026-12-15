@@ -1,3 +1,4 @@
+import { RoundedIcon } from "./ui/RoundedIcon";
 import { formatDate } from "../lib/locale-format";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -5,6 +6,9 @@ import { createPortal } from "react-dom";
 import type { ChatMessage } from "./chat-utils";
 
 interface QuestionHistoryProps {
+  action?: React.ReactNode;
+  /** 长群聊按需搜索，滚动刻度仍然只跟踪当前页。 */
+  searchHistory?: (query: string, page: number) => Promise<{ items: Pick<ChatMessage, "id" | "text" | "timestamp">[]; more: boolean }>;
   sessionId?: string;
   messages: ChatMessage[];
   /** 消息滚动容器（用于滚动时自动高亮当前阅读位置对应的刻度条） */
@@ -29,18 +33,21 @@ function formatTime(ts: number): string {
 
 /** 历史提问导航：
  *  - 宽屏（workspace 容器 >= 730px）且有历史提问时，在右侧边缘展示 DSH 风格条形刻度导航（悬停预览 + 点击直达 + 滚动同步高亮）；
- *  - 窄屏回退为右上角悬浮图标按钮 + 右侧搜索抽屉（宽屏亦可从条形导航顶部搜索按钮打开抽屉）。 */
-export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }: QuestionHistoryProps): JSX.Element {
+ *  - 项目会话始终将历史和项目工具放在右上角，其他页面宽屏时由刻度导航提供搜索入口。 */
+export function QuestionHistory({ action, sessionId, messages, scrollContainer, onJump, searchHistory }: QuestionHistoryProps): JSX.Element {
   useUiLocale();
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState<{ idx: number; top: number; right: number } | null>(null);
   const [activeId, setActiveId] = useState<number | null>(null);
+  // 虚拟列表校正位置时可能触发多次 scroll，短回复或接近底部时不能覆盖刚选中的刻度。
+  const jumpUntil = useRef(0);
 
   // 会话切换自动关闭并重置状态
   useEffect(() => {
     setOpen(false);
     setHovered(null);
     setActiveId(null);
+    jumpUntil.current = 0;
   }, [sessionId]);
 
   // Escape 关闭
@@ -53,6 +60,18 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
 
   // 搜索关键词（历史输入过滤）
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const [result, setResult] = useState<Awaited<ReturnType<NonNullable<typeof searchHistory>>> | "failed">();
+  useEffect(() => {
+    if (!open || !searchHistory) return;
+    let current = true;
+    setResult(undefined);
+    const timer = setTimeout(() => {
+      void searchHistory(query, page).then(value => { if (current) setResult(value); },
+        () => { if (current) setResult("failed"); });
+    }, query ? 120 : 0);
+    return () => { current = false; clearTimeout(timer); };
+  }, [searchHistory, open, query, page, messages]);
 
   // 用户提问（保留原始索引用于匹配虚拟列表 [data-index]）：role=user 且有正文、非系统消息
   const questions = useMemo<QuestionEntry[]>(() => {
@@ -74,7 +93,7 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
       return;
     }
     setActiveId((prev) => (prev !== null && questions.some((q) => q.msg.id === prev) ? prev : latestId));
-  }, [latestId, questions]);
+  }, [latestId, questions, sessionId]);
 
   // 跟随对话滚动同步当前阅读到的提问刻度
   useEffect(() => {
@@ -82,6 +101,7 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
     let rafId = 0;
     const syncActive = () => {
       rafId = 0;
+      if (performance.now() < jumpUntil.current) return;
       const distFromBottom = scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight;
       if (distFromBottom < 24) {
         setActiveId(questions[questions.length - 1]!.msg.id);
@@ -108,8 +128,12 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
     const onScroll = () => {
       if (!rafId) rafId = requestAnimationFrame(syncActive);
     };
+    const resumeTracking = () => { jumpUntil.current = 0; };
+    const inputs = ["wheel", "touchstart", "pointerdown", "keydown"];
+    for (const type of inputs) scrollContainer.addEventListener(type, resumeTracking, { passive: true });
     scrollContainer.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      for (const type of inputs) scrollContainer.removeEventListener(type, resumeTracking);
       scrollContainer.removeEventListener("scroll", onScroll);
       if (rafId) cancelAnimationFrame(rafId);
     };
@@ -117,11 +141,12 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
 
   // 最新在上（抽屉搜索列表）；有搜索词时按正文过滤（大小写不敏感）
   const list = useMemo(() => {
+    if (searchHistory) return result && result !== "failed" ? result.items : [];
     const q = query.trim().toLowerCase();
-    const base = [...questions].reverse();
+    const base = questions.map(item => item.msg).reverse();
     if (!q) return base;
-    return base.filter(({ msg }) => (msg.text || "").toLowerCase().includes(q));
-  }, [questions, query]);
+    return base.filter(msg => (msg.text || "").toLowerCase().includes(q));
+  }, [questions, query, searchHistory, result]);
 
   // 无蒙版抽屉：点击抽屉外区域关闭
   const drawerRef = useRef<HTMLDivElement | null>(null);
@@ -145,6 +170,7 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
   }, [open]);
 
   const handleJump = useCallback((id: number) => {
+    jumpUntil.current = performance.now() + 1200;
     setActiveId(id);
     setHovered(null);
     setOpen(false);
@@ -162,16 +188,20 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
 
   return (
     <>
-      {/* 窄屏（或尚无历史提问时）展示右上角悬浮按钮；宽屏有提问时由右侧条形导航接管 */}
-      <button
-        ref={btnRef}
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className={`qh-trigger-btn no-drag absolute top-1 right-[18px] z-float w-8 h-8 rounded-[var(--radius-lg)] flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors${questions.length > 0 ? " has-questions" : ""}`}
-        aria-label={uiText("ui.QuestionHistory.searchInputHistory")}
-      >
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22C10.298 22 8.69525 21.5748 7.29229 20.8248L2 22L3.17629 16.7097C2.42562 15.3063 2 13.7028 2 12C2 6.47715 6.47715 2 12 2ZM12 4C7.58172 4 4 7.58172 4 12C4 13.3347 4.32563 14.6181 4.93987 15.7664L5.28952 16.4201L4.63445 19.3663L7.58189 18.7118L8.23518 19.061C9.38315 19.6747 10.6659 20 12 20C16.4183 20 20 16.4183 20 12C20 7.58172 16.4183 4 12 4ZM13 7V12H17V14H11V7H13Z" /></svg>
-      </button>
+      <div className="qh-actions" data-paired={action ? "" : undefined}>
+        <button
+          ref={btnRef}
+          title={uiText("ui.QuestionHistory.searchInputHistory")}
+          aria-expanded={open}
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className={`qh-trigger-btn no-drag w-8 h-8 rounded-[var(--radius-lg)] flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors${questions.length > 0 ? " has-questions" : ""}`}
+          aria-label={uiText("ui.QuestionHistory.searchInputHistory")}
+        >
+          <RoundedIcon name="chatHistory" size={17} />
+        </button>
+        {action}
+      </div>
 
       {/* 宽屏右侧 DSH 风格条形历史输入导航（达到 workspace 容器最小宽度时显示） */}
       {questions.length > 0 && (
@@ -182,6 +212,7 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
         >
           <button
             ref={railSearchRef}
+            hidden={!!action}
             type="button"
             className="qh-rail-search"
             title={uiText("ui.QuestionHistory.searchInputHistory")}
@@ -191,10 +222,7 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
               setOpen((v) => !v);
             }}
           >
-            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="7" />
-              <path d="M21 21l-4.3-4.3" />
-            </svg>
+            <RoundedIcon name="search" size={13} />
           </button>
           <div className="qh-rail-ticks">
             {questions.map(({ msg }, i) => {
@@ -208,6 +236,7 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
                   type="button"
                   className={`qh-tick${isCurrent ? " is-active" : ""}${isHovered ? " is-hovered" : ""}`}
                   data-tier={tier}
+                  aria-current={isCurrent ? "location" : undefined}
                   aria-label={msg.text}
                   onMouseEnter={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
@@ -262,11 +291,12 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
         >
           <div className="shrink-0 px-3 pt-[20px] pb-2">
             <div className="relative h-10 rounded-[var(--radius-lg)] border border-border/60 bg-surface/70 overflow-hidden" onMouseDown={() => inputRef.current?.focus()}>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+              <RoundedIcon name="search" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
               <input
                 ref={inputRef}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                maxLength={searchHistory ? 300 : undefined}
+                onChange={(e) => { setPage(0); setQuery(e.target.value); }}
                 placeholder={uiText("ui.QuestionHistory.searchInputHistory")}
                 onMouseDown={() => inputRef.current?.focus()}
                 className="absolute left-0 right-0 top-0.5 bottom-0.5 w-full h-full pl-9 pr-8 bg-transparent border-none outline-none appearance-none text-xs text-text-primary placeholder:text-text-muted"
@@ -274,10 +304,10 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
               {query && (
                 <button
                   type="button"
-                  onClick={() => setQuery("")}
+                  onClick={() => { setPage(0); setQuery(""); }}
                   className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full text-text-muted hover:text-text-primary hover:bg-surface-hover transition-colors"
                 >
-                  <svg viewBox="0 0 14 14" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M3 3l8 8M11 3L3 11"/></svg>
+                  <RoundedIcon name="close" size={12} />
                 </button>
               )}
             </div>
@@ -289,10 +319,14 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
               WebkitMaskImage: "linear-gradient(to top, transparent 0, black 24px)",
             }}
           >
-            {list.length === 0 ? (
+            {searchHistory && (!result || result === "failed") ? (
+              <div className="flex items-center justify-center h-full text-xs text-text-muted" role="status">
+                {uiText(result === "failed" ? "squad.failed" : "squad.loading")}
+              </div>
+            ) : list.length === 0 ? (
               <div className="flex items-center justify-center h-full text-xs text-text-muted">{query.trim() ? uiText("ui.QuestionHistory.noMatchingResults") : uiText("ui.QuestionHistory.noInputHistory")}</div>
             ) : (
-              list.map(({ msg }) => (
+              list.map(msg => (
                 <button
                   key={msg.id}
                   type="button"
@@ -305,6 +339,11 @@ export function QuestionHistory({ sessionId, messages, scrollContainer, onJump }
               ))
             )}
           </div>
+          {searchHistory && result && result !== "failed" && (page > 0 || result.more) &&
+            <div className="group-pages">
+              {page > 0 && <button type="button" onClick={() => setPage(page - 1)}>{uiText("squad.newer")}</button>}
+              {result.more && <button type="button" onClick={() => setPage(page + 1)}>{uiText("squad.older")}</button>}
+            </div>}
         </div>,
         document.body,
       )}

@@ -1,0 +1,48 @@
+/* Separate the entrance and exit from the looping motion inside. */
+.activity-indicator {
+  pointer-events: none;
+  opacity: 1;
+  transform: none;
+  transition: transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+.activity-indicator[data-mode="reply"] {
+  --indicator-in: scale(.12, .55);
+  --indicator-out: scale(.08, .5);
+}
+.activity-indicator[data-mode="naming"] {
+  --indicator-in: rotate(-65deg) scale(.15);
+  --indicator-out: rotate(55deg) scale(.12);
+}
+.activity-indicator[data-mode="thinking"] {
+  --indicator-in: scale(.35);
+  --indicator-out: scale(.25);
+  display: grid;
+  place-content: center;
+  inline-size: 12px;
+  block-size: 12px;
+  transition-property: transform, opacity, inline-size, margin-inline-end;
+}
+@starting-style {
+  .activity-indicator {
+    opacity: 0;
+    transform: var(--indicator-in);
+  }
+  .activity-indicator[data-mode="thinking"] {
+    inline-size: 0;
+    margin-inline-end: -.375rem;
+  }
+}
+.activity-indicator[data-exiting] {
+  opacity: 0;
+  transform: var(--indicator-out);
+  transition-duration: var(--md-motion-duration-exit);
+  transition-timing-function: var(--md-motion-ease-exit);
+}
+.activity-indicator[data-mode="thinking"][data-exiting] {
+  inline-size: 0;
+  margin-inline-end: -.375rem;
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .activity-indicator { transition: none; }
+}

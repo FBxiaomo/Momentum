@@ -1,10 +1,11 @@
-import { app, BrowserWindow, shell } from "electron";
+import { app, BrowserWindow, session, shell } from "electron";
 import { autoUpdater } from "electron-updater";
 import { spawn } from "child_process";
 import fs from "fs";
 import path from "path";
 import os from "os";
 import { gt, valid } from "semver";
+import { currentSystemProxy } from "./system-proxy";
 
 /**
  * 自动更新 — 检测+下载（electron-updater）+ 安装（shell 脚本）
@@ -41,6 +42,18 @@ let checking = false;                          // 防重入:检查请求进行�
 let downloading = false;                       // 防重入:发现更新后下载在途(available→downloaded,可能数分钟)
 let manualCheckDone = false;                   // 用户手动点过「检查更新」→ 取消后续自动检查
 let reachedDownload = false;                   // 是否已进入下载阶段(error 时据此区分「检测失败」/「下载失败」)
+
+async function checkWithProxy(): Promise<void> {
+  const proxy = currentSystemProxy();
+  if (proxy) {
+    const url = new URL(proxy);
+    // Chromium's proxy configuration accepts SOCKS5, but not Node's socks5h spelling.
+    if (!url.username && !url.password) {
+      await session.fromPartition("electron-updater", { cache: false }).setProxy({ proxyRules: proxy.replace(/^socks5h:/i, "socks5:") });
+    }
+  }
+  await autoUpdater.checkForUpdates();
+}
 
 /** 下载状态持久化路径(userData,重启后红点/气泡仍在;安装后启动时自清) */
 function persistPath(): string {
@@ -147,7 +160,7 @@ export function startAutoUpdater(): void {
     if (manualCheckDone) return;     // 用户已手动点过「检查更新」→ 取消自动检查,不再打扰
     if (checking || downloading) return; // 检查请求在途 / 下载在途 → 忽略,防重复触发界面闪烁
     checking = true;
-    autoUpdater.checkForUpdates().catch(() => {
+    checkWithProxy().catch(() => {
       broadcast({ status: "error", errorMessage: "检测请求失败", errorPhase: "check" });
     }).finally(() => { checking = false; });
   };
@@ -175,7 +188,7 @@ export function checkForUpdatesManually(): void {
   }
   if (checking || downloading) return;  // 检查请求/下载在途,手动点击忽略(界面已有对应状态)
   checking = true;
-  autoUpdater.checkForUpdates().catch(() =>
+  checkWithProxy().catch(() =>
     broadcast({ status: "error", errorMessage: "检测请求失败", errorPhase: "check" })
   ).finally(() => { checking = false; });
 }
@@ -299,4 +312,4 @@ export function openUpdateCacheDir(): void {
 }
 
 /** 仅供测试：直接驱动事件监听，绕开 startAutoUpdater 的定时器 */
-export const autoUpdaterInternals = { setupListeners };
+export const autoUpdaterInternals = { setupListeners, checkWithProxy };

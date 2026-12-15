@@ -238,3 +238,29 @@ it("does not turn a scheduled cache refresh into a chat retry", async () => {
   expect(result.stopReason).toBe("error");
   expect(start).toHaveBeenCalledOnce();
 });
+
+it("honors both a group retry ceiling and a provider disabling retries", async () => {
+  for (const retries of [0, 4]) {
+    const start = vi.fn(() => failed());
+    const result = requestScope.run({ priority: 2, retryLimit: 1 }, () =>
+      scheduler({ retries }).stream(model, {}, start).result());
+    await advance(5000);
+    expect((await result).stopReason).toBe("error");
+    expect(start).toHaveBeenCalledTimes(retries ? 2 : 1);
+  }
+});
+
+it("cancels the pending group retry when steering aborts an obsolete stage", async () => {
+  const controller = new AbortController();
+  const start = vi.fn(() => failed());
+  const check = vi.fn();
+  const result = requestScope.run({ priority: 2, retryLimit: 1, signal: controller.signal, beforeDispatch: check }, () =>
+    scheduler().stream(model, {}, start).result());
+  await advance(999);
+  controller.abort();
+  await advance(6000);
+  expect((await result).stopReason).toBe("aborted");
+  expect(start).toHaveBeenCalledOnce();
+  expect(check).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});

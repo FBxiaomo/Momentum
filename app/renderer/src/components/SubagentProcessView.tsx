@@ -1,3 +1,4 @@
+import { SubagentIcon } from "./ui/SubagentIcon";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChatMessage, mapSessionMessages, followDecision, USER_INPUT_WINDOW_MS } from "./chat-utils";
@@ -148,15 +149,12 @@ export function SubagentProcessView({
         aria-modal="true"
         aria-label={title || uiText("ui.SubagentProcessView.aiAssistant")}
       >
-        {/* 头部:spinner + 标题 + 状态 + 关闭（与内容/底部同为面板面，不设色块分区——对齐输出窗口与其他弹窗） */}
+        {/* 头部:子 Agent + 标题 + 状态 + 关闭（与内容/底部同为面板面，不设色块分区——对齐输出窗口与其他弹窗） */}
         <div className="flex items-center gap-2 px-4 py-2.5 bg-[var(--color-surface-alt)]">
-          <svg className={`${running ? "animate-spin " : ""}text-text-muted shrink-0`} width="13" height="13" viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" opacity="0.25" />
-            <path d="M14 8a6 6 0 00-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          </svg>
+          <SubagentIcon running={running} className={running ? "text-info" : "text-text-muted"} />
           <span className="text-sm font-medium text-text-primary truncate flex-1">{title || uiText("ui.SubagentProcessView.aiAssistant")}</span>
           <span className={`text-[length:var(--text-11)] shrink-0 flex items-center gap-1 text-text-muted`}>
-            {running && <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />}
+            {running && <span className="w-1.5 h-1.5 rounded-full bg-info" />}
             {running ? uiText("ui.OutputWindow.running") : uiText("ui.OutputWindow.finished")}
           </span>
           <DialogCloseButton onClick={requestClose} />

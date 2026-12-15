@@ -160,11 +160,6 @@
     "reason": "Persisted built-in color-group name; display uses the stable group ID"
   },
   {
-    "file": "app/renderer/src/stores/settings-store.ts",
-    "text": "自定义 1",
-    "reason": "Persisted built-in color-group name; display uses the stable group ID"
-  },
-  {
     "file": "app/renderer/src/components/new-project/project-draft.ts",
     "text": "本地",
     "reason": "Persisted project form enum value; validation must preserve existing schema identifiers"

@@ -6,7 +6,7 @@ vi.mock("./srt-linux", () => ({ linuxSandboxConfig: (cfg: object) => {
   return { ...cfg, seccomp: { applyPath: "/bundle/app.asar.unpacked/helper" } };
 } }));
 vi.mock("../permission/access-policy", () => ({ buildExecutionPolicy: () => ({}), }));
-vi.mock("../permission/execution-context", () => ({ createExecutionContext: () => ({}), effectiveWindowsExecutionMode: (mode: string) => mode }));
+vi.mock("../permission/execution-context", () => ({ createExecutionContext: () => ({}), usesNativeExecution: (mode: string) => mode === "full" || mode === "auto-review" }));
 import { ensureSandbox, wrapForSandbox, releaseSandbox } from "./manager";
 const context = { mode: "standard", environment: {}, workspaceRealPath: "/workspace", runtimeRoot: "/runtime" } as never;
 beforeEach(() => { vi.spyOn(process, "platform", "get").mockReturnValue("linux"); h.fail = false; h.init.mockClear(); h.wrap.mockClear(); });
@@ -25,10 +25,10 @@ describe("Linux execution routing", () => {
     await expect(wrapForSandbox("echo ok", { context })).rejects.toThrow("missing trusted helper");
     expect(h.wrap).not.toHaveBeenCalled();
   });
-  it("full access never checks the sandbox helper", async () => {
+  it.each(["auto-review", "full"])("%s never checks the sandbox helper", async mode => {
     h.fail = true;
-    expect((await ensureSandbox("/workspace", "full")).ok).toBe(true);
-    const spec = await wrapForSandbox("echo ok", { context: { ...context as object, mode: "full" } as never });
+    expect((await ensureSandbox("/workspace", mode as "auto-review" | "full")).ok).toBe(true);
+    const spec = await wrapForSandbox("echo ok", { context: { ...context as object, mode } as never });
     expect(spec.kind).toBe("shell"); expect(h.init).not.toHaveBeenCalled(); expect(h.wrap).not.toHaveBeenCalled();
   });
 });

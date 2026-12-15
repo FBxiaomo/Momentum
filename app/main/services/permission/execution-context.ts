@@ -14,7 +14,7 @@ import {
 } from "./env-sanitizer";
 
 /**
- * 权限三档（2026-09-17 定案：**只读 / 标准 / 完全访问**）：
+ * 会话权限模式
  * - `readonly` 只读模式：**读自由，其他一律拒绝**——不执行任何命令、不写入任何文件、
  *   不启用 MCP、不联网（`web_fetch`/`web_search` 这类工具本身就是外泄出口）。
  *   工具面按纯读白名单 fail-closed；高度敏感凭据仍禁止读取，因为工具结果会进入远程模型上下文，
@@ -22,14 +22,12 @@ import {
  *   代价必须明说：不能构建 / 测试 / 装依赖，**连 `git log`、`git diff` 也不行**（都属执行）。
  *   定位是"只看不动"（审阅陌生项目、理解代码），不是日常开发。
  * - `standard` 标准模式（默认）：执行前判定 + 开发运行区隔离（HOME/TMPDIR/包缓存重定向）+ OS 沙盒。
- * - `auto-review` 自动审查：按标准档的**名义**边界判定（即使 Windows 沙盒暂停也不降级），
- *   命中「可放开类」规则（区外写 / 凭据读）时不直接拒绝，改交独立审查智能体判定；
- *   绝对禁区仍一眼拒绝。执行后端与标准档相同（见 `effectiveWindowsExecutionMode`）。
+ * - 自动审查使用宿主环境，敏感操作执行前由独立模型审查。保留模式标识以便切档时撤权。
  * - `full` 完全访问：不套沙盒，只保留系统核心/提权/持久化执行配置三类禁区判定。
  */
 export type PermissionMode = "readonly" | "standard" | "auto-review" | "full";
 
-/** 旧值别名（会话缓存/设置里可能残留），一律归一到新三档。 */
+/** 旧值别名（会话缓存/设置里可能残留），统一归一到当前档位。 */
 export const LEGACY_PERMISSION_MODE_ALIASES: Record<string, PermissionMode> = {
   restricted: "readonly",
   sandbox: "readonly",
@@ -43,9 +41,9 @@ export function normalizePermissionMode(raw?: string): PermissionMode {
   return LEGACY_PERMISSION_MODE_ALIASES[raw ?? ""] ?? (raw === "readonly" ? "readonly" : "standard");
 }
 
-/** Automatic review uses the same restricted execution environment as standard. */
-export function effectiveWindowsExecutionMode(mode: PermissionMode): PermissionMode {
-  return mode === "auto-review" ? "standard" : mode;
+/** 是否使用宿主目录和原生命令执行。自动审查仍有独立的审批和凭据策略。 */
+export function usesNativeExecution(mode: PermissionMode): boolean {
+  return mode === "full" || mode === "auto-review";
 }
 
 const PERMISSION_MODE_RANK: Record<PermissionMode, number> = {
@@ -104,14 +102,11 @@ export function createExecutionContext(
   additions: NodeJS.ProcessEnv = {},
   runtimeBaseRoot = developmentRuntimesRoot(),
 ): ExecutionContext {
-  mode = effectiveWindowsExecutionMode(mode);
   const workspaceRealPath = realWorkspace(workspace);
   const managed = readManagedEnvironment();
   const windowsTools = bundledWindowsToolchain();
-  // ⚠️ 判据是「非完全访问」而非「等于标准」：只读档也走运行区（它虽不执行，但环境仍要编译出来，
-  //    且此前 restricted 档因为只判 standard 而拿到**未创建的** HOME/TMPDIR——已一并修正）。
   // MXC prepares private directories and Git configuration off the main thread.
-  const runtime = mode !== "full" && !usesWindowsMxc(process.platform, mode)
+  const runtime = !usesNativeExecution(mode) && !usesWindowsMxc(process.platform, mode)
     ? ensureDevelopmentRuntime(workspaceRealPath, runtimeBaseRoot)
     : developmentRuntimeFor(workspaceRealPath, runtimeBaseRoot);
   if (mode === "full") {
@@ -127,13 +122,20 @@ export function createExecutionContext(
     };
   }
 
-  // 标准/只读档：对隐式继承的宿主 process.env 做严格凭据清洗 + 危险加载变量剥离；
+  // 标准、只读与自动审查档：对隐式继承的宿主 process.env 做严格凭据清洗 + 危险加载变量剥离；
   // 显式传入的 managed 与 additions（如单个 MCP server 显式配置的 env）保留业务凭据，仅剥离代码注入变量。
   const base: NodeJS.ProcessEnv = {
     ...sanitizeInheritedEnvironment(process.env, { scope: "strict", stripUnsafeExecution: true }),
     ...stripUnsafeExecutionEnv(managed),
     ...stripUnsafeExecutionEnv(additions),
   };
+  // 自动审查沿用严格的继承变量清洗，同时保留真实 HOME、临时目录和包缓存。
+  if (mode === "auto-review") {
+    return {
+      mode, workspaceRealPath, runtimeRoot: runtime.root, policyVersion: "2",
+      environment: windowsTools ? windowsToolchainEnvironment(base, windowsTools) : base,
+    };
+  }
   const pathValue = [...toolPathEntries(runtime), base.PATH ?? ""].filter(Boolean).join(path.delimiter);
   const environment: NodeJS.ProcessEnv = {
     ...base,

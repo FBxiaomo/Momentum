@@ -16,6 +16,7 @@
  * 与手机远程终端同一条权威事件源，且不依赖 BrowserWindow 是否存在。
  */
 
+import { createHash } from "node:crypto";
 import { appEventBus, type AppEvent } from "./app-event-bus";
 import type { AgentService } from "./agent-service";
 import { normalizePermissionMode, type PermissionMode } from "./permission/execution-context";
@@ -422,6 +423,20 @@ export class WechatChannelService {
     if (!peerId) return false;
     await this.sendText(peerId, rawText);
     return true;
+  }
+
+  // Squad 只能向用户本轮确认过的账号和私聊发送固定状态，不能在执行中途换用另一位联系人。
+  squadTarget() {
+    const peer = this.lastPeerId;
+    if (!this.running || !this.client || !this.credentials || !peer || !this.contextTokenFor(peer)) return undefined;
+    const key = createHash("sha256").update(JSON.stringify([this.credentials.accountId, peer])).digest("hex");
+    const mask = (value: string) => value.length > 8 ? value.slice(0, 3) + "…" + value.slice(-4) : "…" + value.slice(-3);
+    return { key, label: mask(this.credentials.accountId) + " → " + mask(peer) };
+  }
+  async notifySquad(key: string, text: string) {
+    const peer = this.lastPeerId;
+    if (!peer || this.squadTarget()?.key !== key) return false;
+    return (await this.sendChunk(peer, text, this.contextTokenFor(peer))).ok;
   }
 
   private resolveLatestPeerId(): string | null {

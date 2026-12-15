@@ -1,7 +1,7 @@
 import { DialogCloseButton } from "./ui/DialogCloseButton";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { useState } from "react";
-import { useTabStore } from "../stores/tab-store";
+import { useProjectFile } from "./project-file-context";
 import { Modal } from "./ui/Modal";
 import { toast } from "./ui/Toast";
 
@@ -44,6 +44,7 @@ function extractScriptPath(runCommand: string, cwd: string | undefined, projectP
  *  保存只更新标题/命令，其余字段（platform/cwd/url 等）继承原条目，不影响面板功能 */
 export function ScriptEditDialog({ projectPath, runnable, runnables, onClose }: ScriptEditDialogProps): JSX.Element | null {
   useUiLocale();
+  const openProjectFile = useProjectFile();
   const [label, setLabel] = useState(runnable?.label || "");
   const [runCommand, setRunCommand] = useState(runnable?.run_command || "");
   const [saving, setSaving] = useState(false);
@@ -76,7 +77,7 @@ export function ScriptEditDialog({ projectPath, runnable, runnables, onClose }: 
 
   const handleEditScript = () => {
     if (!scriptPath) return;
-    useTabStore.getState().openTab({ id: "", type: "file", title: scriptFileName, filePath: scriptPath });
+    openProjectFile(scriptPath, scriptFileName);
     onClose();
   };
 

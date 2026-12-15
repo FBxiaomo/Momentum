@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
 const esbuild = require("esbuild");
-const { mainOptions, preloadOptions, windowsSandboxWorkerOptions, windowsMxcWorkerOptions, memoryWorkerOptions, chatDiagramWorkerOptions, reportBundle } = require("./build.cjs");
+const { mainOptions, preloadOptions, windowsSandboxWorkerOptions, windowsMxcWorkerOptions, memoryWorkerOptions, memoryProbeWorkerOptions, chatDiagramWorkerOptions, reportBundle } = require("./build.cjs");
 
 const root = path.join(__dirname, "..");
 const node = process.execPath;
@@ -67,6 +67,7 @@ async function main() {
     esbuild.build(preloadOptions({ logLevel: "info", metafile: true })),
     esbuild.build(windowsMxcWorkerOptions({ logLevel: "info" })),
     esbuild.build(windowsSandboxWorkerOptions({ logLevel: "info", metafile: true })),
+    esbuild.build(memoryProbeWorkerOptions({ logLevel: "info", metafile: true })),
     esbuild.build(memoryWorkerOptions({ logLevel: "info", metafile: true })),
     esbuild.build(chatDiagramWorkerOptions({ logLevel: "info", metafile: true })),
   ]);

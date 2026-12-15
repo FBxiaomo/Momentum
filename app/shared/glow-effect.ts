@@ -1,6 +1,6 @@
-export const activeGlowEffects = ["orbit", "slide", "breathe", "dual-orbit", "aurora", "pulse-wave", "corners"] as const;
-export type GlowPreset = typeof activeGlowEffects[number];
-export type GlowEffect = GlowPreset | "off";
+export type GlowEffect = "subtle" | "off";
+
+/** All previous animated presets opt in to the same brand accent. Preserve explicit opt-outs. */
 export function readGlowEffect(raw: unknown): GlowEffect {
-  return raw === "off" || activeGlowEffects.includes(raw as GlowPreset) ? raw as GlowEffect : "orbit";
+  return raw === "off" ? "off" : "subtle";
 }

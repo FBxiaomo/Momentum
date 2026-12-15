@@ -7,7 +7,11 @@
  */
 
 /** 读取失败的原因码 */
-export type FileReadFailReason = "missing" | "outside-project";
+export type FileReadFailReason = "missing" | "outside-project" | "unsupported" | "too-large";
+
+export function isProjectDocument(path: string): boolean {
+  return /\.(?:pdf|docx?|rtf|xlsx?|pptx?|odt|ods|odp)$/i.test(path);
+}
 
 export type FileReadResult =
   | { ok: true; content: string; hash: string }
@@ -18,5 +22,7 @@ export interface FileWriteResult { hash: string }
 /** 面向用户的一句话（只说发生了什么，不写内部机制） */
 export const FILE_READ_HINTS: Record<FileReadFailReason, string> = {
   missing: "文件已变更或删除",
+  unsupported: "暂不支持预览此文件类型。",
+  "too-large": "文件过大，暂不支持应用内预览。",
   "outside-project": "该文件不在当前项目内，无法打开",
 };

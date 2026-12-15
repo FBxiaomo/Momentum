@@ -300,7 +300,7 @@ export async function createEnhancedShellTool(
   cwd: string,
   shell: "bash" | "powershell",
   options?: EnhancedBashOptions,
-): Promise<ToolDefinition> {
+) {
   const native = shell === "bash"
     ? (await getCreateBashToolDefinition())(cwd)
     : (await getCreateExtraBuiltinTools()).createPowerShellToolDefinition(cwd);
@@ -352,7 +352,7 @@ export async function createEnhancedShellTool(
       params: Record<string, unknown>,
       signal: AbortSignal | undefined,
       onUpdate: ((partial: ToolResult) => void) | undefined,
-      ctx: any,
+      ctx?: Parameters<ToolDefinition["execute"]>[4],
     ) {
       const command = String(params.command || "");
       if (!command) {

@@ -38,14 +38,16 @@ async function transition(sessionId: string, data: Partial<SessionCache>, servic
         return { session, cleanup };
       }
       writeClientCache(sessionId, data);
+      const leavingSandbox = next !== undefined && normalizePermissionMode(previous) === "standard" &&
+        ["auto-review", "full"].includes(normalizePermissionMode(next));
       const closingFull = next !== undefined && normalizePermissionMode(previous) === "full" && normalizePermissionMode(next) !== "full";
-      if (closingFull || next !== undefined && (
+      if (leavingSandbox || closingFull || next !== undefined && (
         normalizePermissionMode(previous) === "readonly" && normalizePermissionMode(next) !== "readonly" ||
         normalizePermissionMode(previous) !== "full" && normalizePermissionMode(next) === "full"
       )) service.schedulePermissionToolRebuild(sessionId, closingFull);
       return {
         tighten: isPermissionModeTightening(previous, next),
-        refreshMcp: !!session && normalizePermissionMode(previous) === "standard" && next !== undefined && normalizePermissionMode(next) === "full",
+        refreshMcp: !!session && leavingSandbox,
       };
     });
     if (!step.cleanup) {

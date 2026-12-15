@@ -6,6 +6,21 @@ import { privateMlinControlPaths, protectedCredentialPaths, protectedPersistence
 vi.mock("../session-cache",()=>({readCache:()=>({permissionMode:"full"})}));
 vi.mock("../sandbox/manager",()=>({ensureSandbox:async()=>({ok:true}),isSandboxBypassed:()=>false,isSandboxBypassedForMode:(m:string)=>m==="full"}));
 afterEach(()=>vi.unstubAllEnvs());
+it("keeps local Squad messages and SQLite sidecars outside project tools", async () => {
+  const home = path.join(os.tmpdir(), "squad-policy-fixture");
+  vi.stubEnv("MOMENTUM_HOME", home);
+  const directory = path.join(home, "squad");
+  const check = new AgentPermissionService().createCanUseTool("fixture", home);
+  const options = { signal: new AbortController().signal, toolUseID: "fixture" } as CanUseToolOptions;
+  expect(protectedCredentialPaths()).toContain(directory);
+  expect(protectedPersistencePaths(home)).toContain(directory);
+  for (const suffix of ["", "-wal", "-shm"]) {
+    const file = path.join(directory, "local.sqlite" + suffix);
+    expect((await check("Read", { file_path: file }, options)).behavior).toBe("deny");
+    expect((await check("Write", { file_path: file, content: "x" }, options)).behavior).toBe("deny");
+    expect((await check("bash", { command: 'cat "' + file.replaceAll("\\", "/") + '"' }, options)).behavior).toBe("deny");
+  }
+});
 describe("Mlin private control files",()=>{
   it("denies direct access to private schedule data, its SQLite sidecars and config staging even under full project permissions",async()=>{
     const fixture=path.join(os.tmpdir(),"mlin-nonexistent-policy-fixture");

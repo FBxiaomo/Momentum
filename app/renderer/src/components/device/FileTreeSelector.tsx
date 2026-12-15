@@ -1,3 +1,4 @@
+import { RoundedIcon } from "../ui/RoundedIcon";
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { useEffect, useMemo, useState } from "react";
 import { Checkbox } from "../ui/Checkbox";
@@ -196,14 +197,9 @@ export function FileTreeSelector({ files, onChange }: FileTreeSelectorProps): JS
             <TreeCheckbox checked={state} onToggle={() => toggleNode(node)} />
           </span>
           {isDir ? (
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-accent">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-            </svg>
+            <RoundedIcon name={isExpanded ? "folderOpen" : "folder"} size={14} className="shrink-0 text-accent" />
           ) : (
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-text-secondary">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-              <polyline points="14 2 14 8 20 8" />
-            </svg>
+            <RoundedIcon name="file" size={14} className="shrink-0 text-text-secondary" />
           )}
           <span className="text-xs truncate flex-1 text-text-primary" >
             {node.name}

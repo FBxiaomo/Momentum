@@ -380,14 +380,13 @@ export async function createWindow(hash?: string, isMain = false, background = f
       modelConfig=repo; managed.start(); mlinController.primeManaged();
     }).catch(error=>console.error("[mlin-managed] unavailable",error));
 
-    // 自动审查（权限第四档）：把标准档原本直接拒绝的「可放开类」操作交给独立审查模型判定。
-    // 执行器复用当前供应商与凭据，因此审查自动跟随会话模型，不需要单独配置 API Key。
+    // 自动审查使用默认模型单独判断敏感操作，批准后在宿主环境执行。
     // 上下文只给“用户当前目标 + 本轮已执行动作”：没有目标时审查器只能保守拒绝，会把正常操作误挡。
     autoReviewService.configure({
       executor: createReviewExecutor(store),
       resolveContext: (sessionId) => {
         try {
-          const entries = agentService.findActiveChat(sessionId)?.session?.sessionManager.getEntries();
+          const entries = agentService.findActiveChat(sessionId)?.session?.sessionManager.getBranch();
           return extractReviewContext(entries);
         } catch {
           // 会话未就绪或条目未加载：当作没有上下文，让审查器按保守策略判。

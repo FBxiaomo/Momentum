@@ -14,6 +14,8 @@ stored.
 
 ### 1. What stays on your machine
 
+Squad stores messages, member and model choices, workspace identifiers, permission modes, operation summaries (including file paths or command descriptions) and usage records in `squad/local.sqlite` in the app data directory. Existing assignment records and deliveries remain there. Provider credentials stay in their existing credential store. Provider icons are bundled with the app. Matching an icon uses the preset, hostname or configured name locally.
+
 Project budgets, the latest 100 delegation metrics per project and copies of files you add to Deliverables are stored locally under `workbench/` in the app data directory. Deleting a snapshot leaves the original file intact. Adding a version does not upload the file.
 
 | Location | Contents |
@@ -93,6 +95,20 @@ Commands run in the sandbox use your real toolchain (npm, pip, cargo, git, …) 
 whatever package registries your project needs. Outbound network access is restricted by a
 domain allow-list in the standard permission mode.
 
+#### 2.7 Squad group chat
+
+By default, only the first member receives your message. Mention members or call one by name to choose the recipients, or use @all to include everyone. Each recipient can receive up to six recent exchanges for their model connection in the same workspace, including failed requests, operation summaries and any message you explicitly quote. New members may see previous questions explicitly addressed to everyone. Public replies and verified relative paths of written files can be shared across participating providers.
+
+Recognized requests for existing files are handled locally. Squad checks names and file metadata in the selected workspace and saves file cards with the conversation. Preview opens supported files in the system's associated application. Web pages may load external resources.
+
+If a model reaches its output limit, Squad may make up to two additional requests to the same model per reply, including the current exchange and any tool results. These requests may incur charges. If the reply still ends at the limit, available text is saved locally and marked incomplete. It can be included in that member's recent exchanges. Other members receive the partial reply only if you quote it.
+
+A single recipient can use tools directly. With multiple recipients, participants receive the selected names, model information, public discussion and operation types and statuses. The coordinator can consult members, assign work and request one revision. Each assigned member can use the selected permissions in turn. The coordinator can inspect files during review. Tool users' providers receive the selected directory path, permission mode and their own tool results, which may include file contents and command output. Members may repeat these in public replies. The initial folder is Squad's own folder under the default project directory. Permitted changes affect a selected project directly.
+
+During a reply, Enter sends a correction to the current participants, or to the participants you mention. The model receives the update on its next request. The clock button queues a follow-up. Questions, revisions and steering may trigger additional paid requests. Corrections, queued messages and their receipt status are stored locally. A directed message can be reflected in a public reply. Stopping cancels pending delivery and does not undo operations already started.
+
+Read-only mode provides file inspection tools. Other modes permit edits and commands subject to the permission rules below. Stopping prevents further steps but cannot undo completed operations, retract data already sent or reverse charges. Group chat does not send assignment notifications to Mlin or WeChat.
+
 ### 3. What Momentum does NOT do
 
 - No telemetry, analytics or crash reporting is sent anywhere.
@@ -154,6 +170,8 @@ Momentum 是**本地优先**的桌面应用：没有账号体系、没有遥测�
 哪些数据会离开本机、哪些留在本机、Agent 被允许做什么，以及凭据是怎么存的。
 
 ### 1. 留在本机的数据
+
+Squad 将群聊消息、成员与模型选择、工作目录标识、权限档位、操作摘要（含文件路径或命令说明）和用量保存在应用数据目录的 `squad/local.sqlite`。已有委派记录和交付文件仍保留在本机。供应商凭据继续由原有凭据存储管理。供应商图标随应用提供，根据预设、主机名或配置名称在本地匹配。
 
 项目预算、每个项目最近 100 条委派统计和手动添加的交付物副本保存在应用数据目录的 `workbench/` 下。添加版本不会上传文件，删除快照会保留原文件。
 
@@ -221,6 +239,20 @@ AES-256-GCM 加密，电脑不会把项目绝对路径或 API 密钥发给手机
 
 沙盒里的命令用的是你真实的工具链（npm、pip、cargo、git……），因而会访问项目所需的软件源；
 标准模式下的出网按**域名白名单**放行。
+
+#### 2.7 Squad 群聊
+
+默认只有首位成员接收消息。可用 @ 或呼叫昵称指定收件人，或用 @所有人 邀请全体成员。每位收件人还可能收到同一工作目录下该模型线路最近的六轮问答，包括失败的请求、操作摘要以及你主动引用的消息。新成员可能收到此前明确发给全体成员的原始提问。公开答复和已核实的写入文件相对路径可能在参与本轮的供应商之间传递。
+
+识别为索取已有文件的请求在本机处理。Squad 核对所选工作目录中的文件名和文件信息，并随会话保存文件卡片。预览会调用系统关联应用打开支持的文件，网页可能加载外部资源。
+
+模型达到输出上限时，Squad 可携带本轮对话和工具结果向原模型自动续写，每条回复最多追加两次请求，可能产生额外费用。仍因长度限制中断时，已有正文会在本地标记为未完成，可作为该成员的近期问答。只有你主动引用时，其他成员才会收到这段未完成的回复。
+
+单人可以直接使用工具。多人参与时，参与者可收到本轮成员昵称、模型信息、公开讨论、操作类型及状态。负责人可以征询意见、分配工作并要求一次返工。被分配工作的成员依次使用所选权限，负责人在复核时只能查看文件。使用工具的成员所接入的供应商会收到所选目录路径、权限档位和该成员自己的工具结果，其中可能包含文件内容或命令输出。成员可能在公开回复里复述这些信息。群聊起初使用默认项目目录下的 Squad 专属文件夹。选中项目后，获准的修改会直接写入该项目。
+
+回复中按 Enter 可向本轮参与者补充要求，使用 @ 时仅向点名的参与者发送原文。模型在下一次请求时接收更新。时钟按钮可将消息排到本轮之后。提问、返工和插话可能增加付费请求。插话、排队消息及接收状态保存在本机。定向插话的内容可能出现在成员的公开回复中。停止会取消待发送的消息，无法撤销已开始的操作。
+
+只读模式只提供文件查看与搜索工具。其他档位按下文权限规则允许编辑文件和运行命令。停止回复可以阻止后续步骤，但无法撤销已完成的操作、已发送的数据或已发生的费用。群聊不会向 Mlin 或微信发送委派提醒。
 
 ### 3. Momentum 不做的事
 

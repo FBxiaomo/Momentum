@@ -1,3 +1,4 @@
+import { RoundedIcon } from "./ui/RoundedIcon";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { voiceMaxSeconds } from "@shared/voice-input";
 import { uiText, useUiLocale } from "../lib/i18n";
@@ -220,10 +221,7 @@ export function VoiceInputButton({ active, owner, onText }: { active: boolean; o
         aria-busy={phase === "permission" || phase === "transcribing"}
         aria-expanded={popover} aria-controls={popover ? popupId : undefined} aria-keyshortcuts={mac ? "Meta+Shift+M" : "Control+Shift+M"}
         onFocus={showPopover} onClick={() => void toggle()}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          {phase === "recording" ? <rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor" stroke="none" />
-            : <><rect x="9" y="2" width="6" height="13" rx="3" /><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6" /></>}
-        </svg>
+        <RoundedIcon name={phase === "idle" ? "microphone" : phase === "recording" ? "stop" : "cancel"} size={17} />
       </button>
       {popover && <ComposerPopover anchor={trigger} panel={panel} align="start" id={popupId} onDismiss={() => setPopover(false)} aria-label={uiText("voiceInput.title")}>
         <div className="voice-input-popover" onMouseEnter={showPopover} onMouseLeave={hidePopover}>

@@ -35,8 +35,14 @@ mdRenderer.link = ({ href, title, tokens }) => {
 
 /** markdown → 净化后的 HTML。marked 输出统一经 DOMPurify 净化——AI 输出/被读取的项目文件
  *  可含 <script>/<img onerror> 等载荷,直接进 dangerouslySetInnerHTML 会执行 */
-export function renderMarkdownToHtml(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text, { breaks: true, renderer: mdRenderer }) as string);
+export function renderMarkdownToHtml(text: string, options?: { textOnly: boolean }): string {
+  const html = marked.parse(text, { breaks: true, renderer: mdRenderer }) as string;
+  if (options?.textOnly) return DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "pre", "code", "ul", "ol", "li", "blockquote", "hr",
+      "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td", "a"],
+    ALLOWED_ATTR: ["href", "target", "rel"], ALLOW_DATA_ATTR: false,
+  });
+  return DOMPurify.sanitize(html);
 }
 
 /** markdown 正文容器 class（聊天消息正文与编辑器预览共用一套字号/行距/代码块样式）。

@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import {
   claudeProjectDir,
   describeToolSessions,
+  discoverSessionsOnSend,
   listToolSessions,
   readSessionTail,
   type ToolScanDeps,
@@ -52,6 +53,16 @@ it("同时收集 claude 的项目目录，并按时间倒序取前 5 条", () =>
   const hits = listToolSessions({ home: "/h", projectPath: "/p/x", days: 1, now: NOW }, probe);
   expect(hits.map((hit) => hit.tool)).toEqual(["claude"]);
   expect(hits[0]!.file).toContain("s2.jsonl");
+});
+
+it("分批读取与同步列表的项目归属、排序保持一致", async () => {
+  const dir = claudeProjectDir("/h", "/p");
+  const options = { home: "/h", projectPath: "/p", now: NOW };
+  const probe = deps({ [dir]: ["a.jsonl", "b.jsonl"] }, {
+    [path.join(dir, "a.jsonl")]: NOW - 2,
+    [path.join(dir, "b.jsonl")]: NOW - 1,
+  });
+  expect(await discoverSessionsOnSend(options, probe)).toEqual(listToolSessions(options, probe));
 });
 
 it("目录不存在时返回空，不抛错", () => {

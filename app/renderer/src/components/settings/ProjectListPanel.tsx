@@ -1,3 +1,4 @@
+import { RoundedIcon } from "../ui/RoundedIcon";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { appText, uiText, useUiLocale } from "../../lib/i18n";
 import { ContextMenu, type ContextMenuData } from "../ContextMenu";
@@ -122,22 +123,14 @@ export function ProjectListPanel({
             className="settings-action btn-accent flex shrink-0 items-center gap-1"
             onClick={onAddProject}
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className="h-3.5 w-3.5" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
+            <RoundedIcon name="add" size={15} />
             {uiText("ui.ProjectsOverview.addProject")}
           </button>
         )}
       </div>
 
       <div className="relative">
-        <svg
-          viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
-          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-secondary" aria-hidden="true"
-        >
-          <circle cx="11" cy="11" r="7" />
-          <path d="m21 21-4.3-4.3" />
-        </svg>
+        <RoundedIcon name="search" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary" />
         <input
           type="search"
           className="w-full rounded-[var(--radius-lg)] border border-border bg-surface-alt py-2 pl-9 pr-3 text-sm text-text-primary placeholder:text-text-muted focus:outline-none"
@@ -191,11 +184,7 @@ export function ProjectListPanel({
                 title={uiText("ui.ProjectsOverview.moreActions", { v0: project.name })}
                 onClick={(event) => openMenu(project, event.currentTarget)}
               >
-                <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4" aria-hidden="true">
-                  <circle cx="5" cy="12" r="1.6" />
-                  <circle cx="12" cy="12" r="1.6" />
-                  <circle cx="19" cy="12" r="1.6" />
-                </svg>
+                <RoundedIcon name="more" />
               </button>
             </div>
           ))

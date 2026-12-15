@@ -50,12 +50,16 @@ function onlyProseChanged(previous: ChatMessage[], next: ChatMessage[]): boolean
 }
 
 /** 主面板订阅布局变化，末行自己订阅完整文本。只保留当前会话的引用，不拦截 store 写入。 */
-export function createTimelineSelector() {
+export function createTimelineSelector(active = true) {
   let layout: ChatMessage[] | undefined;
   let latest: ChatMessage[] | undefined;
   return (messages: ChatMessage[] | undefined) => {
     if (latest === messages) return layout;
-    if (!layout || !messages || !onlyProseChanged(layout, messages)) layout = messages;
+    // Keep new rows for delegation anchors. Activation creates a fresh selector.
+    const tail = messages?.at(-1);
+    const pending = !active && tail?.streaming && tail.role === "ai" && !tail.turnOutcome && !tail.stopReason
+      && layout?.length === messages?.length && layout?.at(-1)?.id === tail.id;
+    if (!pending && (!active || !layout || !messages || !onlyProseChanged(layout, messages))) layout = messages;
     latest = messages;
     return layout;
   };

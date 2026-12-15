@@ -3,6 +3,7 @@ import { AUTO_MODEL_ID, type ModelReference, type NativeAiSettings as Configurat
 import { Select } from "../Select";
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { useSettingsStore } from "../../stores/settings-store";
+import { modelDisplay } from "../../lib/provider-brands";
 
 type Choice = ModelReference & { name: string };
 const encode = (value?: ModelReference) => value ? JSON.stringify(value) : "";
@@ -12,6 +13,7 @@ export function NativeAiSettings({ onSavingChange, onDirtyChange }: {
   onDirtyChange?: (dirty: boolean) => void;
 } = {}): JSX.Element {
   useUiLocale();
+  const providers = useSettingsStore(state => state.apiProviders);
   const [models, setModels] = useState<{ chat: Choice[]; image: Choice[] }>({ chat: [], image: [] });
   const [image, setImage] = useState("");
   const [planning, setPlanning] = useState("");
@@ -34,7 +36,10 @@ export function NativeAiSettings({ onSavingChange, onDirtyChange }: {
   }, []);
   const choices = (items: Choice[], value: string) => {
     const result = [{ value: "", label: uiText("pi.notConfigured") },
-      ...items.map(item => ({ value: encode({ provider: item.provider, model: item.model }), label: `${item.provider} / ${item.name}` }))];
+      ...items.map(item => {
+        const { label, icon } = modelDisplay(providers, { ...item, modelName: item.name });
+        return { value: encode({ provider: item.provider, model: item.model }), label, icon };
+      })];
     if (value && !result.some(item => item.value === value)) result.push({ value, label: uiText("pi.unavailable") });
     return result;
   };

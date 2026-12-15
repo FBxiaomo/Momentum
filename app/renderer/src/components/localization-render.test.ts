@@ -34,14 +34,18 @@ describe("English interface coverage", () => {
     expect(plugins).toContain("Extensions");
   });
 
-  it("localizes untouched seeded color groups and preserves user group names", async () => {
+  it("shows a single composer glow switch and keeps legacy color group names localized", async () => {
     await uiI18n.changeLanguage("en");
     const html = renderToStaticMarkup(createElement(AppearanceTab));
     expect(html).toContain("Chat preview");
     expect(html).toContain("Reading font");
     expect(html).toContain("Interface font");
-    expect(html).toContain("Custom 1");
-    const groups = [...original.glowGroupsLight, { id: "user-group", name: "用户组", colors: ["#ffffff"] }];
+    expect(html).toContain('aria-label="Composer glow"');
+    expect(html).not.toContain("Custom 1");
+    const groups = [
+      { id: "glow-custom-v1", name: "自定义 1", colors: ["#7e5bef"] },
+      { id: "user-group", name: "用户组", colors: ["#ffffff"] },
+    ];
     const names = renderToStaticMarkup(createElement(GlowGroupManager, { groups, activeId: "user-group", onChangeGroups: vi.fn(), onChangeActive: vi.fn() }));
     expect(names).toContain("用户组");
     expect(names).toContain("Custom 1");

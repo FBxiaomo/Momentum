@@ -30,6 +30,24 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
+describe("project file previews", () => {
+  it("keeps binary data and invalid UTF-8 out of the text editor", () => {
+    const file = path.join(sub, "binary");
+    for (const data of [Buffer.from([65, 0, 66]), Buffer.from([0xff, 0xfe, 0x32])]) {
+      writeFileSync(file, data);
+      expect(svc.readContent(tmp, file, true)).toEqual({ ok: false, reason: "unsupported" });
+    }
+  });
+
+  it("does not extract files outside the project or unsupported formats", async () => {
+    const doc = path.join(tmp, "preview.pdf");
+    writeFileSync(doc, "outside");
+    expect(await svc.previewDocument(sub, doc)).toEqual({ kind: "unavailable", reason: "missing" });
+    expect(await svc.previewDocument(null, doc)).toEqual({ kind: "unavailable", reason: "missing" });
+    expect(await svc.previewDocument(tmp, path.join(tmp, "test.py"))).toEqual({ kind: "unavailable", reason: "unsupported" });
+  });
+});
+
 describe("readContent", () => {
   it("项目内存在的文件 → ok + 内容", () => {
     const f = path.join(tmp, "a.md");

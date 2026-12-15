@@ -1,9 +1,7 @@
 import { uiText, useUiLocale } from "../../lib/i18n";
-import { useState } from "react";
 import { useSettingsStore } from "../../stores/settings-store";
 import { useThemeStore } from "../../stores/theme-store";
-import { GlowGroupManager } from "./GlowGroupManager";
-import { ColorPickerField } from "../ColorPicker";
+import { Toggle } from "../ui/Toggle";
 import { DiscreteSlider } from "../ui/ThinkingEffortSlider";
 import { SelectionIndicator } from "../ui/SelectionIndicator";
 
@@ -36,46 +34,8 @@ export function AppearanceTab(): JSX.Element {
   // 输入卡片光效配置
   const glowEffect = useSettingsStore((s) => s.glowEffect);
   const setGlowEffect = useSettingsStore((s) => s.setGlowEffect);
-  const glowColorMode = useSettingsStore((s) => s.glowColorMode);
-  const setGlowColorMode = useSettingsStore((s) => s.setGlowColorMode);
-  const glowColorLight = useSettingsStore((s) => s.glowColorLight);
-  const setGlowColorLight = useSettingsStore((s) => s.setGlowColorLight);
-  const glowColorDark = useSettingsStore((s) => s.glowColorDark);
-  const setGlowColorDark = useSettingsStore((s) => s.setGlowColorDark);
-  const glowGroupsLight = useSettingsStore((s) => s.glowGroupsLight);
-  const setGlowGroupsLight = useSettingsStore((s) => s.setGlowGroupsLight);
-  const glowGroupsDark = useSettingsStore((s) => s.glowGroupsDark);
-  const setGlowGroupsDark = useSettingsStore((s) => s.setGlowGroupsDark);
-  const activeGlowGroupLight = useSettingsStore((s) => s.activeGlowGroupLight);
-  const setActiveGlowGroupLight = useSettingsStore((s) => s.setActiveGlowGroupLight);
-  const activeGlowGroupDark = useSettingsStore((s) => s.activeGlowGroupDark);
-  const setActiveGlowGroupDark = useSettingsStore((s) => s.setActiveGlowGroupDark);
-  // Chat status animation is separate from the input card's lighting.
   const statusTextStyle = useSettingsStore((s) => s.statusTextStyle);
   const setStatusTextStyle = useSettingsStore((s) => s.setStatusTextStyle);
-
-  // 亮/暗编辑模式切换(两套独立配置):打开设置时按当前主题自动选中对应模式
-  const isDark = useThemeStore((s) => s.effective) === "dark";
-  const [editMode, setEditMode] = useState<"light" | "dark">(isDark ? "dark" : "light");
-
-  // 当前编辑模式的颜色值/setter
-  const glowGroups = editMode === "light" ? glowGroupsLight : glowGroupsDark;
-  const setGlowGroups = editMode === "light" ? setGlowGroupsLight : setGlowGroupsDark;
-  const activeGlowGroup = editMode === "light" ? activeGlowGroupLight : activeGlowGroupDark;
-  const setActiveGlowGroup = editMode === "light" ? setActiveGlowGroupLight : setActiveGlowGroupDark;
-  const glowColor = editMode === "light" ? glowColorLight : glowColorDark;
-  const setGlowColor = editMode === "light" ? setGlowColorLight : setGlowColorDark;
-
-  const GLOW_PRESETS: Array<{ id: import("../../../../shared/glow-effect").GlowEffect; label: string; desc: string }> = [
-    { id: "orbit", label: uiText("ui.AppearanceTab.orbit"), desc: uiText("ui.AppearanceTab.rotatingLightAroundTheBorder") },
-    { id: "slide", label: uiText("ui.AppearanceTab.topSlide"), desc: uiText("ui.AppearanceTab.lightSlidingAcrossTheTopBorder") },
-    { id: "breathe", label: uiText("ui.AppearanceTab.breathe"), desc: uiText("ui.AppearanceTab.glowRadiatingOutward") },
-    { id: "dual-orbit", label: uiText("ui.AppearanceTab.dual-orbit"), desc: uiText("ui.AppearanceTab.dual-orbitDesc") },
-    { id: "aurora", label: uiText("ui.AppearanceTab.aurora"), desc: uiText("ui.AppearanceTab.auroraDesc") },
-    { id: "pulse-wave", label: uiText("ui.AppearanceTab.pulse-wave"), desc: uiText("ui.AppearanceTab.pulse-waveDesc") },
-    { id: "corners", label: uiText("ui.AppearanceTab.corners"), desc: uiText("ui.AppearanceTab.cornersDesc") },
-    { id: "off", label: uiText("common.close"), desc: uiText("ui.AppearanceTab.noLightingEffect") },
-  ];
 
   return (
     <div className="space-y-5">
@@ -136,105 +96,34 @@ export function AppearanceTab(): JSX.Element {
           {uiText("settings.readingExample")}
         </p>
       </figure>
-      <details className="settings-lighting">
-        <summary>{uiText("ui.AppearanceTab.statusLighting")}</summary>
-        <div className="pt-4 space-y-4">
-          {/* 亮/暗编辑模式切换 */}
-          <div className="settings-segments" role="group" aria-label={uiText("ui.AppearanceTab.statusLighting")}>
-            <SelectionIndicator value={editMode} className="settings-segment-indicator" />
-            {(["light", "dark"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setEditMode(m)}
-                aria-pressed={editMode === m}
-              >
-                {m === "light" ? uiText("ui.AppearanceTab.light") : uiText("ui.AppearanceTab.dark")}
-              </button>
-            ))}
+      <section>
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <h3 className="settings-row-label">{uiText("ui.AppearanceTab.inputCardEffect")}</h3>
+            <p className="settings-row-description">{uiText("ui.AppearanceTab.inputCardEffectHint")}</p>
           </div>
-
-          {/* 输入卡片光效预设 */}
-          <div>
-            <span className="text-xs text-text-primary block mb-2">{uiText("ui.AppearanceTab.inputCardEffect")}</span>
-            <div className="settings-lighting-grid gap-2">
-              {GLOW_PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  aria-pressed={glowEffect === p.id}
-                  onClick={() => setGlowEffect(p.id)}
-                  className={`text-left px-3 py-2 rounded-[var(--radius-lg)] ${
-                    glowEffect === p.id
-                      ? "bg-[var(--preset-active)] text-text-primary"
-                      : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"
-                  }`}
-                >
-                  <span className="text-xs font-medium block">{p.label}</span>
-                  <span className="text-[length:var(--text-2xs)] text-text-muted">{p.desc}</span>
+          <div className="settings-row-control">
+            <Toggle checked={glowEffect !== "off"} ariaLabel={uiText("ui.AppearanceTab.inputCardEffect")}
+              onChange={enabled => setGlowEffect(enabled ? "subtle" : "off")} />
+          </div>
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <h3 id="settings-status-text" className="settings-row-label">{uiText("ui.AppearanceTab.statusTextColor")}</h3>
+            <p className="settings-row-description">{uiText("ui.AppearanceTab.neutralStatusTextHint")}</p>
+          </div>
+          <div className="settings-row-control">
+            <div className="settings-segments" role="group" aria-labelledby="settings-status-text">
+              <SelectionIndicator value={statusTextStyle} className="settings-segment-indicator" />
+              {(["solid", "shimmer"] as const).map(style => (
+                <button key={style} type="button" aria-pressed={statusTextStyle === style} onClick={() => setStatusTextStyle(style)}>
+                  {style === "solid" ? uiText("ui.AppearanceTab.staticStatusText") : uiText("ui.AppearanceTab.shimmer")}
                 </button>
               ))}
             </div>
           </div>
-
-          {/* 颜色设置:输入卡片光效色与状态文本色两组配置并排(原分散在两处,右侧留白大) */}
-          <div>
-            <span className="text-xs text-text-primary block mb-2">{uiText("ui.AppearanceTab.colorSettings")}</span>
-            <div className="settings-lighting-grid gap-4">
-              {/* 输入卡片光效颜色:单色/多色模式切换(当前编辑模式);参数固定(粗细/速度/拖尾为组件常量) */}
-              <div className="space-y-2">
-                <span className="text-[length:var(--text-2xs)] text-text-secondary block">{uiText("ui.AppearanceTab.inputCardEffectColors")}</span>
-                {glowEffect === "off" ? (
-                  <p className="text-[length:var(--text-2xs)] text-text-muted">{uiText("ui.AppearanceTab.lightingDisabled")}</p>
-                ) : (
-                  <>
-                    <div className="settings-segments settings-segments--compact" role="group" aria-label={uiText("ui.AppearanceTab.inputCardEffectColors")}>
-                      <SelectionIndicator value={glowColorMode} className="settings-segment-indicator" />
-                      {(["solid", "multi"] as const).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          aria-pressed={glowColorMode === m}
-                          onClick={() => setGlowColorMode(m)}
-                        >
-                          {m === "solid" ? uiText("ui.AppearanceTab.singleColor") : uiText("ui.AppearanceTab.multipleColors")}
-                        </button>
-                      ))}
-                    </div>
-                    {/* 不用 label 包裹:label 的关联触发会让点击文字/空白区域也打开取色器(触发区域大于视觉按钮) */}
-                    {glowColorMode === "solid" ? (
-                      <div className="flex items-center">
-                        <ColorPickerField value={glowColor} onChange={setGlowColor} />
-                      </div>
-                    ) : (
-                      <GlowGroupManager groups={glowGroups} activeId={activeGlowGroup} onChangeGroups={setGlowGroups} onChangeActive={setActiveGlowGroup} />
-                    )}
-                  </>
-                )}
-              </div>
-
-              {/* Status remains grayscale; only its motion is configurable. */}
-              <div className="space-y-2">
-                <span className="text-[length:var(--text-2xs)] text-text-secondary block">{uiText("ui.AppearanceTab.statusTextColor")}</span>
-                <div className="settings-segments settings-segments--compact" role="group" aria-label={uiText("ui.AppearanceTab.statusTextColor")}>
-                  <SelectionIndicator value={statusTextStyle} className="settings-segment-indicator" />
-                  {(["solid", "shimmer"] as const).map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      aria-pressed={statusTextStyle === s}
-                      onClick={() => setStatusTextStyle(s)}
-                    >
-                      {s === "solid" ? uiText("ui.AppearanceTab.staticStatusText") : uiText("ui.AppearanceTab.shimmer")}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[length:var(--text-2xs)] text-text-muted">{uiText("ui.AppearanceTab.neutralStatusTextHint")}</p>
-              </div>
-            </div>
-          </div>
         </div>
-      </details>
+      </section>
     </div>
   );
 }

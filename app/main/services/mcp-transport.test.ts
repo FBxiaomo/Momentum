@@ -4,8 +4,8 @@ import { ProtectedMcpTransport } from "./mcp-transport";
 
 const mocks = vi.hoisted(() => ({ wrap: vi.fn(), release: vi.fn(async () => {}), start: vi.fn(async () => {}), close: vi.fn(async () => {}), initialize: vi.fn(async () => ({ ok: true })), send: vi.fn(async (_message: unknown, _options?: { signal?: AbortSignal }) => {}) }));
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => "/tmp" } }));
-vi.mock("./permission/execution-context", () => ({ bindExecutionOwner: (value: unknown) => value, createExecutionContext: (_cwd: string, _mode: string, env: Record<string, string> = {}) => ({ environment: { TMPDIR: "/tmp/em-runtime", ...env, SAFE: "yes", PATH: "D:\\managed\\bin;C:\\Windows\\System32", LOCALAPPDATA: "D:\\sandbox\\Local" } }) }));
-vi.mock("./sandbox/manager", () => ({ ensureSandbox: mocks.initialize, isSandboxBypassedForMode: (mode: string) => mode === "full", wrapForSandbox: mocks.wrap }));
+vi.mock("./permission/execution-context", () => ({ usesNativeExecution: (mode: string) => mode === "full" || mode === "auto-review", bindExecutionOwner: (value: unknown) => value, createExecutionContext: (_cwd: string, _mode: string, env: Record<string, string> = {}) => ({ environment: { TMPDIR: "/tmp/em-runtime", ...env, SAFE: "yes", PATH: "D:\\managed\\bin;C:\\Windows\\System32", LOCALAPPDATA: "D:\\sandbox\\Local" } }) }));
+vi.mock("./sandbox/manager", () => ({ ensureSandbox: mocks.initialize, isSandboxBypassedForMode: (mode: string) => mode === "full" || mode === "auto-review", wrapForSandbox: mocks.wrap }));
 vi.mock("@earendil-works/pi-mcp", () => ({
   StreamableHttpTransport: class {
     onMessage() {} onError() {} onClose() {} start = mocks.start; close = mocks.close; send = mocks.send;
@@ -33,7 +33,7 @@ describe("MCP async transport boundary", () => {
     } finally { await transport.close(); }
   });
 
-  it.each(["standard", "full"] as const)("isolates default Playwright browser sessions in %s mode", async mode => {
+  it.each(["standard", "auto-review", "full"] as const)("isolates default Playwright browser sessions in %s mode", async mode => {
     mocks.wrap.mockResolvedValue({ kind: "argv", argv: ["node"], env: {}, release: mocks.release });
     const transport = new ProtectedMcpTransport({
       entry: { name: "browser", source: "test", config: { command: "npx", args: ["@playwright/mcp@latest", "--headless"] } },
@@ -42,6 +42,10 @@ describe("MCP async transport boundary", () => {
     await transport.start();
     if (process.platform !== "win32") expect(mocks.wrap).toHaveBeenCalledWith("'npx' '@playwright/mcp@latest' '--headless' '--isolated'", expect.anything());
     if (mode === "standard") expect(mocks.wrap.mock.calls[0][1].context.environment.PWTEST_SOCKETS_DIR).toBe("/tmp/em-runtime");
+    else {
+      expect(mocks.initialize).not.toHaveBeenCalled();
+      expect(mocks.wrap.mock.calls[0][1].context.environment.PWTEST_SOCKETS_DIR).toBeUndefined();
+    }
     await transport.close();
   });
   it("creates a unique explicit Windows profile and removes it on close", async () => {

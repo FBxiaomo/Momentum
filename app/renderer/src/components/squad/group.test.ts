@@ -1,0 +1,473 @@
+// @vitest-environment happy-dom
+import { act, createElement, Fragment } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { SquadApi, SquadChange, SquadMessage } from "@shared/squad";
+import { groupRoster, type GroupMember, type SquadModel, type SquadSettings } from "@shared/squad-team";
+import { uiI18n, uiText } from "../../lib/i18n";
+import { useSettingsStore } from "../../stores/settings-store";
+import { useTabStore } from "../../stores/tab-store";
+import { ConfirmHost } from "../ui/ConfirmDialog";
+import SquadPage from "./SquadPage";
+import { addressMember, groupChoices, mentionAt, newMember } from "./group-members";
+import { delegateToSquad, openSquad, useSquad } from "./state";
+
+const providers = ["Nvidia", "超算互联网Free", "超算互联网Token Plan", "Open Design"];
+const names = ["Kimi K3.1 Pro", "GLM 5.3 Flash", "DeepSeek V4.1 Flash", "DeepSeek V4.1 Flash ECO"];
+const catalog = names.map((modelName, i): SquadModel => ({
+  provider: "custom-" + (1000000 + i), model: "physical-" + i, route: String(i).repeat(64),
+  modelName, host: "fixture.invalid", priced: false,
+}));
+const configs = Object.fromEntries(catalog.map((item, i) => [item.provider, {
+  id: item.provider, name: providers[i]!, model: item.model, models: [item.model], presetId: "custom", apiKey: "", createdAt: i,
+}]));
+const primary = catalog[3]!;
+const data = { current: primary.provider, configs };
+const choices = groupChoices(catalog, data);
+const lead = newMember(choices[3]!, []);
+const second = newMember(choices[1]!, [lead]);
+const folders = [{ key: "e".repeat(64), name: "Squad", path: "root/Squad" },
+  { key: "c".repeat(64), name: "Project", path: "root/Project", projectId: "p" }];
+const listeners = new Set<(event: SquadChange) => void>();
+let rows: SquadMessage[];
+let settings: SquadSettings;
+let root: Root, screen: HTMLDivElement;
+let api: Pick<SquadApi, "settings" | "room" | "onChanged" | "commit" | "preview" | "catalog" | "workspaces" | "openWorkspace" | "questions" | "questionPage">;
+const onProviders = vi.fn();
+const onProject = vi.fn();
+const render = (active = true) => createElement(Fragment, null, createElement(ConfirmHost),
+  createElement(SquadPage, { active, onProviders, onProject }));
+function emit(event: SquadChange) { for (const listener of listeners) listener(event); }
+function roster(members: GroupMember[]) {
+  settings = { team: groupRoster(members), version: crypto.randomUUID() };
+  emit({ kind: "settings" });
+}
+const get = <T extends HTMLElement = HTMLButtonElement>(selector: string) => {
+  const item = document.querySelector<T>(selector);
+  expect(item, selector).not.toBeNull();
+  return item!;
+};
+const click = async (selector: string) => act(async () => get(selector).click());
+const input = () => get<HTMLTextAreaElement>(".chat-input");
+async function type(text: string, element: HTMLTextAreaElement | HTMLInputElement = input()) {
+  const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(prototype.prototype, "value")!.set!.call(element, text);
+    element.setSelectionRange(text.length, text.length);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function key(key: string, options?: KeyboardEventInit) {
+  await act(async () => { input().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...options })); });
+}
+const send = ".send-btn";
+const manage = '.qh-actions > [aria-haspopup="dialog"]';
+const permission = ".permission-mode-trigger";
+const mode = (index: number) => ".permission-mode-menu button:nth-child(" + index + ")";
+const menu = ".group-recipients";
+
+beforeEach(async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await uiI18n.changeLanguage("zh-CN");
+  useSettingsStore.setState({ apiProviders: data, chatPermissionMode: "standard", glowEffect: "off" });
+  useTabStore.setState({ tabs: [], activeTabId: null });
+  useSquad.setState({ view: { mode: "group" }, dialog: undefined });
+  rows = [];
+  settings = { version: null, team: null };
+  api = {
+    settings: async () => settings,
+    room: async page => ({ items: rows.slice().reverse().slice(page * 30, page * 30 + 30).reverse(), more: rows.length > (page + 1) * 30 }),
+    catalog: async () => catalog, workspaces: async () => folders, openWorkspace: vi.fn(async () => {}),
+    preview: async () => [],
+    questions: async text => ({ items: rows.filter(row => row.text.includes(text)).map(row => ({
+      id: row.sequence!, text: row.text, timestamp: row.createdAt,
+    })), more: false }),
+    questionPage: async id => Math.floor((rows.length - id) / 30),
+    onChanged: callback => { listeners.add(callback); return () => { listeners.delete(callback); }; },
+    commit: vi.fn<SquadApi["commit"]>(async command => {
+      if (command.kind === "members") roster(command.members);
+      if (command.kind === "chat") {
+        if (command.initial) roster(command.initial);
+        rows = [...rows, { id: command.id, text: command.text, receipts: [], createdAt: Date.now(), sequence: rows.length + 1 }];
+        emit({ kind: "message" });
+      }
+    }),
+  };
+  vi.stubGlobal("electronAPI", { squad: api, platform: "win32" });
+  screen = document.createElement("div");
+  document.body.append(screen);
+  root = createRoot(screen);
+  await act(async () => root.render(render()));
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  screen.remove();
+  expect(listeners.size).toBe(0);
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});
+
+it("opens straight into chat, uses the configured default, keeps IME and multiline edits, and never offers tasks or budgets", async () => {
+  await act(async () => { openSquad({ mode: "tasks" }); delegateToSquad({ kind: "direct" }); });
+  expect(useSquad.getState()).toMatchObject({ view: { mode: "group" }, dialog: undefined });
+  expect(screen.querySelectorAll(".qh-actions > button")).toHaveLength(3);
+  expect(screen.textContent).not.toMatch(/预算|团队协作|新建任务|custom-/);
+  expect(get(menu).title).toContain("Open Design / DeepSeek V4.1 Flash ECO");
+  expect(api.commit).not.toHaveBeenCalled();
+  await type("写下说明");
+  await key("Enter", { isComposing: true });
+  await key("Enter", { shiftKey: true });
+  expect(api.commit).not.toHaveBeenCalled();
+  await key("Enter");
+  expect(api.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    kind: "chat", version: null, initial: [lead], execution: { mode: "standard", workspace: folders[0]!.key },
+  }));
+  expect(input().value).toBe("");
+  expect(get(".msg-bubble-user").textContent).toContain("写下说明");
+});
+
+it("adds a model in one click, supports @ keyboard selection, and shows provider names and marks rather than routing ids", async () => {
+  await click(manage);
+  expect(document.querySelectorAll(".group-picker img")).toHaveLength(4);
+  expect(get(".group-picker").textContent).not.toMatch(/custom-|预算/);
+  for (const name of providers) expect(get(".group-picker").textContent).toContain(name);
+  await type("GLM", get<HTMLInputElement>(".group-picker input[type=search]"));
+  await click(".group-choices button");
+  expect(settings.team?.members.map(member => member.name)).toEqual([lead.name, second.name]);
+  expect(api.commit).toHaveBeenCalledExactlyOnceWith({ kind: "members", version: null, members: [lead, second] });
+  await click(manage);
+  await type("@");
+  await key("ArrowDown");
+  await key("Enter");
+  expect(input().value).toBe("@GLM ");
+  await type("@GLM 写下说明");
+  expect(get(menu).title).toContain("超算互联网Free / GLM 5.3 Flash");
+  await click(send);
+  expect(api.commit).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "chat", text: "@GLM 写下说明" }));
+});
+
+it("invites and addresses a configured model straight from the composer without submitting the draft", async () => {
+  await type("帮忙看一下 @Nvi");
+  const option = get("[data-invite]");
+  expect(option.textContent).toContain("Nvidia");
+  expect(option.textContent).toContain("Kimi K3.1 Pro");
+  expect(document.querySelector(".group-notice")).toBeNull();
+  await key("Enter");
+  expect(input().value).toBe("帮忙看一下 @Kimi ");
+  expect(api.commit).toHaveBeenCalledExactlyOnceWith({ kind: "members", version: null,
+    members: [lead, newMember(choices[0]!, [lead])] });
+  expect(get(menu).title).toContain("Nvidia");
+  expect(document.querySelector(".group-notice")).toBeNull();
+  expect(get(send).disabled).toBe(false);
+  await key("Enter");
+  expect(api.commit).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "chat", text: "帮忙看一下 @Kimi" }));
+});
+
+it("preserves edits made while adding a member and leaves a failed invitation unsent", async () => {
+  let finish!: () => void;
+  api.commit = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+  await type("@Kimi");
+  await key("Enter");
+  await type("继续输入");
+  await act(async () => finish());
+  expect(input().value).toBe("继续输入");
+  api.commit = vi.fn(async () => { throw Error("SQUAD_CONFLICT"); });
+  await type("@Kimi");
+  await key("Enter");
+  expect(get(".group-notice").textContent).toContain(uiText("squad.conflict"));
+  expect(input().value).toBe("@Kimi");
+  expect(get(send).disabled).toBe(true);
+  expect(rows).toHaveLength(0);
+});
+
+it("retains the draft and blocks a silently changed recipient, including a change while the tab is inactive", async () => {
+  await type("Private draft");
+  await act(async () => root.render(render(false)));
+  expect(listeners.size).toBe(0);
+  roster([second]);
+  await act(async () => root.render(render()));
+  expect(input().value).toBe("Private draft");
+  expect(screen.textContent).toContain(uiText("squad.teamChanged"));
+  expect(get(send).disabled).toBe(true);
+  await key("Enter");
+  expect(api.commit).not.toHaveBeenCalled();
+  await click(".group-notice button");
+  expect(get(send).disabled).toBe(false);
+  await type("@Unknown 整理文档");
+  await key("Enter");
+  expect(api.commit).not.toHaveBeenCalled();
+});
+
+it("changes the generated nickname with the model but keeps a member's chosen nickname", async () => {
+  await click(manage);
+  const switcher = '.group-picker-member [aria-label="' + uiText("squad.switchModel") + '"]';
+  await click(switcher);
+  await click(".group-choices button");
+  expect(settings.team?.members[0]?.name).toBe("Kimi");
+  await click('.group-picker-member [aria-label="' + uiText("squad.rename", { name: "Kimi" }) + '"]');
+  await type("小川", get<HTMLInputElement>(".group-rename input"));
+  await click('.group-rename [type="submit"]');
+  expect(settings.team?.members[0]?.name).toBe("小川");
+  await click(switcher);
+  await click(".group-choices button");
+  expect(settings.team?.members[0]).toMatchObject({ name: "小川", provider: second.provider });
+  expect(get(".group-picker-member").textContent).toContain("超算互联网Free");
+});
+
+it("does not revive earlier full access after switching the first recipient away and back", async () => {
+  await act(async () => roster([lead, second]));
+  await click(permission);
+  await click(mode(4));
+  const confirm = Array.from(document.querySelectorAll("button")).find(item =>
+    item.textContent === uiText("ui.permission-confirmation.confirmFullAccess"));
+  await act(async () => confirm!.click());
+  expect(get(permission).textContent).toContain(uiText("ui.ChatInput.fullAccess"));
+  await type("@G");
+  expect(document.querySelector(".group-recipient-menu")).not.toBeNull();
+  expect(document.querySelector(".group-notice")).toBeNull();
+  await key("Enter");
+  expect(input().value).toBe("@GLM ");
+  expect(get(permission).textContent).toContain(uiText("ui.ChatInput.standard"));
+  await type("写入内容");
+  await key("Enter");
+  expect(api.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    execution: { mode: "standard", workspace: folders[0]!.key },
+  }));
+});
+
+it("requires confirmation for full access, resets it on project change and sends the selected folder and permission", async () => {
+  await click(permission);
+  expect(document.querySelectorAll(".permission-mode-option")).toHaveLength(4);
+  await click(mode(4));
+  expect(get(permission).textContent).toContain(uiText("ui.ChatInput.standard"));
+  const confirm = Array.from(document.querySelectorAll("button")).find(item =>
+    item.textContent === uiText("ui.permission-confirmation.confirmFullAccess"));
+  await act(async () => confirm!.click());
+  expect(get(permission).textContent).toContain(uiText("ui.ChatInput.fullAccess"));
+  await click(".group-folder");
+  await click('.group-workspaces [role="menuitemradio"]:nth-of-type(2)');
+  expect(get(permission).textContent).toContain(uiText("ui.ChatInput.standard"));
+  await click(permission);
+  await click(mode(1));
+  await type("查看项目");
+  await click(send);
+  expect(api.commit).toHaveBeenCalledWith(expect.objectContaining({ execution: { mode: "readonly", workspace: folders[1]!.key } }));
+});
+
+it("renders history with Markdown, quotes, folded activity, current provider names and no raw IDs or amounts", async () => {
+  const id = crypto.randomUUID();
+  rows = [{ id, text: "**已写入**", createdAt: Date.now(), receipts: [],
+    speaker: { name: lead.name, role: "lead", model: lead.model, provider: lead.provider, responseModel: "raw-id",
+      actions: [{ tool: "write", state: "ok", label: "readme.txt" }] } }];
+  await act(async () => { emit({ kind: "message" }); });
+  expect(get(".msg-conclusion strong").textContent).toBe("已写入");
+  expect(get(".msg-assistant-identity").textContent).toContain("Open Design");
+  expect(screen.textContent).not.toMatch(/custom-|raw-id|费用|预算/);
+  await click(".execution-process-toggle");
+  expect(get(".group-execution").textContent).toContain("readme.txt");
+  await act(async () => get(".group-message").focus());
+  await click('[aria-label="' + uiText("squad.quote") + '"]');
+  expect(input().value).toBe("@" + lead.name + " ");
+  expect(get(".mlin-reply-excerpt").textContent).toContain("已写入");
+  await type("继续");
+  await click(send);
+  expect(api.commit).toHaveBeenCalledWith(expect.objectContaining({ quote: id }));
+});
+
+it("shows the failing provider inline and recontacts only that member without restoring full access", async () => {
+  const id = crypto.randomUUID();
+  rows = [{ id: crypto.randomUUID(), text: "", local: true, createdAt: Date.now(), receipts: [], failure: {
+    ...second, runId: id, role: "maker", callId: crypto.randomUUID(), phase: "answer", problem: "request",
+    reason: "rate_limit", original: "@所有人 比较两个方案", mode: "full", workspace: folders[0]!.key,
+  } }];
+  await act(async () => { roster([lead, second]); emit({ kind: "message" }); });
+  expect(get(".group-failure").textContent).toContain(uiText("squad.reason.rate_limit"));
+  expect(get(".msg-assistant-identity").textContent).toContain("超算互联网Free");
+  await click(".group-failure button");
+  expect(api.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    kind: "chat", text: "@" + second.name + " " + uiText("squad.retryReview"), quote: id,
+    execution: { workspace: folders[0]!.key, mode: "readonly" },
+  }));
+});
+
+it("can repair the exact failing member from legacy history and keeps interrupted files visible", async () => {
+  const id = crypto.randomUUID();
+  const action = { tool: "write", label: "index.html", state: "ok" } as const;
+  rows = [{ id, text: "@所有人 创建房间", createdAt: Date.now(), receipts: [], turn: {
+    id, status: "paused", names: [lead.name, second.name], problem: "request",
+    spent: { tokens: 0, usd: 0, unknown: true, estimated: true },
+    failures: [{ ...second, role: "maker", callId: crypto.randomUUID(), phase: "answer", problem: "request" }],
+  } }, { id: crypto.randomUUID(), text: "", receipts: [], createdAt: Date.now(),
+    speaker: { ...lead, role: "lead", actions: [action], interrupted: true },
+    files: [{ workspace: folders[0]!.key, path: "index.html", bytes: 42, previewable: true }] }];
+  await act(async () => { roster([lead, second]); emit({ kind: "message" }); });
+  expect(get(".group-failure").textContent).toContain(uiText("squad.reason.request"));
+  expect(get(".msg-assistant-identity").textContent).toContain(second.name);
+  expect(get(".squad-file-card").textContent).toContain("index.html");
+  expect(get(".execution-process-toggle").textContent).toContain(uiText("squad.interruptedActions", { count: 1 }));
+  await click(".group-failure button:nth-child(2)");
+  expect(get(".group-picker-member[data-replacing]").textContent).toContain(second.name);
+  expect(get<HTMLInputElement>(".group-picker input[type=search]").placeholder).toBe(uiText("squad.searchReplace"));
+  expect(api.commit).not.toHaveBeenCalled();
+});
+
+it("keeps a coordinator contact suggestion editable until explicitly sent", async () => {
+  rows = [{ id: crypto.randomUUID(), text: "请确认", createdAt: Date.now(), receipts: [], speaker: {
+    ...lead, role: "lead", contact: { to: second.name, ask: "完成了吗？" },
+  } }];
+  await act(async () => { roster([lead, second]); emit({ kind: "message" }); });
+  await click(".group-contact");
+  expect(input().value).toBe("@" + second.name + " 完成了吗？");
+  expect(api.commit).not.toHaveBeenCalled();
+  await key("Enter");
+  expect(api.commit).toHaveBeenCalledWith(expect.objectContaining({ kind: "chat", text: input().defaultValue || "@" + second.name + " 完成了吗？" }));
+});
+
+it("keeps an in-flight quote scoped to the active audience and sends the recipient snapshot", async () => {
+  const id = crypto.randomUUID();
+  rows = [{ id, text: "@所有人 开始", createdAt: Date.now(), receipts: [], turn: {
+    id, names: [lead.name, second.name], status: "running", spent: { tokens: 9, usd: 0, unknown: true, estimated: true },
+  } }];
+  await act(async () => { roster([lead, second]); emit({ kind: "message" }); });
+  await act(async () => get(".group-message").focus());
+  await click('[aria-label="' + uiText("squad.quote") + '"]');
+  expect(screen.textContent).not.toContain(uiText("squad.teamChanged"));
+  await type("换成夜景");
+  await key("Enter");
+  expect(api.commit).toHaveBeenCalledWith(expect.objectContaining({
+    kind: "interject", runId: id, quote: id, audience: [lead.name, second.name],
+  }));
+  await type("@" + second.name + " 只问你");
+  await key("Enter");
+  expect(api.commit).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "interject", audience: [second.name] }));
+});
+
+it("keeps stop accessible while typing a follow-up, disables permission changes, and displays the streamed draft", async () => {
+  const id = crypto.randomUUID();
+  rows = [{ id, text: "Go", createdAt: Date.now(), receipts: [], turn: {
+    id, names: [lead.name], status: "running", spent: { tokens: 9, usd: 0, unknown: true, estimated: true },
+  } }];
+  const primaryButton = get(send);
+  api.preview = async () => [{ id, text: "还在编辑", name: lead.name }];
+  await act(async () => { emit({ kind: "message" }); });
+  expect(screen.textContent).toContain("还在编辑");
+  expect(get(".send-btn.is-stop")).toBe(primaryButton);
+  expect(primaryButton.dataset.running).toBe("true");
+  await type("下一条");
+  await key("Enter");
+  expect(api.commit).toHaveBeenCalledWith(expect.objectContaining({ kind: "interject", runId: id, delivery: "steer", text: "下一条" }));
+  expect(input().value).toBe("");
+  await type("排队处理");
+  await key("Enter", { ctrlKey: true });
+  expect(api.commit).toHaveBeenCalledWith(expect.objectContaining({ kind: "interject", runId: id, delivery: "queue", text: "排队处理" }));
+  await type("草稿");
+  expect(get(permission).disabled).toBe(true);
+  await click(".send-btn.is-stop");
+  expect(api.commit).toHaveBeenLastCalledWith({ kind: "stop", id });
+  expect(input().value).toBe("草稿");
+});
+
+it.each(["zh-CN", "en"])("labels truncated replies once, including older interruptions, in %s", async locale => {
+  await act(async () => { await uiI18n.changeLanguage(locale); roster([lead]); });
+  const id = crypto.randomUUID();
+  const turn = { id, names: [lead.name], status: "paused", problem: "truncated",
+    spent: { tokens: 99, usd: 0, unknown: true, estimated: false } } as const;
+  const question = { id, text: "Scene", createdAt: Date.now(), receipts: [] };
+  const action = { tool: "ls", label: ".", state: "ok" } as const;
+  rows = [{ ...question, turn: { ...turn, names: [lead.name], interruptedActions: [action] } }];
+  await act(async () => emit({ kind: "message" }));
+  expect(get(".group-issue").textContent).toBe(uiText("squad.outputLimit"));
+  await click(".execution-process-toggle");
+  expect(get(".group-execution li").dataset.state).toBe("ok");
+  const answer: SquadMessage = { id: crypto.randomUUID(), text: "Partial scene", createdAt: Date.now(), receipts: [],
+    speaker: { ...lead, role: "lead", truncated: true, actions: [action] } };
+  rows = [{ ...question, turn: { ...turn, names: [lead.name], hasTruncatedReply: true } }, answer];
+  await act(async () => emit({ kind: "message" }));
+  expect(screen.querySelectorAll(".group-issue")).toHaveLength(1);
+  expect(get(".group-issue").textContent).toBe(uiText("squad.partialReply"));
+  expect(screen.textContent).not.toContain(uiText("squad.noReply"));
+  await act(async () => get(".group-message:last-of-type").focus());
+  await click('.group-message:last-of-type [aria-label="' + uiText("squad.quote") + '"]');
+  expect(input().value).toBe("@" + lead.name + " ");
+  expect(get(".mlin-reply-excerpt").textContent).toContain("Partial scene");
+  rows = [rows[0]!, { ...answer, text: "" }];
+  await act(async () => emit({ kind: "message" }));
+  expect(get(".group-issue").textContent).toBe(uiText("squad.outputLimit"));
+  expect(screen.querySelector(".group-message:last-of-type .msg-conclusion")).toBeNull();
+});
+
+it("retains visible text and a stop control while the model resumes", async () => {
+  const id = crypto.randomUUID();
+  rows = [{ id, text: "Go", createdAt: Date.now(), receipts: [], turn: {
+    id, names: [lead.name], status: "running", spent: { tokens: 9, usd: 0, unknown: true, estimated: true },
+  } }];
+  api.preview = async () => [{ id, text: "已完成第一步", name: lead.name, continuing: true }];
+  await act(async () => emit({ kind: "message" }));
+  expect(screen.textContent).toContain("已完成第一步");
+  expect(get(".group-thinking").textContent).toBe(uiText("squad.continuing"));
+  await click(".send-btn.is-stop");
+  expect(api.commit).toHaveBeenCalledExactlyOnceWith({ kind: "stop", id });
+});
+
+it("keeps interrupted older messages readable without showing inactive budget settings", async () => {
+  const id = crypto.randomUUID();
+  rows = [{ id, text: "原消息", createdAt: Date.now(), receipts: [], turn: {
+    id, names: [lead.name], status: "paused", problem: "budget", spent: { tokens: 1, usd: 2, unknown: false, estimated: true },
+  } }];
+  await act(async () => emit({ kind: "message" }));
+  expect(screen.textContent).toContain("原消息");
+  expect(get(".group-issue").textContent).toBe(uiText("squad.noReply"));
+  expect(screen.textContent).not.toMatch(/预算|费用|额度|委派/);
+});
+
+it("keeps the selected coordinator independent of mention order and replaces leading names with Chinese punctuation", async () => {
+  await act(async () => roster([lead, second]));
+  await type("@GLM、@DeepSeek：改一下");
+  expect(get(menu).title).toContain(uiText("squad.allHelp", { name: lead.name }));
+  await click(menu);
+  await click(".group-recipient-menu [role=option]");
+  expect(input().value).toBe("@DeepSeek 改一下");
+  expect(get(menu).title).not.toContain("GLM");
+});
+
+it("finds and focuses an earlier question that is outside the loaded page", async () => {
+  rows = Array.from({ length: 66 }, (_, index) => ({
+    id: crypto.randomUUID(), createdAt: Date.now(), receipts: [], sequence: index + 1, text: "old-item-" + (index + 1),
+  }));
+  await act(async () => { emit({ kind: "message" }); });
+  expect(screen.querySelectorAll(".group-message")).toHaveLength(30);
+  await click(".qh-trigger-btn");
+  await type("old-item-2", get<HTMLInputElement>("input[placeholder]"));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 180)); });
+  const result = Array.from(document.querySelectorAll("button")).find(button => button.textContent?.endsWith("old-item-2"));
+  await act(async () => result!.click());
+  expect(get("[data-highlighted] .msg-bubble-user").textContent).toBe("old-item-2");
+  await click(".new-msg-bubble");
+  expect(get(".group-message:last-child").textContent).toContain("old-item-66");
+});
+
+it("handles collisions, fullwidth mentions, addresses and email safely", () => {
+  expect(newMember(choices[2]!, [lead]).name).toBe(lead.name + "2");
+  expect(mentionAt("hi a@b", 6)).toBeUndefined();
+  expect(mentionAt("name@work.test", 14)).toBeUndefined();
+  expect(addressMember("@A @B hello", "C")).toBe("@C hello");
+  expect(addressMember("  ＠甲，@乙：你好", "丙")).toBe("@丙 你好");
+  expect(addressMember("给 ＠阿 参考", "阿宏", mentionAt("给 ＠阿 参考", 4))).toBe("给 @阿宏 参考");
+});
+
+it("prepares the original quoted goal with the same recipients and waits for explicit send", async () => {
+  const id = crypto.randomUUID(), goal = crypto.randomUUID();
+  await act(async () => {
+    roster([lead,second]);
+    rows = [{ id, text: "@所有人 嗯哼", quote: "改造海边房间", receipts: [], createdAt: Date.now(),
+      turn: { id, status: "done", names: [lead.name,second.name], quotedGoalId: goal,
+        workspace: folders[0]!.key, spent: { tokens: 10, usd: 0, estimated: false, unknown: true } } }];
+    emit({ kind: "message" });
+  });
+  await click(".group-notice button");
+  expect(input().value).toBe("@"+lead.name+" @"+second.name+" 执行");
+  expect(api.commit).not.toHaveBeenCalled();
+  await click(send);
+  expect(api.commit).toHaveBeenCalledWith(expect.objectContaining({ kind:"chat", quote:goal }));
+});

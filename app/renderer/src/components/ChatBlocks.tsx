@@ -1,3 +1,4 @@
+import { SubagentGlyph } from "./ui/SubagentIcon";
 import { isFullAccessRequiredBlock, isQuietSystemProtectionBlock, toolResultText } from "../lib/tool-result-text";
 import { diffBody, toolPresentation, type ToolPresentation } from "@shared/tool-presentation";
 import { appText } from "../lib/i18n";
@@ -9,6 +10,7 @@ import { ThinkingIcon } from "./ThinkingIcon";
 import { knowledgeToolLabel } from "./tool-activity";
 import { useCodeToolDisclosure } from "./code-tool-disclosure";
 import { useFoldBody } from "./ui/useFoldBody";
+import { useIndicatorTransition } from "./ui/useIndicatorTransition";
 import type { StreamEntry } from "./StreamPanel";
 import { inferLang, tokenizeLines } from "../lib/diff-highlight";
 import { MARKDOWN_PROSE_CLASS, renderMarkdownToHtml } from "../lib/markdown";
@@ -16,9 +18,7 @@ import { ChatDiagram } from "./ChatDiagram";
 import { ChatHtmlPreview } from "./ChatHtmlPreview";
 import { PlainFenceBlock } from "./PlainFenceBlock";
 import { fadeTailChars, splitTailText, TAIL_FADE_CHARS } from "../lib/tail-fade";
-import { useTabStore } from "../stores/tab-store";
-import { useViewerStore } from "../stores/viewer-store";
-import { isImagePath } from "@shared/image-files";
+import { ProjectHtmlContext, useProjectFile } from "./project-file-context";
 import { intentFromInput } from "@shared/tool-intent";
 import { followDecision } from "./chat-utils";
 import type { NestedToolCalls } from "@shared/nested-calls";
@@ -76,7 +76,7 @@ function toolIconPaths(name: string): JSX.Element | null {
     case "ls": return (<path d="M20 20a2 2 0 002-2V8a2 2 0 00-2-2h-7.9a2 2 0 01-1.69-.9L9.6 3.9A2 2 0 007.93 3H4a2 2 0 00-2 2v13a2 2 0 002 2z"/>);
     // agent 类(bot)
     case "task": case "create_agent_template": case "list_agents": case "read_agent_log": case "stop_agent":
-      return (<><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></>);
+      return <SubagentGlyph />;
     // 知识/技能(wrench)
     case "memory": case "experience": case "learn": case "search_experiences": case "use_skill": case "manage_skill":
     case "import_skill": case "import_mcp_server":
@@ -319,6 +319,7 @@ const CodeBlock = memo(function CodeBlock({ language, children, preview, diagram
   useUiLocale();
   const [copied, setCopied] = useState(false);
   const [previewing, setPreviewing] = useState(false);
+  const openHtml = useContext(ProjectHtmlContext);
   const [expanded, setExpanded] = useState(false);
   const workView = useContext(WorkView);
   const handleCopy = () => {
@@ -348,7 +349,7 @@ const CodeBlock = memo(function CodeBlock({ language, children, preview, diagram
           <span className="text-text-muted tabular-nums">{uiText("workChat.codeLines", { count: lines })}</span>
         </button> : <span className="text-text-muted tracking-wider" style={{ fontSize: "var(--text-caption)" }}>{language || "TEXT"}</span>}
         <div className="flex items-center gap-3" style={{ fontSize: "var(--text-caption)" }}>
-          {preview && <button type="button" className="text-accent hover:underline" onClick={() => setPreviewing(true)}>{uiText("chatHtmlPreview.open")}</button>}
+          {preview && <button type="button" className="text-accent hover:underline" onClick={() => openHtml ? openHtml(children) : setPreviewing(true)}>{uiText("chatHtmlPreview.open")}</button>}
           <button type="button" onClick={handleCopy} className="text-text-secondary hover:text-text-primary transition-colors">
             {copied ? uiText("common.copied") : uiText("common.copy")}
           </button>
@@ -572,6 +573,7 @@ export function TextBlockView({ block, streaming, tail }: { block: TextBlock; st
 
 function ThinkingBlockView({ block, active, initiallyExpanded = false }: { block: ThinkingBlock; active?: boolean; initiallyExpanded?: boolean }): JSX.Element {
   useUiLocale();
+  const spinner = useIndicatorTransition(active ? "thinking" : null);
   // Thinking never opens by itself: execution status is the live indicator; readers opt in per block.
   const [open, setOpen] = useState(initiallyExpanded);
   const { bodyMounted, toggle: toggleFold } = useFoldBody(open, setOpen);
@@ -630,11 +632,14 @@ function ThinkingBlockView({ block, active, initiallyExpanded = false }: { block
           style={{ fontSize: "var(--text-caption)" }}
         >{uiText("ui.ChatBlocks.thinking")}</span>
         {/* 思考中指示:active(流式尾块)时转圈——原「…」三点换更明确的活动反馈 */}
-        {active && (
-          <svg className="animate-spin text-accent" width="12" height="12" viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" opacity="0.25" />
-            <path d="M14 8a6 6 0 00-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          </svg>
+        {spinner.shown && (
+          <span ref={spinner.ref} className="activity-indicator" data-mode="thinking"
+            data-exiting={spinner.exiting ? "" : undefined} aria-hidden="true">
+            <svg className="animate-spin text-accent" width="12" height="12" viewBox="0 0 16 16" fill="none">
+              <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" opacity="0.25" />
+              <path d="M14 8a6 6 0 00-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          </span>
         )}
         {/* 折叠箭头在文字右侧:展开时常显 ▼(向下),折叠态 hover 才出现 >(提示可展开) */}
         <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary motion-surface ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
@@ -1008,6 +1013,7 @@ function toolDetailLabel(item: ToolItem): string | null {
 
 function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: ToolItem; streaming?: boolean; initiallyExpanded?: boolean }): JSX.Element {
   useUiLocale();
+  const showFile = useProjectFile();
   const isDiffResult = (item.presentation ?? toolPresentation(item.result))?.kind === "edit_diff";
   const visualError = isToolFailure(item);
   const [inputChoice, setShowInput] = useCodeToolDisclosure("tool", item.id);
@@ -1049,15 +1055,9 @@ function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: 
   const toolIntent = showIntent ? (item.name === "call_mcp_tool" && typeof brokerIntent === "string"
     ? brokerIntent : intentFromInput(item.input)) : undefined;
 
-  // 打开文件：图片交给内置查看器（Monaco 打开二进制只会显示乱码），其余仍开编辑器 tab
   const openFile = (e: React.MouseEvent): void => {
     e.stopPropagation();
-    if (!filePath) return;
-    if (isImagePath(filePath)) {
-      void useViewerStore.getState().openImageFile(filePath);
-      return;
-    }
-    useTabStore.getState().openTab({ id: "", type: "file", title: baseName(filePath), filePath });
+    if (filePath) showFile(filePath, baseName(filePath));
   };
 
   const contentErr = item.resultError;
@@ -1248,6 +1248,7 @@ export function ChatBlockView({ block, streaming, isStreamingTail, initiallyExpa
  *  read/bash 路径/命令显示在标题行;其他显示结果 */
 function ToolResultOnlyView({ block }: { block: ToolResultOnlyBlock }): JSX.Element | null {
   useUiLocale();
+  const showFile = useProjectFile();
   // 工具调用本身被过滤时，共同底线拦截也保持安静；Agent 侧仍收到原始 error。
   if (isQuietSystemProtectionBlock(block.content, block.isError, block.presentation)) return null;
   if (isFullAccessRequiredBlock(block.content, block.isError, block.presentation)) {
@@ -1272,7 +1273,7 @@ function ToolResultOnlyView({ block }: { block: ToolResultOnlyBlock }): JSX.Elem
     <div className={`mt-1.5 mb-1 rounded-[var(--radius-lg)] border overflow-hidden ${block.isError ? "border-danger-border" : "border-border"}`}>
       <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-surface-alt text-text-muted uppercase tracking-wider font-semibold border-b border-border" style={{ fontSize: "var(--text-caption)" }}>
         <span className="shrink-0">{label}</span>
-        {block.imagePath && <button type="button" className="normal-case font-mono text-[var(--color-link)] hover:underline" title={block.imagePath} onClick={() => { void useViewerStore.getState().openImageFile(block.imagePath!); }}>{baseName(block.imagePath)}</button>}
+        {block.imagePath && <button type="button" className="normal-case font-mono text-[var(--color-link)] hover:underline" title={block.imagePath} onClick={() => { showFile(block.imagePath!, baseName(block.imagePath!)); }}>{baseName(block.imagePath)}</button>}
         {block.durationMs !== undefined && <span className="normal-case font-normal tabular-nums" title={uiText("pi.toolDuration")}>{(block.durationMs / 1000).toFixed(1)}s</span>}
         {summary && (
           <span className="normal-case tracking-normal font-normal text-text-secondary font-mono truncate">{summary}</span>

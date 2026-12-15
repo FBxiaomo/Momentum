@@ -1,0 +1,13 @@
+@media (prefers-reduced-motion: no-preference) {
+  .cat-body { transform-origin: 86px 134px; animation: cat-breathe 4.3s ease-in-out infinite; }
+  .cat-tail { transform-origin: 113px 119px; animation: cat-swish 4.8s ease-in-out infinite; }
+  .cat-eye > path { transform-origin: 0 0; animation: cat-blink 6.3s linear infinite; }
+  [data-cat="ember"] .cat-tail { animation-duration: 3.1s; }
+  [data-cat="cloud"] .cat-body { animation-duration: 5.6s; }
+}
+@keyframes cat-breathe { 50% { transform:scale(.995,1.018); } }
+@keyframes cat-swish { 30% { transform:rotate(-11deg); } 78% { transform:rotate(7deg); } }
+@keyframes cat-blink {
+  0%,23%,26.6%,76%,79.6%,82%,85.6%,100% { transform:none; }
+  24.6%,77.6%,83.6% { transform:scaleY(.16); }
+}

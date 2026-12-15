@@ -17,9 +17,6 @@ export interface GlowColorGroup {
   isBuiltin?: boolean;
 }
 
-/** 内置默认组 id(亮/暗各一) */
-export const BUILTIN_GLOW_GROUP_LIGHT_ID = "glow-builtin-light";
-export const BUILTIN_GLOW_GROUP_DARK_ID = "glow-builtin-dark";
 /** 内置默认状态流光组 id(亮/暗各一) */
 export const BUILTIN_STATUS_GROUP_LIGHT_ID = "status-builtin-light";
 export const BUILTIN_STATUS_GROUP_DARK_ID = "status-builtin-dark";
@@ -29,22 +26,10 @@ export function newGlowGroupId(): string {
   return `g${Date.now()}`;
 }
 
-/** 内置默认光效组(代码常量,不落盘;原状态栏流光配色,光效功能前方案) */
-export const BUILTIN_GLOW_GROUPS = {
-  light: { id: BUILTIN_GLOW_GROUP_LIGHT_ID, name: "默认", colors: ["#7e5bef", "#9b7df4", "#b794f6", "#c084fc", "#df5a74"], isBuiltin: true },
-  dark: { id: BUILTIN_GLOW_GROUP_DARK_ID, name: "默认", colors: ["#a78bfa", "#b8a1fc", "#c084fc", "#8b5cf6", "#f472b6"], isBuiltin: true },
-} as const satisfies Record<string, GlowColorGroup>;
-
 /** 内置默认状态流光组(代码常量,不落盘) */
 export const BUILTIN_STATUS_GROUPS = {
   light: { id: BUILTIN_STATUS_GROUP_LIGHT_ID, name: "默认", colors: ["#7e5bef", "#9b7df4", "#b794f6", "#c084fc", "#df5a74"], isBuiltin: true },
   dark: { id: BUILTIN_STATUS_GROUP_DARK_ID, name: "默认", colors: ["#a78bfa", "#b8a1fc", "#c084fc", "#8b5cf6", "#f472b6"], isBuiltin: true },
-} as const satisfies Record<string, GlowColorGroup>;
-
-/** 第一版环绕流光配色(自定义 1 预置组):亮=品牌紫 #7e5bef / 暗=柔和紫 #a78bfa */
-export const V1_GLOW_GROUPS = {
-  light: { id: "glow-custom-v1", name: "自定义 1", colors: ["#7e5bef"] },
-  dark: { id: "glow-custom-v1-dark", name: "自定义 1", colors: ["#a78bfa"] },
 } as const satisfies Record<string, GlowColorGroup>;
 
 /** 旧版聊天字号级别(1-6)→ 百分比缩放(相对 14px 基准),仅用于老用户迁移 */
@@ -118,22 +103,8 @@ interface SettingsState {
   chatWidth: "compact" | "wide";
   /** 界面字号缩放系数(0.9~1.3,默认 1):统一控制 UI 骨架(文件列表/侧边栏/状态栏/设置页/会话列表等)文字 */
   uiFontScale: number;
-  /** 状态指示光效:输入卡片光效预设 */
+  /** 生成回复时的输入框微光 */
   glowEffect: import("../../../shared/glow-effect").GlowEffect;
-  /** 光效颜色模式:单色(solid)/多色(multi) */
-  glowColorMode: "solid" | "multi";
-  /** 光效单色(亮色模式) */
-  glowColorLight: string;
-  /** 光效单色(暗色模式) */
-  glowColorDark: string;
-  /** 多色流光分组(亮色模式;最多 5 组,单次启用一组) */
-  glowGroupsLight: GlowColorGroup[];
-  /** 多色流光分组(暗色模式) */
-  glowGroupsDark: GlowColorGroup[];
-  /** 当前启用的流光分组 id(亮色模式) */
-  activeGlowGroupLight: string;
-  /** 当前启用的流光分组 id(暗色模式) */
-  activeGlowGroupDark: string;
   /** Mint 状态文本样式:单色/流光 */
   statusTextStyle: "solid" | "shimmer";
   /** Mint 状态文本单色(亮色模式,与光效色独立) */
@@ -159,13 +130,6 @@ interface SettingsState {
   setUiFontScale: (scale: number) => void;
   setChatWidth: (mode: "compact" | "wide") => void;
   setGlowEffect: (v: import("../../../shared/glow-effect").GlowEffect) => void;
-  setGlowColorMode: (v: "solid" | "multi") => void;
-  setGlowColorLight: (v: string) => void;
-  setGlowColorDark: (v: string) => void;
-  setGlowGroupsLight: (v: GlowColorGroup[]) => void;
-  setGlowGroupsDark: (v: GlowColorGroup[]) => void;
-  setActiveGlowGroupLight: (v: string) => void;
-  setActiveGlowGroupDark: (v: string) => void;
   setStatusTextStyle: (v: "solid" | "shimmer") => void;
   setStatusColorLight: (v: string) => void;
   setStatusColorDark: (v: string) => void;
@@ -203,14 +167,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   chatFontScale: 1,
   uiFontScale: 1,
   chatWidth: "compact",
-  glowEffect: "orbit",
-  glowColorMode: "multi",
-  glowColorLight: "#7e5bef",
-  glowColorDark: "#4ade80",
-  glowGroupsLight: [BUILTIN_GLOW_GROUPS.light, V1_GLOW_GROUPS.light],
-  glowGroupsDark: [BUILTIN_GLOW_GROUPS.dark, V1_GLOW_GROUPS.dark],
-  activeGlowGroupLight: BUILTIN_GLOW_GROUP_LIGHT_ID,
-  activeGlowGroupDark: BUILTIN_GLOW_GROUP_DARK_ID,
+  glowEffect: "subtle",
   statusTextStyle: "shimmer",
   statusColorLight: "#7e5bef",
   statusColorDark: "#4ade80",
@@ -265,13 +222,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     applyChatWidth(mode);
   },
   setGlowEffect: (v) => { set({ glowEffect: v }); window.electronAPI?.settings?.set?.("glowEffect", v); },
-  setGlowColorMode: (v) => { set({ glowColorMode: v }); window.electronAPI?.settings?.set?.("glowColorMode", v); },
-  setGlowColorLight: (v) => { set({ glowColorLight: v }); window.electronAPI?.settings?.set?.("glowColorLight", v); },
-  setGlowColorDark: (v) => { set({ glowColorDark: v }); window.electronAPI?.settings?.set?.("glowColorDark", v); },
-  setGlowGroupsLight: (v) => { set({ glowGroupsLight: v }); window.electronAPI?.settings?.set?.("glowGroupsLight", v); },
-  setGlowGroupsDark: (v) => { set({ glowGroupsDark: v }); window.electronAPI?.settings?.set?.("glowGroupsDark", v); },
-  setActiveGlowGroupLight: (v) => { set({ activeGlowGroupLight: v }); window.electronAPI?.settings?.set?.("activeGlowGroupLight", v); },
-  setActiveGlowGroupDark: (v) => { set({ activeGlowGroupDark: v }); window.electronAPI?.settings?.set?.("activeGlowGroupDark", v); },
   setStatusTextStyle: (v) => { set({ statusTextStyle: v }); window.electronAPI?.settings?.set?.("statusTextStyle", v); },
   setStatusColorLight: (v) => { set({ statusColorLight: v }); window.electronAPI?.settings?.set?.("statusColorLight", v); },
   setStatusColorDark: (v) => { set({ statusColorDark: v }); window.electronAPI?.settings?.set?.("statusColorDark", v); },
@@ -316,14 +266,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           uiFontScale: settings.uiFontScale ?? 1,
           chatWidth: settings.chatWidth === "wide" ? "wide" : "compact",
           glowEffect: readGlowEffect(settings.glowEffect),
-          glowColorMode: (settings.glowColorMode as "solid" | "multi") ?? "multi",
-          glowColorLight: settings.glowColorLight ?? "#7e5bef",
-          glowColorDark: settings.glowColorDark ?? "#4ade80",
-          // 分组由主进程合并(内置常量 + 文件自定义组),空则用内置兜底
-          glowGroupsLight: settings.glowGroupsLight?.length ? settings.glowGroupsLight : [BUILTIN_GLOW_GROUPS.light, V1_GLOW_GROUPS.light],
-          glowGroupsDark: settings.glowGroupsDark?.length ? settings.glowGroupsDark : [BUILTIN_GLOW_GROUPS.dark, V1_GLOW_GROUPS.dark],
-          activeGlowGroupLight: settings.activeGlowGroupLight ?? BUILTIN_GLOW_GROUP_LIGHT_ID,
-          activeGlowGroupDark: settings.activeGlowGroupDark ?? BUILTIN_GLOW_GROUP_DARK_ID,
           statusTextStyle: (settings.statusTextStyle as "solid" | "shimmer") ?? "shimmer",
           statusColorLight: settings.statusColorLight ?? "#7e5bef",
           statusColorDark: settings.statusColorDark ?? "#4ade80",

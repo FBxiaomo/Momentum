@@ -28,7 +28,7 @@ export function broadcastEvent(channel: string, data: unknown, desktopData = dat
 }
 
 /** Composer state and local preview data can stay on the desktop. */
-export function broadcastDesktop(channel: string, data: unknown): void {
+export function broadcastDesktop(channel: string, data: unknown, audience?: (win: BrowserWindow) => boolean): void {
   const frame = channel === "agent:stream" ? data as DesktopFrame : undefined;
   const viewers = frame?.partial ? desktopAudience(frame.sessionId) : undefined;
   BrowserWindow.getAllWindows().forEach((win) => {
@@ -39,6 +39,7 @@ export function broadcastDesktop(channel: string, data: unknown): void {
     // 不兜的话异常会打断 forEach，排在后面的窗口也一起收不到事件。
     if (win.isDestroyed() || win.webContents.isDestroyed()) return;
     try {
+      if (audience && !audience(win)) return;
       const wc = win.webContents;
       if (viewers?.size && !viewers.has(wc.id)) return;
       if (!frame) { wc.send(channel, data); return; }

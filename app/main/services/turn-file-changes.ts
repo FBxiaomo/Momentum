@@ -63,11 +63,11 @@ function targetFor(root: string, relative: string): string {
 }
 
 /** A snapshot is usable only when it is a bounded UTF-8 ordinary file. */
-function snapshot(root: string, relative: string): Version | null {
+function snapshot(root: string, relative: string, limit = MAX_FILE_BYTES): Version | null {
   const target = targetFor(root, relative);
   const named = fs.lstatSync(target, { bigint: true, throwIfNoEntry: false });
   if (!named) return null;
-  if (!named.isFile() || named.nlink !== 1n || named.size > BigInt(MAX_FILE_BYTES)) throw new Error("文件无法安全记录");
+  if (!named.isFile() || named.nlink !== 1n || named.size > BigInt(limit)) throw new Error("文件无法安全记录");
   const real = fs.realpathSync.native(target);
   const rootReal = fs.realpathSync.native(root);
   const relativeReal = path.relative(rootReal, real);
@@ -77,7 +77,7 @@ function snapshot(root: string, relative: string): Version | null {
   const fd = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
   try {
     const actual = fs.fstatSync(fd, { bigint: true });
-    if (!actual.isFile() || actual.nlink !== 1n || actual.size > BigInt(MAX_FILE_BYTES) || actual.dev !== named.dev || actual.ino !== named.ino) throw new Error("文件已变化");
+    if (!actual.isFile() || actual.nlink !== 1n || actual.size > BigInt(limit) || actual.dev !== named.dev || actual.ino !== named.ino) throw new Error("文件已变化");
     const buffer = Buffer.allocUnsafe(Number(actual.size) + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -88,15 +88,15 @@ function snapshot(root: string, relative: string): Version | null {
     const bytes = buffer.subarray(0, length);
     const end = fs.fstatSync(fd, { bigint: true });
     const current = fs.lstatSync(target, { bigint: true });
-    if (bytes.length > MAX_FILE_BYTES || bytes.includes(0) || end.mtimeNs !== actual.mtimeNs
+    if (bytes.length > limit || bytes.includes(0) || end.mtimeNs !== actual.mtimeNs
       || current.dev !== actual.dev || current.ino !== actual.ino || current.mtimeNs !== actual.mtimeNs) throw new Error("文件已变化");
     const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     return { content, mode: Number(actual.mode & 0o777n) };
   } finally { fs.closeSync(fd); }
 }
 
-function trySnapshot(root: string, relative: string): Version | null | undefined {
-  try { return snapshot(root, relative); } catch { return undefined; }
+export function trySnapshot(root: string, relative: string, limit = MAX_FILE_BYTES): Version | null | undefined {
+  try { return snapshot(root, relative, limit); } catch { return undefined; }
 }
 
 async function makeStoredFile(file: CapturedFile, remaining: number): Promise<{ file: StoredFile; bytes: number }> {

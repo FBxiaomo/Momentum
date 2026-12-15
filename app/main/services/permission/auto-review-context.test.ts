@@ -23,6 +23,16 @@ describe("审查上下文：目标与动作", () => {
     expect(extractReviewContext(entries)?.userGoal).toBe("现在把结果导出到 D 盘的 reports 目录");
   });
 
+  it("只采集本轮 Pi 工具调用，不带上轮操作或模型推理", () => {
+    expect(extractReviewContext([
+      message("assistant", [{ type: "toolCall", name: "bash", arguments: { command: "old" } }]),
+      message("user", "export"),
+      message("assistant", [{ type: "thinking", thinking: "hidden" },
+        { type: "toolCall", name: "read", arguments: { path: "input" } },
+        { type: "toolCall", name: "write", arguments: { path: "output" } }]),
+    ])).toEqual({ userGoal: "export", recentActions: "read(input)、write(output)" });
+  });
+
   it("按执行顺序列出最近动作", () => {
     const entries = [
       message("assistant", [{ type: "tool_use", input: { command: "npm run build" } }], "bash"),

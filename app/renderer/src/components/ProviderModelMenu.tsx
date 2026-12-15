@@ -1,18 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { uiText, useUiLocale } from "../lib/i18n";
-import { BRAND_BY_PI_ID } from "../lib/provider-brands";
+import { providerDisplayName, providerIcon } from "../lib/provider-brands";
+import { ProviderMark } from "./ui/ProviderLogo";
 import { extraModelLabels, officialModelLabels, useSettingsStore } from "../stores/settings-store";
-import { ModelGlyph } from "./ModelGlyph";
 import { navigateMenu } from "./ui/menu";
 
 export type ChooseModel = (model: string, provider?: string) => void | Promise<void>;
-
-function ProviderMark({ preset }: { preset: string }) {
-  const icon = BRAND_BY_PI_ID.get(preset)?.icon;
-  return <span className="provider-mark" aria-hidden="true">
-    {icon ? <img src={icon} alt="" /> : <ModelGlyph size={15} />}
-  </span>;
-}
 
 function Arrow({ direction }: { direction: "back" | "next" | "down" }) {
   return <svg className="shrink-0" width="15" height="15" viewBox="0 0 24 24" fill="none"
@@ -59,6 +52,7 @@ export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelC
   const providers = Object.values(data?.configs ?? {});
   const current = providerId ?? data?.current ?? undefined;
   const provider = (preview && data?.configs[preview]) || (current && data?.configs[current]) || providers[0];
+  const providerName = provider && providerDisplayName(provider);
   const browsing = !!provider && provider.id !== current;
   const models = provider?.models ?? available;
   const previewLabels = useProviderLabels(browsing || !modelLabels ? provider?.id : undefined);
@@ -67,7 +61,7 @@ export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelC
   const search = uiText(directory ? "ui.ChatInput.filterProviders" : "ui.ChatInput.filterModels");
   const filter = query.trim().toLowerCase();
   const matches = (name: string, id: string) => !filter || name.toLowerCase().includes(filter) || id.toLowerCase().includes(filter);
-  const rows = directory ? providers.filter(p => matches(p.name, p.id)) : [];
+  const rows = directory ? providers.filter(p => matches(providerDisplayName(p), p.id)) : [];
   const options = directory ? [] : models.filter(id => matches(names[id] ?? id, id));
 
   useEffect(() => {
@@ -107,10 +101,10 @@ export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelC
       }
     }}>
       {provider && <button type="button" className="md-menu-item provider-switch" disabled={pending}
-        aria-label={directory ? uiText("common.back") : title + " · " + provider.name}
-        title={directory ? uiText("common.back") : provider.name} onClick={() => showDirectory(!directory)}>
-        {directory ? <Arrow direction="back" /> : <ProviderMark preset={provider.presetId} />}
-        <span className="truncate flex-1">{directory ? title : provider.name}</span>
+        aria-label={directory ? uiText("common.back") : title + " · " + providerName}
+        title={directory ? uiText("common.back") : providerName} onClick={() => showDirectory(!directory)}>
+        {directory ? <Arrow direction="back" /> : <ProviderMark icon={providerIcon(provider)} />}
+        <span className="truncate flex-1">{directory ? title : providerName}</span>
         <span className="provider-count">{directory ? providers.length : models.length}</span>
         {!directory && <Arrow direction="down" />}
       </button>}
@@ -124,10 +118,10 @@ export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelC
         }} />}
       <div key={directory ? "providers" : "models-" + provider?.id} className="model-thinking-list"
         role={directory ? "group" : "listbox"} onKeyDown={navigateMenu} aria-label={directory ? title : uiText("settings.providers")}>
-        {rows.map(p => <button key={p.id} type="button" className="md-menu-item provider-row" title={p.name}
+        {rows.map(p => <button key={p.id} type="button" className="md-menu-item provider-row" title={providerDisplayName(p)}
           aria-current={p.id === provider?.id} onClick={() => { setPreview(p.id); showDirectory(false); }}>
-          <ProviderMark preset={p.presetId} />
-          <span className="truncate flex-1">{p.name}</span>
+          <ProviderMark icon={providerIcon(p)} />
+          <span className="truncate flex-1">{providerDisplayName(p)}</span>
           {p.id === current && <span className="provider-current">{uiText("ui.ProviderSettings.current")}</span>}
           <span className="provider-count">{p.models.length}</span>
           <Arrow direction="next" />

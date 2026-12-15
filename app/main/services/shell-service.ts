@@ -42,7 +42,9 @@ export async function execShell(
   command: string,
   onStdout: (line: string) => void,
   onStderr: (line: string) => void,
+  signal?: AbortSignal,
 ): Promise<ShellExecResult> {
+  signal?.throwIfAborted();
   const denied = checkForbiddenCommand(command);
   if (denied) return { code: -1, stdout: "", stderr: denied };
   const cwd = resolveHome(projectPath);
@@ -57,10 +59,12 @@ export async function execShell(
   let spec;
   let managed: WindowsSandboxChild | undefined;
   try {
+    signal?.throwIfAborted();
     spec = await wrapForSandbox(command, {
       context: createExecutionContext(cwd, "standard"),
       windowsShell: process.platform === "win32" ? "powershell" : undefined,
     });
+    if (signal?.aborted) { void spec.release?.(); return { code: null, stdout: "", stderr: "" }; }
     if (spec.kind === "managed") managed = await spec.start(spec.env, cwd);
   } catch (e) {
     const stderr = "命令执行准备失败：" + (e as Error).message;
@@ -129,6 +133,7 @@ export async function execShell(
     const finish = (code: number | null): void => {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener("abort", cancel);
       if (idleTimer) clearTimeout(idleTimer);
       if (totalTimer) clearTimeout(totalTimer);
       untrackChild(proc);
@@ -142,8 +147,9 @@ export async function execShell(
       resolve({ code: timedOutNote ? -1 : code, stdout, stderr: annotated });
     };
 
-    const note = (text: string): void => { if (!timedOutNote) stderr += text; };
+    const note = (text: string): void => { if (!timedOutNote) stderr = (stderr + text).slice(-262144); };
 
+    const cancel = () => stopWithNote("Command stopped.");
     armIdle();
     const totalTimer = setTimeout(() => stopWithNote(
       `这条命令跑了 ${Math.round(TOTAL_LIMIT_MS / 60_000)} 分钟还没结束，我先停掉它。`
@@ -152,7 +158,7 @@ export async function execShell(
 
     proc.stdout?.on("data", (chunk: Buffer) => {
       const text = outDec.feed(chunk);
-      stdout += text;
+      stdout = (stdout + text).slice(-262144);
       armIdle();
       const lines = text.split("\n").filter(Boolean);
       for (const line of lines) onStdout(line);
@@ -173,5 +179,7 @@ export async function execShell(
       stderr = stderr ? `${stderr}\n${err.message}` : err.message;
       finish(-1);
     });
+    signal?.addEventListener("abort", cancel, { once: true });
+    if (signal?.aborted) cancel();
   });
 }

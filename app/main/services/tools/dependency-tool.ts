@@ -55,7 +55,7 @@ export async function createDependencyTool(cwd: string): Promise<ToolDefinition>
   return defineTool({
     name: "install_dependency",
     label: "安装依赖",
-    description: "安装项目依赖或用户级开发工具。标准模式会把用户级安装、缓存和临时文件放入当前项目的专属开发运行区；完全访问使用宿主环境。安装脚本始终受系统核心保护。",
+    description: "安装项目依赖或用户级开发工具。标准模式会把用户级安装、缓存和临时文件放入当前项目的专属开发运行区；自动审查和完全访问使用宿主环境。自动审查会在安装前检查请求。",
     promptSnippet: "安装项目依赖或开发工具",
     parameters: {
       type: "object" as const,

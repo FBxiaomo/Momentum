@@ -32,7 +32,7 @@ async function finish(error) {
   for(const socket of sockets) socket.destroy();
   server?.close();
   // Explicit exit avoids waiting on intentionally held fixture requests or app background discovery.
-  fs.rmSync(root,{recursive:true,force:true});
+  try { fs.rmSync(root,{recursive:true,force:true}); } catch (error) { console.warn('[health-check] temporary cleanup:', error.message); }
   app.exit(error ? 1 : 0);
 }
 const loadURL = BrowserWindow.prototype.loadURL;
@@ -56,8 +56,9 @@ async function run() {
   await js('globalThis.__healthEvents=[]; globalThis.__healthUnsubs=[window.electronAPI.agent.onStream(e=>__healthEvents.push(e)),window.electronAPI.agent.onExit(e=>__healthEvents.push({...e,type:"health-exit"}))]; void 0;');
   const send=async(text,sessionId,permissionMode="readonly") => {
     await js('__healthEvents.length=0');
+    if (sessionId) await js(`window.electronAPI.sessionCache.write(${JSON.stringify(sessionId)},{permissionMode:${JSON.stringify(permissionMode)}})`);
     const t=performance.now();
-    const result=await js(`window.electronAPI.agent.sendMessage(${JSON.stringify(project)},${JSON.stringify(text)},{sessionId:${JSON.stringify(sessionId??null)},permissionMode:${JSON.stringify(permissionMode)},preferredProvider:"health-fixture",model:"health-model",thinkingLevel:"off"})`);
+    const result=await js(`window.electronAPI.agent.sendMessage(${JSON.stringify(project)},${JSON.stringify(text)},{sessionId:${JSON.stringify(sessionId??null)},permissionMode:${JSON.stringify(permissionMode)},tabId:"health-fixture-isolated",provider:"health-fixture",model:"health-model",thinkingLevel:"off"})`);
     await until(()=>js(`__healthEvents.some(e=>e.type==="health-exit" && e.sessionId===${JSON.stringify(result.sessionId)})`));
     return {...result,elapsed:Math.round(performance.now()-t),events:await js('__healthEvents')};
   };
@@ -66,7 +67,7 @@ async function run() {
   if(report.fixtureError) throw new Error(report.fixtureError);
   check(first.events.some(e=>e.type==='tool_progress'&&e.toolName==='read') && report.toolReadVerified, 'real SDK tool execution reached renderer IPC');
   check(first.events.some(e=>e.type==='health-exit'&&e.code===0), 'first turn completed successfully');
-  check(report.prompt.mintIdentityCount===1&&report.prompt.permissionSections===1,'wire-level prompt has one Mint identity and one permission section');
+  check(report.prompt.permissionSections===1,'wire-level prompt has one permission section');
   check(await js(`window.electronAPI.agent.chatStatus(${JSON.stringify(first.sessionId)})`)==='idle','completed turn is idle');
   report.timingsMs.warmTurns=[];
   for(let i=0;i<3;i++) report.timingsMs.warmTurns.push((await send('warm health '+i,first.sessionId)).elapsed);
@@ -119,7 +120,7 @@ server=http.createServer(async(req,res)=>{
   const text=message=>typeof message.content==='string'?message.content:Array.isArray(message.content)?message.content.map(block=>block?.text??'').join('\n'):'';
   const data=JSON.parse(raw);
   const messages=data.messages??[];
-  if(report.requests===1){
+  if(!report.prompt && (data.tools?.length ?? 0)>0){
     // 身份不再写在系统提示里：EM 把主对话设置（助手昵称、人格）作为 user 消息追加在用户提示之后。
     const sys=messages.filter(m=>['system','developer'].includes(m.role)).map(text).join('\n');
     report.prompt={chars:sys.length,permissionSections:(sys.match(/<permission_rules>/g)??[]).length,toolCount:data.tools?.length??0,
@@ -131,10 +132,13 @@ server=http.createServer(async(req,res)=>{
   const turnStart=messages.findLastIndex(m=>m.role==='assistant'||m.role==='tool')+1;
   const turn=JSON.stringify(messages.slice(turnStart));
   const marker=['__HANG__','__READ_TOOL__','__WRITE_TOOL__'].find(flag=>turn.includes(flag));
-  if(report.requests===1&&!marker) {
+  if(data.tools?.length && !report.fixtureChecked) {
+    report.fixtureChecked=true;
+    if(!marker) {
     // 夹具与真实请求结构对不上时直接说明，不回落到默认分支报一个不相干的失败。
     report.fixtureError='fixture: the first request carries no __READ_TOOL__ in the current turn (roles: '+messages.map(m=>m.role).join(',')+')';
     res.writeHead(500);res.end();return;
+    }
   }
   if(marker==='__HANG__') {report.hangingRequest=true; return;}
   const needsRead=marker==='__READ_TOOL__';

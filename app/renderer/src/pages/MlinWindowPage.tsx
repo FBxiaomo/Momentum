@@ -1,4 +1,5 @@
 import { MlinApprovalNotice, MlinTaskSettings } from "../components/mlin/MlinLocalActivity";
+import { SquadNotice } from "../components/squad/SquadNotice";
 import { useEffect, useState, type CSSProperties } from "react";
 import { appText, uiText, useUiLocale } from "../lib/i18n";
 import { ChatPanel } from "../components/ChatPanel";
@@ -92,7 +93,7 @@ export function MlinWindowPage(): JSX.Element {
           {uiText("ui.Mlin.restartRequired")}
         </div>
       ) : status ? (
-        <><MlinApprovalNotice /><div className="relative flex-1 min-h-0"><ChatPanel
+        <><MlinApprovalNotice /><SquadNotice standalone /><div className="relative flex-1 min-h-0"><ChatPanel
           key={topic?.token ?? "primary"}
           active isMlinChat mlinName={name}
           projectPath={status.workspacePath}

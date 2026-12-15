@@ -1,3 +1,6 @@
+import { RoundedIcon } from "./ui/RoundedIcon";
+import { ComposerGlow, useComposerHeight, ComposerSendButton, PermissionModePicker, type PermissionMode } from "./ComposerControls";
+export type { PermissionMode } from "./ComposerControls";
 import { VoiceInputButton } from "./VoiceInputButton";
 import { appendVoiceTranscript } from "../lib/voice-capture";
 import { uiText, useUiLocale } from "../lib/i18n";
@@ -5,18 +8,15 @@ import { memo, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffec
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import { navigateMenu } from "./ui/menu";
-import { useSettingsStore } from "../stores/settings-store";
 import { thinkingLevelLabel, thinkingLevelOptions } from "../lib/thinking-options";
 import { useStatusStore } from "../stores/status-store";
 import { useDelegationStore } from "../stores/delegation-store";
-import { useThemeStore } from "../stores/theme-store";
 import { Tooltip } from "./ui/Tooltip";
 import { PlanUsageButton } from "./PlanUsageButton";
 import { TodoButton } from "./TodoButton";
 import { ComposerPopover } from "./ui/ComposerPopover";
 import { AgentBar } from "./AgentBar";
 import { ShellBar } from "./ShellBar";
-import { ActivityGlow } from "./ActivityGlow";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { ProviderModelMenu, useProviderLabels, type ChooseModel } from "./ProviderModelMenu";
 import { formatTokenWindow } from "../lib/token-format";
@@ -36,6 +36,7 @@ interface ChatInputProps {
   active?: boolean;
   showUserTodo?: boolean;
   busy: boolean;
+  waiting?: boolean;
   hasMessages?: boolean;
   attaches: AttachItem[];
   setAttaches: (a: AttachItem[] | ((prev: AttachItem[]) => AttachItem[])) => void;
@@ -64,138 +65,6 @@ interface ChatInputProps {
   onThinkingLevelChange: (v: string) => void;
 }
 
-/** 权限四档（主进程 PermissionMode 在渲染层的副本；档位定义见 permission/execution-context.ts） */
-export type PermissionMode = "readonly" | "standard" | "auto-review" | "full";
-
-/** 档位文案：下拉菜单展示每档边界，避免用户把“标准”与“完全访问”混为一谈。 */
-const PERMISSION_LABEL: Record<PermissionMode, { text: string; tip: string; description: string }> = {
-  readonly: {
-    get text() { return uiText("ui.ChatInput.readOnly"); },
-    get tip() { return uiText("ui.ChatInput.readOnlyInspectOrdinaryProjectContentExcluding"); },
-    get description() { return uiText("ui.ChatInput.readProjectContentWithoutCommandsChangesOr"); },
-  },
-  standard: {
-    get text() { return uiText("ui.ChatInput.standard"); },
-    get tip() { return uiText(window.electronAPI?.platform === "win32" ? "permission.windowsStandardExecution" : "ui.ChatInput.standardRunInTheOsSandboxWrites"); },
-    get description() { return uiText(window.electronAPI?.platform === "win32" ? "permission.windowsStandardExecution" : "ui.ChatInput.recommendedDevelopInsideTheOsSandbox"); },
-  },
-  full: {
-    get text() { return uiText("ui.ChatInput.fullAccess"); },
-    get tip() { return uiText("ui.ChatInput.fullAccessNoSandboxOrWorkspaceRestriction"); },
-    get description() { return uiText("ui.ChatInput.noSandboxOrWorkspaceRestrictionForOrdinary"); },
-  },
-  "auto-review": {
-    get text() { return uiText("ui.ChatInput.autoReview"); },
-    get tip() { return uiText("ui.ChatInput.autoReviewTip"); },
-    get description() { return uiText("ui.ChatInput.autoReviewDescription"); },
-  },
-};
-
-// 菜单按“放宽顺序”排列：只读 → 标准 → 自动审查 → 完全访问。
-const PERMISSION_MODES: PermissionMode[] = ["readonly", "standard", "auto-review", "full"];
-
-function PermissionShieldIcon({ mode, className }: { mode: PermissionMode; className?: string }): JSX.Element {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
-      {mode === "full" ? (
-        <><path d="M12 8v4" /><path d="M12 16h.01" /></>
-      ) : mode === "readonly" ? (
-        <><rect x="9" y="11" width="6" height="5" rx="1" /><path d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11" /></>
-      ) : mode === "auto-review" ? (
-        <g data-permission-glyph="auto-review" strokeWidth="1.75">
-          <circle cx="11.3" cy="10.9" r="2.65" />
-          <path d="m13.2 12.8 2.65 2.65" />
-        </g>
-      ) : (
-        <path d="m9 12 2 2 4-4" />
-      )}
-    </svg>
-  );
-}
-
-/** 输入栏权限选择器：与模型、附件菜单共用浮层定位。 */
-function PermissionModePicker({ value, onChange }: { value: PermissionMode; onChange: (mode: PermissionMode) => void }): JSX.Element {
-  useUiLocale();
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-  useEffect(() => {
-    if (open) panelRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
-  }, [open]);
-
-  const current = PERMISSION_LABEL[value];
-  const color = value === "full" ? "text-[var(--color-permission-on)]" : "text-text-secondary";
-
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={() => setOpen(current => !current)}
-        aria-controls={open ? panelId : undefined}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            setOpen(true);
-          }
-        }}
-        className={`permission-mode-trigger ${color}`}
-        aria-label={uiText("ui.ChatInput.permissionMode", { v0: current.text })}
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        <PermissionShieldIcon mode={value} />
-        <span className="permission-mode-trigger-label">{current.text}</span>
-      </button>
-      {open && (
-        <ComposerPopover
-          anchor={triggerRef}
-          panel={panelRef}
-          align="center"
-          role="menu"
-          id={panelId}
-          aria-label={uiText("ui.ChatInput.choosePermissionMode")}
-          className="permission-mode-menu"
-          onDismiss={reason => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); }}
-          onKeyDown={event => {
-            if (event.key === "Tab") {
-              setOpen(false);
-              triggerRef.current?.focus();
-              return;
-            }
-            navigateMenu(event);
-          }}
-        >
-          {PERMISSION_MODES.map(mode => {
-            const item = PERMISSION_LABEL[mode];
-            const selected = mode === value;
-            return (
-              <button
-                key={mode}
-                tabIndex={-1}
-                type="button"
-                role="menuitemradio"
-                aria-checked={selected}
-                className={`md-menu-item permission-mode-option ${mode === "full" ? "is-full" : ""}`}
-                onClick={() => { onChange(mode); setOpen(false); triggerRef.current?.focus(); }}
-              >
-                <span className={`permission-mode-option-icon ${mode === "full" ? "text-[var(--color-permission-on)]" : "text-text-secondary"}`}><PermissionShieldIcon mode={mode} /></span>
-                <span className="min-w-0 flex-1 text-left">
-                  <span className="permission-mode-option-title">{item.text}</span>
-                  <span className="permission-mode-option-description">{item.description}</span>
-                </span>
-                {selected && <svg className="shrink-0 text-accent" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-label={uiText("ui.ChatInput.selected")}><path d="m5 12 4 4L19 6" /></svg>}
-              </button>
-            );
-          })}
-
-        </ComposerPopover>
-      )}
-    </>
-  );
-}
 
 // 档位值与顺序共用；显示名称由当前界面语言解析。
 
@@ -355,7 +224,7 @@ function ctxTip(pct: number | null, windowTokens: number | null): string {
 }
 
 export const ChatInput = memo(function ChatInput({
-  projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, busy, hasMessages = false, attaches, setAttaches, onSend, onQueue, queueItems, onQueueAction, onStop, onPaste,
+  projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, busy, waiting = false, hasMessages = false, attaches, setAttaches, onSend, onQueue, queueItems, onQueueAction, onStop, onPaste,
   imgInputRef, docInputRef, onImgChange, onDocChange, onPreviewImage,
   permissionMode, onPermissionModeChange, chatModel, providerId, onModelChange,
   thinkingLevel, thinkingCapped, thinkingLevels, onThinkingLevelChange,
@@ -396,39 +265,8 @@ export const ChatInput = memo(function ChatInput({
       }
     }
   };
-  const uiFontScale = useSettingsStore((s) => s.uiFontScale);
-
-  // 输入框自适应行高（默认 1 行紧凑起步，随内容/折行/缩放平滑增高至上限后再内部滚动）
   const hasInlineAttaches = !busy && attaches.length > 0;
-  const syncTextareaHeight = useCallback(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    const maxHeight = 240;
-    el.style.height = "auto";
-    const measured = el.scrollHeight;
-    const nextHeight = Math.min(measured, maxHeight);
-    el.style.height = `${nextHeight}px`;
-    el.style.overflowY = measured > maxHeight ? "auto" : "hidden";
-  }, []);
-
-  useIsomorphicLayoutEffect(() => {
-    syncTextareaHeight();
-  }, [input, uiFontScale, hasInlineAttaches, syncTextareaHeight]);
-
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    let lastWidth = el.clientWidth;
-    const ro = new ResizeObserver(() => {
-      // 仅在宽度变化（窗口缩放、侧栏折叠导致折行重排）时重算高度，避免高度变化自我触发
-      if (el.clientWidth !== lastWidth) {
-        lastWidth = el.clientWidth;
-        syncTextareaHeight();
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [syncTextareaHeight]);
+  useComposerHeight(textareaRef, input, hasInlineAttaches);
   // 上下文窗口是模型静态属性(无需会话/网络):打开页面或切模型时主动查一次并填上,
   // 这样即使没有会话、也没有 usage 广播,圆环 hover 也能显示窗口
   useEffect(() => {
@@ -460,8 +298,7 @@ export const ChatInput = memo(function ChatInput({
   const ctxWindow = useStatusStore((s) => s.bySession[sessionId]?.ctxWindow ?? null);
   const compacting = useStatusStore((s) => s.bySession[sessionId]?.compacting ?? false);
   const inputDisabled = compacting;
-  // 渐变箭头图标 defs id：ChatInput 理论上可能多实例同时挂载，用 useId 避免重复 id
-  const sendArrowGradientId = useId();
+  const running = active && busy && !waiting && !compacting;
   // 忙碌且无输入 → 同一按钮形变为停止态（点击中止）；有输入 → 保持发送态（插话发送，Enter 默认排队）
   const showStopState = !inputDisabled && busy && !input.trim() && attaches.length === 0;
   const instructionPlaceholder = busy
@@ -469,34 +306,6 @@ export const ChatInput = memo(function ChatInput({
     : hasMessages
       ? uiText("ui.ChatInput.placeholderFollowup")
       : uiText("ui.ChatInput.instructionPlaceholder");
-  // 状态指示光效配置
-  const glowEffect = useSettingsStore((s) => s.glowEffect);
-  const glowColorMode = useSettingsStore((s) => s.glowColorMode);
-  const glowColorLight = useSettingsStore((s) => s.glowColorLight);
-  const glowColorDark = useSettingsStore((s) => s.glowColorDark);
-  const glowGroupsLight = useSettingsStore((s) => s.glowGroupsLight);
-  const glowGroupsDark = useSettingsStore((s) => s.glowGroupsDark);
-  const activeGlowGroupLight = useSettingsStore((s) => s.activeGlowGroupLight);
-  const activeGlowGroupDark = useSettingsStore((s) => s.activeGlowGroupDark);
-  // 流光环绕动画活跃:回合进行 ∪ 子 Agent 运行 ∪ 后台 shell 运行(替代状态栏常驻符号动画)
-  const agentActive = useDelegationStore((s) => s.agentTasks.some((t) => !t.sessionId || t.sessionId === sessionId));
-  const shellActive = useDelegationStore((s) => s.shellTasks.some((t) => !t.sessionId || t.sessionId === sessionId));
-  const glowActive = active && (busy || agentActive || shellActive);
-  // 按主题取亮/暗配置;单色模式用单色填满,多色模式用启用组的色彩组合
-  const isDark = useThemeStore((s) => s.effective) === "dark";
-  const glowColors = useMemo(() => {
-    if (glowColorMode === "solid") {
-      const single = isDark ? glowColorDark : glowColorLight;
-      return [single || "#7e5bef"];
-    }
-    const groups = isDark ? glowGroupsDark : glowGroupsLight;
-    const activeId = isDark ? activeGlowGroupDark : activeGlowGroupLight;
-    const active = groups.find((g) => g.id === activeId);
-    const colors = active?.colors && active.colors.length > 0 ? active.colors : ["#7e5bef"];
-    return colors;
-  }, [glowColorMode, isDark, glowColorLight, glowColorDark, glowGroupsLight, glowGroupsDark, activeGlowGroupLight, activeGlowGroupDark]);
-
-
   // 输入历史导航
   const HISTORY_KEY = "momentum_input_history";
   const inputHistoryRef = useRef<string[]>(
@@ -586,9 +395,7 @@ export const ChatInput = memo(function ChatInput({
   return (
     <div className="input-card">
       {queueItems && queueItems.length > 0 && <QueuedChatMessages items={queueItems} onAction={actOnQueue} />}
-      {/* 状态指示光效(活跃=bussy||agentActive||shellActive):三预设全 canvas 绘制,组件挂载即动画;
-          参数固定(粗细/速度/拖尾为组件内部常量,仅颜色可改) */}
-      {glowActive && glowEffect !== "off" && <ActivityGlow preset={glowEffect} colors={glowColors} />}
+      <ComposerGlow active={running} />
       {/* Compact 蒙版 */}
       {compacting && (
         <div className="absolute inset-0 z-float rounded-[var(--radius-lg)] bg-surface/70 backdrop-blur-[2px] flex items-center justify-center">
@@ -639,7 +446,7 @@ export const ChatInput = memo(function ChatInput({
             aria-controls={attachMenuOpen ? attachMenuId : undefined}
             onClick={() => setAttachMenuOpen((v) => !v)}
           >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" /></svg>
+            <RoundedIcon name="add" size={17} />
           </button>
           {attachMenuOpen && (
             <ComposerPopover anchor={attachTrigger} panel={attachMenuRef} id={attachMenuId} aria-label={uiText("ui.ChatInput.attachments")}
@@ -657,7 +464,7 @@ export const ChatInput = memo(function ChatInput({
                 className="md-menu-item whitespace-nowrap"
                 onClick={() => { setAttachMenuOpen(false); attachTrigger.current?.focus(); imgInputRef.current?.click(); }}
               >
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><circle cx="5" cy="6" r="1.2"/><path d="M1.5 11l3.5-3.5 2.5 2.5 3-4 4 5"/></svg>
+                <RoundedIcon name="image" />
                 <span>{uiText("ui.ChatInput.image")}</span>
               </button>
               <button
@@ -665,7 +472,7 @@ export const ChatInput = memo(function ChatInput({
                 className="md-menu-item whitespace-nowrap"
                 onClick={() => { setAttachMenuOpen(false); attachTrigger.current?.focus(); docInputRef.current?.click(); }}
               >
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M3 2h7l4 4v9a1 1 0 01-1 1H3a1 1 0 01-1-1V3a1 1 0 011-1z"/><path d="M10 2v4h4M6 9h4M6 12h4"/></svg>
+                <RoundedIcon name="document" />
                 <span>{uiText("ui.ChatInput.document")}</span>
               </button>
             </ComposerPopover>
@@ -682,9 +489,7 @@ export const ChatInput = memo(function ChatInput({
             {optimizing ? (
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className="motion-safe:animate-spin" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-8-8" /></svg>
             ) : (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-                <path d="m4 18 11-11 3 3L7 21H4v-3Z" /><path d="m12.5 9.5 3 3M19 2v5m-2.5-2.5h5M6 5v4M4 7h4" />
-              </svg>
+              <RoundedIcon name="wand" size={17} />
             )}
           </button>
         </Tooltip>}
@@ -694,56 +499,38 @@ export const ChatInput = memo(function ChatInput({
         {/* ml-[7px]:补偿左侧 TodoButton 角标 badge 的向右溢出(5px+ring 2px)——胶囊与角标视觉间距对齐其他按钮的 8px */}
         {/* gap-3:胶囊之间(agent/shell 并排)间距 12px,对称生效与排列顺序无关 */}
         <div className="flex items-center gap-3 shrink-0 ml-[7px]">
-          {indicatorOrder.map((k) => (k === "agent" ? <AgentBar key="agent" sessionId={sessionId} /> : <ShellBar key="shell" sessionId={sessionId} />))}
+          {indicatorOrder.map((k) => (k === "agent" ? active && <AgentBar key="agent" sessionId={sessionId} /> : <ShellBar key="shell" sessionId={sessionId} />))}
         </div>
         <span className="inp-gap" />
         <PlanUsageButton />
         {/* 模型与思考强度整合选择器：收束为一个紧凑胶囊按钮与单弹层 */}
-        <ModelThinkingPicker
-          active={active}
-          chatModel={chatModel}
-          providerId={providerId}
-          modelLabels={modelLabels}
-          onModelChange={onModelChange}
-          thinkingLevel={thinkingLevel}
-          thinkingCapped={thinkingCapped}
-          thinkingLevels={thinkingLevels}
-          onThinkingLevelChange={onThinkingLevelChange}
-        />
-        {/* 上下文使用率环:点击打开统计;百分比 hover 悬浮显示(圈内不常驻数字,悬浮向上与缓存命中率一致) */}
-        <Tooltip tip={ctxTip(ctxPct, ctxWindow)} className="shrink-0">
-          <button type="button" className="ctx-ring" onClick={onStatsClick} aria-label={ctxTip(ctxPct, ctxWindow)} aria-haspopup="dialog">
-            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-              <circle className="ctx-ring-track" cx="10" cy="10" r="8"/>
-              <circle className="ctx-ring-fill" cx="10" cy="10" r="8"
-                strokeDasharray="50.27" strokeDashoffset={ctxPct === null ? 50.27 : 50.27 * (1 - ctxPct / 100)}/>
-            </svg>
-          </button>
-        </Tooltip>
-        <button
-          type="button"
-          className={`send-btn${showStopState ? " is-stop" : ""}`}
-          aria-label={showStopState ? uiText("ui.AgentBar.stop") : busy ? uiText("ui.ChatInput.sendNow") : uiText("ui.AskUserCard.send")}
-          title={showStopState ? uiText("ui.AgentBar.stop") : busy ? uiText("ui.ChatInput.sendNow") : uiText("ui.AskUserCard.send")}
-          disabled={inputDisabled || (!showStopState && !input.trim() && attaches.length === 0)}
-          onClick={() => (showStopState ? onStop() : submit(true, false))}
-        >
-          {/* 发送/停止真形变：箭头与方块写成等顶点（9 点）同结构 path，CSS d 属性连续插值；
-              渐变层与白色层共享同一形变几何，透明度交叉实现平滑变色（样式见 .send-morph） */}
-          <span className="send-btn-icon" aria-hidden="true">
-            <svg width="15" height="17" viewBox="0 0 30 34" fill="none">
-              <defs>
-                <linearGradient id={sendArrowGradientId} x1="0" y1="32" x2="29" y2="1" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#7E5BEF" />
-                  <stop offset="50%" stopColor="#B05AB5" />
-                  <stop offset="100%" stopColor="#DF5A74" />
-                </linearGradient>
-              </defs>
-              <path className="send-morph send-morph-grad" fill={`url(#${sendArrowGradientId})`} />
-              <path className="send-morph send-morph-solid" fill="currentColor" />
-            </svg>
-          </span>
-        </button>
+        <div className="composer-send-group">
+          <ModelThinkingPicker
+            active={active}
+            chatModel={chatModel}
+            providerId={providerId}
+            modelLabels={modelLabels}
+            onModelChange={onModelChange}
+            thinkingLevel={thinkingLevel}
+            thinkingCapped={thinkingCapped}
+            thinkingLevels={thinkingLevels}
+            onThinkingLevelChange={onThinkingLevelChange}
+          />
+          {/* 上下文使用率环:点击打开统计;百分比 hover 悬浮显示(圈内不常驻数字,悬浮向上与缓存命中率一致) */}
+          <Tooltip tip={ctxTip(ctxPct, ctxWindow)} className="shrink-0">
+            <button type="button" className="ctx-ring" onClick={onStatsClick} aria-label={ctxTip(ctxPct, ctxWindow)} aria-haspopup="dialog">
+              <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+                <circle className="ctx-ring-track" cx="10" cy="10" r="8"/>
+                <circle className="ctx-ring-fill" cx="10" cy="10" r="8"
+                  strokeDasharray="50.27" strokeDashoffset={ctxPct === null ? 50.27 : 50.27 * (1 - ctxPct / 100)}/>
+              </svg>
+            </button>
+          </Tooltip>
+          <ComposerSendButton stop={showStopState} waiting={!running}
+            label={showStopState ? uiText("ui.AgentBar.stop") : busy ? uiText("ui.ChatInput.sendNow") : uiText("ui.AskUserCard.send")}
+            disabled={inputDisabled || (!showStopState && !input.trim() && attaches.length === 0)}
+            onClick={() => (showStopState ? onStop() : submit(true, false))} />
+        </div>
       </div>
     </div>
   );

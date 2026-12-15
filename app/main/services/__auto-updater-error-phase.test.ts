@@ -17,12 +17,13 @@ const mocks = vi.hoisted(() => {
     autoDownload: false,
     autoInstallOnAppQuit: false,
     quitAndInstall: vi.fn(),
+    checkForUpdates: vi.fn(async () => {}),
   };
   const reset = (): void => {
     for (const key of Object.keys(handlers)) delete handlers[key];
     sent.length = 0;
   };
-  return { sent, emitter, reset, openExternal: vi.fn(async () => {}) };
+  return { sent, emitter, reset, openExternal: vi.fn(async () => {}), proxy: vi.fn<() => string | undefined>(), setProxy: vi.fn(async (_config: unknown) => {}) };
 });
 
 vi.mock("electron", () => ({
@@ -34,9 +35,11 @@ vi.mock("electron", () => ({
     }],
   },
   shell: { openPath: () => {}, openExternal: mocks.openExternal },
+  session: { fromPartition: () => ({ setProxy: mocks.setProxy }) },
 }));
 
 vi.mock("electron-updater", () => ({ autoUpdater: mocks.emitter }));
+vi.mock("./system-proxy", () => ({ currentSystemProxy: mocks.proxy }));
 
 import { autoUpdaterInternals, installUpdate } from "./auto-updater";
 
@@ -98,5 +101,20 @@ describe("自动更新失败的阶段归因", () => {
     } finally {
       Object.defineProperty(process, "platform", platform);
     }
+  });
+});
+
+describe("更新检测代理", () => {
+  beforeEach(() => { mocks.setProxy.mockClear(); mocks.emitter.checkForUpdates.mockClear(); mocks.proxy.mockReset(); });
+  it("在检测前为更新会话设置已启用的代理", async () => {
+    mocks.proxy.mockReturnValue("socks5h://127.0.0.1:1080");
+    await autoUpdaterInternals.checkWithProxy();
+    expect(mocks.setProxy).toHaveBeenCalledWith({ proxyRules: "socks5://127.0.0.1:1080" });
+    expect(mocks.setProxy.mock.invocationCallOrder[0]).toBeLessThan(mocks.emitter.checkForUpdates.mock.invocationCallOrder[0]!);
+  });
+  it("未启用代理时保留系统默认设置", async () => {
+    await autoUpdaterInternals.checkWithProxy();
+    expect(mocks.setProxy).not.toHaveBeenCalled();
+    expect(mocks.emitter.checkForUpdates).toHaveBeenCalledOnce();
   });
 });

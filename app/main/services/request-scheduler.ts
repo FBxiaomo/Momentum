@@ -12,6 +12,11 @@ export const requestScope = new AsyncLocalStorage<{
   priority: number;
   signal?: AbortSignal;
   onRetry?: () => void;
+  // 已预留预算的请求按单次派发计量。排队后需在真正外发前重验授权。
+  singleAttempt?: boolean;
+  // 调用方可进一步收紧供应商的重试次数，不能扩大供应商的限制。
+  retryLimit?: number;
+  beforeDispatch?: () => void;
   update?: (event: RecoveryUpdate) => void;
 }>();
 

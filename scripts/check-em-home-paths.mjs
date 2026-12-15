@@ -73,6 +73,7 @@ const DECLARED = [
   { entry: "system-prompts.json", klass: "persistence", why: "旧格式提示词，保留以便回退和导入" },
   { entry: "system-prompts-v2.json", klass: "persistence", why: "现行角色、执行模板和协作模式配置" },
   { entry: "workbench", klass: "credential", also: "persistence", why: "工作台评测、交付物与委派记录" },
+  { entry: "squad", klass: "credential", also: "persistence", why: "Squad 私人群聊、委派范围与交付记录" },
   { entry: "auto-review", klass: "credential", also: "persistence", why: "自动审查策略与历史记录" },
   ...["mlin-managed-runtime.sqlite", "mlin-local-runtime.sqlite", "mlin-project-access.sqlite", "mlin-capabilities.sqlite"].map(entry => ({
     entry, klass: "credential", also: "persistence", why: "助理运行状态、任务和设备授权",

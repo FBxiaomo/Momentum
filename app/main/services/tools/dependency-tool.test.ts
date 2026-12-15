@@ -3,7 +3,8 @@ import { createDependencyTool, dependencyToolInternals } from "./dependency-tool
 import { wrapToolWithPermission } from "../permission/wrap-tool";
 
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), wrap: vi.fn() }));
-vi.mock("node:child_process", () => ({ spawn: mocks.spawn }));
+// 文件服务在模块加载时会为 execFile 建立 Promise 包装。测试中继续阻断真实子进程。
+vi.mock("node:child_process", () => ({ spawn: mocks.spawn, execFile: vi.fn(() => { throw Error("unexpected execFile"); }) }));
 vi.mock("electron", () => ({ app: { getPath: () => "/tmp", isPackaged: false } }));
 vi.mock("../pi-sdk", () => ({ getDefineToolFn: async () => (tool: unknown) => tool }));
 vi.mock("../project-rule-files", () => ({ markProjectRuleChanged: vi.fn() }));

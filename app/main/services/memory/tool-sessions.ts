@@ -43,7 +43,7 @@ export function claudeProjectDir(home: string, projectPath: string): string {
   return path.join(home, ".claude", "projects", encoded);
 }
 
-function recentDayDirs(deps: ToolScanDeps, home: string, days: number, now: number): string[] {
+function recentDayDirs(home: string, days: number, now: number): string[] {
   const out: string[] = [];
   const base = path.join(home, ".codex", "sessions");
   const day = 86_400_000;
@@ -55,44 +55,41 @@ function recentDayDirs(deps: ToolScanDeps, home: string, days: number, now: numb
       String(date.getUTCMonth() + 1).padStart(2, "0"),
       String(date.getUTCDate()).padStart(2, "0"),
     );
-    if (deps.listDir(dir)) out.push(dir);
+    out.push(dir);
   }
   return out;
 }
 
-/** 列出某项目在 codex/claude 里最近的活动（按 mtime 倒序，最多 5 条）。 */
-export function listToolSessions(options: ToolScanOptions, deps: ToolScanDeps): ToolSessionHit[] {
-  const days = Math.max(0,Math.min(90,Math.floor(options.days ?? 14)));
+function* scanToolSessions(options: ToolScanOptions, deps: ToolScanDeps): Generator<void, ToolSessionHit[]> {
+  const days = Math.max(0, Math.min(90, Math.floor(options.days ?? 14)));
   const now = options.now ?? Date.now();
   const hits: ToolSessionHit[] = [];
-
-  for (const dir of recentDayDirs(deps, options.home, days, now)) {
+  const roots: [ToolName, string][] = recentDayDirs(options.home, days, now).map(dir => ["codex", dir]);
+  roots.push(["claude", claudeProjectDir(options.home, options.projectPath)]);
+  if (options.agentDir) {
+    // Use the SDK's directory convention without creating any directories.
+    const safe = "--" + path.resolve(options.projectPath).replace(/^[/\\]/u, "").replace(/[/\\:]/gu, "-") + "--";
+    roots.push(["momentum", path.join(options.agentDir, "sessions", safe)]);
+  }
+  for (const [tool, dir] of roots) {
+    yield;
     for (const entry of deps.listDir(dir) ?? []) {
       if (entry.isDir || !entry.name.endsWith(".jsonl")) continue;
+      yield;
       const file = path.join(dir, entry.name);
       const mtime = deps.mtime(file);
-      if (mtime === null || mtime<now-days*86_400_000 || mtime>now || !deps.projectOf || !sameProject(deps.projectOf(file),options.projectPath)) continue;
-      hits.push({ tool: "codex", file, mtime });
+      if (mtime === null || mtime < now - days * 86_400_000 || mtime > now) continue;
+      if (deps.projectOf && sameProject(deps.projectOf(file), options.projectPath)) hits.push({ tool, file, mtime });
     }
   }
+  return hits.sort((a, b) => b.mtime - a.mtime);
+}
 
-  const claudeDir = claudeProjectDir(options.home, options.projectPath);
-  for (const entry of deps.listDir(claudeDir) ?? []) {
-    if (entry.isDir || !entry.name.endsWith(".jsonl")) continue;
-    const file = path.join(claudeDir, entry.name);
-    const mtime = deps.mtime(file);
-    if (mtime === null || mtime<now-days*86_400_000 || mtime>now || !deps.projectOf || !sameProject(deps.projectOf(file),options.projectPath)) continue;
-    hits.push({ tool: "claude", file, mtime });
-  }
-
-  if(options.agentDir){
-    // Read-only counterpart of Pi 1.5 SessionManager.getDefaultSessionDirPath;
-    // the SDK public directory helper creates folders, which discovery must not do.
-    const safe=`--${path.resolve(options.projectPath).replace(/^[/\\]/u,"").replace(/[/\\:]/gu,"-")}--`;
-    const dir=path.join(options.agentDir,"sessions",safe);
-    for(const entry of deps.listDir(dir) ?? []){if(entry.isDir || !entry.name.endsWith(".jsonl"))continue;const file=path.join(dir,entry.name),mtime=deps.mtime(file);if(mtime!==null && mtime>=now-days*86400000 && mtime<=now && deps.projectOf && sameProject(deps.projectOf(file),options.projectPath))hits.push({tool:"momentum",file,mtime});}
-  }
-  return hits.sort((a,b)=>b.mtime-a.mtime);
+export function listToolSessions(options: ToolScanOptions, deps: ToolScanDeps): ToolSessionHit[] {
+  const scan = scanToolSessions(options, deps);
+  let step = scan.next();
+  while (!step.done) step = scan.next();
+  return step.value;
 }
 
 export function sameProject(left:string|null,right:string):boolean {
@@ -111,8 +108,34 @@ export function sessionProject(file:string,opened?:number):string|null {
  }finally{if(opened===undefined)fs.closeSync(fd);}
 
 }
-export function discoverSessions(home:string,projectPath:string,options:{days?:number;now?:number;agentDir?:string}={}):ToolSessionHit[]{
- return listToolSessions({home,projectPath,...options},{listDir:dir=>{try{return fs.readdirSync(dir,{withFileTypes:true}).map(entry=>({name:entry.name,isDir:entry.isDirectory()}));}catch{return null;}},mtime:file=>{try{const stat=fs.lstatSync(file);return stat.isFile()&&!stat.isSymbolicLink()?stat.mtimeMs:null;}catch{return null;}},projectOf:sessionProject});
+const fileProbe: ToolScanDeps = {
+  listDir(dir) {
+    try { return fs.readdirSync(dir, { withFileTypes: true }).map(entry => ({ name: entry.name, isDir: entry.isDirectory() })); }
+    catch { return null; }
+  },
+  mtime(file) {
+    try { const stat = fs.lstatSync(file); return stat.isFile() && !stat.isSymbolicLink() ? stat.mtimeMs : null; }
+    catch { return null; }
+  },
+  projectOf: sessionProject,
+};
+
+export function discoverSessions(home: string, projectPath: string, options: { days?: number; now?: number; agentDir?: string } = {}): ToolSessionHit[] {
+  return listToolSessions({ home, projectPath, ...options }, fileProbe);
+}
+
+/** Yield between files so scanning a large history never monopolizes the send handler. */
+export async function discoverSessionsOnSend(options: ToolScanOptions, deps = fileProbe): Promise<ToolSessionHit[]> {
+  const scan = scanToolSessions(options, deps);
+  let start = performance.now();
+  for (;;) {
+    const step = scan.next();
+    if (step.done) return step.value;
+    if (performance.now() - start >= 6) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      start = performance.now();
+    }
+  }
 }
 
 /** 一句话路标，用于注入；没有任何活动返回 undefined。 */
