@@ -29,11 +29,11 @@ const CTX_PRESETS: SelectOption[] = [
 
 /** 最大输出预设 */
 const MAX_OUT_PRESETS: SelectOption[] = [
-  { value: "4096", label: "4K" },
   { value: "8192", label: "8K" },
   { value: "16384", label: "16K" },
   { value: "32768", label: "32K" },
   { value: "65536", label: "64K" },
+  { value: "131072", label: "128K" },
   { value: "custom", get label() { return uiText("ui.ProjectFormTypes.custom"); } },
 ];
 
@@ -123,17 +123,33 @@ export function ModelManager({
   const [original, setOriginal] = useState<Draft | null>(null);
 
   const officialById = new Map((officialModels ?? []).map((m) => [m.id, m]));
-  const editingId = draft?.editingId;
+  // 当前草稿的模型 id：能力按它读取（id 是输入框内容，用户改 id 就要重读）
+  const draftId = draft?.id.trim() ?? "";
+  /** 读取到的「模型本身支持的档位」（intrinsic）；不含 off。id 用于丢弃过期结果 */
+  const [supported, setSupported] = useState<{ id: string; levels: string[] } | null>(null);
   useEffect(() => {
-    if (!editingId) return;
+    if (!draftId) { setSupported(null); return; }
     let alive = true;
-    void window.electronAPI.agent.getModelThinkingSupport(editingId, providerId).then(levels => {
-      if (!alive || !levels) return;
-      setDraft(prev => prev && prev.editingId === editingId && !prev.levelsTouched
-        ? { ...prev, levels: levels.filter(level => level !== "off") } : prev);
-    }).catch(() => {});
-    return () => { alive = false; };
-  }, [editingId, providerId]);
+    // 防抖：id 逐字输入时不连发 IPC
+    const timer = setTimeout(() => {
+      // intrinsic = 不带用户声明的模型能力：运行时模型的档位表含已保存的勾选，读回来会自指
+      void window.electronAPI.agent.getModelThinkingSupport(draftId, providerId, true).then(levels => {
+        if (!alive) return;
+        if (!levels) { setSupported(null); return; }
+        const allowed = levels.filter(level => level !== "off");
+        setSupported({ id: draftId, levels });
+        setDraft(prev => {
+          if (!prev || prev.id.trim() !== draftId) return prev;
+          // 没手动改过 → 默认勾选全部支持的档位；改过 → 只剔除模型不支持的（不凭空改用户选择）
+          const next = prev.levelsTouched ? prev.levels.filter(level => allowed.includes(level)) : allowed;
+          return next.length === prev.levels.length && next.every(level => prev.levels.includes(level))
+            ? prev
+            : { ...prev, levels: next };
+        });
+      }).catch(() => { if (alive) setSupported(null); });
+    }, 400);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [draftId, providerId]);
 
   const rows: ModelRow[] = normalizeExtraModels(extraModels).map((n) => ({
     id: n.id, name: n.name, entry: n.entry, raw: n.raw, legacy: !n.entry,
@@ -228,6 +244,8 @@ export function ModelManager({
   };
 
   const reasoningOff = draft ? draft.reasoning === false : false;
+  // 已读取到能力时：模型不支持的档位置灰不可点（否则会保存出无效映射）
+  const supportedLevels = supported && supported.id === draftId ? supported.levels : null;
 
   const official = isCustom ? [] : officialModels ?? fallbackIds.map(id => ({ id, name: id, contextWindow: 0 }));
   const customIds = new Set(rows.map(row => row.id));
@@ -363,36 +381,34 @@ export function ModelManager({
           <div>
             <label className="text-[length:var(--text-2xs)] text-text-secondary block mb-1">{uiText("ui.ModelManager.thinkingLevels")}</label>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              {LEVELS.map((level) => (
-                <label
-                  key={level}
-                  className={`flex items-center gap-1.5 text-[length:var(--text-2xs)] ${reasoningOff ? "text-text-muted cursor-not-allowed" : "text-text-secondary cursor-pointer"}`}
-                  onClick={() => {
-                    if (reasoningOff) return;
-                    const next = !draft.levels.includes(level);
-                    setDraft({
-                      ...draft,
-                      levelsTouched: true,
-                      levels: next
-                        ? [...draft.levels, level]
-                        : draft.levels.filter((l) => l !== level),
-                    });
-                  }}
-                >
-                  <Checkbox
-                    checked={draft.levels.includes(level)}
-                    disabled={reasoningOff}
-                    onChange={(next) => setDraft({
-                      ...draft,
-                      levelsTouched: true,
-                      levels: next
-                        ? [...draft.levels, level]
-                        : draft.levels.filter((l) => l !== level),
-                    })}
-                  />
-                  {thinkingLevelLabel(level)}
-                </label>
-              ))}
+              {LEVELS.map((level) => {
+                const locked = reasoningOff || (supportedLevels !== null && !supportedLevels.includes(level));
+                const toggle = () => {
+                  if (locked) return;
+                  const next = !draft.levels.includes(level);
+                  setDraft({
+                    ...draft,
+                    levelsTouched: true,
+                    levels: next
+                      ? [...draft.levels, level]
+                      : draft.levels.filter((l) => l !== level),
+                  });
+                };
+                return (
+                  <label
+                    key={level}
+                    className={`flex items-center gap-1.5 text-[length:var(--text-2xs)] ${locked ? "text-text-muted cursor-not-allowed" : "text-text-secondary cursor-pointer"}`}
+                    onClick={toggle}
+                  >
+                    <Checkbox
+                      checked={draft.levels.includes(level)}
+                      disabled={locked}
+                      onChange={() => toggle()}
+                    />
+                    {thinkingLevelLabel(level)}
+                  </label>
+                );
+              })}
             </div>
             <p className="text-[length:var(--text-2xs)] text-text-muted mt-1">
               {reasoningOff ? uiText("ui.ModelManager.reasoningDisabledThinkingLevelsDoNotApply") : uiText("ui.ModelManager.levelIdentifiersVaryByProviderInvalidValues")}

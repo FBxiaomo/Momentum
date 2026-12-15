@@ -25,8 +25,8 @@ export function TabBar({ projectName }: TabBarProps): JSX.Element {
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
   // 空会话保留文字层以便淡出，Mlin 在首条消息前也有独立标题。
-  const visible = activeTab && (activeTab.isMlin || activeTab.sessionId || activeTab.type === "file");
-  const prefix = visible && !activeTab.isMlin ? projectName ?? "" : "";
+  const visible = activeTab && (activeTab.isMlin || activeTab.sessionId || activeTab.type !== "chat");
+  const prefix = visible && !activeTab.isMlin && activeTab.type !== "squad" ? projectName ?? "" : "";
   const title = visible ? (activeTab.titleKey ? t(activeTab.titleKey) : activeTab.title) : "";
 
   return (

@@ -5,7 +5,7 @@ import { useChatStore } from "./chat-store";
 
 export interface Tab {
   id: string;
-  type: "file" | "chat";
+  type: "file" | "chat" | "squad";
   title: string;
   /** App-owned placeholder; real session names and file names never get a key. */
   titleKey?: "ui.App.newSession" | "ui.ProjectPage.newProject" | "ui.tab-store.conversation";
@@ -71,6 +71,7 @@ export const useTabStore = create<TabState>()(
         const existing = tabs.find(
           (t) =>
             (tab.type === "file" && t.type === "file" && t.filePath === tab.filePath) ||
+            (tab.type === "squad" && t.type === "squad") ||
             (tab.isMlin && t.isMlin) ||
             // Only dedup by sessionId if it's a real SDK session (not undefined=new)
             (tab.type === "chat" && t.type === "chat" && tab.sessionId && t.sessionId === tab.sessionId)
@@ -134,7 +135,7 @@ export const useTabStore = create<TabState>()(
         for (const tab of tabs) {
           const isRunningChat = tab.type === "chat" && !!tab.sessionId && runningSessions.has(tab.sessionId);
           const belongsToTarget = !!targetProjectId && tab.projectId === targetProjectId;
-          if (tab.isMlin || isRunningChat || belongsToTarget) {
+          if (tab.isMlin || tab.type === "squad" || isRunningChat || belongsToTarget) {
             kept.push(tab);
           } else if (tab.sessionId) {
             useChatStore.getState().evictSession(tab.sessionId);
@@ -162,7 +163,7 @@ export const useTabStore = create<TabState>()(
         return { runningSessions: next };
       }),
 
-      hasRealTabs: () => get().tabs.some((t) => (t.type === "chat" && (t.sessionId || t.isMlin)) || t.type === "file"),
+      hasRealTabs: () => get().tabs.some((t) => t.type !== "chat" || t.sessionId || t.isMlin),
 
       closeEmptyTab: (targetProjectId) => {
         const empty = get().tabs.find((t) =>

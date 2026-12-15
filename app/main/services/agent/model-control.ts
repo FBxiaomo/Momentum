@@ -161,11 +161,15 @@ export class ModelController {
     } catch { /* 读取失败不阻塞 */ }
   }
 
-  async getModelThinkingSupport(modelId: string, provider?: string): Promise<string[] | null> {
+  async getModelThinkingSupport(modelId: string, provider?: string, intrinsic = false): Promise<string[] | null> {
     if (!modelId) return null;
     try {
       const { getModelRuntime } = await import("../pi-init");
-      const { supportedThinkingLevelsOfSpec, getStaticModelSpec } = await import("../pi-init-static");
+      const { supportedThinkingLevelsOfSpec, getStaticModelSpec, getStaticModelSpecWithAlias } = await import("../pi-init-static");
+      // intrinsic = 编辑表单要问「模型本身」支持的档位：运行时模型的 thinkingLevelMap 含用户自己的声明，
+      // 读回来只是复述已保存的勾选——不支持的档位永远灰不掉，勾错了也再改不回来。
+      // 官方静态表查不到该模型 = 能力未知（null），界面按全档位可选手动声明。
+      if (intrinsic) return supportedThinkingLevelsOfSpec(getStaticModelSpecWithAlias(modelId));
       const runtime = await getModelRuntime(this.store);
       const providers = this.store.getSettings().apiProviders;
       if (provider) {

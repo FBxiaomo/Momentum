@@ -28,6 +28,17 @@ afterEach(async () => {
 });
 
 describe("localized tab placeholders", () => {
+  it("keeps Squad independent from a project session also named Squad", () => {
+    const header = () => renderToStaticMarkup(createElement(TabBar, { projectName: "Studio" }));
+    const store = useTabStore.getState();
+    store.openTab({ id: "project", type: "chat", title: "Squad", sessionId: "other" });
+    store.openTab({ id: "team", type: "squad", title: "Squad" });
+    expect(header()).toContain(">Squad</span>");
+    expect(header()).not.toContain("Studio");
+    store.setActiveTab("project");
+    expect(header()).toContain(">Studio</span>");
+  });
+
   it("shows Mlin independently and restores the project prefix for a chat with the same name", () => {
     const header = () => renderToStaticMarkup(createElement(TabBar, { projectName: "默认" }));
     const store = useTabStore.getState();

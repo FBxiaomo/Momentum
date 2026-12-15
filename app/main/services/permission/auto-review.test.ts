@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AutoReviewService,
+  REVIEW_TIMEOUT_MS,
   REVIEWABLE_RULES,
   clearReviewState,
   currentPolicy,
@@ -74,6 +75,27 @@ describe("自动审查：范围与失败取向", () => {
 });
 
 describe("自动审查：判定结果", () => {
+  it("审查执行器不响应中止时也能超时拒绝", async () => {
+    vi.useFakeTimers();
+    try {
+      const service = new AutoReviewService();
+      service.configure({ executor: () => new Promise(() => {}) });
+      const result = service.decide(request());
+      await vi.advanceTimersByTimeAsync(REVIEW_TIMEOUT_MS);
+      await expect(result).resolves.toMatchObject({ allow: false, timedOut: true, unavailable: true });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("完整保留长命令的尾部并隐藏敏感字段", async () => {
+    const service = new AutoReviewService();
+    const executor = vi.fn(async (_prompt: string) => '{"allow":false}');
+    service.configure({ executor });
+    await service.decide(request({ rule: "review.command", toolName: "bash",
+      input: { command: "echo " + "a".repeat(5000) + "; git push", token: "private-value" } }));
+    expect(executor.mock.calls[0]?.[0]).toContain("; git push");
+    expect(executor.mock.calls[0]?.[0]).not.toContain("private-value");
+  });
+
   it("批准时透传理由", async () => {
     const service = new AutoReviewService();
     service.configure({ executor: async () => '{"allow": true, "reason": "目标是用户指定的导出目录"}' });
@@ -121,6 +143,11 @@ describe("自动审查：输出解析", () => {
 
   it("缺 allow 字段时不猜", () => {
     expect(parseDecision('{"reason": "maybe"}')).toBeNull();
+  });
+
+  it("相互矛盾的判定不能当作批准", () => {
+    expect(parseDecision('{"allow":true} {"allow":false}')).toBeNull();
+    expect(parseDecision('{"allow":true,"approved":false}')).toBeNull();
   });
 
   it("非 JSON 输出不猜", () => {

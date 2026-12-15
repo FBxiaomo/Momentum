@@ -46,3 +46,17 @@ it("processes 500 mixed updates over 10,000 rows with a single history aggregati
     console.info("10k mixed updates (ms)", { p50: times[250], p95: times[475], worst: times.at(-1) });
   } finally { useChatStore.setState({ messagesBySession: previous }); }
 });
+
+it("skips hidden streaming snapshots and catches up on activation or completion", () => {
+  const hidden = createTimelineSelector(false);
+  const frame = (i: number): ChatMessage[] => [{ id: 1, timestamp: 1, role: "ai", streaming: true,
+    entries: [{ kind: "thinking", timestamp: 1, text: String(i) }] }];
+  const first = hidden(frame(0));
+  for (let i = 1; i < 1000; i++) expect(hidden(frame(i))).toBe(first);
+  const latest = frame(1000);
+  expect(createTimelineSelector(true)(latest)).toBe(latest);
+  const done = [{ ...latest[0]!, streaming: false }];
+  expect(hidden(done)).toBe(done);
+  const next = [...done, { ...latest[0]!, id: 2 }];
+  expect(hidden(next)).toBe(next);
+});

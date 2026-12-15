@@ -29,7 +29,7 @@ import { createWithPermissionGate, withSessionCreationLock } from "./session-per
 import { waitForSessionPermissionTransition } from "./session-permission-transition";
 import { ensureDesignerTemplates } from "./designer-seed";
 import { isSessionOpenElsewhere } from "./session-visibility";
-import { discoverSessions } from "./memory/tool-sessions";
+import { discoverSessionsOnSend } from "./memory/tool-sessions";
 import { MemoryService, type MemorySessionContext } from "./memory/service";
 import { estimateMemoryTokens } from "./memory/context";
 import {
@@ -61,6 +61,7 @@ import { ModelController } from "./agent/model-control";
 import { ContextEditingController, type ImageMutationResult } from "./agent/context-editing";
 import { UsageStats } from "./agent/usage-stats";
 import { PromptBridgeController } from "./agent/prompt-bridge";
+import { isMlinWorkspace } from "./mlin-service";
 
 export { getDesignSessionIds, removeSessionTypes } from "./agent/session-types";
 export { createAskUserTool } from "./agent/tools";
@@ -120,27 +121,8 @@ export class AgentService {
     });
     this.memory = new MemoryService(store, {
       changed: settings => broadcast("memory:changed", { settings }),
-      discoverSessions: projectPath => discoverSessions(os.homedir(), projectPath),
-      getBackend: async sessionId => {
-        const id = resolveParentSessionId(sessionId);
-        const config = await getNativeConfig(store);
-        const selection = () => {
-          const active = this.findActiveChat(id)?.session?.model;
-          return active ? { model: active.id, provider: active.provider } : readCache(id);
-        };
-        const preferred = selection();
-        const revision = config.modelConfigRevision();
-        const routeRevision = config.modelConfigRevision(false);
-        const runtime = await config.getRuntime();
-        return {
-          runtime, model: await this.getModel(this.store, preferred?.model, preferred?.provider),
-          isCurrent: (beforeRequest: boolean) => {
-            const now = selection();
-            return config.modelConfigRevision(beforeRequest) === (beforeRequest ? revision : routeRevision)
-              && now?.model === preferred?.model && now?.provider === preferred?.provider;
-          },
-        };
-      },
+      discoverSessions: projectPath => discoverSessionsOnSend({ home: os.homedir(), projectPath }),
+      getBackend: sessionId => this.getSessionBackend(resolveParentSessionId(sessionId)),
       // Task children may outlive their parent's active chat entry.
       busy: () => this.activePromptSessions.size > 0 || this.activeRuns.size > 0 || getRunningSummary().count > 0,
       getSession: id => { const chat = this.findActiveChat(id); return chat?.session ? { entries: chat.session.sessionManager.getEntries(), file: chat.session.sessionManager.getSessionFile() } : undefined; },
@@ -167,6 +149,7 @@ export class AgentService {
     }, ABORT_SETTLEMENT_TIMEOUT_MS);
     this.usageStats = new UsageStats({ findActiveChat: id => this.findActiveChat(id) });
     this.promptBridge = new PromptBridgeController({
+      getSessionBackend: id => this.getSessionBackend(id),
       activePromptSessions: this.activePromptSessions,
       memory: this.memory,
       memoryContext: (id, projectPath) => this.memoryContext(id, projectPath),
@@ -230,6 +213,27 @@ export class AgentService {
 
   private async getModel(_store: Store, preferredModel?: string, provider?: string): ReturnType<ModelController["getModel"]> {
     return this.modelControl.getModel(preferredModel, provider);
+  }
+
+  /** 独立文本请求沿用目标会话的供应商和模型，无需激活会话。 */
+  async getSessionBackend(id: string) {
+    const config = await getNativeConfig(this.store);
+    const selection = () => {
+      const active = this.findActiveChat(id)?.session?.model;
+      return active ? { model: active.id, provider: active.provider } : readCache(id);
+    };
+    const preferred = selection();
+    const revision = config.modelConfigRevision();
+    const routeRevision = config.modelConfigRevision(false);
+    const runtime = await config.getRuntime();
+    return {
+      runtime, model: await this.getModel(this.store, preferred?.model, preferred?.provider),
+      isCurrent: (beforeRequest: boolean) => {
+        const now = selection();
+        return config.modelConfigRevision(beforeRequest) === (beforeRequest ? revision : routeRevision)
+          && now?.model === preferred?.model && now?.provider === preferred?.provider;
+      },
+    };
   }
 
   private async buildExtraTools(
@@ -630,7 +634,7 @@ export class AgentService {
             if (before === "full" || after === "full") {
               const active = this.findActiveChat(resumeSessionId);
               if (active) await this.killChat(active.chatId);
-            } else if (before === "readonly") {
+            } else if (before === "readonly" || (before === "standard" && after === "auto-review")) {
               this.schedulePermissionToolRebuild(resumeSessionId);
             }
           }
@@ -858,7 +862,7 @@ export class AgentService {
           agentType: undefined,
           // 系统消息(custom payload)作为首条时,用 kind 中文标签作标题——
           // SDK 的 buildSessionInfo 过滤 custom 角色消息,不兜底会显示 "(no messages)"
-          firstUserMessage: systemPayload
+          firstUserMessage: resumeSessionId || isMlinWorkspace(resolvedPath) ? "" : systemPayload
             ? (SYSTEM_KIND_TITLES[systemPayload.details.kind as string] ?? "系统消息")
             : message,
           assistantUuid: randomUUID(),
@@ -1018,8 +1022,8 @@ export class AgentService {
     return this.modelControl.refreshActiveSessionsModel();
   }
 
-  async getModelThinkingSupport(modelId: string, provider?: string): Promise<string[] | null> {
-    return this.modelControl.getModelThinkingSupport(modelId, provider);
+  async getModelThinkingSupport(modelId: string, provider?: string, intrinsic = false): Promise<string[] | null> {
+    return this.modelControl.getModelThinkingSupport(modelId, provider, intrinsic);
   }
 
   getThinkingInfo(sessionId: string): { level?: string; available?: string[] } | null {

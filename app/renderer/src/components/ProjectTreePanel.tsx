@@ -1,13 +1,18 @@
+import { RoundedIcon } from "./ui/RoundedIcon";
 import { navigateMenu } from "./ui/menu";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { appText, uiText, useUiLocale } from "../lib/i18n";
+import { applySessionActivity, type SessionActivity, type SessionEntry } from "../stores/session-activity";
 import { sessionListActions } from "../stores/session-list-actions";
 import { useTabStore } from "../stores/tab-store";
 import { contextMenuPosition } from "./ContextMenu";
 import { confirmDialog } from "./ui/ConfirmDialog";
 import { toast } from "./ui/Toast";
 import { SidebarSessionLoadingDots } from "./SidebarSessionLoadingDots";
+import { SessionAutoNameItem, useNamingSessions } from "./SessionAutoNameItem";
+import { delegateToSquad, squadDeletionNotice } from "./squad/state";
+import { SQUAD_TASKS_ENABLED } from "./squad/availability";
 
 export interface ProjectTreeItem {
   id: string;
@@ -15,15 +20,6 @@ export interface ProjectTreeItem {
   path: string;
   exists?: boolean;
   lastOpenedAt?: string;
-}
-
-interface SessionEntry {
-  sessionId: string;
-  title: string;
-  createdAt: number;
-  updatedAt: number;
-  pinnedAt?: number;
-  archivedAt?: number;
 }
 
 interface ProjectTreePanelProps {
@@ -38,6 +34,7 @@ interface ProjectTreePanelProps {
   onOpenProjectSettings?: (projectId: string) => void;
   onRenameProject?: () => void;
   onSessionDelete?: (sessionId: string) => void;
+  onDelegate?: () => void;
   onNewProject: () => void;
   onImportProject: () => void;
 }
@@ -109,6 +106,7 @@ export function ProjectTreePanel({
   onShowProjectFiles,
   onOpenProjectSettings,
   onSessionDelete,
+  onDelegate,
   onNewProject,
   onImportProject,
 }: ProjectTreePanelProps): JSX.Element {
@@ -121,6 +119,7 @@ export function ProjectTreePanel({
   const [expandedAllSessions, setExpandedAllSessions] = useState<Set<string>>(() => new Set());
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, SessionEntry[]>>({});
   const runningSessions = useTabStore((state) => state.runningSessions);
+  const namingSessions = useNamingSessions();
 
   // 长按拖动排序状态
   const listRef = useRef<HTMLDivElement>(null);
@@ -146,16 +145,35 @@ export function ProjectTreePanel({
   const [hoverCard, setHoverCard] = useState<{ project: ProjectTreeItem; top: number; left: number } | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
 
+  // A send may race an older sidebar read. Replay only changes made while it was in flight.
+  const pendingLists = useRef(new Map<string, SessionActivity[]>());
+  useEffect(() => sessionListActions.onActivity(event => {
+    pendingLists.current.get(event.projectId)?.push(event);
+    setSessionsByProject(prev => {
+      const rows = prev[event.projectId] ?? [];
+      const next = applySessionActivity(rows, event);
+      return next === rows ? prev : { ...prev, [event.projectId]: next };
+    });
+  }), []);
+
   const loadProjectSessions = useCallback(async (project: ProjectTreeItem) => {
     if (!project.path || project.exists === false) {
+      pendingLists.current.delete(project.id);
       setSessionsByProject((prev) => ({ ...prev, [project.id]: [] }));
       return;
     }
+    const changes: SessionActivity[] = [];
+    pendingLists.current.set(project.id, changes);
     try {
       const list = await window.electronAPI.conv.list(project.path);
-      setSessionsByProject((prev) => ({ ...prev, [project.id]: list }));
+      if (pendingLists.current.get(project.id) !== changes) return;
+      const rows = changes.reduce<SessionEntry[]>(applySessionActivity, list);
+      setSessionsByProject((prev) => ({ ...prev, [project.id]: rows }));
     } catch {
+      if (pendingLists.current.get(project.id) !== changes) return;
       setSessionsByProject((prev) => ({ ...prev, [project.id]: prev[project.id] ?? [] }));
+    } finally {
+      if (pendingLists.current.get(project.id) === changes) pendingLists.current.delete(project.id);
     }
   }, []);
 
@@ -405,7 +423,8 @@ export function ProjectTreePanel({
     setSessionMenu(null);
     const ok = await confirmDialog({
       title: uiText("ui.SessionHistory.deleteSession"),
-      message: uiText("ui.ProjectTree.confirmDeleteSession", { title: session.title || uiText("ui.App.newSession") }),
+      message: uiText("ui.ProjectTree.confirmDeleteSession", { title: session.title || uiText("ui.App.newSession") }) +
+        await squadDeletionNotice(project.id, session.sessionId),
       confirmText: uiText("ui.AgentTemplateSettings.delete"),
       danger: true,
     });
@@ -460,7 +479,7 @@ export function ProjectTreePanel({
     setProjectMenu(null);
     const ok = await confirmDialog({
       title: uiText("ui.ProjectTree.deleteProject"),
-      message: uiText("ui.ProjectTree.confirmDeleteProject", { name: project.name }),
+      message: uiText("ui.ProjectTree.confirmDeleteProject", { name: project.name }) + await squadDeletionNotice(project.id),
       confirmText: uiText("ui.AgentTemplateSettings.delete"),
       danger: true,
     });
@@ -643,10 +662,7 @@ export function ProjectTreePanel({
             aria-label={uiText("ui.ProjectTree.importFolder")}
             onClick={onImportProject}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-              <path d="M12 11v6M9 14h6" />
-            </svg>
+            <RoundedIcon name="folderImport" size={15} />
           </button>
           <button
             type="button"
@@ -655,9 +671,7 @@ export function ProjectTreePanel({
             aria-label={uiText("nav.newProject")}
             onClick={onNewProject}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
+            <RoundedIcon name="add" />
           </button>
         </div>
       </div>
@@ -709,13 +723,7 @@ export function ProjectTreePanel({
                       toggleExpand(project.id);
                     }}
                   >
-                    <svg className="pt-folder-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      {isExpanded ? (
-                        <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
-                      ) : (
-                        <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-                      )}
-                    </svg>
+                    <RoundedIcon name={isExpanded ? "folderOpen" : "folder"} className="pt-folder-icon" />
                     <span className="pt-project-name">{project.name}</span>
                     {pinnedProjectIds.has(project.id) && (
                       <span className="pt-pin-dot" aria-hidden="true" />
@@ -738,11 +746,7 @@ export function ProjectTreePanel({
                         setProjectMenu({ project, x: rect.left, y: rect.bottom + 4 });
                       }}
                     >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <circle cx="5" cy="12" r="1.7" />
-                        <circle cx="12" cy="12" r="1.7" />
-                        <circle cx="19" cy="12" r="1.7" />
-                      </svg>
+                      <RoundedIcon name="more" size={15} />
                     </button>
                     {project.exists !== false && (
                       <button
@@ -756,10 +760,7 @@ export function ProjectTreePanel({
                           onNewSessionInProject(project.id);
                         }}
                       >
-                        <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                          <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" />
-                        </svg>
+                        <RoundedIcon name="compose" size={15} />
                       </button>
                     )}
                   </div>
@@ -775,6 +776,7 @@ export function ProjectTreePanel({
                           const isActiveSession = isCurrentProject && session.sessionId === activeSessionId;
                           const isEditing = editingSession?.sessionId === session.sessionId;
                           const isRunning = isExpanded && runningSessions.has(session.sessionId);
+                          const isNaming = isExpanded && namingSessions.has(session.sessionId);
                           const title = appText(session.title || uiText("ui.App.newSession"));
                           if (isEditing) {
                             return (
@@ -799,7 +801,8 @@ export function ProjectTreePanel({
                               key={session.sessionId}
                               type="button"
                               className={`pt-session-item ${isActiveSession ? "active" : ""}`}
-                              aria-label={isRunning ? uiText("ui.ProjectTree.runningSession", { title }) : undefined}
+                              aria-label={isNaming ? title + " · " + uiText("ui.SessionHistory.naming")
+                                : isRunning ? uiText("ui.ProjectTree.runningSession", { title }) : undefined}
                               onClick={() => onSelectSession(project.id, project.path, session.sessionId)}
                               onContextMenu={(e) => {
                                 e.preventDefault();
@@ -809,7 +812,7 @@ export function ProjectTreePanel({
                                 setSessionMenu({ project, session, x: e.clientX, y: e.clientY });
                               }}
                             >
-                              <SidebarSessionLoadingDots running={isRunning} />
+                              <SidebarSessionLoadingDots running={isRunning} naming={isNaming} />
                               {session.pinnedAt && (
                                 <span className="pt-pin-dot" aria-hidden="true" />
                               )}
@@ -845,26 +848,18 @@ export function ProjectTreePanel({
         >
           <div className="pt-hover-title">{hoverCard.project.name}</div>
           <div className="pt-hover-meta">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-              <rect x="2" y="3" width="20" height="14" rx="2" />
-              <path d="M8 21h8M12 17v4" />
-            </svg>
+            <RoundedIcon name="desktop" size={13} />
             <span>{uiText("ui.ProjectTree.localProject")}</span>
           </div>
           {hoverCard.project.path && (
             <div className="pt-hover-meta">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-              </svg>
+              <RoundedIcon name="folder" size={13} />
               <span className="truncate">{hoverCard.project.path}</span>
             </div>
           )}
           {hoverCard.project.lastOpenedAt && (
             <div className="pt-hover-meta">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                <circle cx="12" cy="12" r="9" />
-                <polyline points="12 7 12 12 15 14" />
-              </svg>
+              <RoundedIcon name="clock" size={13} />
               <span>{uiText("ui.ProjectTree.updatedAt", { time: formatRelativeUpdate(hoverCard.project.lastOpenedAt) })}</span>
             </div>
           )}
@@ -894,6 +889,7 @@ export function ProjectTreePanel({
               onShowProjectFiles(id);
             }}
           >
+            <RoundedIcon name="folderOpen" size={15} className="shrink-0" />
             {uiText("ui.ProjectTree.viewFiles")}
           </button>
           <button
@@ -902,6 +898,7 @@ export function ProjectTreePanel({
             className="md-menu-item pt-menu-item"
             onClick={() => handleTogglePinProject(projectMenu.project.id)}
           >
+            <RoundedIcon name="pin" size={15} className="shrink-0" />
             {pinnedProjectIds.has(projectMenu.project.id)
               ? uiText("ui.ProjectTree.unpinProject")
               : uiText("ui.ProjectTree.pinProject")}
@@ -912,6 +909,7 @@ export function ProjectTreePanel({
             className="md-menu-item pt-menu-item"
             onClick={() => void handleCopyProjectName(projectMenu.project)}
           >
+            <RoundedIcon name="copy" size={15} className="shrink-0" />
             {uiText("ui.ProjectTree.copyProjectName")}
           </button>
           <button
@@ -924,6 +922,7 @@ export function ProjectTreePanel({
               onOpenProjectSettings?.(id);
             }}
           >
+            <RoundedIcon name="settings" size={15} className="shrink-0" />
             {uiText("ui.ProjectTree.projectSettings")}
           </button>
           <button
@@ -932,6 +931,7 @@ export function ProjectTreePanel({
             className="md-menu-item pt-menu-item"
             onClick={() => void handleRevealProjectInExplorer(projectMenu.project)}
           >
+            <RoundedIcon name="external" size={15} className="shrink-0" />
             {window.electronAPI?.platform === "darwin"
               ? uiText("ui.ProjectTree.showInFinder")
               : uiText("ui.ProjectTree.showInExplorer")}
@@ -942,6 +942,7 @@ export function ProjectTreePanel({
             className="md-menu-item pt-menu-item is-danger"
             onClick={() => void handleDeleteProject(projectMenu.project)}
           >
+            <RoundedIcon name="trash" size={15} className="shrink-0" />
             {uiText("ui.ProjectTree.deleteProject")}
           </button>
         </div>,
@@ -966,10 +967,7 @@ export function ProjectTreePanel({
             className="md-menu-item pt-menu-item"
             onClick={() => void handleTogglePinSession(sessionMenu.project, sessionMenu.session)}
           >
-            <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <line x1="12" y1="16" x2="12" y2="2" />
-              <polyline points="6 8 12 2 18 8" />
-            </svg>
+            <RoundedIcon name="pin" size={14} className="shrink-0" />
             {sessionMenu.session.pinnedAt ? uiText("ui.SessionHistory.unpin") : uiText("ui.SessionHistory.pinned")}
           </button>
           <button
@@ -978,23 +976,32 @@ export function ProjectTreePanel({
             className="md-menu-item pt-menu-item"
             onClick={() => handleStartRenameSession(sessionMenu.project, sessionMenu.session)}
           >
-            <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-            </svg>
+            <RoundedIcon name="edit" size={14} className="shrink-0" />
             {uiText("ui.SessionHistory.rename")}
           </button>
+          <SessionAutoNameItem className="md-menu-item pt-menu-item"
+            sessionId={sessionMenu.session.sessionId}
+            projectPath={sessionMenu.project.exists === false ? "" : sessionMenu.project.path}
+            close={() => setSessionMenu(null)} />
+          {SQUAD_TASKS_ENABLED && <button type="button" role="menuitem" className="md-menu-item pt-menu-item"
+            disabled={sessionMenu.project.exists === false || !sessionMenu.session.sessionId}
+            onClick={() => {
+              const { project, session } = sessionMenu;
+              setSessionMenu(null);
+              onDelegate?.();
+              delegateToSquad({ kind: "project", target: { projectId: project.id, sessionId: session.sessionId },
+                title: project.name + " / " + (session.title || uiText("ui.App.newSession")) });
+            }}>
+            <RoundedIcon name="squad" size={15} className="shrink-0" />
+            {uiText("squad.delegate")}
+          </button>}
           <button
             type="button"
             role="menuitem"
             className="md-menu-item pt-menu-item"
             onClick={() => void handleArchiveSession(sessionMenu.project, sessionMenu.session)}
           >
-            <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M22 8l-2-4H4L2 8" />
-              <path d="M2 8v12h20V8" />
-              <path d="M8 13h8" />
-            </svg>
+            <RoundedIcon name="archive" size={14} className="shrink-0" />
             {uiText("ui.SessionHistory.archive")}
           </button>
           <button
@@ -1003,10 +1010,7 @@ export function ProjectTreePanel({
             className="md-menu-item pt-menu-item is-danger"
             onClick={() => void handleDeleteSession(sessionMenu.project, sessionMenu.session)}
           >
-            <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <polyline points="3 6 5 6 21 6" />
-              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-            </svg>
+            <RoundedIcon name="trash" size={14} className="shrink-0" />
             {uiText("ui.AgentTemplateSettings.delete")}
           </button>
         </div>,

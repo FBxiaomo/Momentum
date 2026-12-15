@@ -7,13 +7,15 @@ import type { MemoryService, MemorySessionContext } from "../memory/service";
 import { classifyApiError, normalizeApiError } from "../../../shared/api-errors";
 import { contextImageEntries } from "../../../shared/image-context";
 import type { SystemMessagePayload } from "../../../shared/prompts";
-import { hasCustomTitle, renameSession } from "../session-service";
+import { autoNameSession, hasCustomTitle, renameSession } from "../session-service";
+import type { TitleBackend } from "../session-title";
 import type { ActiveChat } from "./session-types";
 import type { SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 import { beginTurnFileChanges } from "../turn-file-changes";
 import { resetReviewStreak } from "../permission/auto-review";
 
 export interface AgentPromptBridgeHost {
+  getSessionBackend(id: string): Promise<TitleBackend>;
   activePromptSessions: Set<string>;
   memory: MemoryService;
   memoryContext(id: string, projectPath?: string): MemorySessionContext;
@@ -78,6 +80,13 @@ export class PromptBridgeController {
       try { reportCtxThrottled(); } catch (error) { console.warn("[agent] context snapshot unavailable", error); }
     });
     const projectPath = chat?.projectPath;
+    const nameFirstMessage = () => {
+      if (!chat?.firstUserMessage || systemPayload || promptAbortSignal?.aborted || this.host.isShuttingDown()) return;
+      const firstMessage = chat.firstUserMessage;
+      chat.firstUserMessage = "";
+      void autoNameSession(sessionId, chat.projectPath, () => this.host.getSessionBackend(sessionId),
+        { firstMessage, signal: chat.abortController.signal });
+    };
     const startFileChanges = () => {
       if (!projectPath) return;
       try {
@@ -106,6 +115,7 @@ export class PromptBridgeController {
       emit: emitEvent,
       onPersistedMessage: chat ? entry => {
         flushStream();
+        if (entry.message.role === "user") nameFirstMessage();
         if (entry.message.role === "user" && changeAnchor) {
           // 提前发送的消息可能在同一个 SDK 运行中进入会话，文件记录仍按实际对话回合归属。
           finishFileChanges();
@@ -216,13 +226,14 @@ export class PromptBridgeController {
           }
         }, 500);
 
-        if (chat && chat.firstUserMessage) {
+        // Some providers settle without an observable user message_end.
+        if (!systemPayload && pr.outcome === "completed") nameFirstMessage();
+        if (systemPayload && chat?.firstUserMessage) {
           const firstMsg = chat.firstUserMessage;
           chat.firstUserMessage = "";
           void hasCustomTitle(sessionId, chat.projectPath).then(isNamed => {
             if (isNamed) return;
-            const title = firstMsg.length > 15 ? firstMsg.slice(0, 15) + "…" : firstMsg;
-            return renameSession(sessionId, title, chat.projectPath);
+            return renameSession(sessionId, firstMsg, chat.projectPath);
           }).catch(e => { console.warn(`[agent] 自动命名未落盘：session=${sessionId}`, e); });
         }
       } else {

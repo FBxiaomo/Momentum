@@ -13,7 +13,9 @@ const templates = entries.filter(([, value]) => value.includes("{{")).map(([key,
     return piece.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   });
   return { key: baseKey(key), names, specificity: value.replace(/{{\w+}}/g, "").length, pattern: new RegExp(`^${pieces.join("")}$`) };
-}).sort((a, b) => b.specificity - a.specificity);
+// A placeholder alone (e.g. Squad's English member count) matches every string.
+// It can only be translated by its key, never by guessing from displayed text.
+}).filter(template => template.specificity > 0).sort((a, b) => b.specificity - a.specificity);
 
 // Only application-owned labels/errors use this compatibility adapter. Conversation
 // bodies, file contents, custom names, and third-party tool output bypass it.

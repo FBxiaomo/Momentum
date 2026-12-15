@@ -24,6 +24,8 @@ import { deleteCache, readCache, writeCache } from "./session-cache";
 import { createComposerDraftStore } from "./composer-drafts";
 import { isSafeSessionId } from "../../shared/session-id";
 import type { SessionForkResult } from "../../shared/session-fork";
+import type { SessionTitleResult } from "../../shared/session-title";
+import { generateSessionTitle, type TitleBackend } from "./session-title";
 import type { ContextEditEntry } from "@earendil-works/pi-coding-agent";
 import { CONVERSATION_SETTINGS_MESSAGE_TYPE, UI_DESIGN_MODE_ID } from "../../shared/collaboration";
 import { listPiSessions, getPiSessionDir, tryGetPiSessionDir } from "./pi-session";
@@ -33,7 +35,7 @@ import { normalizePermissionMode } from "./permission/execution-context";
 import { sessionAgentTypes, saveSessionTypes } from "./agent/session-types";
 import { atomicWrite } from "./native-config-storage";
 import { droppedContextIds, imageStrippedContextIds } from "./context-edit";
-import { broadcast } from "./ipc-broadcast";
+import { broadcast, broadcastDesktop } from "./ipc-broadcast";
 import { compactionSummaryNotice } from "../../shared/prompts";
 import { deleteSessionTodos } from "./session-todos";
 import { readSessionPreview, readSessionPreviews } from "./session-preview";
@@ -490,11 +492,62 @@ export function setLiveSessionLookup(fn: (sessionId: string) => AgentSession | n
   liveSessionLookup = fn;
 }
 
+const pendingTitles = new Map<string, AbortController>();
+
+export async function autoNameSession(
+  sessionId: string, projectPath: string, getBackend: () => Promise<TitleBackend>,
+  initial?: { firstMessage: string; signal: AbortSignal },
+): Promise<SessionTitleResult> {
+  if (!isSafeSessionId(sessionId)) return { ok: false, reason: "failed" };
+  if (pendingTitles.has(sessionId)) return { ok: false, reason: "busy" };
+  const controller = new AbortController();
+  pendingTitles.set(sessionId, controller);
+  const cancel = initial ? AbortSignal.any([controller.signal, initial.signal]) : controller.signal;
+  const signal = AbortSignal.any([cancel, AbortSignal.timeout(60_000)]);
+  let announced = false;
+  try {
+    const resolved = path.resolve(resolveHome(projectPath));
+    const manager = liveSessionLookup?.(sessionId)?.sessionManager ?? await openProjectSessionManager(sessionId, resolved);
+    if (!manager || manager.getSessionId() !== sessionId || path.resolve(manager.getCwd()) !== resolved) {
+      return { ok: false, reason: "failed" };
+    }
+    signal.throwIfAborted();
+    const alreadyNamed = () => !!manager.getSessionName() || !!readTitles()[sessionId];
+    if (initial) {
+      if (alreadyNamed()) return { ok: false, reason: "cancelled" };
+      broadcastDesktop("agent:session-naming", { sessionId, active: true });
+      announced = true;
+    }
+    const result = await generateSessionTitle(manager.buildSessionProjection().messages, getBackend, signal)
+      .catch(() => ({ ok: false, reason: "failed" } as const));
+    cancel.throwIfAborted();
+    if (initial && alreadyNamed()) return { ok: false, reason: "cancelled" };
+    if (result.ok) {
+      await renameSession(sessionId, result.title, resolved, signal);
+    } else if (initial) {
+      const text = initial.firstMessage.trim().replace(/\s+/g, " ");
+      const chars = Array.from(text.slice(0, 32));
+      const fallback = chars.length > 15 ? chars.slice(0, 15).join("") + "…" : text;
+      if (fallback) await renameSession(sessionId, fallback, resolved, cancel);
+    }
+    return result;
+  } catch {
+    return { ok: false, reason: cancel.aborted ? "cancelled" : "failed" };
+  } finally {
+    pendingTitles.delete(sessionId);
+    if (announced) broadcastDesktop("agent:session-naming", { sessionId, active: false });
+  }
+}
+
 export async function renameSession(
   sessionId: string,
   title: string,
   projectPath: string,
+  generation?: AbortSignal,
 ): Promise<void> {
+  // A later manual rename (including one from another window) always wins.
+  if (!generation) pendingTitles.get(sessionId)?.abort();
+  generation?.throwIfAborted();
   // 换行会把列表项撑破，与 SDK appendSessionInfo 同口径先归一
   const clean = title.replace(/[\r\n]+/g, " ").trim();
 
@@ -522,13 +575,18 @@ export async function renameSession(
       const info = sessions.find((s) => s.id === sessionId);
       if (info) {
         const SM = await getSessionManagerClass();
+        generation?.throwIfAborted();
+        if (generation && !existsSync(info.path)) throw new Error("Session no longer exists");
         const mgr = SM.open(info.path, getPiSessionDir(resolved), resolved);
         mgr.appendSessionInfo(clean); // Pi 原生写入 session_info 条目
         clearTitleFallback(sessionId);
         written = true;
       }
-    } catch { /* 回退到 metadata 文件 */ }
+    } catch (error) {
+      if (generation) throw error;
+    }
     if (!written) {
+      if (generation) throw new Error("Session no longer exists");
       // 找不到 Pi session 文件时回退
       const titles = readTitles();
       titles[sessionId] = clean;
@@ -548,6 +606,7 @@ export async function deleteSession(
 ): Promise<void> {
   // 缓存和子目录均使用该 ID，任何路径语法都必须在首次删除前拒绝。
   if (!isSafeSessionId(sessionId)) throw new Error("Invalid session identity");
+  pendingTitles.get(sessionId)?.abort();
   const resolved = path.resolve(resolveHome(projectPath));
   const sessions = await listPiSessions(resolved);
   const info = sessions.find((s) => s.id === sessionId);
@@ -621,7 +680,8 @@ export async function hasCustomTitle(sessionId: string, projectPath?: string): P
       if (info?.name) return true;
     } catch { /* ignore */ }
   }
-  return false;
+  // 首轮完成时，避免首句截断标题抢在用户点选的自动命名之前写入。
+  return pendingTitles.has(sessionId);
 }
 
 /** 收集项目会话目录中所有 sessionId，清理对应元数据（cache/pinned/archived/titles），返回 sid 列表。

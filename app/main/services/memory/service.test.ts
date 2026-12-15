@@ -8,6 +8,7 @@ import type { MemorySettings } from "../../../shared/memory";
 import { MemoryDatabase } from "./database";
 import { upsertDocumentEntry } from "./document-store";
 import { MemoryService,type MemorySessionContext } from "./service";
+import { SendProbes } from "./send-probes";
 import { memoryDay } from "./codec";
 import {readConclusionEntries} from "./source-reader";
 
@@ -157,6 +158,26 @@ it("applies a newer grounded correction to the original key and preserves its pr
   expect(f.db.get(original.key,"p")?.revision).toBe(2);
   expect(f.db.getRevision(original.key,1,"p")?.text).toBe("转录数据的跨平台验证尚未开始");
   expect(f.db.getRevision(original.key,1,"p")?.sources[0]?.ref).toBe("manual:old");
+});
+
+it("keeps environment, project evidence and tool hints distinct after async collection", async () => {
+  const f = setup(false);
+  await f.service.initialize();
+  const machine = vi.spyOn(SendProbes.prototype, "machine").mockResolvedValue({ fingerprint: "abc", section: "test platform" });
+  const evidence = vi.spyOn(SendProbes.prototype, "evidence").mockResolvedValue({
+    signal: "version", hasContent: true, files: { count: 18, latestMtime: 0, topDirs: [{ dir: "test-src", count: 18 }] },
+  });
+  const hint = vi.spyOn(f.service as any, "cachedToolHint").mockResolvedValue("test tool activity");
+  try {
+    const reference = await f.service.reference(f.context(), "继续");
+    expect(reference?.content).toContain("test platform");
+    expect(reference?.content).toContain("test-src(18)");
+    expect(reference?.content).toContain("test tool activity");
+  } finally {
+    machine.mockRestore();
+    evidence.mockRestore();
+    hint.mockRestore();
+  }
 });
 
 it("loads the selected lightweight profile without running a topic query each turn",async()=>{

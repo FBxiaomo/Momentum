@@ -37,6 +37,12 @@ const custom = {
 afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe("pi-native configuration", () => {
+  it("retains the default auto-review mode after reopening settings", () => {
+    const { dir, store } = fixture();
+    store.saveSettings({ ...store.getSettings(), chatPermissionMode: "auto-review" });
+    expect(new Store(dir).getSettings().chatPermissionMode).toBe("auto-review");
+  });
+
   it("honors HTTP retry headers and reloads policy on the existing SDK runtime", async () => {
     const calls: number[] = [];
     const server = createServer((req, res) => {

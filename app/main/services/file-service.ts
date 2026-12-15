@@ -1,4 +1,8 @@
 import fs from "fs";
+import { isUtf8 } from "node:buffer";
+import { isProjectDocument } from "../../shared/file-read";
+import type { AttachmentPreview } from "../../shared/attachment-preview";
+import { extractDocumentText } from "./doc-extract";
 import {createHash} from "node:crypto";
 import {markProjectRuleChanged} from "./project-rule-files";
 import {getFileMutationQueueFn} from "./pi-sdk";
@@ -128,15 +132,30 @@ export class FileService {
    * 这会区分越界路径的存在性；本结果只返回本机 UI。若接入模型或远程命令，须先校验归属。
    * baseDir 可为 null（路径不属于任何已登记项目根时，由调用方传入）。
    */
-  readContent(baseDir: string | null, filePath: string): FileReadResult {
+  readContent(baseDir: string | null, filePath: string, textOnly = false): FileReadResult {
     if (!filePath) return { ok: false, reason: "missing" };
     const expanded = this.expand(filePath);
     // throwIfNoEntry：不存在时返回 undefined，不在 existsSync 与 statSync 之间留竞态窗口
     const stat = fs.statSync(expanded, { throwIfNoEntry: false });
     if (!stat?.isFile()) return { ok: false, reason: "missing" };
     if (!this.isPathSafe(filePath, baseDir ?? undefined)) return { ok: false, reason: "outside-project" };
+    // A binary payload decoded with replacement characters cannot be safely saved as UTF-8.
+    if (textOnly && stat.size > 16 * 1024 * 1024) return { ok: false, reason: "too-large" };
     const content = fs.readFileSync(expanded);
+    if (textOnly && (!isUtf8(content) || content.includes(0))) return { ok: false, reason: "unsupported" };
     return { ok: true, content: content.toString("utf8"), hash: contentHash(content) };
+  }
+
+  async previewDocument(baseDir: string | null, filePath: string): Promise<AttachmentPreview> {
+    const path = this.expand(filePath);
+    if (!baseDir || !this.isPathSafe(path, baseDir)) return { kind: "unavailable", reason: "missing" };
+    if (!isProjectDocument(path)) return { kind: "unavailable", reason: "unsupported" };
+    const stat = fs.lstatSync(path, { throwIfNoEntry: false });
+    if (!stat?.isFile()) return { kind: "unavailable", reason: "missing" };
+    if (stat.size > 20 * 1024 * 1024) return { kind: "unavailable", reason: "too-large" };
+    const result = await extractDocumentText(path);
+    return result?.ok ? { kind: "text", text: result.text, truncated: result.truncated }
+      : { kind: "unavailable", reason: "unsupported" };
   }
 
   private assertContentWriteAllowed(baseDir: string, filePath: string, invalidPathMessage = "无效的文件路径"): void {

@@ -1,3 +1,5 @@
+import { RoundedIcon } from "./ui/RoundedIcon";
+import { SubagentActivityIcon, SubagentIcon } from "./ui/SubagentIcon";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { useEffect, useState } from "react";
 
@@ -39,12 +41,7 @@ function formatElapsed(ms: number): string {
 function StatusIcon({ status }: { status: DelegationTaskUi["status"] }): JSX.Element {
   switch (status) {
     case "running":
-      return (
-        <svg className="animate-spin text-accent shrink-0" width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" opacity="0.25" />
-          <path d="M14 8a6 6 0 00-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-      );
+      return <SubagentActivityIcon />;
     case "completed":
       return (
         <svg className="text-success shrink-0" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -82,7 +79,6 @@ function StatusIcon({ status }: { status: DelegationTaskUi["status"] }): JSX.Ele
 export function DelegationProgress({ delegations }: { delegations: DelegationUiState[] }): JSX.Element | null {
   useUiLocale();
   const tasks = delegations.flatMap((d) => d.tasks);
-  if (tasks.length === 0) return null;
 
   // 全批完成 = 所有委派都结束(任一委派仍在跑 → 整卡保持「执行中」)
   const finished = delegations.every((d) => d.finished);
@@ -108,35 +104,34 @@ export function DelegationProgress({ delegations }: { delegations: DelegationUiS
     return () => clearInterval(t);
   }, [startedAt, finished]);
 
+  if (tasks.length === 0) return null;
+
   return (
-    <div className="w-[420px] my-2 rounded-[var(--radius-lg)] border border-border bg-surface-elevated overflow-hidden text-xs">
+    <div className="w-[420px] max-w-full my-2 rounded-[var(--radius-lg)] border border-border bg-surface-elevated overflow-hidden text-xs">
       {/* 标题行 */}
-      <div className="flex items-center gap-2 px-3 py-1.5 bg-accent-bg">
+      <div className="flex items-center gap-2 px-3 py-1.5 bg-info-soft">
         {finished ? (
-          <>
-            <svg className="text-success shrink-0" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="8" r="6.5" /><path d="M5 8l2 2 4-4" /></svg>
-            <span className="font-medium text-text-primary">{uiText("ui.DelegationProgress.delegationComplete")}{done} {uiText("ui.DelegationProgress.succeeded")}{failed > 0 ? uiText("ui.DelegationProgress.failed", { v0: failed }) : ""}{aborted > 0 ? uiText("ui.DelegationProgress.aborted", { v0: aborted }) : ""}</span>
-            <span className="ml-auto flex items-center gap-1 text-text-secondary tabular-nums">
-              <svg className="shrink-0" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><circle cx="8" cy="8" r="6.5" /><path d="M8 4.5V8l2.5 1.5" /></svg>
-              {formatElapsed(now - startedAt)}
-            </span>
-          </>
+          <StatusIcon status={failed ? "failed" : aborted ? "aborted" : "completed"} />
         ) : (
-          <>
-            <svg className="animate-spin text-accent shrink-0" width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" opacity="0.25" /><path d="M14 8a6 6 0 00-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
-            <span className="font-medium text-text-primary">{uiText("ui.DelegationProgress.delegatedAgentsRunning")}</span>
-            <span className="ml-auto flex items-center gap-1 text-accent tabular-nums">
-              <svg className="shrink-0" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><circle cx="8" cy="8" r="6.5" /><path d="M8 4.5V8l2.5 1.5" /></svg>
-              {formatElapsed(now - startedAt)}
-            </span>
-          </>
+          <SubagentIcon running className="text-info" />
         )}
+        <span className="font-medium text-text-primary">
+          {finished ? (
+            <>{uiText("ui.DelegationProgress.delegationComplete")}{done} {uiText("ui.DelegationProgress.succeeded")}
+              {failed > 0 && uiText("ui.DelegationProgress.failed", { v0: failed })}
+              {aborted > 0 && uiText("ui.DelegationProgress.aborted", { v0: aborted })}</>
+          ) : uiText("ui.DelegationProgress.delegatedAgentsRunning")}
+        </span>
+        <span className="ml-auto flex items-center gap-1 text-text-secondary tabular-nums whitespace-nowrap">
+          <RoundedIcon name="clock" size={13} />
+          {formatElapsed(now - startedAt)}
+        </span>
       </div>
       {/* 任务列表(默认截断,点击展开完整内容) */}
       <div className="py-1">
         {/* key 含 delegationId:不同委派的 index 均为 0/1/2,跨批次合并到同一张卡后必须唯一 */}
         {delegations.map((d) => d.tasks.map((t) => (
-          <TitleRow key={`${d.delegationId}-${t.index}`} task={t} />
+          <TitleRow key={`${d.delegationId}-${t.index}`} task={d.finished && t.status === "running" ? { ...t, status: "aborted" } : t} />
         )))}
       </div>
     </div>
@@ -153,9 +148,8 @@ function TitleRow({ task }: { task: DelegationTaskUi }): JSX.Element {
   return (
     <div className="group rounded-[var(--radius-lg)] transition-colors">
       <button type="button" aria-expanded={expanded}
-        className="flex w-full items-center gap-2 px-3 py-1.5 rounded-[var(--radius-lg)] cursor-pointer text-left"
+        className="subagent-disclosure flex w-full items-center gap-2 px-3 py-1.5 rounded-[var(--radius-lg)] cursor-pointer text-left"
         onClick={() => setExpanded(!expanded)}
-        
       >
         <StatusIcon status={task.status} />
         <span className={`flex-1 min-w-0 truncate font-medium ${task.status === "completed" ? "text-text-secondary" : "text-text-primary"}`}>

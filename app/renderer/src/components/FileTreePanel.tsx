@@ -1,3 +1,4 @@
+import { RoundedIcon } from "./ui/RoundedIcon";
 import { appText } from "../lib/i18n";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { useState, useEffect, useCallback, useRef, type ReactNode } from "react";
@@ -38,9 +39,10 @@ interface FileTreePanelProps {
    * 改由这个令牌补上——否则用户会看到旧的文件列表。
    */
   refreshToken?: number;
+  query?: string;
 }
 
-export function FileTreePanel({ projectPath, onFileClick, collapseAllKey, refreshToken }: FileTreePanelProps): JSX.Element {
+export function FileTreePanel({ projectPath, onFileClick, collapseAllKey, refreshToken, query = "" }: FileTreePanelProps): JSX.Element {
   useUiLocale();
   const [files, setFiles] = useState<FileNode[]>([]);
   const [truncated, setTruncated] = useState(false);
@@ -103,13 +105,23 @@ export function FileTreePanel({ projectPath, onFileClick, collapseAllKey, refres
     onFileClick?.(filePath, fileName);
   };
 
+  const needle = query.trim().toLowerCase();
+  const filterTree = (nodes: FileNode[]): FileNode[] => nodes.flatMap(node => {
+    if (!node.isDirectory) return node.name.toLowerCase().includes(needle) ? [node] : [];
+    const children = filterTree(node.children ?? []);
+    return children.length ? [{ ...node, children }] : [];
+  });
+  const visible = needle ? filterTree(files) : files;
+
   const renderTree = (nodes: FileNode[], depth = 0): JSX.Element[] => {
     return nodes.map((node) => {
-      const isExpanded = expanded.has(node.path);
+      const isExpanded = !!needle || expanded.has(node.path);
       const isSelected = selectedFile === node.path;
       return (
         <div key={node.path}>
           <button
+            type="button" title={node.path} aria-expanded={node.isDirectory ? isExpanded : undefined}
+            disabled={!!needle && node.isDirectory}
             className={`w-full text-left py-1 flex items-center gap-1.5 transition-colors ${
               isSelected ? "bg-accent-high" : "hover:bg-surface-hover"
             } ${node.modified ? "text-accent" : "text-text-primary"}`}
@@ -123,17 +135,9 @@ export function FileTreePanel({ projectPath, onFileClick, collapseAllKey, refres
             }}
           >
             {node.isDirectory ? (
-              /* 文件夹：收起 = folder，展开 = folder-open（Lucide） */
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 shrink-0 text-text-secondary">
-                {isExpanded
-                  ? <path d="m6 14 1.5-2.9A2 2 0 019.24 10H20a2 2 0 011.94 2.5l-1.54 6a2 2 0 01-1.95 1.5H4a2 2 0 01-2-2V7c0-1.1.9-2 2-2h2"/>
-                  : <path d="M20 20a2 2 0 002-2V8a2 2 0 00-2-2h-7.9a2 2 0 01-1.69-.9L9.6 3.9A2 2 0 007.93 3H4a2 2 0 00-2 2v13a2 2 0 002 2z"/>}
-              </svg>
+              <RoundedIcon name={isExpanded ? "folderOpen" : "folder"} size={14} className="shrink-0 text-text-secondary" />
             ) : (
-              /* 文件：file 图标（颜色跟随文本，modified 时随 accent） */
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 shrink-0 text-text-muted">
-                <path d="M15 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V7z"/><path d="M15 2v5h5"/>
-              </svg>
+              <RoundedIcon name="file" size={14} className="shrink-0 text-text-muted" />
             )}
             <span className="truncate">{node.name}</span>
             {node.modified && <span className="text-accent text-[length:var(--text-2xs)] font-medium shrink-0 ml-0.5">M</span>}
@@ -167,7 +171,7 @@ export function FileTreePanel({ projectPath, onFileClick, collapseAllKey, refres
         </div>
       ) : (
         <>
-          {renderTree(files)}
+          {visible.length ? renderTree(visible) : <p className="dock-empty">{uiText("dock.noMatches")}</p>}
           {truncated && (
             <div className="px-3 py-2 text-[length:var(--text-2xs)] text-text-secondary">
               {uiText("ui.FileTreePanel.treeTruncated")}

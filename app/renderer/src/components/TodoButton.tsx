@@ -1,3 +1,4 @@
+import { RoundedIcon } from "./ui/RoundedIcon";
 import { appText } from "../lib/i18n";
 import { uiText, useUiLocale } from "../lib/i18n";
 /**
@@ -126,7 +127,7 @@ const ProjectTodoButton = memo(function ProjectTodoButton({ projectPath, active 
         onClick={() => setOpen((v) => !v)}
       >
         {/* 用户待办图标(lucide list-todo):方框勾选清单 */}
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect x="3" y="4" width="6" height="6" rx="1"/></svg>
+        <RoundedIcon name="todo" size={17} />
         {openCount > 0 && (
           <span className="absolute top-0 -right-[3px] min-w-[11px] h-[11px] px-0.5 rounded-full bg-accent text-text-inverse text-[8px] font-semibold leading-[11px] text-center pointer-events-none">
             {openCount}
@@ -204,7 +205,7 @@ const ProjectTodoButton = memo(function ProjectTodoButton({ projectPath, active 
                     disabled={saving}
                     onClick={() => { if (editing?.id === t.id) setEditing(null); remove(t.id); }}
                   >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                    <RoundedIcon name="close" size={13} />
                   </button>
                 </div>
                 {expandedId === t.id && t.note && (

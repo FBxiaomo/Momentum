@@ -79,10 +79,8 @@
   --color-success-soft: #17a34a1a;
   --color-success-high: #17a34a33;
   --color-warning-soft: #d977061a;
-  /* 输入卡片任务按钮(AgentBar 胶囊)雾化呼吸灯:亮色绿光晕 */
+  /* 后台命令胶囊（ShellBar）的绿色光晕 */
   --agent-breath-glow: #17a34a73;
-  /* 输入卡片命令胶囊(ShellBar)雾化呼吸灯:亮色蓝光晕 */
-  --shell-breath-glow: #0891b273;
   --color-info: #0891b2;
   --color-info-bg: #0891b21f;
   --color-info-soft: #0891b21a;
@@ -320,6 +318,7 @@ html[data-chat-width="wide"] .main-area {
   --shadow-menu: 0 12px 40px rgba(0,0,0,0.16);
   --msg-agent-shadow: 0 1px 4px rgba(0,0,0,0.07),0 0 0 1px rgba(0,0,0,0.03);
   --color-chat-surface: #f6f5f3;
+  --chat-edge-shade: rgb(224 223 221 / 62%);
   --color-chat-text: #25232a;
   /* 浅紫描边让气泡轮廓在浅色画布上保持清晰。 */
   --msg-user-bg: #eae1f5;
@@ -436,10 +435,8 @@ html[data-chat-width="wide"] .main-area {
   /* diff 行背景(暗色)——保持原 12% 透明混合观感 */
   --color-diff-add: color-mix(in oklab, var(--color-success) 12%, transparent);
   --color-diff-del: color-mix(in oklab, var(--color-danger) 12%, transparent);
-  /* 输入卡片任务按钮(AgentBar 胶囊)雾化呼吸灯:暗色绿光晕(按钮字体绿同源) */
+  /* 后台命令胶囊（ShellBar）的绿色光晕 */
   --agent-breath-glow: #17a34a59;
-  /* 输入卡片命令胶囊(ShellBar)雾化呼吸灯:暗色紫罗兰光晕 */
-  --shell-breath-glow: #a78bfa59;
   --color-info: #a78bfa;
   --color-info-bg: #211930;
   --color-info-soft: #211930;
@@ -528,6 +525,7 @@ html[data-chat-width="wide"] .main-area {
   --shadow-menu: 0 12px 40px rgba(0,0,0,0.5);
   --msg-agent-shadow: 0 1px 4px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.04);
   --color-chat-surface: #181818;
+  --chat-edge-shade: rgb(11 11 11 / 62%);
   --color-chat-text: #ededed;
   --msg-user-bg: #2c2638;
   --msg-user-shadow: inset 0 1px 0 rgb(231 216 255 / 6%), 0 2px 8px -3px rgb(0 0 0 / 36%);
@@ -544,6 +542,14 @@ html[data-chat-width="wide"] .main-area {
    ═══════════════════════════════════════════════════════ */
 
 /* ── Shell ─────────────────────────────────────── */
+:root {
+  --shell-title-height: 40px;
+  --workspace-toolbar-height: 40px;
+  --workspace-control-size: 32px;
+  --workspace-control-radius: var(--md-radius-item);
+  --workspace-toolbar-inset: 10px;
+  --workspace-toolbar-pad: calc((var(--workspace-toolbar-height) - var(--workspace-control-size)) / 2);
+}
 .shell-v3 { display: flex; height: 100vh; overflow: hidden; background: var(--color-sidebar); }
 
 /* ── Sidebar ──────────────────────────────────── */
@@ -593,7 +599,7 @@ html[data-chat-width="wide"] .main-area {
   box-shadow: var(--shadow-xl);
 }
 .sb-drag-strip {
-  height: 35px; flex-shrink: 0; position: relative;
+  height: var(--shell-title-height); flex-shrink: 0; position: relative;
   display: grid; place-items: center; overflow: hidden;
 }
 .sb-brand {
@@ -631,12 +637,12 @@ html[data-platform="darwin"] .sidebar-collapsed .sb-drag-strip { height: 62px; p
 .window-controls { -webkit-app-region: no-drag; }
 /* 浮层/按钮位于窗口拖拽区(drag,如 TabBar)坐标上方时声明 no-drag,保证点击交互不被拖窗口拦截 */
 .no-drag { -webkit-app-region: no-drag; }
-/* Windows 自绘窗口按钮方案：拖拽区恢复与 macOS 一致的高度，保证布局观感统一 */
-html[data-platform="win32"] .sb-drag-strip { height: 35px; }
 
 .sb-project-area {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 0 var(--s3) var(--s3); -webkit-app-region: no-drag;
+  /* Match the one-pixel top edge of the chat and dock surfaces. */
+  padding: calc(var(--workspace-toolbar-pad) + 1px) var(--s3) var(--s2);
+  flex: none; -webkit-app-region: no-drag;
 }
 
 /* 独立于「项目」之外的 Mlin 助理功能入口 */
@@ -1307,12 +1313,11 @@ html[data-platform="win32"] .sb-drag-strip { height: 35px; }
   .creation-welcome .creation-welcome-action:hover, .creation-welcome .creation-welcome-action:active { transform: none; box-shadow: none; }
   .creation-welcome .creation-welcome-action::before { display: none; }
 }
-/* 项目菜单按钮：无边框图标按钮，与 SessionBar 的归档/新建同一套语言（静默 → hover 高亮）。
-   盒 30px（原 26）配 16px 图标，避免图标在盒内显得空 */
 .sb-menu-btn {
-  width: 30px; height: 30px; display: flex; align-items: center; justify-content: center;
-  border-radius: var(--radius-lg); border: none;
-  background: transparent; color: var(--color-text-muted);
+  width: var(--workspace-control-size); height: var(--workspace-control-size);
+  display: flex; align-items: center; justify-content: center;
+  border-radius: var(--workspace-control-radius); border: none;
+  background: transparent; color: var(--color-text-secondary);
   transition:
     background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
     color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
@@ -1546,7 +1551,7 @@ html[data-platform="win32"] .sb-drag-strip { height: 35px; }
   padding: 0 var(--s4);
   gap: 6px; overflow: hidden; flex-shrink: 0;
   /* 高度固定 40px: 保证空态与会话态高度严格一致，不引起下方内容漂移 */
-  height: 40px;
+  height: var(--shell-title-height);
   -webkit-app-region: drag;
   user-select: none; -webkit-user-select: none;
 }
@@ -1642,7 +1647,7 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 128px; }
 }
 .chat-bottom-blur-mask {
   bottom: 100%;
-  /* 低于输入框容器（z-10），确保输入框顶边外扩的 .glow-canvas 光效不被遮罩截断 */
+  /* 低于输入框容器（z-10），让输入框上沿的微光平滑融入背景 */
   z-index: 1;
   background: linear-gradient(
     to top,
@@ -1655,6 +1660,81 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 128px; }
 }
 
 /* ── DSH 风格右侧条形历史输入导航（QuestionHistory）── */
+.qh-actions {
+  position: absolute;
+  top: 4px;
+  right: 18px;
+  z-index: var(--z-index-float);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.qh-actions[data-paired] {
+  top: 0;
+  right: var(--workspace-toolbar-inset);
+  height: var(--workspace-toolbar-height);
+  pointer-events: none;
+}
+.qh-actions[data-paired] > button {
+  width: var(--workspace-control-size); height: var(--workspace-control-size);
+  border-radius: var(--workspace-control-radius);
+  pointer-events: auto;
+}
+.qh-actions[data-paired] .qh-trigger-btn {
+  transition: var(--md-control-feedback);
+  &:hover { background-color: var(--md-hover); }
+  &[aria-expanded=true] { background: var(--md-selected); color: var(--md-on-selected); }
+  &:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
+  &:active { box-shadow: inset 0 0 0 100vmax var(--md-pressed); }
+}
+/* 首条消息和历史定位避开按钮，正常滚动时内容可延伸至视口顶边。 */
+:is(.project-chat-column[data-project-tools] .chat-workspace:not([data-mlin-chat]), .chat-workspace[data-squad-chat]) {
+  & > .chat-messages { scroll-padding-top: var(--workspace-toolbar-height); }
+  & .chat-message-content { padding-top: var(--workspace-toolbar-height); }
+}
+/* Mlin 保留伙伴的首条消息间距，渐变层置于滚动正文和伙伴之间。 */
+.chat-workspace[data-mlin-chat] {
+  & > .chat-messages { isolation: isolate; }
+  & > .chat-top-blur-mask { z-index: 3; }
+}
+:is(.project-chat-column[data-project-tools] .chat-workspace, .chat-workspace[data-mlin-chat], .chat-workspace[data-squad-chat]) {
+  & > .chat-top-blur-mask {
+    right: 0;
+    height: calc(var(--workspace-toolbar-height) + var(--s8));
+    /* 明暗独立于模糊半径，渐变尾部放缓，避免出现横向色带。 */
+    background: linear-gradient(to bottom,
+      var(--chat-edge-shade),
+      color-mix(in srgb, var(--chat-edge-shade) 66%, transparent) 28%,
+      color-mix(in srgb, var(--chat-edge-shade) 23%, transparent) 60%,
+      color-mix(in srgb, var(--chat-edge-shade) 4%, transparent) 84%,
+      transparent);
+  }
+  /* 两层分别采样正文，较大的模糊半径只覆盖顶边，下面逐渐还原字形。 */
+  & > .chat-top-blur-mask::before,
+  & > .chat-top-blur-mask::after {
+    content: "";
+    position: absolute;
+    inset: 0 8px 0 0; /* 渐暗铺满，模糊避开滚动条 */
+  }
+  & > .chat-top-blur-mask::before {
+    backdrop-filter: blur(3px);
+    mask-image: linear-gradient(to bottom,
+      black, rgb(0 0 0 / 94%) 21%, rgb(0 0 0 / 68%) 40%,
+      rgb(0 0 0 / 32%) 58%, rgb(0 0 0 / 9%) 76%, rgb(0 0 0 / 2%) 90%, transparent);
+  }
+  & > .chat-top-blur-mask::after {
+    height: 72%;
+    backdrop-filter: blur(12px);
+    mask-image: linear-gradient(to bottom,
+      black, rgb(0 0 0 / 90%) 18%, rgb(0 0 0 / 55%) 40%,
+      rgb(0 0 0 / 21%) 61%, rgb(0 0 0 / 4%) 82%, transparent);
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    & > .chat-top-blur-mask::before { backdrop-filter: none; background: var(--color-content); }
+    & > .chat-top-blur-mask::after { content: none; }
+  }
+}
+.qh-rail .qh-rail-search[hidden] { display: none; }
 .qh-rail {
   display: none;
   position: absolute;
@@ -1668,7 +1748,7 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 128px; }
   max-height: min(62%, 440px);
   padding: 6px 2px;
 }
-/* 工作区达到一定宽度（>= 730px）时自动展示条形导航（占据右侧 12px..36px），同时隐藏右上角旧图标按钮；
+/* 工作区达到一定宽度（>= 730px）时自动展示条形导航（占据右侧 12px..36px），没有项目工具时隐藏独立历史按钮；
    并将对话内容与输入区右侧留白锁定为不少于 48px，确保在任意宽度与宽松档下都永不与刻度重合 */
 @container workspace (min-width: 730px) {
   .workspace-surface {
@@ -1682,7 +1762,7 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 128px; }
   .qh-rail {
     display: flex;
   }
-  .qh-trigger-btn.has-questions {
+  .qh-actions:not([data-paired]) .qh-trigger-btn.has-questions {
     display: none;
   }
 }
@@ -1742,8 +1822,8 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 128px; }
   border-radius: 9999px;
   background: color-mix(in oklab, var(--color-text-muted) 42%, transparent);
   transition:
-    width var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
-    background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+    width var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track),
+    background-color var(--md-spring-effects-default-dur) var(--md-spring-effects-default);
 }
 .qh-tick[data-tier="1"] .qh-tick-bar {
   width: 10.5px;
@@ -1755,7 +1835,7 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 128px; }
   background: var(--color-text-primary);
 }
 .qh-tick.is-active .qh-tick-bar {
-  background: var(--color-text-primary);
+  background: color-mix(in srgb, var(--color-accent) 72%, var(--color-text-primary));
 }
 .qh-preview-card {
   position: fixed;
@@ -1829,19 +1909,48 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 128px; }
   position: relative; flex-shrink: 0;
   margin: 0 var(--chat-content-inset-right) calc(var(--s4) + 10px) var(--chat-content-inset);
 }
-/* 状态指示光效:三预设(orbit/slide/breathe)全 canvas 每帧绘制(OrbitGlow/SlideGlow/BreatheGlow)。
-   canvas 定位:替换元素 absolute+inset+width:auto 时布局用 intrinsic 尺寸而非 inset 推导——
-   JS 设 canvas.width 属性会改布局尺寸 → ResizeObserver 无限放大循环(Retina dpr=2 时每帧 ×2,撑爆 GPU 崩溃)。
-   必须显式 CSS 尺寸把布局钉死。外扩量 --glow-outset 由各组件注入:
-   orbit/slide = thickness;breathe = thickness + 光晕发散预留(光晕超出 canvas 矩形边界会被裁成直角) */
-.glow-canvas {
+/* The only moving layer is a narrow strip along the top edge. No border or focus ring. */
+.composer-glow {
   position: absolute;
-  inset: calc(-1 * var(--glow-outset, 2px));
-  width: calc(100% + 2 * var(--glow-outset, 2px));
-  height: calc(100% + 2 * var(--glow-outset, 2px));
   pointer-events: none;
-  z-index: 0;
-  display: block;
+  inset: 0 0 auto;
+  margin-inline: auto;
+  width: min(52%, 360px);
+  height: 1px;
+  opacity: 0;
+  transition: opacity var(--md-spring-effects-default-dur) var(--md-spring-effects-default);
+}
+.composer-glow[data-active="true"] { opacity: 1; }
+.composer-glow::before, .composer-glow::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--mom-brand-violet) 38%,
+    color-mix(in srgb, var(--mom-brand-violet) 30%, var(--mom-brand-rose)) 64%, transparent);
+}
+.composer-glow::before { opacity: .55; }
+.composer-glow::after {
+  inset-block: -2px;
+  filter: blur(5px);
+  opacity: .18;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Move a soft highlight through the 1px line, keeping both tips and the halo still. */
+  .composer-glow::before {
+    opacity: .74;
+    mask-image: linear-gradient(90deg, rgb(0 0 0 / 54%) 34%, #000 50%, rgb(0 0 0 / 54%) 66%);
+    mask-size: 200% 100%;
+    mask-repeat: no-repeat;
+    animation: composer-flow 5s ease-in-out infinite alternate paused; /* motion-allow: gentle activity drift */
+  }
+  .composer-glow[data-active="true"]::before { animation-play-state: running; }
+  @keyframes composer-flow {
+    from { mask-position: 81% 0; }
+    to { mask-position: 19% 0; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-glow { transition: none; }
 }
 .input-top { display: flex; flex-direction: column; }
 .input-top-attaches { padding: var(--s3) var(--s4) 0; }
@@ -2125,6 +2234,13 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 128px; }
   background: var(--md-surface); color: var(--md-on-selected);
 }
 .provider-mark img { width: 16px; height: 16px; object-fit: contain; }
+img[data-brand-surface="ink"] { background-color: #131721; padding: 2px; border-radius: 22%; }
+[data-theme="dark"] img[data-brand-surface="mono"] { filter: invert(1); }
+[data-theme="dark"] img[data-brand-surface="contrast"] { filter: invert(1) hue-rotate(180deg); }
+[data-theme="dark"] img[data-brand-surface="vivid"] { filter: brightness(1.48) saturate(.85); }
+img[data-brand-surface="wide"] { transform: scale(1.18); }
+[data-theme="dark"] img[data-brand-surface="wide"] { filter: brightness(1.7) saturate(.85); }
+.provider-avatar img[data-brand-surface="wide"] { width: 26px; }
 .provider-count, .provider-current {
   flex: none; font-size: var(--text-3xs); font-weight: 500;
   color: var(--color-text-secondary); font-variant-numeric: tabular-nums;
@@ -2357,38 +2473,6 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 128px; }
 .ctx-ring svg { transform: rotate(-90deg); }
 .ctx-ring-track { fill: none; stroke: var(--color-sidebar-hover); stroke-width: 2.5; }
 .ctx-ring-fill { fill: none; stroke: var(--color-accent); stroke-width: 2.5; stroke-linecap: round; transition: stroke-dashoffset var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default); }
-/* 发送按钮：渐变箭头即视觉主体，透明底 + 悬停淡底色（避免与箭头渐变撞色）；
-   忙碌无输入时同一按钮形变为停止态：箭头 9 顶点连续流成白方块，底色转 danger，静止不闪。 */
-.send-btn {
-  width: 32px; height: 32px; border-radius: var(--radius-lg); flex-shrink: 0;
-  border: none; background: transparent;
-  cursor: pointer; display: flex; align-items: center; justify-content: center;
-  transition:
-    background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
-    opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
-    scale var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
-}
-.send-btn:hover { background: var(--color-surface-hover); }
-.send-btn:disabled { opacity: 0.4; pointer-events: none; }
-/* 形变图标容器 */
-.send-btn .send-btn-icon { width: 16px; height: 18px; display: flex; align-items: center; justify-content: center; }
-.send-btn.is-stop { background: var(--color-danger); color: var(--color-text-inverse); }
-.send-btn.is-stop:hover { background: var(--color-danger); filter: brightness(0.94); }
-/* 发送→停止真形变：箭头与方块写成等顶点（9 点）同结构 path，
-   Chromium 原生支持 CSS d 属性插值，几何连续变形；
-   渐变层与白色层共用同一 d，透明度反向交叉实现平滑变色。
-   注意：两端 d 的命令结构必须逐字一致（M + 8×L + Z），否则浏览器不插值而直接瞬切。 */
-.send-btn .send-morph {
-  transition:
-    d var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
-    opacity var(--md-spring-effects-slow-dur) var(--md-spring-effects-slow);
-}
-/* 发送态：渐变箭头；白层隐藏（同一几何，透明度交叉变色） */
-.send-btn .send-morph-grad { d: path("M0 32 L16 8 L8 8 L10 0 L30 0 L26 21 L19 21 L20 15 L7 34 Z"); opacity: 1; }
-.send-btn .send-morph-solid { d: path("M0 32 L16 8 L8 8 L10 0 L30 0 L26 21 L19 21 L20 15 L7 34 Z"); opacity: 0; }
-/* 停止态：9 个顶点沿路径流动到居中方块，几何连续变形，颜色同步交叉 */
-.send-btn.is-stop .send-morph-grad { d: path("M6 26 L6 17 L6 8 L15 8 L24 8 L24 17 L24 26 L15 26 L10 26 Z"); opacity: 0; }
-.send-btn.is-stop .send-morph-solid { d: path("M6 26 L6 17 L6 8 L15 8 L24 8 L24 17 L24 26 L15 26 L10 26 Z"); opacity: 1; }
 :is(.ctx-ring, .send-btn):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 
 .dialog-close-button {
@@ -2942,6 +3026,26 @@ select.input {
   border-radius: 15px 15px 7px 15px;
   box-shadow: var(--msg-user-shadow);
 }
+/* History navigation only changes the bubble surface, never the virtual row geometry. */
+.chat-flow-row > .msg-in-user .msg-bubble-user {
+  transition-property: background-color, box-shadow;
+  transition-duration: calc(2 * var(--md-spring-effects-slow-dur));
+  transition-timing-function: var(--md-spring-effects-default);
+}
+.chat-flow-row[data-highlighted] > .msg-in-user {
+  /* Skip the new-message slide when the target first mounts outside the old viewport. */
+  animation-duration: 0s;
+}
+.chat-flow-row[data-highlighted] > .msg-in-user .msg-bubble-user {
+  background-color: color-mix(in srgb, var(--msg-user-bg), var(--color-accent) 12%);
+  box-shadow: var(--msg-user-shadow), 0 0 0 1px var(--color-accent-border-strong),
+    0 2px 12px var(--color-accent-bg);
+  transition-duration: var(--md-spring-effects-slow-dur);
+  @starting-style {
+    background-color: var(--msg-user-bg);
+    box-shadow: var(--msg-user-shadow);
+  }
+}
 .user-message-frame:has(.message-edit-composer) {
   inline-size: min(100%, 38rem);
   max-inline-size: 100%;
@@ -3073,11 +3177,11 @@ select.input {
 }
 
 /* Momentum「B · 切隙」品牌色思考动效（柔雾红紫 + 顺势停靠 54% + 无感退火回纯色） */
-.momentum-mark {
+.momentum-mark, .composer-glow, .send-btn {
   --mom-brand-violet: #7e5bef;
   --mom-brand-rose: #df5a74;
 }
-[data-theme="dark"] .momentum-mark {
+[data-theme="dark"] :is(.momentum-mark, .composer-glow, .send-btn) {
   --mom-brand-violet: #a78bfa;
   --mom-brand-rose: #f472b6;
 }
@@ -3381,6 +3485,14 @@ select.input {
   font-size: var(--text-body);
 }
 
+/* Keep wide Markdown tables inside the reading area and expose their own scrollbar. */
+.prose table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
 /* 新消息气泡:悬浮在输入卡片上方居中(anchor 容器 bottom:100% = 卡片顶部上方)。
    busy 中=圆形箭头图标(常驻);输出结束=「新消息」胶囊带箭头 */
 .new-msg-bubble {
@@ -3462,49 +3574,15 @@ select.input {
 /* ── 任务执行呼吸灯(底色明暗 + 外发光,Agent 执行中) ──
    按钮是独立元素,外发光不会被遮挡;底色 10%↔30% 明暗 + 柔和光晕,2.8s 舒缓呼吸
    (必须放顶层——写在 :root 块内 @keyframes 会被浏览器忽略) */
-/* ── 输入卡片任务按钮(AgentBar 胶囊)雾化呼吸灯 ──
+/* ── 后台命令按钮(ShellBar 胶囊)雾化呼吸灯 ──
    box-shadow 动画:blur 1.5px 为卡顿临界点内的最锐利值(实测 1px 以下实心化
    每帧大面积重绘卡顿,2px 以上走模糊 shader 摊薄不卡但太柔),spread 0↔1.5px 扩散呼吸 */
 .agent-breath {
   animation: agent-breath 2.8s var(--md-spring-effects-slow) infinite; /* motion-allow: continuous loop */
 }
-/* 呼吸光晕：默认取 --agent-breath-glow（绿），.info-glow 改取 --shell-breath-glow（蓝）。
-   颜色与组件语义已互换（2026-09-09 用户要求）：AgentBar 用蓝（info-glow）、ShellBar 用绿（默认）。 */
-.agent-breath.info-glow {
-  --agent-breath-glow: var(--shell-breath-glow);
-}
 @keyframes agent-breath {
   0%, 100% { box-shadow: 0 0 1.5px 0 var(--agent-breath-glow), inset 0 0 1.5px 0 var(--agent-breath-glow); }
   50% { box-shadow: 0 0 1.5px 1.5px var(--agent-breath-glow), inset 0 0 1.5px 1px var(--agent-breath-glow); }
-}
-
-/* Agent 胶囊图标：浮动两次 → 停 500ms → 换镜像 → 再浮动两次 → 再停 500ms → 换镜像（无限循环）。
-   动画挂在外层 span——ToolIcon 是共用组件，不改它的 className。
-   循环边界处的 scaleX 由 -1 回到 1，那就是第二次换镜像（肉眼与中途那次一致）。
-   节奏：一个循环 4.2s = 2 ×（两次浮动 1.6s + 停顿 0.5s）；幅度改 --agent-icon-bob */
-.agent-pill-icon {
-  display: inline-flex;
-  --agent-icon-bob: 1.5px;
-  animation: agent-icon-bob-flip 4.2s linear infinite; /* motion-allow: continuous loop */
-}
-@keyframes agent-icon-bob-flip {
-  /* 浮动两次（每次 0.4s 上 + 0.4s 下），接着 0.5s 静止 */
-  0%      { transform: translateY(0) scaleX(1); }
-  9.524%  { transform: translateY(calc(-1 * var(--agent-icon-bob))) scaleX(1); }
-  19.048% { transform: translateY(0) scaleX(1); }
-  28.571% { transform: translateY(calc(-1 * var(--agent-icon-bob))) scaleX(1); }
-  38.095% { transform: translateY(0) scaleX(1); }
-  49.99%  { transform: translateY(0) scaleX(1); }   /* 停顿结束 */
-  50%     { transform: translateY(0) scaleX(-1); }  /* 换镜像（瞬时） */
-  /* 另外一半：同样的两次浮动 + 0.5s 停顿 */
-  59.524% { transform: translateY(calc(-1 * var(--agent-icon-bob))) scaleX(-1); }
-  69.048% { transform: translateY(0) scaleX(-1); }
-  78.571% { transform: translateY(calc(-1 * var(--agent-icon-bob))) scaleX(-1); }
-  88.095% { transform: translateY(0) scaleX(-1); }
-  100%    { transform: translateY(0) scaleX(-1); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .agent-pill-icon { animation: none; }
 }
 
 /* Shell 胶囊：终端图标里的光标闪烁（终端语义）。

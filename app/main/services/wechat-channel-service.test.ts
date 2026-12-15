@@ -88,6 +88,41 @@ describe("微信通道 Agent 回合事件桥", () => {
     fs.rmSync(tempHome, { recursive: true, force: true });
   });
 
+  it("Squad 提醒只发给已确认的账号与私聊，不回退到其他联系人", async () => {
+    const service = makeService(fakeAgentService());
+    expect(service.squadTarget()).toBeUndefined();
+    const account = { accountId: "squad-test-account", token: "fake", baseUrl: "https://x.example.invalid", userId: "", savedAt: "" };
+    await service.start(account);
+    const state = service as unknown as {
+      lastPeerId: string; rememberContextToken(peer: string, value: string): void;
+      sendChunk(peer: string, message: string, token?: string): Promise<{ ok: boolean }>;
+    };
+    const send = vi.spyOn(state, "sendChunk").mockResolvedValue({ ok: true });
+    try {
+      state.lastPeerId = "first-test-peer";
+      expect(service.squadTarget()).toBeUndefined();
+      state.rememberContextToken(state.lastPeerId, "opaque-1");
+      const first = service.squadTarget()!;
+      expect(JSON.stringify(first)).not.toContain(state.lastPeerId);
+      expect(JSON.stringify(first)).not.toContain(account.accountId);
+      expect(JSON.stringify(first)).not.toContain("opaque-1");
+      expect(await service.notifySquad(first.key, "fixed notice")).toBe(true);
+      expect(send).toHaveBeenCalledWith(state.lastPeerId, "fixed notice", "opaque-1");
+      state.lastPeerId = "next-test-peer";
+      state.rememberContextToken(state.lastPeerId, "opaque-2");
+      expect(await service.notifySquad(first.key, "fixed notice")).toBe(false);
+      const second = service.squadTarget()!;
+      expect(second.key).not.toBe(first.key);
+      await service.stop();
+      expect(await service.notifySquad(second.key, "fixed notice")).toBe(false);
+      await service.start({ ...account, accountId: "other-account" });
+      state.lastPeerId = "next-test-peer";
+      state.rememberContextToken(state.lastPeerId, "opaque-3");
+      expect(await service.notifySquad(second.key, "fixed notice")).toBe(false);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally { await service.stop(); }
+  });
+
   it("流式帧按覆盖收集，turn_end 结算，回复为最终全文而非拼接", async () => {
     const agent = fakeAgentService();
     const service = makeService(agent);

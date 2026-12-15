@@ -116,14 +116,16 @@ describe.skipIf(!SANDBOX_ACTIVE)("三档 → 沙盒路由", () => {
     expect(initCalls.length, "完全访问不该初始化 srt").toBe(1);
   });
 
-  it("isSandboxEnabledForMode：只读/标准开，完全访问关", () => {
+  it("isSandboxEnabledForMode：只读/标准开，自动审查和完全访问关", () => {
     expect(isSandboxEnabledForMode("readonly")).toBe(true);
     expect(isSandboxEnabledForMode("standard")).toBe(true);
+    expect(isSandboxEnabledForMode("auto-review")).toBe(false);
     expect(isSandboxEnabledForMode("full")).toBe(false);
   });
 
-  it("isSandboxBypassedForMode：只有完全访问跳过沙盒", () => {
+  it("isSandboxBypassedForMode：自动审查和完全访问跳过沙盒", () => {
     expect(isSandboxBypassedForMode("readonly")).toBe(false);
+    expect(isSandboxBypassedForMode("auto-review")).toBe(true);
     expect(isSandboxBypassedForMode("full")).toBe(true);
     // 标准档：沙盒开着，所以是否跳过只取决于 Linux 的全局降级开关
     expect(isSandboxBypassedForMode("standard")).toBe(isSandboxBypassed());

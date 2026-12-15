@@ -8,6 +8,7 @@ import { useTabStore } from "../stores/tab-store";
 import { useSettingsStore } from "../stores/settings-store";
 import { conf as mdConf, language as mdLanguage } from "../lib/markdown-monarch";
 import { dirOf, isMarkdownPath } from "../lib/markdown-path";
+import { ChatHtmlPreviewFrame } from "./ChatHtmlPreview";
 import { MarkdownView } from "./MarkdownView";
 import { FILE_READ_HINTS } from "@shared/file-read";
 import { toast } from "./ui/Toast";
@@ -22,6 +23,7 @@ monaco.languages.setLanguageConfiguration("markdown", mdConf);
 interface EditorPanelProps {
   filePath?: string;
   fileName?: string;
+  dock?: { active: boolean; dirty: boolean; source?: boolean; onDirty: (dirty: boolean) => void };
 }
 
 /** markdown 面板右上角的查看方式分段（顺序即界面顺序） */
@@ -91,6 +93,12 @@ function langForFile(name: string | undefined): string {
   if (!name) return "plaintext";
   const ext = name.split(".").pop()?.toLowerCase();
   switch (ext) {
+    case "py":
+    case "pyw":
+    case "pyi": return "python";
+    case "yaml":
+    case "yml": return "yaml";
+    case "sh": return "shell";
     case "json": return "json";
     case "js":
     case "jsx":
@@ -109,10 +117,10 @@ function langForFile(name: string | undefined): string {
   }
 }
 
-export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Element {
+export function EditorPanel({ filePath, fileName, dock }: EditorPanelProps): JSX.Element {
   useUiLocale();
   const [content, setContent] = useState<string>("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!!filePath);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
@@ -120,6 +128,11 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
   const fileVersion = useRef<{ path: string; hash: string } | null>(null);
   const loadRequest = useRef(0);
   const savePending = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [localView, setLocalView] = useState<"source" | "preview">(dock?.source ? "source" : "preview");
+  const [sourceOpened, setSourceOpened] = useState(false);
+  const dockRef = useRef(dock);
+  dockRef.current = dock;
 
   // 主题是全局的（monaco.setTheme），多个文件 tab 的 EditorPanel 实例共存时
   // 会互相覆盖——只有当前激活的实例才设置主题（切 tab 激活变化触发）。
@@ -128,24 +141,20 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
   const activeTabId = useTabStore((s) => s.activeTabId);
   const myTab = tabs.find((t) => t.type === "file" && t.filePath === filePath);
   const myTabId = myTab?.id;
-  const isActive = myTabId !== undefined && myTabId === activeTabId;
+  const isActive = dock?.active ?? (myTabId !== undefined && myTabId === activeTabId);
 
   const isMarkdown = !!filePath && isMarkdownPath(filePath);
-  // markdown 默认预览（tab 未设置过 mdView 即默认值）；非 markdown 恒走 Monaco
-  const view: "preview" | "source" = isMarkdown ? (myTab?.mdView ?? "preview") : "source";
-  const showPreview = isMarkdown && view === "preview";
+  const isHtml = /\.html?$/i.test(fileName ?? "");
+  const canPreview = isMarkdown || isHtml;
+  const view = !canPreview ? "source" : dock ? localView : myTab?.mdView ?? "preview";
+  const showPreview = view === "preview";
 
-  /** 切换查看方式：选择按 tab 记忆（切走/切回、关掉重开同一文件都保持） */
-  const switchView = (next: "preview" | "source"): void => {
-    if (next === view || !myTabId) return;
-    if (next === "preview") {
-      // 切走前把 Monaco 缓冲区写回 state：预览显示当前编辑内容；切回源码时 Editor 以 value
-      // 重新初始化，否则未保存的修改会随下面那次卸载一起丢
-      const ed = editorRef.current;
-      if (ed) setContent(ed.getValue());
-      editorRef.current = null;
-    }
-    useTabStore.getState().updateTab(myTabId, { mdView: next });
+  const switchView = (next: "preview" | "source") => {
+    if (next === view) return;
+    setSourceOpened(true);
+    if (next === "preview" && editorRef.current) setContent(editorRef.current.getValue());
+    if (dock) setLocalView(next);
+    else if (myTabId) useTabStore.getState().updateTab(myTabId, { mdView: next });
   };
 
   useEffect(() => {
@@ -154,9 +163,10 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
       monaco.editor.defineTheme("momentum", buildMonacoTheme());
       monaco.editor.setTheme("momentum");
     };
+    if (!isActive) return;
     const observer = new MutationObserver(rebuild);
     observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
-    if (isActive) rebuild();
+    rebuild();
     return () => observer.disconnect();
   }, [isActive, myTabId]);
 
@@ -178,10 +188,10 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
     setError(null);
     dirtyRef.current = false;
     try {
-      const res = await window.electronAPI.file.readContent(filePath);
+      const res = await window.electronAPI.file.readContent(filePath, true);
       if (request !== loadRequest.current) return;
       if (res.ok) { setContent(res.content); fileVersion.current = { path: filePath, hash: res.hash }; }
-      else { setContent(""); setError(FILE_READ_HINTS[res.reason]); }
+      else { setContent(""); setError(res.reason === "unsupported" || res.reason === "too-large" ? uiText("attachmentPreview." + res.reason) : FILE_READ_HINTS[res.reason]); }
     } catch (e: unknown) {
       if (request === loadRequest.current) setError(e instanceof Error ? e.message : uiText("ui.EditorPanel.couldNotLoadFile"));
     } finally {
@@ -191,43 +201,58 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
 
   useEffect(() => { void load(); return () => { loadRequest.current++; fileVersion.current = null; }; }, [load]);
 
-  const handleMount: OnMount = (editor) => {
-    editorRef.current = editor;
-    editor.addCommand(2097 /* KeyMod.CtrlCmd | KeyCode.KeyS */, () => {
-      if (!filePath || savePending.current) return;
-      const version = fileVersion.current;
-      if (!version || version.path !== filePath) { toast(uiText("ui.EditorPanel.fileVersionUnavailable")); return; }
-      const text = editor.getValue();
-      savePending.current = true;
-      window.electronAPI.file.writeContent(filePath, text, version.hash).then(result => {
-        if (fileVersion.current?.path !== filePath) return;
-        fileVersion.current = { path: filePath, hash: result.hash };
-        // A save acknowledges its submitted snapshot, never edits typed while it was pending.
-        if (editorRef.current !== editor || editor.getValue() !== text) return;
-        const tabs = useTabStore.getState().tabs;
-        const tab = tabs.find((t) => t.filePath === filePath);
-        if (tab) useTabStore.getState().setDirty(tab.id, false);
-        dirtyRef.current = false;
-        setSaved(true);
-        setTimeout(() => setSaved(false), 1500);
-      }).catch(cause => {
-        toast(appText(cause instanceof Error ? cause.message : String(cause)));
-        if (fileVersion.current?.path !== filePath) return;
-        dirtyRef.current = true;
-        const tab = useTabStore.getState().tabs.find(value => value.filePath === filePath);
-        if (tab) useTabStore.getState().setDirty(tab.id, true);
-      }).finally(() => { savePending.current = false; });
+  const markDirty = (value: boolean) => {
+    if (dirtyRef.current === value) return;
+    dirtyRef.current = value;
+    if (dockRef.current) dockRef.current.onDirty(value);
+    else if (myTabId) useTabStore.getState().setDirty(myTabId, value);
+  };
+
+  const save = async () => {
+    const ed = editorRef.current;
+    if (!filePath || !ed || savePending.current) return;
+    const version = fileVersion.current;
+    if (!version || version.path !== filePath) { toast(uiText("ui.EditorPanel.fileVersionUnavailable")); return; }
+    const text = ed.getValue();
+    savePending.current = true;
+    setSaving(true);
+    try {
+      const result = await window.electronAPI.file.writeContent(filePath, text, version.hash);
+      if (fileVersion.current !== version) return;
+      fileVersion.current = { path: filePath, hash: result.hash };
+      // Saving one snapshot must never acknowledge later typing.
+      if (editorRef.current !== ed || ed.getValue() !== text) return;
+      markDirty(false);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch (cause) {
+      toast(appText(cause instanceof Error ? cause.message : String(cause)));
+      if (fileVersion.current === version) markDirty(true);
+    } finally {
+      savePending.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleMount: OnMount = (ed) => {
+    editorRef.current = ed;
+    // Defer layout to the next frame so Monaco cannot resize its observed host mid-delivery.
+    const host = ed.getContainerDomNode();
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (host.clientWidth && host.clientHeight) ed.layout();
+      });
     });
+    observer.observe(host);
+    ed.onDidDispose(() => { observer.disconnect(); cancelAnimationFrame(frame); });
+    ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save());
   };
 
   const handleChange = () => {
     setSaved(false);
-    if (fileName && !dirtyRef.current) {
-      dirtyRef.current = true;
-      const tabs = useTabStore.getState().tabs;
-      const tab = tabs.find((t) => t.filePath === filePath);
-      if (tab) useTabStore.getState().setDirty(tab.id, true);
-    }
+    if (fileName && fileVersion.current) markDirty(true);
   };
 
   // Welcome page
@@ -258,14 +283,15 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
   return (
     <div className="flex h-full overflow-hidden">
       <div className="flex-1 flex flex-col min-w-0">
-        {isMarkdown && (
+        {(canPreview || dock) && (
           // 查看方式分段在面板右上角:预览/源码两态,选择按 tab 记忆（见 switchView）
           <div className="flex items-center justify-end gap-1 px-3 py-1.5 border-b border-border shrink-0">
-            {MD_VIEW_OPTIONS.map((o) => (
+            {dock && <span className="dock-language">{langForFile(fileName)}</span>}
+            {canPreview && MD_VIEW_OPTIONS.map((o) => (
               <button
                 key={o.id}
                 type="button"
-                onClick={() => switchView(o.id)}
+                aria-pressed={view === o.id} onClick={() => switchView(o.id)}
                 className={`px-2.5 h-6 rounded-[var(--radius-lg)] text-xs motion-effects-fast ${
                   view === o.id
                     ? "bg-[var(--preset-active)] text-text-primary"
@@ -275,19 +301,18 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
                 {o.label}
               </button>
             ))}
+            {dock && <button type="button" className="dock-save" disabled={!dock.dirty || saving} onClick={() => void save()}>
+              {uiText(saved ? "ui.EditorPanel.saved" : "dock.save")}
+            </button>}
           </div>
         )}
-        {showPreview ? (
-          loading ? (
-            <div className="flex-1 flex items-center justify-center text-text-secondary text-sm">{uiText("ui.EditorPanel.loading")}</div>
-          ) : (
-            <div className="flex-1 overflow-y-auto px-6 py-5">
-              <MarkdownView text={content} baseDir={dirOf(filePath)} />
-            </div>
-          )
-        ) : (
-          // 预览时不挂载 Monaco（切回源码重新初始化）：markdown 默认预览，留着实例等于白占一份编辑器状态
-          <div className="flex-1 min-h-0 relative">
+        {loading && <div className="m-auto text-sm text-text-secondary">{uiText("ui.EditorPanel.loading")}</div>}
+        {!loading && showPreview && isActive && (isHtml
+          ? <div className="dock-html"><ChatHtmlPreviewFrame html={content} /></div>
+          : <div className="flex-1 overflow-y-auto px-6 py-5"><MarkdownView text={content} baseDir={dirOf(filePath)} /></div>
+        )}
+        {!loading && (!showPreview || sourceOpened) && (
+          <div className="flex-1 min-h-0 relative" style={{ display: showPreview ? "none" : undefined }}>
             <Editor
               key={filePath}
               height="100%"
@@ -312,7 +337,8 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,
                 wordWrap: "on",
-                tabSize: 2,
+                tabSize: langForFile(fileName) === "python" ? 4 : 2,
+                automaticLayout: false,
                 renderWhitespace: "selection",
                 bracketPairColorization: { enabled: true },
                 guides: { bracketPairs: true },
@@ -324,7 +350,7 @@ export function EditorPanel({ filePath, fileName }: EditorPanelProps): JSX.Eleme
             />
           </div>
         )}
-        {saved && (
+        {saved && !dock && (
           <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded-[var(--radius-lg)] bg-accent-bg text-accent text-xs">
             {uiText("ui.EditorPanel.saved")}</div>
         )}

@@ -72,7 +72,7 @@ function ChatPermissionModeSection(): JSX.Element {
           options={[
             { value: "readonly", label: uiText("ui.ProvidersTab.readOnlyOrdinaryProjectContentExcludingCredentials") },
             { value: "standard", label: uiText("ui.ProvidersTab.standardOsSandboxWorkspaceWritesAllowed") },
-            { value: "auto-review", label: uiText("ui.ProvidersTab.autoReviewStandardBoundaryPlusReview") },
+            { value: "auto-review", label: uiText("ui.ProvidersTab.autoReview") },
             { value: "full", label: uiText("ui.ProvidersTab.fullAccessUnrestrictedOrdinaryFiles") },
           ]}
         />

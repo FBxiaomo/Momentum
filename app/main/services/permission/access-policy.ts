@@ -91,6 +91,7 @@ export function protectedCredentialPaths(platform: NodeJS.Platform = process.pla
     // 与原生配置共用的迁移备份可能含auth和旧提示词，不能当作普通项目资料。
     path.join(emHome(), "config-backups"),
     path.join(emHome(), "workbench"),
+    path.join(emHome(), "squad"),
     path.join(emHome(), "memory"),
     path.join(emHome(), "experiences"),
     // 配对凭据：`paired-devices.json` 存 `key`（base64 配对密钥）、`paired-mobile-devices.json` 存
@@ -133,6 +134,7 @@ export function protectedPersistencePaths(cwd: string, platform: NodeJS.Platform
     path.join(emHome(), "agent", "models-store.json"),
     path.join(emHome(), "auto-review"),
     path.join(emHome(), "workbench"),
+    path.join(emHome(), "squad"),
     // 配对记录可读性按凭据档处理；改写它们会持久改变设备认证，完全访问也不放开写入。
     path.join(emHome(), "paired-devices.json"),
     path.join(emHome(), "paired-mobile-devices.json"),

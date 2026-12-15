@@ -1,3 +1,4 @@
+import { RoundedIcon } from "../ui/RoundedIcon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MemoryDocument } from "@shared/memory";
 import { appText, uiText, useUiLocale } from "../../lib/i18n";
@@ -354,9 +355,7 @@ export function ProjectSettingsTab({
         <div className="ps-section-label">{uiText("ui.ProjectSettings.folders")}</div>
         <div className="ps-folder-card">
           <div className="ps-folder-row">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-text-secondary" aria-hidden="true">
-              <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-            </svg>
+            <RoundedIcon name="folder" className="shrink-0 text-text-secondary" />
             <div className="ps-folder-info">
               <div className="ps-folder-name">{folderLabel(projectPath)}</div>
               <div className="ps-folder-path" title={projectPath}>{projectPath}</div>
@@ -368,11 +367,7 @@ export function ProjectSettingsTab({
               aria-label={uiText("ui.ProjectSettings.openFolder")}
               onClick={() => void handleRevealPath(projectPath)}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                <polyline points="15 3 21 3 21 9" />
-                <line x1="10" y1="14" x2="21" y2="3" />
-              </svg>
+              <RoundedIcon name="external" size={15} />
             </button>
           </div>
         </div>
@@ -566,11 +561,7 @@ export function ProjectSettingsTab({
                       aria-label={uiText("ui.ProjectSettings.openFolder")}
                       onClick={() => void handleRevealPath(rule.path)}
                     >
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                        <polyline points="15 3 21 3 21 9" />
-                        <line x1="10" y1="14" x2="21" y2="3" />
-                      </svg>
+                      <RoundedIcon name="external" size={14} />
                     </button>
                   </div>
                 ))

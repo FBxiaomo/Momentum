@@ -1,3 +1,5 @@
+import { RoundedIcon } from "./ui/RoundedIcon";
+import { SessionAutoNameItem } from "./SessionAutoNameItem";
 import { navigateMenu } from "./ui/menu";
 import { toast } from "./ui/Toast";
 import { Checkbox } from "./ui/Checkbox";
@@ -255,17 +257,19 @@ export function SessionHistory({
             el.style.top = Math.max(4, Math.min(menu.y, window.innerHeight - el.offsetHeight - 4)) + "px";
           }}>
           <button role="menuitem" className="md-menu-item" onClick={handlePin}>
-            <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="16" x2="12" y2="2"/><polyline points="6 8 12 2 18 8"/></svg>
+            <RoundedIcon name="pin" size={14} className="shrink-0" />
             {menu.pinned ? uiText("ui.SessionHistory.unpin") : uiText("ui.SessionHistory.pinned")}
           </button>
           <button role="menuitem" className="md-menu-item" onClick={handleRename}>
-            <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+            <RoundedIcon name="edit" size={14} className="shrink-0" />
             {uiText("ui.SessionHistory.rename")}</button>
+          <SessionAutoNameItem className="md-menu-item" sessionId={menu.sessionId}
+            projectPath={projectPath || getWorkspaceDir()} close={() => setMenu(m => ({ ...m, visible: false }))} />
           <button role="menuitem" className="md-menu-item" onClick={handleArchive}>
-            <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 8l-2-4H4L2 8"/><path d="M2 8v12h20V8"/><path d="M8 13h8"/></svg>
+            <RoundedIcon name="archive" size={14} className="shrink-0" />
             {uiText("ui.SessionHistory.archive")}</button>
           <button role="menuitem" className="md-menu-item is-danger" onClick={handleDelete}>
-            <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+            <RoundedIcon name="trash" size={14} className="shrink-0" />
             {uiText("ui.AgentTemplateSettings.delete")}</button>
         </div>
       )}
@@ -341,7 +345,7 @@ function SessionItemRow({ session, active, editingId, editTitle, onSelect, onCon
       {/* 行首不再有状态点：激活与否是主进程内存态（还掺了"关闭后保留 2 分钟"），对用户没有
           可操作的含意；设计会话的菱形也一并去掉，会话类型改由标题与内容体现。 */}
       {isArchived && (
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" className="w-3.5 h-3.5 shrink-0 mr-2 text-text-muted"><circle cx="8" cy="8" r="6"/><path d="M8 4v5M8 8l2.5 2.5" strokeLinecap="round"/></svg>
+        <RoundedIcon name="clock" size={14} className="shrink-0 mr-2 text-text-muted" />
       )}
       <span className="flex-1 min-w-0 truncate">{session.title}</span>
       <span className="sb-item-meta">{fmtDate(session.updatedAt)}</span>

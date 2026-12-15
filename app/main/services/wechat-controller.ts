@@ -327,6 +327,9 @@ export class WechatController {
     return this.service.notifyLatestPeer(text);
   }
 
+  squadTarget() { return this.service?.squadTarget(); }
+  async notifySquad(key: string, text: string) { return this.service?.notifySquad(key, text) ?? false; }
+
   /** 应用退出：先停轮询再发 notifystop。 */
   async dispose(): Promise<void> {
     this.loginAbort?.abort();

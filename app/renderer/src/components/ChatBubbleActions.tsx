@@ -1,6 +1,6 @@
+import { RoundedIcon } from "./ui/RoundedIcon";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { useState, type ReactNode } from "react";
-import { PinIcon } from "./PinLayer";
 import { usePinStore } from "../stores/pin-store";
 
 /** 气泡复制按钮：复制整条文本 */
@@ -22,9 +22,9 @@ function CopyBubbleBtn({ text }: { text: string }): JSX.Element {
       className="flex items-center justify-center w-6 h-6 rounded-[var(--radius-lg)] text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
     >
       {copied ? (
-        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 8.5l3.5 3.5L13 5.5"/></svg>
+        <RoundedIcon name="check" size={14} />
       ) : (
-        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 00-1-1h-6a1 1 0 00-1 1v6a1 1 0 001 1h2"/></svg>
+        <RoundedIcon name="copy" size={14} />
       )}
     </button>
   );
@@ -48,9 +48,9 @@ function PinBubbleBtn({ text, onPin, sid }: { text: string; onPin: (text: string
       className="flex items-center justify-center w-6 h-6 rounded-[var(--radius-lg)] text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
     >
       {pinned ? (
-        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 8.5l3.5 3.5L13 5.5"/></svg>
+        <RoundedIcon name="check" size={14} />
       ) : (
-        <PinIcon className="w-[11px] h-[11px]" />
+        <RoundedIcon name="pin" size={14} />
       )}
     </button>
   );
@@ -68,7 +68,7 @@ function RegenerateBubbleBtn({ disabledReason, onClick }: { disabledReason?: str
       aria-label={uiText("ui.ChatBubbleActions.regenerateThisResponse")}
       className={`flex items-center justify-center w-6 h-6 rounded-[var(--radius-lg)] text-text-secondary transition-colors ${disabledReason ? "opacity-40 cursor-not-allowed" : "hover:text-text-primary hover:bg-surface-hover"}`}
     >
-      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>
+      <RoundedIcon name="retry" size={14} />
     </button>
   );
 }
@@ -78,12 +78,12 @@ function EditBubbleBtn({ disabledReason, onClick }: { disabledReason?: string; o
   return <button type="button" onClick={onClick} disabled={!!disabledReason}
     title={disabledReason ?? uiText("ui.ChatPanel.editAndResend")} aria-label={uiText("ui.ChatPanel.editMessage2")}
     className={`flex items-center justify-center w-6 h-6 rounded-[var(--radius-lg)] text-text-secondary transition-colors ${disabledReason ? "opacity-40 cursor-not-allowed" : "hover:text-text-primary hover:bg-surface-hover"}`}>
-    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>
+    <RoundedIcon name="edit" size={14} />
   </button>;
 }
 
 /** 按消息类型提供操作，悬停或键盘聚焦时显示。 */
-export function BubbleActions({ text, pin, visible, regenerate, edit, fork, metadata, inline = false }: {
+export function BubbleActions({ text, pin, visible, regenerate, edit, fork, reply, metadata, inline = false }: {
   text: string;
   visible: boolean;
   pin?: { sid: string; onPin: (text: string) => void };
@@ -92,6 +92,7 @@ export function BubbleActions({ text, pin, visible, regenerate, edit, fork, meta
   regenerate?: { disabledReason?: string; onClick: () => void };
   edit?: { disabledReason?: string; onClick: () => void };
   fork?: () => void;
+  reply?: { label: string; onClick: () => void };
   /** 用户气泡的复制、编辑共用一行；其它气泡在正文下方独占操作行。 */
   inline?: boolean;
 }): JSX.Element {
@@ -99,16 +100,17 @@ export function BubbleActions({ text, pin, visible, regenerate, edit, fork, meta
     <div inert={!visible} className={`${inline ? "shrink-0" : "mt-1"} flex items-center ${metadata ? "bubble-actions-with-meta" : ""} transition-opacity duration-effects-fast ease-effects-fast ${visible ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
       <div className="flex items-center shrink-0">
         <CopyBubbleBtn text={text} />
+        {reply && <button type="button" onClick={reply.onClick} title={reply.label} aria-label={reply.label}
+          className="flex items-center justify-center w-6 h-6 rounded-[var(--radius-lg)] text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors">
+          <RoundedIcon name="chat" size={14} />
+        </button>}
         {pin && <PinBubbleBtn text={text} {...pin} />}
         {edit && <EditBubbleBtn disabledReason={edit.disabledReason} onClick={edit.onClick} />}
         {regenerate && <RegenerateBubbleBtn disabledReason={regenerate.disabledReason} onClick={regenerate.onClick} />}
         {fork && <button type="button" onClick={fork}
           title={uiText("ui.ChatPanel.branchFromHere")} aria-label={uiText("ui.ChatPanel.branchFromHere")}
           className="flex items-center justify-center w-6 h-6 rounded-[var(--radius-lg)] text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors">
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-            <circle cx="6" cy="5" r="2.5" /><circle cx="6" cy="19" r="2.5" /><circle cx="18" cy="5" r="2.5" />
-            <path d="M6 7.5v9M18 7.5A6 6 0 0 1 12 13H6" />
-          </svg>
+          <RoundedIcon name="branch" size={14} />
         </button>}
       </div>
       {metadata}
@@ -127,21 +129,21 @@ export function roleColor(role: string): string {
 // ── Doc Icon ────────────────────────────────────────
 export function DocIcon({ name }: { name: string }): JSX.Element {
   const ext = name.split(".").pop()?.toLowerCase() || "";
-  const codeExts = new Set(["ts","tsx","js","jsx","py","rs","go","java","c","cpp","h","hpp","cs","rb","php","swift","kt","scala","sh","bash","zsh","vue","svelte","sql","r","dart","lua","zig","elm","hs","clj","fs","fsx","rkt","scm","ss"]);
+  const codeExts = new Set(["html","htm","css","scss","ts","tsx","js","jsx","py","rs","go","java","c","cpp","h","hpp","cs","rb","php","swift","kt","scala","sh","bash","zsh","vue","svelte","sql","r","dart","lua","zig","elm","hs","clj","fs","fsx","rkt","scm","ss"]);
   const dataExts = new Set(["csv","xls","xlsx","ods","tsv"]);
   const configExts = new Set(["env","gitignore","dockerfile","cfg","ini","conf","toml","yml","yaml","json","xml","makefile","cmake","gradle","lock","editorconfig","prettierrc","eslintrc"]);
   const docExts = new Set(["md","markdown","txt","pdf","doc","docx","pages","rst","tex","log"]);
-  if (docExts.has(ext) || ext === "pdf") {
-    return <svg viewBox="0 0 24 24" fill="none" className="w-8 h-8 shrink-0"><rect x="3" y="2" width="18" height="20" rx="2" className="fill-file-doc stroke-file-doc" strokeWidth="1.2" style={{ fill: 'var(--color-file-doc-bg)', stroke: 'var(--color-file-doc-stroke)' }}/><text x="12" y="17" textAnchor="middle" fill="var(--color-file-doc-stroke)" style={{ fontSize: "var(--text-4xs)" }} fontWeight="600" fontFamily="system-ui">{ext === "pdf" ? "PDF" : "DOC"}</text></svg>;
-  }
-  if (codeExts.has(ext)) {
-    return <svg viewBox="0 0 24 24" fill="none" className="w-8 h-8 shrink-0"><rect x="3" y="2" width="18" height="20" rx="2" className="fill-file-code stroke-file-code" strokeWidth="1.2" style={{ fill: 'var(--color-file-code-bg)', stroke: 'var(--color-file-code-stroke)' }}/><path d="M8 9h8M8 13h6M8 17h4" className="stroke-file-code" strokeWidth="1.3" strokeLinecap="round"/></svg>;
-  }
-  if (dataExts.has(ext)) {
-    return <svg viewBox="0 0 24 24" fill="none" className="w-8 h-8 shrink-0"><rect x="3" y="2" width="18" height="20" rx="2" className="fill-file-data stroke-file-data" strokeWidth="1.2" style={{ fill: 'var(--color-file-data-bg)', stroke: 'var(--color-file-data-stroke)' }}/><path d="M7 9h10M7 13h10M7 17h10" className="stroke-file-data" strokeWidth="1.3" strokeLinecap="round"/></svg>;
-  }
-  if (configExts.has(ext)) {
-    return <svg viewBox="0 0 24 24" fill="none" className="w-8 h-8 shrink-0"><rect x="3" y="2" width="18" height="20" rx="2" className="fill-file-config stroke-file-config" strokeWidth="1.2" style={{ fill: 'var(--color-file-config-bg)', stroke: 'var(--color-file-config-stroke)' }}/><circle cx="12" cy="11" r="3" className="stroke-file-config" strokeWidth="1.3"/><path d="M12 14v3M10 8l2-3 2 3" className="stroke-file-config" strokeWidth="1.3" strokeLinecap="round"/></svg>;
-  }
-  return <svg viewBox="0 0 24 24" fill="none" className="w-8 h-8 shrink-0"><rect x="3" y="2" width="18" height="20" rx="2" className="fill-file-other stroke-file-other" strokeWidth="1.2" style={{ fill: 'var(--color-file-other-bg)', stroke: 'var(--color-file-other-stroke)' }}/><path d="M8 9h8M8 13h8M8 17h5" className="stroke-file-other" strokeWidth="1.3" strokeLinecap="round"/></svg>;
+  const kind = docExts.has(ext) ? "doc" : codeExts.has(ext) ? "code" : dataExts.has(ext) ? "data" : configExts.has(ext) ? "config" : "other";
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className="w-8 h-8 shrink-0" aria-hidden="true" focusable="false"
+      style={{ color: `var(--color-file-${kind}-stroke)` }} stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="2" width="18" height="20" rx="4.5" strokeWidth="1.2" fill={`var(--color-file-${kind}-bg)`} />
+      {kind === "doc" && <text x="12" y="12.4" dominantBaseline="central" textAnchor="middle" fill="currentColor" stroke="none"
+        fontSize="6.6" fontWeight="700" fontFamily="system-ui">{ext === "pdf" ? "PDF" : "DOC"}</text>}
+      {kind === "code" && <path d="M9 9.4 6.6 12 9 14.6m6-5.2 2.4 2.6-2.4 2.6m-2-6.8-2 8.4" />}
+      {kind === "data" && <><rect x="6.7" y="7.2" width="10.6" height="9.6" rx="1.9" /><path d="M7 11h10m-6 0v5.5" /></>}
+      {kind === "config" && <><path d="M6.9 9h2m3.4 0h4.8m-10.2 6h4.8m3.4 0h2" /><circle cx="10.6" cy="9" r="1.7" /><circle cx="13.4" cy="15" r="1.7" /></>}
+      {kind === "other" && <path d="M7.8 8h8.4m-8.4 4h8.4m-8.4 4h5" />}
+    </svg>
+  );
 }

@@ -1,7 +1,7 @@
 /**
  * 从会话条目里提取「自动审查需要的精简上下文」。
  *
- * 只取三样东西，且都来自用户可见的部分：
+ * 只取两项信息，且都来自用户可见的部分：
  * - 用户当前这一轮的目标（最近一条 user 消息）
  * - 本轮已执行的动作（最近几条工具调用的名字与关键参数）
  *
@@ -82,6 +82,7 @@ export function extractReviewContext(entries: unknown): ReviewContextSlice | und
     if (role === "user" && !userGoal) {
       const text = contentText(message.content);
       if (text) userGoal = text.length > GOAL_MAX_CHARS ? `${text.slice(0, GOAL_MAX_CHARS)}…` : text;
+      if (userGoal) break;
       continue;
     }
 
@@ -91,9 +92,16 @@ export function extractReviewContext(entries: unknown): ReviewContextSlice | und
         : typeof entry.name === "string" ? entry.name
         : "";
       if (toolName) actions.push(actionSummary(toolName, message.content));
+      else if (Array.isArray(message.content)) {
+        // Pi 将多次工具调用放在 assistant.content 中，按时间倒序取最近几次。
+        for (const block of [...message.content].reverse()) {
+          if (actions.length >= ACTION_LIMIT) break;
+          if (block?.type === "toolCall" && typeof block.name === "string") {
+            actions.push(actionSummary(block.name, [{ type: "tool_call", input: block.arguments }]));
+          }
+        }
+      }
     }
-
-    if (userGoal && actions.length >= ACTION_LIMIT) break;
   }
 
   if (!userGoal && actions.length === 0) return undefined;

@@ -13,8 +13,9 @@ import { atomicWrite, lockConfigDirectory } from "./native-config-storage";
 import { hasWebFetchKey, type WebAccessChange, type WebAccessSettings } from "../../shared/web-access";
 import { EM_PATH, SETTINGS_FIELDS, PROJECTED_FIELDS, WEB_ACCESS_KEY_PATHS, apiKeysFromDisk, readWebAccessSettings, applyApiKeysToDisk, deletePath, flattenEmSettings, getPath, setPath } from "./em-settings-schema";
 
-/** 磁盘上的旧权限模式值归一到新三档（`restricted` / `sandbox` → `readonly`）。 */
+/** 读取默认权限模式并兼容旧值（`restricted` / `sandbox` → `readonly`）。 */
 function normalizeStoredPermissionMode(raw: unknown): PermissionMode {
+  if (raw === "auto-review" || raw === "auto_review") return "auto-review";
   if (raw === "full" || raw === "readonly" || raw === "standard") return raw;
   return typeof raw === "string" ? (LEGACY_PERMISSION_MODE_ALIASES[raw] ?? "standard") : "standard";
 }

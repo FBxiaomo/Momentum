@@ -14,7 +14,7 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { buildExecutionPolicy, type PermissionMode } from "../permission/access-policy";
-import { createExecutionContext, type ExecutionContext } from "../permission/execution-context";
+import { createExecutionContext, usesNativeExecution, type ExecutionContext } from "../permission/execution-context";
 import { checkWindowsMxc, resetWindowsMxc, startWindowsMxc } from "./windows-mxc";
 import { launchOwnedWindowsSandbox, powerShellArgs, stopOwnedWindowsCommands, systemPowerShell, type WindowsSandboxChild } from "./windows-command";
 import { prepareWindowsWorker, revokeWindowsExecutionOwners, waitWindowsOwnerCleanup, WindowsSandboxInitializationTimeout, wrapWithWindowsWorker } from "./windows-execution-manager";
@@ -71,34 +71,12 @@ export function isSandboxBypassed(): boolean {
   return process.platform === "linux" && _sandboxDisabledProvider();
 }
 
-/**
- * 该模式是否套 OS 沙盒（2026-09-17 三档定案：**只读 / 标准 / 完全访问**）。
- *
- * - `readonly` 只读模式：**主强制不是沙盒，而是"整个执行面被移除"**——判定层拒绝一切
- *   执行/写入/联网工具（见 agent-permission-service 的 readonlyDenyReason），所以没有进程可沙盒。
- *   这里仍返回 true 作**纵深防御**：万一将来有工具从拒绝表漏过，它照样在盒子里跑。
- * - `standard` 标准模式（默认）：**套沙盒**（甲方案，2026-09-17 用户拍板）。
- *   它**不是单独成立的**：必须配 ① 兼容性豁免清单（PTY 等，compat-policy）、② 精确豁免
- *   （浏览器/容器这类自建沙盒的命令）、③ 网络白名单。三者缺一，这一档就会退回历史上那个
- *   "什么都做不了"的形态——那正是用户最初的痛点。
- * - `full` 完全访问：永不套沙盒（不需要内核边界，见本文件底部历史背景）。
- *
- * 需要"不套沙盒"时只有两条路径：**完全访问**（用户显式选择），或 Linux 的「关闭沙盒运行」
- * 设置项（系统依赖装不上时的降级，见 isSandboxBypassed）。早期那个 `MOMENTUM_SANDBOX_ENABLED`
- * 应急开关已随本次定案废弃——它的语义（"把标准档切进沙盒"）现在就是默认行为。
- */
+/** 标准和只读保留沙盒。自动审查由工具层在原生执行前判定风险。 */
 export function isSandboxEnabledForMode(mode: PermissionMode = "standard"): boolean {
-  if (mode === "full") return false;
-  return true;
+  return !usesNativeExecution(mode);
 }
 
-/**
- * 该权限模式下是否跳过 OS 沙盒。
- *
- * **完全访问永远跳过**；`readonly` **不受 Linux 全局开关影响**——那个开关的语义是
- * "沙盒运行不可用时的降级通道"（bwrap/userns 装不上），而只读档的主承诺是"不执行任何命令"
- * （由判定层保证），沙盒只是纵深。让一个环境降级开关去覆盖另一档的产品承诺，属于名实不符。
- */
+/** Linux 的全局降级开关不影响只读档。 */
 export function isSandboxBypassedForMode(mode?: PermissionMode): boolean {
   const effective = mode ?? "standard";
   if (effective === "readonly") return !isSandboxEnabledForMode("readonly");
@@ -344,7 +322,7 @@ export const sandboxLeaseInternals = { createOnceLease };
  * Windows 的 Bash 路径和子进程环境来自同一份内置运行时。
  *
  * 两条**不进沙盒**的分支，语义不同、不要合并：
- * - 模式本就跳过（完全访问 / Linux 全局降级）→ `nativeSpawnSpec`
+ * - 模式本就跳过（自动审查 / 完全访问 / Linux 全局降级）→ `nativeSpawnSpec`
  * - **精确豁免**（浏览器 / 容器这类必须自建沙盒的命令，见 compat-policy）→ 同样原生执行，
  *   但把 `exemptReason` 带出去让调用方呈现为"例外"而不是静默放行——**清单腐化的反义词就是例外可见**
  */
@@ -372,7 +350,7 @@ export async function wrapForSandbox(
         },
       };
     }
-    if (opts.windowsArgv && opts.context.mode === "full") {
+    if (opts.windowsArgv && usesNativeExecution(opts.context.mode)) {
       return { kind: "argv", argv: opts.windowsArgv, env: opts.context.environment, windowsCommand: true, ownerId: opts.context.ownerId };
     }
     const tools = opts.windowsShell === "powershell"

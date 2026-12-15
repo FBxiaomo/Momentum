@@ -9,8 +9,9 @@ import { getPreset, normalizeExtraModels } from "@shared/platform-presets";
 import type { ApiProvidersData, ProviderConfig, ExtraModelCapability } from "@shared/platform-presets";
 import type { ProviderAuthType } from "@shared/provider-auth";
 import { Select } from "../Select";
+import { ProviderLogo } from "../ui/ProviderLogo";
 import { Modal } from "../ui/Modal";
-import { BRAND_BY_PI_ID, providerSelectOptions } from "../../lib/provider-brands";
+import { BRAND_BY_PI_ID, providerDisplayName, providerIcon, providerSelectOptions } from "../../lib/provider-brands";
 import { authModeView } from "../../lib/auth-mode";
 import { toast } from "../ui/Toast";
 import { confirmDialog } from "../ui/ConfirmDialog";
@@ -291,7 +292,8 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
   // 暴露 save 给宿主(独立弹窗底部操作栏经 ref 触发)
   useImperativeHandle(ref, () => ({ save: handleSave }));
 
-  const SELF_PROVIDER = { value: "custom", label: uiText("ui.ProviderSettings.customProvider"), icon: "" };
+  const SELF_PROVIDER = { value: "custom", label: uiText("ui.ProviderSettings.customProvider"),
+    icon: providerIcon({ presetId: "custom", name: isCustom ? name : "", baseUrl: isCustom ? baseUrl : "" }) };
   const SELF_PROVIDER_OPTIONS = [SELF_PROVIDER, ...providerSelectOptions()];
 
   return (
@@ -528,7 +530,7 @@ export function ProviderFormDialog({ initial, onSave, onClose }: {
         style={{ height: "min(590px, calc(100vh - 40px))" }}>
         <header className="flex items-center gap-2 px-4 py-2 shrink-0">
           <h2 id={titleId} className="text-sm font-semibold text-text-primary truncate flex-1 min-w-0">
-            {initial ? uiText("ui.ProviderSettings.editProvider", { v0: initial.name ? ` · ${initial.name}` : "" }) : uiText("ui.ProviderSettings.addProvider")}
+            {initial ? uiText("ui.ProviderSettings.editProvider", { v0: ` · ${providerDisplayName(initial)}` }) : uiText("ui.ProviderSettings.addProvider")}
           </h2>
           <DialogCloseButton disabled={saving} onClick={() => void requestClose()} />
         </header>
@@ -609,7 +611,7 @@ export function ProvidersManager() {
   const defaultId = useId();
   const [search, setSearch] = useState("");
   const [switching, setSwitching] = useState(false);
-  const visible = configs.length <= 5 ? configs : configs.filter(c => [c.name, ...c.models, ...normalizeExtraModels(c.extraModels).map(m => m.name)].some(v => v.toLowerCase().includes(search.trim().toLowerCase())));
+  const visible = configs.length <= 5 ? configs : configs.filter(c => [providerDisplayName(c), ...c.models, ...normalizeExtraModels(c.extraModels).map(m => m.name)].some(v => v.toLowerCase().includes(search.trim().toLowerCase())));
 
   // 关弹窗一律重取一次配置：账号登录（OAuth）会在**弹窗开着的时候**就往 auth.json 写凭据，
   // 主进程的投影随之把该供应商列进来 —— 列表用的 store 快照还是旧的，不重取就要等下次
@@ -631,7 +633,7 @@ export function ProvidersManager() {
   const handleDelete = async (id: string) => {
     const ok = await confirmDialog({
       title: uiText("ui.ProviderSettings.deleteProvider"),
-      message: uiText("ui.ProviderSettings.deleteAndItsApiKeyAndModel", { v0: apiProviders?.configs?.[id]?.name ?? "" }),
+      message: uiText("ui.ProviderSettings.deleteAndItsApiKeyAndModel", { v0: apiProviders?.configs[id] ? providerDisplayName(apiProviders.configs[id]) : "" }),
       confirmText: uiText("ui.AgentTemplateSettings.delete"),
       danger: true,
     });
@@ -653,7 +655,8 @@ export function ProvidersManager() {
       {configs.length > 0 && <div className="provider-default">
         <div><label className="font-semibold" htmlFor={defaultId}>{uiText("ui.catalog.defaultProvider")}</label><p>{uiText("ui.catalog.defaultHint")}</p></div>
         <Select block disabled={switching} value={apiProviders?.current ?? ""} id={defaultId}
-          options={configs.filter(c => c.models.length).map(c => ({ value: c.id, label: c.name, icon: BRAND_BY_PI_ID.get(c.presetId)?.icon }))}
+          placeholder={uiText(apiProviders?.current ? "pi.unavailable" : "pi.notConfigured")}
+          options={configs.filter(c => c.models.length).map(c => ({ value: c.id, label: providerDisplayName(c), icon: providerIcon(c) }))}
           onChange={async id => {
             if (!apiProviders || id === apiProviders.current || switching) return;
             setSwitching(true);
@@ -668,14 +671,13 @@ export function ProvidersManager() {
       ) : (
         visible.map((cfg) => {
           const isActive = apiProviders?.current === cfg.id;
-          const brand = BRAND_BY_PI_ID.get(cfg.presetId);
           return (
             <div key={cfg.id} className="provider-card">
               {/* 品牌图标 */}
-              <span className="provider-avatar">{brand?.icon ? <img src={brand.icon} alt="" /> : cfg.name.slice(0, 1).toUpperCase()}</span>
+              <span className="provider-avatar"><ProviderLogo icon={providerIcon(cfg)} /></span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium text-text-primary truncate">{cfg.name}</span>
+                  <span className="text-sm font-medium text-text-primary truncate">{providerDisplayName(cfg)}</span>
                   {isActive && <span className="text-[length:var(--text-3xs)] px-1.5 py-0.5 rounded-full bg-accent text-text-inverse shrink-0">{uiText("ui.catalog.badge")}</span>}
                 </div>
                 <div className="text-[length:var(--text-11)] text-text-secondary mt-0.5 truncate">

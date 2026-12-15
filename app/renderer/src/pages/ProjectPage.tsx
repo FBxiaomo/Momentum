@@ -1,14 +1,19 @@
+import { subscribeChatStream } from "../lib/chat-stream";
 import { MlinApprovalNotice } from "../components/mlin/MlinLocalActivity";
-import { ProjectDeliveries } from "../components/ProjectDeliveries";
+import { ProjectDock, type ProjectDockHandle } from "../components/ProjectDock";
+import { ProjectFileContext, ProjectHtmlContext, openStandaloneFile } from "../components/project-file-context";
 import { DialogCloseButton } from "../components/ui/DialogCloseButton";
+import { RoundedIcon } from "../components/ui/RoundedIcon";
 import { appText,uiText, useUiLocale } from "../lib/i18n";
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { Sidebar } from "../components/Sidebar";
 import { TabBar } from "../components/TabBar";
 import { ChatPanel } from "../components/ChatPanel";
+import { openSquad, useSquad } from "../components/squad/state";
+import { DelegateDialog } from "../components/squad/DelegateDialog";
+import { SquadNotice } from "../components/squad/SquadNotice";
 import { ImageViewer } from "../components/ImageViewer";
-import { isImagePath } from "@shared/image-files";
 import { shouldRememberProject } from "@shared/project-window";
 import { SettingsDialog, type SettingsTab } from "../components/SettingsDialog";
 import { MlinSettingsModal } from "../components/mlin/MlinSettingsModal";
@@ -20,6 +25,7 @@ import { toast } from "../components/ui/Toast";
 import { useProcessStore } from "../stores/process-store";
 import { useTabStore } from "../stores/tab-store";
 import { sessionListActions } from "../stores/session-list-actions";
+import { setSessionNaming } from "../components/SessionAutoNameItem";
 import { useViewerStore, baseName } from "../stores/viewer-store";
 import { useTaskStore, type TaskStatus } from "../stores/task-store";
 import { useProjectStatusStore } from "../stores/project-status-store";
@@ -35,6 +41,7 @@ import { animateSharedAxis } from "../lib/material-motion";
 const EditorPanel = React.lazy(() =>
   import("../components/EditorPanel").then((mod) => ({ default: mod.EditorPanel })),
 );
+const SquadPage = React.lazy(() => import("../components/squad/SquadPage"));
 
 // Restoring a workspace should not instantiate a Monaco model for every file.
 // Once opened, retain the model, undo stack and unsaved edits until tab close.
@@ -59,6 +66,10 @@ export function ProjectPage(): JSX.Element {
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const [showNewProject, setShowNewProject] = useState(false);
   const [projectPath, setProjectPath] = useState("");
+  const [loadedProject, setLoadedProject] = useState<string>();
+  const [dockOpen, setDockOpen] = useState(false);
+  const dock = useRef<ProjectDockHandle>(null);
+  const pendingFiles = useRef<string | undefined>(undefined);
   const [deferSandboxPrewarm, setDeferSandboxPrewarm] = useState(false);
   const [projectName, setProjectName] = useState("");
   const [showOpenProject, setShowOpenProject] = useState(false);
@@ -106,12 +117,13 @@ export function ProjectPage(): JSX.Element {
   // 会话改名（自动命名 / 右键改名 / 手机端改名）→ 列表项 + 已打开 tab 标题统一在此更新，
   // 改名入口不再各自手写同步（落点见 sessionListActions.applyTitle）
   useEffect(() => {
+    const offNaming = window.electronAPI.agent.onSessionNaming(setSessionNaming);
     const offRenamed = window.electronAPI.agent.onSessionRenamed(({ sessionId, title }) => {
       sessionListActions.applyTitle(sessionId, title);
     });
     // SDK setSessionName 在回合内 emit 的改名回执（event-bridge → agent:stream）。
     // 空闲态改名没有这条（订阅随回合拆除），靠上面的改名广播覆盖
-    const offStream = window.electronAPI.agent.onStream((event: StreamEvent) => {
+    const offStream = subscribeChatStream((event: StreamEvent) => {
       if (event.type === "session_info_changed" && event.sessionId) {
         sessionListActions.applyTitle(event.sessionId, event.title ?? "");
       }
@@ -128,7 +140,7 @@ export function ProjectPage(): JSX.Element {
         setMlinUnread((value) => value + 1);
       }
     });
-    return () => { offRenamed(); offStream(); };
+    return () => { offNaming(); offRenamed(); offStream(); };
   }, []);
 
   // 会话归属校验基准路径：真 useRef + 同步 effect。订阅 effect deps=[] 只在挂载跑一次，
@@ -167,7 +179,11 @@ export function ProjectPage(): JSX.Element {
   const activeTabId = useTabStore((s) => s.activeTabId);
   /** 当前前台标签页是否就是 Mlin（侧栏高亮 + 未读清零共用） */
   const mlinTabActive = tabs.some((tab) => tab.id === activeTabId && tab.isMlin);
+  const squadActive = tabs.some(tab => tab.id === activeTabId && tab.type === "squad");
+  const delegation = useSquad(state => state.dialog);
   const tabViewport = useRef<HTMLDivElement>(null);
+  // Tab identity stays stable when the first message receives its session ID.
+  useLayoutEffect(() => { setDockOpen(false); }, [activeTabId, projectId]);
   const previousTab = useRef({ id: activeTabId, index: -1 });
   const activeTabIndex = tabs.findIndex(tab => tab.id === activeTabId);
   useLayoutEffect(() => {
@@ -244,6 +260,7 @@ export function ProjectPage(): JSX.Element {
       window.electronAPI.project.get(projectId).then((p) => {
         if (!current) return;
         if (p) {
+          setLoadedProject(projectId);
           setProjectExists(p.exists ?? false);
           if (!p.exists) {
             setProjectPath("");
@@ -373,33 +390,36 @@ export function ProjectPage(): JSX.Element {
     if (projectPath) useProcessStore.getState().detect(projectPath);
   }, [projectPath]);
 
-  // Mint-D 生成原型后自动打开编辑器
-  useEffect(() => {
-    const unsub = window.electronAPI.editor.onOpenPrototype(({ projectPath: eventPath, filePath: sourceFile }) => {
-      if (!eventPath || eventPath !== projectPath) return;
-      const filePath = sourceFile ?? eventPath + "/prototype/index.html";
-      window.electronAPI.editor.open(filePath);
-    });
-    return () => unsub();
-  }, [projectPath]);
+  const toolsAvailable = !!projectId && projectId === loadedProject && projectExists && !!projectPath;
+  const showTools = toolsAvailable && !mlinTabActive && !squadActive;
+  const handleHtml = useCallback((html: string) => dock.current?.preview(html), []);
+  const handleFileClick = useCallback((path: string, name: string) => {
+    if (!toolsAvailable || !dock.current) return openStandaloneFile(path, name);
+    const resolved = /^(?:[a-z]:[\\/]|[\\/]|~[\\/])/i.test(path)
+      ? path : projectPath.replace(/[\\/]$/, "") + "/" + path;
+    dock.current.open("files", { path: resolved, name });
+  }, [toolsAvailable, projectPath]);
 
-  const [deliveriesOpen, setDeliveriesOpen] = useState(false);
-  const handleFileClick = useCallback(
-    (filePath: string, fileName: string) => {
-      // 图片交给内置查看器（编辑器打开二进制只会显示乱码），其余仍开编辑器 tab
-      if (isImagePath(filePath)) {
-        void useViewerStore.getState().openImageFile(filePath);
-        return;
-      }
-      openTab({ id: "", type: "file", title: fileName, filePath });
-    },
-    [openTab]
-  );
+  useLayoutEffect(() => {
+    if (!toolsAvailable) { setDockOpen(false); return; }
+    if (pendingFiles.current === projectId && !mlinTabActive && !squadActive) {
+      pendingFiles.current = undefined;
+      dock.current?.open("files");
+    }
+  }, [toolsAvailable, projectId, mlinTabActive, squadActive]);
+
+  useEffect(() => window.electronAPI.editor.onOpenPrototype(({ projectPath: eventPath, filePath }) => {
+    if (!eventPath || eventPath !== projectPath || !toolsAvailable) return;
+    const path = filePath ?? eventPath + "/prototype/index.html";
+    handleFileClick(path, baseName(path));
+  }), [projectPath, handleFileClick, toolsAvailable]);
 
   // 会话点击序号:conv.get 异步期间点击了其他会话/新建 → 解析结果作废(防乱序激活)
   const clickSeqRef = useRef(0);
+  useLayoutEffect(() => { if (squadActive) clickSeqRef.current++; }, [squadActive]);
   const handleSessionClick = useCallback(
     (sessionId: string) => {
+      if (sessionId !== activeSessionId) setDockOpen(false);
       setActiveSessionId(sessionId);
       const seq = ++clickSeqRef.current;
       // 先取标题再打开(openSession 统一:关闭空 tab + 激活/新建),避免"对话"占位
@@ -411,10 +431,12 @@ export function ProjectPage(): JSX.Element {
         useTabStore.getState().openSession(sessionId, undefined, projectId, projectPath || getWorkspaceDir());
       });
     },
-    [projectId, projectPath]
+    [projectId, projectPath, activeSessionId]
   );
 
   const handleNewSession = useCallback(() => {
+    clickSeqRef.current++;
+    setDockOpen(false);
     const ts = useTabStore.getState();
     // 已有本项目的空会话 tab(无 sessionId)→ 激活它,不重复新建
     const emptyTab = ts.tabs.find((t) => t.type === "chat" && !t.sessionId && !t.isMlin && (!t.projectId || t.projectId === projectId));
@@ -702,6 +724,8 @@ export function ProjectPage(): JSX.Element {
       handleSessionClick(sessionId);
       return;
     }
+    clickSeqRef.current++;
+    setDockOpen(false);
     navigate(`/project/${targetProjectId}?session=${encodeURIComponent(sessionId)}`);
   }, [projectId, handleSessionClick, navigate]);
 
@@ -710,6 +734,8 @@ export function ProjectPage(): JSX.Element {
       handleNewSession();
       return;
     }
+    clickSeqRef.current++;
+    setDockOpen(false);
     navigate(`/project/${targetProjectId}?new=1`);
   }, [projectId, handleNewSession, navigate]);
 
@@ -725,16 +751,34 @@ export function ProjectPage(): JSX.Element {
     }
   }, [navigate]);
 
+  const dockTrigger = showTools && (
+    <button type="button" className="project-dock-trigger no-drag w-8 h-8" aria-expanded={dockOpen}
+      aria-controls="project-dock" aria-label={uiText("dock.title")} title={uiText("dock.title")}
+      onClick={() => setDockOpen(value => !value)}>
+      <RoundedIcon name="dock" size={17} />
+    </button>
+  );
+
   const renderTabContent = () => {
     return (
       <>
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
+          if (tab.type === "squad") {
+            return <div key={tab.id} className="md-workspace-pane absolute inset-0" data-workspace-tab={tab.id}
+              inert={!isActive} aria-hidden={!isActive}>
+              <React.Suspense fallback={null}>
+                <SquadPage active={isActive} onProviders={() => { setSettingsTab("providers"); setShowSettings(true); }}
+                  onProject={target => handleSelectProjectSession(target.projectId, "", target.sessionId)} />
+              </React.Suspense>
+            </div>;
+          }
           if (tab.type === "chat") {
             return (
               <div key={tab.id} className="md-workspace-pane absolute inset-0 flex flex-col" data-workspace-tab={tab.id} inert={!isActive} aria-hidden={!isActive}>
-                {tab.isMlin && isActive && <MlinApprovalNotice />}
+                {tab.isMlin && isActive && <><MlinApprovalNotice /><SquadNotice /></>}
                 <div className="relative flex-1 min-h-0"><ChatPanel
+                  historyAction={isActive ? dockTrigger : undefined}
                   active={isActive} isMlinChat={!!tab.isMlin} mlinPopout={!!tab.isMlin} mlinName={mlinStatus?.config.name}
                   projectPath={tab.projectPath ?? projectPath}
                   projectId={tab.isMlin ? undefined : (tab.projectId ?? projectId)}
@@ -754,9 +798,16 @@ export function ProjectPage(): JSX.Element {
                     const ts = useTabStore.getState();
                     ts.updateTab(tab.id, { sessionId: sid, title: uiText("ui.App.newSession"), titleKey: "ui.App.newSession" });
                     if (tab.id === ts.activeTabId) setActiveSessionId(sid);
-                    setSessionRefreshKey((k) => k + 1);
+                    sessionListActions.touch(tab.projectId ?? projectId, sid, uiText("ui.App.newSession"));
                   }}
-                  onActivity={() => { if (!tab.isMlin) setSessionRefreshKey((k) => k + 1); }}
+                  onFirstSendReceipt={tab.isMlin ? undefined : sid => {
+                    sessionListActions.touch(tab.projectId ?? projectId, sid, uiText("ui.App.newSession"));
+                  }}
+                  onActivity={() => {
+                    if (tab.isMlin) return;
+                    const current = useTabStore.getState().tabs.find(item => item.id === tab.id);
+                    sessionListActions.touch(current?.projectId ?? projectId, current?.sessionId);
+                  }}
                   onOpenFile={tab.isMlin ? undefined : handleFileClick}
                   onDropDirectory={(dir) => { void openDroppedDirectory(dir); }}
                 /></div>
@@ -766,10 +817,13 @@ export function ProjectPage(): JSX.Element {
           if (tab.type === "file") {
             return (
               <div key={tab.id} className="md-workspace-pane absolute inset-0" data-workspace-tab={tab.id} inert={!isActive} aria-hidden={!isActive}>
+                {isActive && dockTrigger && <div className="flex h-10 items-center justify-end pr-[18px]">{dockTrigger}</div>}
+                <div className={isActive && dockTrigger ? "absolute inset-x-0 bottom-0 top-10" : "absolute inset-0"}>
                 {/* 编辑器 chunk 加载期间留白（不是空态提示）：首次打开文件才有一次几十 ms 的空白 */}
                 <React.Suspense fallback={<div className="absolute inset-0" />}>
                   <RestoredEditor active={isActive} filePath={tab.filePath} fileName={tab.title} />
                 </React.Suspense>
+                </div>
               </div>
             );
           }
@@ -780,6 +834,8 @@ export function ProjectPage(): JSX.Element {
   };
 
   return (
+    <ProjectHtmlContext.Provider value={showTools ? handleHtml : null}>
+    <ProjectFileContext.Provider value={showTools ? handleFileClick : openStandaloneFile}>
     <div
       className="shell-v3 relative"
       onDragEnter={handleShellDragEnter}
@@ -793,6 +849,8 @@ export function ProjectPage(): JSX.Element {
         projectId={projectId!}
         mlinStatus={mlinStatus}
         mlinActive={mlinTabActive}
+        squadActive={squadActive}
+        onOpenSquad={() => { clickSeqRef.current++; openSquad(); }}
         onOpenMlin={() => void handleOpenMlin()}
         onOpenMlinSettings={() => setMlinSettingsOpen(true)}
         onResetMlinPrimary={() => void handleResetMlinPrimary()}
@@ -804,8 +862,14 @@ export function ProjectPage(): JSX.Element {
         onSelectProject={handleSelectProject}
         onSelectProjectSession={handleSelectProjectSession}
         onNewSessionInProject={handleNewSessionInProject}
-        onFileClick={handleFileClick}
-        onOpenDeliveries={projectId && projectExists ? () => setDeliveriesOpen(true) : undefined}
+        onShowFiles={(id) => {
+          if (id === projectId && showTools) dock.current?.open("files");
+          else {
+            pendingFiles.current = id;
+            if (id === projectId) handleNewSession();
+            else handleSelectProject(id);
+          }
+        }}
         onNewProject={() => setShowNewProject(true)}
         onOpenProject={handleOpenProject}
         onImportProject={() => void handleImportProjectDirect()}
@@ -815,10 +879,8 @@ export function ProjectPage(): JSX.Element {
         onEnvironmentRepair={id => { setEnvironmentTarget(id); setSettingsTab("maintenance"); setShowSettings(true); }}
       />
 
-      {deliveriesOpen && projectPath && projectExists && <ProjectDeliveries key={projectPath} project={projectPath}
-        onClose={() => setDeliveriesOpen(false)} onFile={handleFileClick} onSession={handleSessionClick} />}
       <main className="main-area">
-        {projectId && !projectExists ? (
+        {projectId && !projectExists && !squadActive ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-sm text-text-secondary">
             <p>{uiText("ui.ProjectPage.directoryDeleted2")}</p>
             <button type="button" className="settings-action" data-tone="accent"
@@ -828,6 +890,8 @@ export function ProjectPage(): JSX.Element {
           </div>
         ) : <>
         <TabBar projectName={projectName} />
+        <div className="project-split">
+        <div className="project-chat-column" data-project-tools={toolsAvailable || undefined}>
 
         {/* tab 内容全部保持挂载、按 activeTabId 切显隐(不卸载)：卸载会丢会话/编辑器的组件内状态(输入框草稿、滚动位置) */}
         <div className="workspace-surface md-shared-axis-viewport flex-1 min-h-0" ref={tabViewport}>
@@ -835,7 +899,7 @@ export function ProjectPage(): JSX.Element {
           {/* 空项目引导：三行文案分三级（见 index.css .creation-welcome），按钮独立成第四行。
               不放进 ChatPanel 的居中空态组：那组的居中位移是围绕「角色选择 + 输入卡片」调的，
               多一段内容会连带把输入卡片顶上去，位置就不对了 */}
-          {!mlinTabActive && !projectId && !tabs.some((tab) => tab.sessionId || tab.type === "file") && (
+          {!mlinTabActive && !squadActive && !projectId && !tabs.some((tab) => tab.sessionId || tab.type === "file") && (
             <div className="creation-welcome">
               <div className="creation-welcome-copy">
                 <span className="creation-eyebrow">{uiText("creation.welcome.eyebrow")}</span>
@@ -855,9 +919,14 @@ export function ProjectPage(): JSX.Element {
             </div>
           )}
         </div>
+        </div>
+        <ProjectDock ref={dock} project={toolsAvailable ? projectPath : ""} visible={showTools && dockOpen}
+          onVisible={setDockOpen} onSession={handleSessionClick} />
+        </div>
         </>}
       </main>
 
+      {delegation && <DelegateDialog request={delegation} />}
       <MlinSettingsModal
         open={mlinSettingsOpen}
         status={mlinStatus}
@@ -900,7 +969,8 @@ export function ProjectPage(): JSX.Element {
         // 看源码：关掉查看器，按原路径在编辑器 tab 打开（仅 svg 会给出这个入口）
         onOpenSource={(path) => {
           closeViewer();
-          openTab({ id: "", type: "file", title: baseName(path), filePath: path });
+          if (showTools) dock.current?.open("files", { path, name: baseName(path), source: true });
+          else openTab({ id: "", type: "file", title: baseName(path), filePath: path });
         }}
       />
 
@@ -1034,9 +1104,7 @@ export function ProjectPage(): JSX.Element {
                   type="button" disabled={relocatingId !== null}
                   onClick={handleBrowseFolder}
                 >
-                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-4 h-4">
-                    <path d="M2 4a1 1 0 011-1h3l1.5 2H13a1 1 0 011 1v6a1 1 0 01-1 1H3a1 1 0 01-1-1V4z"/>
-                  </svg>
+                  <RoundedIcon name="folderOpen" />
                   {uiText("ui.ProjectPage.browseFolders")}</button>
               </div>
             </div>
@@ -1106,11 +1174,7 @@ export function ProjectPage(): JSX.Element {
         >
           <div className="flex max-w-[420px] flex-col items-center gap-3 rounded-[var(--radius-lg)] border-2 border-dashed border-accent-border bg-[var(--modal-fill)] px-8 py-7 text-center shadow-2xl">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-accent">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 7a2 2 0 0 1 2-2h4.6a2 2 0 0 1 1.4.58l1.42 1.42a2 2 0 0 0 1.4.58H19a2 2 0 0 1 2 2v7.42a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-                <path d="M12 11v5" />
-                <path d="m9.5 13.5 2.5-2.5 2.5 2.5" />
-              </svg>
+              <RoundedIcon name="folderImport" size={24} />
             </div>
             <div className="text-base font-semibold text-text-primary">
               {uiText("ui.ProjectPage.dropFolderToOpen")}
@@ -1141,5 +1205,7 @@ export function ProjectPage(): JSX.Element {
         />
       )}
     </div>
+    </ProjectFileContext.Provider>
+    </ProjectHtmlContext.Provider>
   );
 }

@@ -43,7 +43,7 @@
 .m3-switch[aria-checked="true"]:enabled:active .m3-switch-thumb { transform: translateX(16px) scale(1.1); }
 
 @supports (interpolate-size: allow-keywords) {
-  :is(.settings-lighting, .work-chat-disclosure, .execution-process-record)::details-content {
+  :is(.work-chat-disclosure, .execution-process-record)::details-content {
     interpolate-size: allow-keywords;
     block-size: 0; overflow: clip; opacity: 0;
     transition:
@@ -51,7 +51,7 @@
       opacity var(--md-motion-duration-exit) var(--md-motion-ease-exit),
       content-visibility var(--md-motion-duration-exit) allow-discrete;
   }
-  :is(.settings-lighting, .work-chat-disclosure, .execution-process-record)[open]::details-content {
+  :is(.work-chat-disclosure, .execution-process-record)[open]::details-content {
     block-size: auto; opacity: 1;
     transition:
       block-size var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default),

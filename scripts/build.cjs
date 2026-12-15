@@ -92,6 +92,14 @@ function chatDiagramWorkerOptions(overrides = {}) {
   });
 }
 
+function memoryProbeWorkerOptions(overrides = {}) {
+  return mainOptions({
+    entryPoints: [path.join(ROOT, "app/main/services/memory/probe-worker.ts")],
+    outfile: path.join(ROOT, "app/main/dist/memory-probe-worker.cjs"),
+    ...overrides,
+  });
+}
+
 function memoryWorkerOptions(overrides = {}) {
   return mainOptions({
     entryPoints: [path.join(ROOT, "app/main/services/memory/worker.ts")],
@@ -116,7 +124,7 @@ function windowsMxcWorkerOptions(overrides = {}) {
     outfile: path.join(ROOT, "app/main/dist/windows-mxc-worker.cjs"), ...overrides,
   });
 }
-module.exports = { EXTERNALS, mainOptions, preloadOptions, windowsSandboxWorkerOptions, windowsMxcWorkerOptions, memoryWorkerOptions, chatDiagramWorkerOptions, reportBundle };
+module.exports = { EXTERNALS, mainOptions, preloadOptions, windowsSandboxWorkerOptions, windowsMxcWorkerOptions, memoryWorkerOptions, memoryProbeWorkerOptions, chatDiagramWorkerOptions, reportBundle };
 
 /**
  * esbuild 会给 **≥ 1 MiB** 的产物加 ⚠️。出处：esbuild `internal/logger/logger.go`
@@ -204,6 +212,7 @@ if (require.main === module) {
       esbuild.build(mainOptions({ logLevel: "info", metafile: true })),
       esbuild.build(windowsMxcWorkerOptions({ logLevel: "info" })),
       esbuild.build(windowsSandboxWorkerOptions({ logLevel: "info", metafile: true })),
+      esbuild.build(memoryProbeWorkerOptions({ logLevel: "info", metafile: true })),
       esbuild.build(memoryWorkerOptions({ logLevel: "info", metafile: true })),
       esbuild.build(chatDiagramWorkerOptions({ logLevel: "info", metafile: true })),
     ]).then(reportBundle).catch((e) => {

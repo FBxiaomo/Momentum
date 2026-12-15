@@ -1,16 +1,26 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AgentSessionEvent } from "./pi-sdk";
 import type { UserMessage } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import { setLiveSessionLookup } from "./session-service";
 import { AgentService } from "./agent-service";
 import type { Store } from "./store";
 import { removeDesktopSessions, setDesktopSessions } from "./session-visibility";
 import { backgroundShellRegistry, type BackgroundShell } from "./background-shell/registry";
 import { createDelegation, finishDelegation, resetRegistry } from "./task/registry";
 
+// The session cache resolves its directory when imported, before individual tests run.
+const cacheHome = vi.hoisted(() => {
+  const home = process.getBuiltinModule("node:fs").mkdtempSync(
+    process.getBuiltinModule("node:path").join(process.getBuiltinModule("node:os").tmpdir(), "momentum-run-status-"));
+  vi.stubEnv("MOMENTUM_HOME", home);
+  return home;
+});
+afterAll(() => { vi.unstubAllEnvs(); rmSync(cacheHome, { recursive: true, force: true }); });
 const sent = vi.hoisted(() => ({ events: [] as Array<{ channel: string; data: unknown }>, dispose: vi.fn(async () => {}) }));
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => "/tmp" }, BrowserWindow: { getAllWindows: () => [] } }));
 vi.mock("./ipc-broadcast", () => ({
@@ -53,6 +63,44 @@ function setup(run: (emit: (event: AgentSessionEvent) => void) => Promise<void>)
   return { service, chat, session, listeners, emit, steering };
 }
 const stream = () => sent.events.filter(event => event.channel === "agent:stream").map(event => event.data as { type: string; outcome?: string });
+
+it("starts naming on the first persisted message before the reply finishes and skips follow-ups", async () => {
+  const { service, chat, session, emit } = setup(async () => {});
+  const manager = session.sessionManager;
+  chat.sessionId = manager.getSessionId();
+  chat.projectPath = manager.getCwd();
+  chat.firstUserMessage = "整理库存";
+  const write = vi.fn();
+  setLiveSessionLookup(() => ({ sessionManager: manager, setSessionName: write }) as never);
+  const completeSimple = vi.fn(async () => fauxAssistantMessage("商品库存整理"));
+  vi.spyOn(service, "getSessionBackend").mockResolvedValue({
+    model: { id: "selected" }, runtime: { completeSimple }, isCurrent: () => true,
+  } as never);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  session.prompt.mockImplementation(async text => {
+    const message = { role: "user" as const, content: text, timestamp: Date.now() };
+    emit({ type: "message_end", message });
+    manager.appendMessage(message);
+    await gate;
+    emit({ type: "agent_settled", aborted: false });
+  });
+  try {
+    await service.steer(chat.sessionId, "整理库存");
+    await vi.waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith("商品库存整理"));
+    expect(service.isSessionRunning(chat.sessionId)).toBe(true);
+    release();
+    await chat.promptDone;
+    await service.steer(chat.sessionId, "继续");
+    await chat.promptDone;
+    expect(completeSimple).toHaveBeenCalledOnce();
+  } finally {
+    release();
+    await chat.promptDone;
+    setLiveSessionLookup(() => null);
+    await service.memory.close();
+  }
+});
 
 describe("desktop message queue", () => {
   it("launches one ordinary prompt per completed turn in queue order", async () => {

@@ -10,6 +10,14 @@ const { BUDGET_OPTIONS, TARGET_OPTIONS, UI_STYLE_OPTIONS, DEFAULT_DATA } = await
 afterEach(async () => { await uiI18n.changeLanguage("zh-CN"); });
 
 describe("localization regression", () => {
+  it("does not interpret arbitrary descriptions as a Squad participant count", async () => {
+    expect(appText("Implementation")).toBe("Implementation");
+    expect(appText("海边房间")).toBe("海边房间");
+    expect(uiText("squad.shortCount", { count: 3 })).toBe("3 人");
+    await uiI18n.changeLanguage("en");
+    expect(uiText("squad.shortCount", { count: 3 })).toBe("3");
+  });
+
   it("updates module-level display metadata without changing persisted values or default data", async () => {
     const values = BUDGET_OPTIONS.map(option => option.value);
     const targets = TARGET_OPTIONS.map(option => option.value);

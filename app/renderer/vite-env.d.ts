@@ -241,6 +241,7 @@ interface WechatStatus {
 }
 
 interface ElectronAPI {
+  squad: import("../shared/squad").SquadApi;
   optimizePrompt(request: import("../shared/prompt-optimization").PromptOptimizationRequest): Promise<string>;
   cancelPromptOptimization(id: string): Promise<void>;
   voiceInput: import("../shared/voice-input").VoiceInputApi;
@@ -295,7 +296,8 @@ interface ElectronAPI {
   };
   file: {
     readTree: (dirPath: string) => Promise<{ nodes: FileNode[]; truncated: boolean }>;
-    readContent: (filePath: string) => Promise<import("../shared/file-read").FileReadResult>;
+    previewDocument: (filePath: string) => Promise<import("../shared/attachment-preview").AttachmentPreview>;
+    readContent: (filePath: string, textOnly?: boolean) => Promise<import("../shared/file-read").FileReadResult>;
     writeContent: (filePath: string, content: string, expectedHash: string) => Promise<import("../shared/file-read").FileWriteResult>;
     createFile: (filePath: string, content?: string) => Promise<void>;
     createFolder: (dirPath: string) => Promise<void>;
@@ -367,7 +369,7 @@ interface ElectronAPI {
     /** 供应商级静态参数：官方名 / 官方 Base URL / 接入协议（内置供应商只读展示用） */
     getPiProviderInfo: (providerName: string) => Promise<{ name: string; baseUrl?: string; apis: string[] } | null>;
     getThinkingLevels: (sessionId: string) => Promise<{ level?: string; available?: string[] } | null>;
-    getModelThinkingSupport: (modelId: string, provider?: string) => Promise<string[] | null>;
+    getModelThinkingSupport: (modelId: string, provider?: string, intrinsic?: boolean) => Promise<string[] | null>;
     /** 按模型 id（含自添加/官方）查模型定义：优先使用会话供应商 */
     getModelInfo: (modelId: string, provider?: string) => Promise<{ name: string; contextWindow: number; maxTokens: number } | null>;
     sessionStats: (sessionId: string, projectPath?: string) => Promise<Record<string, unknown> | null>;
@@ -406,6 +408,7 @@ interface ElectronAPI {
     onCommandsChanged: (callback: (data: { commands: Array<{ name: string; description: string; argumentHint: string; aliases?: string[] }> }) => void) => () => void;
     onRenameProgress: (callback: (data: { phase: string }) => void) => () => void;
     onSessionRenamed: (callback: (data: { sessionId: string; title: string }) => void) => () => void;
+    onSessionNaming: (callback: (data: { sessionId: string; active: boolean }) => void) => () => void;
     onModelChanged: (callback: (data: { sessionId: string; model: string; provider?: string }) => void) => () => void;
     onThinkingLevelChanged: (callback: (data: { sessionId: string; level: string; available?: string[] }) => void) => () => void;
     onPermissionModeChanged: (callback: (data: { sessionId: string; mode: "readonly" | "standard" | "auto-review" | "full" }) => void) => () => void;
@@ -550,9 +553,10 @@ interface ElectronAPI {
     getSubagentMessages: (sessionFile: string) => Promise<{ type: string; message: unknown }[]>;
   };
   shell: {
-    exec: (projectPath: string, command: string) => Promise<{ code: number | null }>;
-    onStdout: (callback: (data: { line: string }) => void) => () => void;
-    onStderr: (callback: (data: { line: string }) => void) => () => void;
+    exec: (projectPath: string, command: string, runId?: string) => Promise<{ code: number | null; cancelled?: boolean }>;
+    cancel: (runId: string) => Promise<void>;
+    onStdout: (callback: (data: { line: string; runId?: string }) => void) => () => void;
+    onStderr: (callback: (data: { line: string; runId?: string }) => void) => () => void;
     readLog: (logPath: string) => Promise<{ content: string; truncated: boolean }>;
     revealInFolder: (filePath: string) => Promise<void>;
   };
@@ -644,6 +648,7 @@ interface ElectronAPI {
     messages: (id: string, projectPath: string) => Promise<{ type: string; uuid: string; session_id: string; message: unknown; parent_tool_use_id: string | null; out_of_context?: boolean; image_stripped?: boolean }[]>;
     fork: (id: string, entryId: string) => Promise<import("../shared/session-fork").SessionForkResult>;
     rename: (id: string, title: string, projectPath: string) => Promise<void>;
+    autoName: (id: string, projectPath: string) => Promise<import("../shared/session-title").SessionTitleResult>;
     designSessions: () => Promise<string[]>;
     delete: (id: string, projectPath: string, clearMemories?: boolean) => Promise<void>;
     togglePin: (id: string) => Promise<boolean>;

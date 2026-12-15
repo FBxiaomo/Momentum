@@ -143,7 +143,7 @@ export function TurnFileChangesCard({ root, sessionId, record, summaryOnly = fal
               <div className="flex items-center gap-2 text-xs">
                 {showDiff && file.canUndo && !restored.includes(file.path) &&
                   <button type="button" disabled={pending} className="text-accent hover:underline" onClick={() => void undo(file.path)}>{uiText("turnFileChanges.undo")}</button>}
-                {summaryOnly && onOpenFile && canOpen
+                {onOpenFile && canOpen
                   ? <button type="button" className="min-w-0 flex-1 truncate rounded text-left text-link hover:underline focus-visible:outline focus-visible:outline-accent"
                       title={file.path} onClick={() => onOpenFile(`${root.replace(/[\\/]+$/, "")}${separator}${parts.join(separator)}`, parts.at(-1)!)}>{file.path}</button>
                   : <span className="min-w-0 flex-1 truncate" title={file.path}>{file.path}</span>}

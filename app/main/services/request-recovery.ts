@@ -153,7 +153,9 @@ export class RequestRecovery {
     const scope = warming ? undefined : requestScope.getStore();
     const signal = AbortSignal.any([options.signal, scope?.signal].filter((s): s is AbortSignal => !!s));
     const run = async () => {
-      const policy = this.policyFor(model.provider);
+      const configured = this.policyFor(model.provider);
+      const policy = scope?.retryLimit === undefined ? configured :
+        { ...configured, retries: Math.min(configured.retries, scope.retryLimit) };
       const queue = this.queues.get(model.provider) ?? new ProviderQueue();
       this.queues.set(model.provider, queue);
       const key = JSON.stringify([model.provider, model.id]);
@@ -194,6 +196,7 @@ export class RequestRecovery {
               if (!visible) noticeTimer = setTimeout(() => waiting(0), Math.max(0, waitingSince + 2000 - Date.now()));
             }
             const latency = this.latency.get(key) ?? 0;
+            scope?.beforeDispatch?.();
             const { result, output, status, delay, firstMs } = await attempt(model, start, options, signal, deadline,
               event => stream.push(event), latency, () => finish(true));
             if (result.stopReason !== "error" && result.stopReason !== "aborted") {
@@ -206,7 +209,7 @@ export class RequestRecovery {
             const outcome = verdict(this.ai, result, status, model.contextWindow);
             queue.record(policy, outcome, outcome === "neutral" ? 0 : delay);
             const partial = result.content.some(block => block.type === "text" ? block.text : block.type === "thinking" ? block.thinking : true);
-            if (warming || output || partial || outcome === "neutral" || retry >= policy.retries || signal.aborted) return result;
+            if (warming || scope?.singleAttempt || output || partial || outcome === "neutral" || retry >= policy.retries || signal.aborted) return result;
             if (!retry) {
               if (visible) finish(false);
               waitingSince = Date.now();

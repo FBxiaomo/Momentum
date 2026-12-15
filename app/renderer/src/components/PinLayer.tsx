@@ -1,3 +1,4 @@
+import { RoundedIcon } from "./ui/RoundedIcon";
 import { useEffect, useRef, useCallback, useMemo, useState } from "react";
 import { usePinStore, getPinZ, type Pin } from "../stores/pin-store";
 import { TextBlockView } from "./ChatBlocks";
@@ -28,18 +29,6 @@ const RESIZE_STYLES: Record<ResizeDir, string> = {
 
 interface PinLayerProps {
   sessionId: string;
-}
-
-/** 图钉图标（Lucide pin 风格：帽沿收腰 + 贯穿针） */
-export function PinIcon({ className }: { className?: string }): JSX.Element {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" className={className}>
-      {/* 针：从钉帽底部中心向下贯穿 */}
-      <path d="M8 11.3V15" />
-      {/* 钉帽：顶部锚沿 → 收腰 → 底部斜收，外接弧线圆润 */}
-      <path d="M6 7.2a1.33 1.33 0 0 1-.74 1.19l-1.19.6A1.33 1.33 0 0 0 3.33 10.16v.51a.67.67 0 0 0 .67.67h8a.67.67 0 0 0 .67-.67v-.51a1.33 1.33 0 0 0-.74-1.2l-1.19-.6a1.33 1.33 0 0 1-.74-1.2V4.67a.67.67 0 0 1 .67-.67 1.33 1.33 0 0 0 0-2.67H5.33a1.33 1.33 0 0 0 0 2.67.67.67 0 0 1 .67.67z" />
-    </svg>
-  );
 }
 
 // ── 单个便签卡片 ─────────────────────────────────────
@@ -225,7 +214,7 @@ function PinCard({ pin, sessionId, layerRef, onMinimize, colorIdx }: PinCardProp
         className="flex items-center gap-1.5 px-3 py-1.5 bg-surface-alt cursor-grab active:cursor-grabbing select-none"
         onPointerDown={onDragStart}
       >
-        <PinIcon className="w-3 h-3 text-text-secondary shrink-0" />
+        <RoundedIcon name="pin" size={12} className="w-3 h-3 text-text-secondary shrink-0" />
         <span className="flex-1 text-xs font-medium text-text-primary truncate">{pin.title}</span>
         <button
           className="w-5 h-5 flex items-center justify-center rounded-[var(--radius-lg)] text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
@@ -356,7 +345,7 @@ function PinTab({ pin, sessionId, layerRef, slotY, colorIdx }: PinTabProps): JSX
       onPointerLeave={() => setHovered(false)}
     >
       <div className="flex items-center gap-1.5 h-full px-1.5">
-        <PinIcon className={`w-3 h-3 text-white shrink-0 transition-opacity duration-effects-default ease-effects-default ${hovered ? "opacity-100" : "opacity-0"}`} />
+        <RoundedIcon name="pin" size={12} className={`w-3 h-3 text-white shrink-0 transition-opacity duration-effects-default ease-effects-default ${hovered ? "opacity-100" : "opacity-0"}`} />
         <span className={`text-[length:var(--text-11)] text-white truncate min-w-0 transition-opacity duration-effects-default ease-effects-default ${hovered ? "opacity-100" : "opacity-0"}`}>{pin.title}</span>
       </div>
     </div>

@@ -1,0 +1,67 @@
+/* Keep the full title-bar hit targets stationary, including the top-right corner. */
+.window-control {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 100%;
+  color: var(--color-text-secondary);
+  transition: color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+.window-control::before {
+  content: "";
+  position: absolute;
+  width: 34px;
+  height: min(28px, 80%);
+  border-radius: 9px;
+  background: var(--md-hover);
+  opacity: 0;
+  scale: .85;
+  transition: opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    scale var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+}
+.window-control svg {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.window-controls .window-control:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -4px;
+  border-radius: 12px;
+  box-shadow: none;
+}
+.window-control:hover { color: var(--color-text-primary); }
+.window-control:hover::before { opacity: 1; scale: 1; }
+.window-close:hover { color: white; }
+.window-close::before {
+  background: linear-gradient(155deg, #ee505b, #d52a41);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-danger) 24%, transparent);
+}
+.window-controls .window-control:active { scale: 1; }
+.window-control:active::before { scale: .92; }
+.window-resize path { opacity: 0; transform: translate(-2px, 2px); }
+.window-resize rect { vector-effect: non-scaling-stroke; }
+.window-resize[data-maximized="true"] path { opacity: 1; transform: none; }
+.window-resize[data-maximized="true"] rect { transform: translate(-1.5px, 1.5px) scale(.83); }
+.window-control svg, .window-resize :is(path, rect) {
+  transform-origin: center;
+  transition: transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .window-control:hover .window-minimize { transform: translateY(2px); }
+  .window-control:hover .window-resize { transform: scale(1.1); }
+  .window-close:hover svg { transform: rotate(90deg); }
+  .window-controls .window-control:active svg { transform: scale(.88); }
+  .window-controls .window-close:active svg { transform: rotate(90deg) scale(.88); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .window-control, .window-control::before, .window-control svg, .window-resize :is(path, rect) { transition: none; }
+  .window-control:active::before { scale: 1; }
+}

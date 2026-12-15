@@ -50,6 +50,12 @@ export function getWindowProjectId(windowId: number): string | undefined {
   return projectWindows.get(windowId);
 }
 
+export function isWorkspaceWindow(win: BrowserWindow): boolean {
+  if (trackedWindows.get(win.id) !== win || win.isDestroyed()) return false;
+  const route = win.webContents.getURL().split("#")[1]?.split("?")[0];
+  return !route || route === "/" || /^\/project\/[^/]+$/.test(route);
+}
+
 export function isProjectOpenInAnotherWindow(projectId: string, windowId: number): boolean {
   return [...projectWindows].some(([id, project]) => id !== windowId && project === projectId);
 }

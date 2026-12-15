@@ -5,7 +5,7 @@
   flex: none;
   gap: 2px;
   padding: 2px;
-  border-radius: 10px;
+  border-radius: var(--workspace-control-radius);
   background: var(--md-hover);
   cursor: default;
 }
@@ -16,13 +16,16 @@
   display: grid;
   place-items: center;
   padding: 0 10px;
-  min-height: 27px;
+  min-height: calc(var(--workspace-control-size) - 4px);
   border-radius: 8px;
   font-size: 12px;
   line-height: 1.2;
   font-weight: 600;
   box-sizing: border-box;
   transition: var(--md-control-feedback);
+}
+@media (max-width: 1040px) {
+  .chat-view-option > span { padding-inline: 8px; }
 }
 .chat-view-option:hover > input:not(:checked) + span { background: var(--md-hover); }
 .chat-view-option > input:checked + span, .chat-view-switch .selection-indicator {

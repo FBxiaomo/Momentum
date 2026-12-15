@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useId } from "react";
 import { createPortal } from "react-dom";
 import { navigateMenu, useAnchoredPanel } from "./ui/menu";
+import { ProviderLogo } from "./ui/ProviderLogo";
 
 export interface SelectOption {
   value: string;
@@ -94,7 +95,7 @@ export function Select({ id, "aria-describedby": describedBy, value, onChange, o
         }}
       >
         <span className={`flex items-center gap-1.5 ${block ? "min-w-0" : ""}`}>
-          {current?.icon && <img src={current.icon} className="w-3.5 h-3.5 shrink-0 object-contain" alt="" />}
+          {current?.icon && <ProviderLogo icon={current.icon} className="w-4 h-4 shrink-0 object-contain" />}
           <span className={block ? "truncate" : "truncate max-w-[160px]"}>{current?.label ?? placeholder ?? value}</span>
         </span>
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="md-select-arrow shrink-0" aria-hidden="true"><path d="M2 3.5l3 3 3-3" /></svg>
@@ -121,7 +122,7 @@ export function Select({ id, "aria-describedby": describedBy, value, onChange, o
               className="md-menu-item"
               onClick={() => { onChange(o.value); close(); focusTrigger(); }}
             >
-              {o.icon && <img src={o.icon} className="w-3.5 h-3.5 shrink-0 object-contain" alt="" />}
+              {o.icon && <ProviderLogo icon={o.icon} className="w-4 h-4 shrink-0 object-contain" />}
               <span className="min-w-0 flex-1 truncate">{o.label}</span>
               <span className="md-option-check" aria-hidden="true" />
             </button>

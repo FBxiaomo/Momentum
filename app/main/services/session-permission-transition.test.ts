@@ -21,6 +21,16 @@ it("waits for prewarm cleanup before committing standard to full", async () => {
   expect(service.refreshPermissionMcp).toHaveBeenCalledWith("session");
   await expect(send).resolves.toEqual({ permissionMode: "full" });
 });
+it("refreshes MCP when leaving the sandbox and revokes native jobs on return", async () => {
+  service.refreshPermissionMcp.mockClear();
+  await applySessionPermissionTransition("session", { permissionMode: "auto-review" }, service);
+  expect(service.stopSandboxPrewarm).toHaveBeenCalledWith("session");
+  expect(service.refreshPermissionMcp).toHaveBeenCalledWith("session");
+  expect(service.schedulePermissionToolRebuild).toHaveBeenCalledWith("session", false);
+  mocks.read.mockReturnValue({ permissionMode: "auto-review" });
+  await applySessionPermissionTransition("session", { permissionMode: "standard" }, service);
+  expect(service.revokeElevatedExecution).toHaveBeenCalledWith("session");
+});
 it("keeps the prior cached mode when prewarm cleanup fails", async () => {
   service.stopSandboxPrewarm.mockRejectedValue(new Error("cleanup failed"));
   await expect(applySessionPermissionTransition("session", { permissionMode: "full" }, service)).rejects.toThrow("cleanup failed");

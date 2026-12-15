@@ -7,7 +7,7 @@ const openedEvent = "momentum-composer-popover-opened";
 
 /** Position input-card popovers against the trigger's actual viewport bounds. */
 export function ComposerPopover({ anchor, panel, onDismiss, children, className = "", align = "start", role = "dialog", ...props }: {
-  anchor: RefObject<HTMLButtonElement | null>;
+  anchor: RefObject<HTMLElement | null>;
   panel: RefObject<HTMLDivElement | null>;
   onDismiss: (reason: "escape" | "outside") => void;
   children: ReactNode;

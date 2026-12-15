@@ -5,18 +5,17 @@ import { expect, it } from "vitest";
 import { uiI18n } from "../lib/i18n";
 import { Sidebar } from "./Sidebar";
 
-it("renders the deliveries button for a workspace with deliveries enabled", async () => {
+it("keeps project deliveries exclusively in the right panel", async () => {
   await uiI18n.changeLanguage("zh-CN");
   const markup = renderToStaticMarkup(createElement(Sidebar, {
     projectPath: "/workspace",
     projectId: "workspace",
-    onOpenDeliveries: () => {},
   }));
 
   const container = document.createElement("div");
   container.innerHTML = markup;
   const labels = Array.from(container.querySelectorAll("button.sb-action"), button => button.textContent);
-  expect(labels).toContain("项目交付");
+  expect(labels).not.toContain("项目交付");
 });
 
 it("places a keyboard-accessible Work / Code selector in the sidebar header", async () => {

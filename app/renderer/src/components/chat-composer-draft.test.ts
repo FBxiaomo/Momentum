@@ -4,8 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatInput } from "./ChatInput";
 import { uiText } from "../lib/i18n";
-
-vi.mock("./ActivityGlow", () => ({ ActivityGlow: () => null }));
+import { useDelegationStore } from "../stores/delegation-store";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -71,6 +70,23 @@ afterEach(async () => {
   host.remove();
   Object.assign(window, { electronAPI: oldApi });
   vi.unstubAllGlobals();
+});
+
+it("shows the composer accent only for a foreground reply, independently of background tasks", async () => {
+  const state = useDelegationStore.getState();
+  state.setAgentTasks([{ delegationId: "d", index: 0, title: "Review", sessionId: "session:one" }]);
+  try {
+    await render("session:one");
+    const glow = host.querySelector<HTMLElement>(".composer-glow")!;
+    expect(host.querySelector(".subagent-trigger")).not.toBeNull();
+    expect(glow.dataset.active).toBe("false");
+    await render("session:one", undefined, { busy: true });
+    expect(glow.dataset.active).toBe("true");
+    await render("session:one", undefined, { busy: true, active: false });
+    expect(glow.dataset.active).toBe("false");
+  } finally {
+    await act(async () => state.reset());
+  }
 });
 
 it("restores a remounted composer and isolates sibling or forked sessions and projects", async () => {
@@ -140,6 +156,39 @@ it("ignores a late restore after the user starts typing", async () => {
   await act(async () => restore("磁盘上的旧文本"));
   expect(input().value).toBe("正在输入");
   expect(drafts.get("session:one")).toBe("正在输入");
+});
+
+it("keeps one button for sending, stopping and interrupting, and rests while awaiting an answer", async () => {
+  const onStop = vi.fn();
+  const update = (busy: boolean, waiting = false) => render("session:one", "project:one", { busy, waiting, onStop });
+  await update(false);
+  const button = host.querySelector<HTMLButtonElement>(".send-btn")!;
+  const glyph = button.querySelector(".send-morph");
+  expect(glyph).not.toBeNull();
+  expect(button.disabled).toBe(true);
+  await type("开始");
+  expect(button.disabled).toBe(false);
+  await act(async () => button.click());
+  await update(true);
+  expect(button.dataset.running).toBe("true");
+  expect(button.title).toBe(uiText("ui.AgentBar.stop"));
+  expect(button.dataset.stopHover).toBe("false");
+  await act(async () => { button.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })); });
+  expect(button.dataset.stopHover).toBe("true");
+  await type("补充");
+  expect(button.dataset.stopHover).toBe("false");
+  expect(button.title).toBe(uiText("ui.ChatInput.sendNow"));
+  expect(button.dataset.running).toBe("false");
+  await type("");
+  await update(true, true);
+  expect(button.classList.contains("is-stop")).toBe(true);
+  expect(button.dataset.running).toBe("false");
+  expect(host.querySelector<HTMLElement>(".composer-glow")?.dataset.active).toBe("false");
+  await act(async () => button.click());
+  expect(onStop).toHaveBeenCalledOnce();
+  await update(false);
+  expect(button.disabled).toBe(true);
+  expect(host.querySelector(".send-morph")).toBe(glyph);
 });
 
 it("queues on Enter by default when busy and sends immediately only on manual send button click", async () => {

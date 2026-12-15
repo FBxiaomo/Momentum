@@ -10,6 +10,9 @@
  */
 
 import { useTabStore } from "./tab-store";
+import type { SessionActivity } from "./session-activity";
+
+const activityListeners = new Set<(event: SessionActivity) => void>();
 
 type RefreshFn = () => void;
 /** 就地改某个会话的标题（SessionHistory 注册；不重读磁盘，不动排序） */
@@ -19,6 +22,15 @@ let _refresh: RefreshFn | null = null;
 let _setTitle: TitleFn | null = null;
 
 export const sessionListActions = {
+  onActivity(listener: (event: SessionActivity) => void): () => void {
+    activityListeners.add(listener);
+    return () => { activityListeners.delete(listener); };
+  },
+  touch(projectId: string | undefined, sessionId: string | undefined, initialTitle?: string): void {
+    if (!projectId || !sessionId) return;
+    const event = { projectId, sessionId, initialTitle, updatedAt: Date.now() };
+    for (const listener of activityListeners) listener(event);
+  },
   /** SessionHistory 注册自己的刷新函数 */
   register(fn: RefreshFn): void {
     _refresh = fn;

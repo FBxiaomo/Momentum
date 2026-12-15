@@ -1,4 +1,6 @@
 import { registerMemoryIpc } from "./services/memory/ipc";
+import { registerSquadIpc } from "./services/squad/ipc";
+import { wechatController } from "./services/wechat-controller";
 import { FORM_ASSIST_KINDS } from "../shared/form-assist";
 import { FormAssistService } from "./services/form-assist-service";
 import { composerDrafts as drafts } from "./services/composer-drafts";
@@ -32,7 +34,7 @@ import { ProjectService,creationSessionReady } from "./services/project-service"
 import { FileService } from "./services/file-service";
 import { AgentService, getDesignSessionIds, respondAsk } from "./services/agent-service";
 import { Store } from "./services/store";
-import { broadcast } from "./services/ipc-broadcast";
+import { broadcast, broadcastDesktop } from "./services/ipc-broadcast";
 import { getNativeConfig, setNativeRuntimeReadyNotifier } from "./services/native-config";
 import { setSandboxDisabledProvider, resetSandboxState } from "./services/sandbox/manager";
 import { probeEnvironment } from "./services/provisioning/probe";
@@ -54,7 +56,7 @@ import { pathHitsAny, protectedCredentialPaths } from "./services/permission/acc
 import { backgroundShellRegistry } from "./services/background-shell/registry";
 import { getRunningSummary } from "./services/task/registry";
 import { readShellLogTail } from "./services/shell-log";
-import { getWindowProjectId, isProjectOpenInAnotherWindow, listOpenProjectIds } from "./services/window-manager";
+import { getWindowProjectId, isProjectOpenInAnotherWindow, isWorkspaceWindow, listOpenProjectIds } from "./services/window-manager";
 import { detectGit } from "./utils/git-detector";
 import { detectNode } from "./utils/node-detector";
 import { detectCodegraph } from "./utils/codegraph-detector";
@@ -106,6 +108,7 @@ import {
   openProjectSessionManager,
   forkSession,
   getSubagentMessages,
+  autoNameSession,
   renameSession,
   deleteSession,
   getSessionInfo,
@@ -268,6 +271,15 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     return accountUsage.query(request.providerId, request.force === true, request.cachedOnly === true);
   });
   registerMemoryIpc(agentService.memory);
+  const squad = registerSquadIpc(projectService, agentService, async () => {
+    const repository = await getNativeConfig(store);
+    const runtime = await repository.getRuntime();
+    const revision = repository.modelConfigRevision();
+    return { runtime, current: () => revision === repository.modelConfigRevision() };
+  }, {
+    channels: () => ({ wechat: wechatController.squadTarget() }),
+    wechat: (key, delivered) => wechatController.notifySquad(key, t(delivered ? "squad.wechatDelivered" : "squad.wechatNeedsInput")),
+  }, () => store.getSettings().defaultProjectDir || "~/MomentumProject");
   const formAssist = new FormAssistService(async () => {
     const repository = await getNativeConfig(store);
     const runtime = await repository.getRuntime();
@@ -368,6 +380,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   });
   ipcMain.handle("project:delete", async (_e, { id }) => {
     await projectService.delete(id);
+    squad.detach(id);
   });
   ipcMain.handle("project:get", (_e, { id }) => projectService.get(id));
   ipcMain.handle("project:update", (_e, { id, patch }) => projectService.update(id, patch));
@@ -435,10 +448,12 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   // 1.7：参数经 zod 运行时校验——畸形 payload（非字符串路径/缺字段）返回明确错误而非静默失败
   ipcMain.handle("file:readTree", guard(z.object({ dirPath: pathString }).loose(), async (data) =>
     fileService.readTree(projectRootContaining(data.dirPath) ?? "", data.dirPath)));
-  ipcMain.handle("file:readContent", guard(z.object({ filePath: pathString }).loose(), (data) =>
+  ipcMain.handle("file:previewDocument", guard(z.object({ filePath: pathString }).loose(), ({ filePath }) =>
+    fileService.previewDocument(projectRootContaining(filePath), filePath)));
+  ipcMain.handle("file:readContent", guard(z.object({ filePath: pathString, textOnly: z.boolean().optional() }).loose(), (data) =>
     // 项目根可能为 null（路径不属于任何已登记项目）：不抛错也不返回空串，交给 FileService 出原因码，
     // 渲染层据此提示（原先把「越界」与「不存在」都压成 ""，界面是一片空白）
-    fileService.readContent(projectRootContaining(data.filePath), data.filePath)));
+    fileService.readContent(projectRootContaining(data.filePath), data.filePath, data.textOnly)));
   ipcMain.handle("file:writeContent", guard(z.object({ filePath: pathString, content: z.string(), expectedHash: z.string().regex(/^[a-f0-9]{64}$/) }).loose(), (data) => {
     const baseDir = projectRootContaining(data.filePath) ?? "";
     return fileService.writeContent(baseDir, data.filePath, data.content, data.expectedHash, () => {
@@ -472,14 +487,24 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     // 打断（chat 与 worker 统一处理）：abort 当前回合，保留会话/run 注册表。
     // clearQueue（停止按钮 / 重发前兜底）丢弃未投递的插话；rewind（仅停止按钮）在本轮
     // 无产出时把分支退回本轮起点，让该消息退出上下文；返回 rewound 供页面同步裁剪气泡
-    return await agentService.abort(runId, { clearQueue: clearQueue === true, rewind: rewind === true });
+    const result = await agentService.abort(runId, { clearQueue: clearQueue === true, rewind: rewind === true });
+    if (result.rewound) {
+      broadcastDesktop("squad:changed", { kind: "source" });
+      void squad.recheck();
+    }
+    return result;
   });
   // 按节点撤回（编辑消息/重新生成用）：不依赖运行中的回合，返回 {ok,promptEntryId?} | {ok:false,error}
   // ——非法目标/回合进行中/压缩中都是明确错误（error 文案可直接给用户看），且不改动会话状态
   // target="prompt"：把传入条目当「某条回答」，由主进程沿 parentId 定位所属提问并撤回它，
   // 返回 promptEntryId 供渲染层找到那条提问气泡复用重发
   ipcMain.handle("agent:rewindToNode", async (_e, { sessionId, entryId, target, projectPath }: { sessionId: string; entryId: string; target?: "entry" | "prompt"; projectPath?: string }) => {
-    return await agentService.rewindToNode(sessionId, entryId, { target, projectPath });
+    const result = await agentService.rewindToNode(sessionId, entryId, { target, projectPath });
+    if (result.ok) {
+      broadcastDesktop("squad:changed", { kind: "source" });
+      void squad.recheck(sessionId);
+    }
+    return result;
   });
   // 单条消息移出/恢复模型上下文（轻档）：只摘掉这一条，不动分支、不影响它之后的对话
   // ——与 agent:rewindToNode 的级联撤回是轻/重两档。inContext=false 移出、true 用原内容恢复
@@ -512,7 +537,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   });
   ipcMain.handle("agent:getThinkingLevels", (_e, { sessionId }) => agentService.getThinkingInfo(sessionId));
   ipcMain.handle("sandbox:session-status", (_e, { sessionId }) => agentService.getSandboxPrewarm(sessionId));
-  ipcMain.handle("agent:getModelThinkingSupport", async (_e, { modelId, provider }) => await agentService.getModelThinkingSupport(modelId, provider));
+  ipcMain.handle("agent:getModelThinkingSupport", async (_e, { modelId, provider, intrinsic }) => await agentService.getModelThinkingSupport(modelId, provider, intrinsic === true));
   // 按模型 id 查定义（窗口/输出等静态值，无需会话）：同名模型按会话供应商区分。
   // 用于聊天页打开即显示上下文窗口——窗口是模型属性，不该等会话/广播
   ipcMain.handle("agent:getModelInfo", async (_e, input: { modelId?: string; provider?: string }) => {
@@ -1018,6 +1043,19 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     agentService.onSessionRenamed(id);
     return renameSession(id, title, projectPath);
   });
+  ipcMain.handle("conv:autoName", async (event, input: unknown) => {
+    const { id, projectPath } = expectPayload(z.object({ id: nonEmptyString.max(256), projectPath: pathString }), input);
+    const root = p.resolve(resolveHome(projectPath));
+    const workspace = p.resolve(resolveHome(store.getSettings().defaultProjectDir), "workspace");
+    // The sidebar also lists projects other than the one currently open.
+    if (event.senderFrame !== event.sender.mainFrame || (root !== workspace &&
+      !projectService.list().some(project => project.exists !== false && p.resolve(resolveHome(project.path)) === root))) {
+      return { ok: false, reason: "failed" };
+    }
+    const result = await autoNameSession(id, root, () => agentService.getSessionBackend(id));
+    if (result.ok) agentService.onSessionRenamed(id);
+    return result;
+  });
   ipcMain.handle("conv:delete", async (_e, { id, projectPath, clearMemories = false }) => {
     if (typeof clearMemories !== "boolean") throw new Error("Invalid memory deletion choice");
     // Step 1: gracefully interrupt and kill the chat
@@ -1028,6 +1066,8 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     //   recreate an empty file from a still-alive file descriptor.
     await new Promise((r) => setTimeout(r, 150));
     const deleted = await deleteSession(id, projectPath);
+    const owner = projectService.list().find(project => p.resolve(resolveHome(project.path)) === p.resolve(resolveHome(projectPath)));
+    if (owner) squad.detach(owner.id, id);
     try { await agentService.memory.detach(id, clearMemories, projectPath); }
     catch(error) { throw new Error(`会话记录已删除，但记忆关联更新未完成，请在记忆设置检查：${(error as Error).message}`); }
     return deleted;
@@ -1178,6 +1218,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     // 原生配置已完成保存和重载，更新已开会话所引用的模型参数。
     if (key === "apiProviders" || key === "nativeAi" || key === "model") agentService.memory.frontActivity();
     if (key === "apiProviders" || key === "nativeAi") {
+      broadcastDesktop("squad:changed", { kind: "catalog" }, isWorkspaceWindow);
       // 已开会话的模型对象在创建时绑定,配置改动默认不生效 → 重建(输出中的会话跳过)
       try {
         await agentService.refreshActiveSessionsModel();
@@ -1358,18 +1399,42 @@ const filePath = p.join(projectPath, "task.json");
 
   // shell:exec — run a shell command in project directory, stream output。
   // 命令由 shell-service 统一放入标准模式 OS 沙盒；参数这里做类型/空值校验。
+  const shellJobs = new Map<number, { id: string; controller: AbortController }>();
+  ipcMain.handle("shell:cancel", (event, id: unknown) => {
+    const job = shellJobs.get(event.sender.id);
+    if (job && job.id === id) job.controller.abort();
+  });
   ipcMain.handle("shell:exec", async (event, payload: unknown) => {
-    const { projectPath, command } = expectPayload(
-      z.object({ projectPath: pathString, command: z.string().min(1) }).loose(),
+    const { projectPath, command, runId } = expectPayload(
+      z.object({ projectPath: pathString, command: z.string().trim().min(1).max(32768), runId: z.string().min(1).max(80).optional() }).loose(),
       payload,
     );
-    const result = await execShell(
-      projectPath,
-      command,
-      (line) => event.sender.send("shell:stdout", { line }),
-      (line) => event.sender.send("shell:stderr", { line }),
-    );
-    return { code: result.code };
+    const sender = event.sender;
+    const owner = sender.id;
+    const root = p.resolve(resolveHome(projectPath));
+    if (!projectService.list().some(project => p.resolve(resolveHome(project.path)) === root)) throw new Error("Unknown project directory");
+    if (shellJobs.has(owner)) throw new Error("A command is already running");
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    shellJobs.set(owner, { id: runId ?? "", controller });
+    sender.once("destroyed", stop);
+    sender.once("render-process-gone", stop);
+    let reported = false;
+    const output = (channel: string, line: string) => {
+      if (sender.isDestroyed() || controller.signal.aborted) return;
+      if (channel === "shell:stderr") reported = true;
+      sender.send(channel, { runId, line });
+    };
+    try {
+      const result = await execShell(root, command,
+        line => output("shell:stdout", line), line => output("shell:stderr", line), controller.signal);
+      if (result.stderr && !reported) output("shell:stderr", result.stderr);
+      return { code: result.code, cancelled: controller.signal.aborted };
+    } finally {
+      sender.removeListener("destroyed", stop);
+      sender.removeListener("render-process-gone", stop);
+      shellJobs.delete(owner);
+    }
   });
 
   // ── migration:* — 项目/会话迁移（发送端打包传输 + 接收端恢复） ──
