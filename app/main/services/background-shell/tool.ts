@@ -15,9 +15,12 @@ import { backgroundShellRegistry, type BackgroundShell, resolveSpawn } from "./r
 import { spawn } from "node:child_process";
 import crossSpawn from "cross-spawn";
 import { createCodingAwareDecoder, createAnsiStripper, stripAnsi } from "./encoding";
+import { createPowerShellStderr } from "./powershell-stderr";
+import { ForegroundOutput, FOREGROUND_OUTPUT_BYTES } from "./foreground-output";
+import { activeToolMetrics, elapsed, measure, measureSandbox, toolError } from "../performance-metrics";
 import { HumanActionDetector, type HumanAction } from "./human-action";
 import { ensureSandbox, wrapForSandbox, annotateSandboxFailures, isSandboxBypassedForMode, type SandboxSpawnSpec, type StartSandboxProcess } from "../sandbox/manager";
-import { ownWindowsCommand, stopWindowsCommand, type CommandChild } from "../sandbox/windows-command";
+import { ownWindowsCommand, stopWindowsForegroundTree, type CommandChild } from "../sandbox/windows-command";
 import { EXECUTION_POLICY, EXECUTION_START_CHECK } from "../permission/wrap-tool";
 import { createExecutionContext, type ExecutionContext } from "../permission/execution-context";
 import { maskSecrets } from "../../utils/secret-mask";
@@ -34,6 +37,7 @@ import { trackChild, untrackChild } from "../process-registry";
  */
 export type ExecutionTarget = ({ argv: string[]; windowsCommand?: boolean } | { command: string } | { start: StartSandboxProcess }) & {
   env: NodeJS.ProcessEnv;
+  powerShell?: boolean;
   release?: () => Promise<void>;
   violationKey?: string;
   exemptReason?: string;
@@ -97,10 +101,30 @@ type ToolResult = { content: TextItem[]; details: unknown; isError?: boolean };
 /** 工具结果统一构造：SDK 的 AgentToolResult 要求 details 必填、content 的 type 为字面量。 */
 const ok = (text: string, details: unknown = undefined): ToolResult => ({ content: [{ type: "text", text }], details });
 
+const POWERSHELL_51_GUIDANCE = "Windows PowerShell 5.1 不支持用 && / || 串联命令。需要按成功或失败分支时用 if ($?) / if (-not $?)，原生程序可检查 $LASTEXITCODE；仅需顺序执行时用分号或换行。"
+  + "环境变量用 $env:NAME，变量名紧邻其他字符时用 ${name} 明确边界。单引号内变量不会展开，内嵌单引号写两次；双引号会展开变量，使用反引号转义。"
+  + "路径中的反斜杠按字面处理，含空格或通配符的路径用引号和 -LiteralPath（命令支持时），避免再套一层 powershell -Command。";
+
+function powerShellSyntaxHint(stderr: string): string {
+  return /(?:^|\r?\n)\s*(?:\+\s*)?CategoryInfo\s*:\s*ParserError\b/i.test(stderr)
+    ? "\n\n[语法提示] " + POWERSHELL_51_GUIDANCE : "";
+}
+
 function appendExemptNote(result: ToolResult, reason: string): ToolResult {
   const last = result.content[result.content.length - 1];
   if (!last) return result;
   return { ...result, content: [...result.content.slice(0, -1), { type: "text", text: `${last.text}\n[沙盒豁免] ${reason}` }] };
+}
+
+const DEFAULT_FOREGROUND_TIMEOUT_SECONDS = 120;
+const MAX_TIMER_SECONDS = Math.floor(2_147_483_647 / 1000);
+const STOP_GRACE_MS = 12_000;
+
+function foregroundTimeout(explicit?: number): number {
+  const legal = (seconds: number) => Number.isFinite(seconds) && seconds > 0 && seconds <= MAX_TIMER_SECONDS;
+  if (explicit !== undefined && legal(explicit)) return explicit;
+  const configured = Number(process.env.MOMENTUM_FOREGROUND_TIMEOUT_SECONDS);
+  return legal(configured) ? configured : DEFAULT_FOREGROUND_TIMEOUT_SECONDS;
 }
 
 /** 前台 bash 执行(spawn + 编码容错解码,对齐 Pi 行为:同步 + 超时 + 截断提示 + PI_* 环境注入)
@@ -118,9 +142,16 @@ export async function executeForeground(
   onHumanAction?: (action: HumanAction) => void,
   includeExitReceipt = false,
 ): Promise<ToolResult> {
-  const managed = "start" in command
-    ? await command.start(composeExecutionEnvironment(command.env, ctx), cwd, signal, command.assertCanStart)
-    : undefined;
+  const metrics = activeToolMetrics.getStore();
+  let managed;
+  try {
+    managed = "start" in command
+      ? await command.start(composeExecutionEnvironment(command.env, ctx), cwd, signal, command.assertCanStart)
+      : undefined;
+  } catch (error) {
+    if (metrics) metrics.errorCode ??= signal?.aborted ? "PROCESS_ABORTED" : "SANDBOX_PREPARE_FAILED";
+    throw error;
+  }
   return new Promise((resolve, reject) => {
     const spawnPlan = "argv" in command
       ? { file: command.argv[0] ?? "", args: command.argv.slice(1), opts: { cwd, env: command.env, windowsHide: true }, error: undefined }
@@ -129,48 +160,84 @@ export async function executeForeground(
         : { file: "Windows MXC", args: [], opts: { cwd, env: command.env }, error: undefined };
     const { file, args, opts, error } = spawnPlan;
     if (error) {
+      if (metrics) metrics.errorCode = "PROCESS_SPAWN_FAILED";
       void command.release?.();
       resolve({ ...ok(error), isError: true });
       return;
     }
     // 注入 PI_* 环境变量(对齐 Pi resolveSpawnContext):脚本可读当前会话/模型信息。
     // 基准是**已编译的执行环境**，不再回填 process.env —— 见 composeExecutionEnvironment。
-    if (ctx) {
+    if (ctx && !managed) {
       (opts as { env?: Record<string, string> }).env = composeExecutionEnvironment(opts.env, ctx);
     }
     if (!managed) assertExecutionCanStart(command, signal);
-    const child: CommandChild = managed ?? ("argv" in command && command.windowsCommand
-      ? crossSpawn(file, args, opts)
-      : spawn(file, args, opts));
-    ownWindowsCommand(command.ownerId, child);
+    const detached = process.platform !== "win32";
+    const startedAt = Date.now();
+    const spawnAt = performance.now();
+    let child: CommandChild;
+    try {
+      const spawnOptions = { ...opts, ...(detached ? { detached: true } : {}) };
+      child = managed ?? ("argv" in command && command.windowsCommand
+        ? crossSpawn(file, args, spawnOptions)
+        : spawn(file, args, spawnOptions));
+    } catch (error) {
+      if (metrics) metrics.errorCode = "PROCESS_SPAWN_FAILED";
+      void command.release?.();
+      throw error;
+    }
+    const runningAt = performance.now();
+    if (metrics) {
+      if (!managed) metrics.spawnMs = runningAt - spawnAt;
+      metrics.stdoutBytes = 0;
+      metrics.stderrBytes = 0;
+    }
     // 登记进退出清场：退出瞬间这条命令若还在跑（长命令/dev server），随 EM 一起收掉。
     // detached 取自 spawn 规格（Unix 下 resolveSpawn 给 shell:true + detached → 可整组杀）
-    trackChild(child, { detached: (opts as { detached?: boolean } | undefined)?.detached === true });
+    trackChild(child, { detached });
     const outDec = createCodingAwareDecoder();
     const errDec = createCodingAwareDecoder();
-    let output = "";
-    let errOutput = "";
     let finished = false;
-    let timedOut = false;
-    const timer = timeoutSec
-      ? setTimeout(() => {
-          timedOut = true;
-          killTree();
-        }, timeoutSec * 1000)
-      : null;
-    const killTree = () => {
-      if (finished) return;
-      try {
-        if (process.platform === "win32") {
-          stopWindowsCommand(child);
-        } else if (child.pid) {
-          process.kill(-child.pid, "SIGKILL");
-        }
-      } catch { child.kill(); }
+    let exitedAt: number | undefined;
+    let termination: "timeout" | "aborted" | undefined;
+    let stopping: Promise<boolean> | undefined;
+    let stopDeadline: ReturnType<typeof setTimeout> | undefined;
+    const timeout = foregroundTimeout(timeoutSec);
+    const timer = setTimeout(() => { void stop("timeout"); }, timeout * 1000);
+    const abort = () => { void stop("aborted"); };
+    const stop = (reason: "timeout" | "aborted") => {
+      if (finished || stopping) return stopping;
+      termination = reason;
+      clearTimeout(timer);
+      stopping = (async () => {
+        try {
+          if (process.platform === "win32") return await stopWindowsForegroundTree(child, startedAt, () => exitedAt);
+          if (child.pid) {
+            process.kill(-child.pid, "SIGKILL");
+            return true;
+          }
+          return child.kill();
+        } catch { return false; }
+      })();
+      stopDeadline = setTimeout(() => {
+        void complete(null, null, true).catch(reject);
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, STOP_GRACE_MS);
+      return stopping;
     };
+    ownWindowsCommand(command.ownerId, child, async () => { await stop("aborted"); });
+    child.once("exit", () => { exitedAt = Date.now(); });
+    const output = new ForegroundOutput(paused => {
+      if (finished) return;
+      for (const stream of [child.stdout, child.stderr]) {
+        if (paused) stream?.pause();
+        else stream?.resume();
+      }
+    });
     // 前台 bash:解码后流式剥 ANSI,返回给 Mint 的文本干净(彩色输出只含控制码,剥离无信息损失)
     const outAnsi = createAnsiStripper();
     const errAnsi = createAnsiStripper();
+    const ps = command.powerShell ? createPowerShellStderr() : undefined;
     // 实时输出节流推送:逐 chunk 推会让 UI 高频重渲染,合并 150ms 内的片段再发。
     // 推增量而非累积全文——长输出下不必每帧搬运全部内容。
     // 不脱敏:只用于用户本机 UI 展示(不进模型上下文),增量切片也会破坏密钥匹配的完整性
@@ -179,12 +246,23 @@ export async function executeForeground(
     const flushDelta = (): void => {
       if (deltaTimer) { clearTimeout(deltaTimer); deltaTimer = null; }
       if (!onUpdate || !pendingDelta) return;
-      onUpdate(ok(pendingDelta));
+      const delta = pendingDelta;
       pendingDelta = "";
+      try { onUpdate(ok(delta)); } catch { /* Live updates should not interrupt process cleanup. */ }
     };
     const emitDelta = (chunk: string): void => {
       if (!onUpdate || !chunk) return;
-      pendingDelta += chunk;
+      const bytes = Buffer.from(chunk, "utf8");
+      if (Buffer.byteLength(pendingDelta) + bytes.length > FOREGROUND_OUTPUT_BYTES) flushDelta();
+      let start = 0;
+      while (bytes.length - start > FOREGROUND_OUTPUT_BYTES) {
+        let end = start + FOREGROUND_OUTPUT_BYTES;
+        while ((bytes[end]! & 0xc0) === 0x80) end--;
+        pendingDelta = bytes.toString("utf8", start, end);
+        flushDelta();
+        start = end;
+      }
+      pendingDelta += start ? bytes.toString("utf8", start) : chunk;
       if (!deltaTimer) deltaTimer = setTimeout(flushDelta, 150);
     };
     // 人工操作信号(前台)：与后台共用同一识别器——前台会一直阻塞到退出，
@@ -196,45 +274,90 @@ export async function executeForeground(
         try { onHumanAction(action); } catch { /* 交接失败不影响命令本身 */ }
       }
     };
-    child.stdout?.on("data", (c: Buffer) => { if (finished) return; const s = outAnsi.feed(outDec.feed(c)); output += s; emitDelta(s); scanHuman(s); });
-    child.stderr?.on("data", (c: Buffer) => { if (finished) return; const s = errAnsi.feed(errDec.feed(c)); errOutput += s; emitDelta(s); scanHuman(s); });
-    const settle = () => {
-      finished = true;
-      signal?.removeEventListener("abort", killTree);
-      untrackChild(child);
-      if (timer) clearTimeout(timer);
-      flushDelta();
+    const collect = (channel: "stdout" | "stderr", text: string) => {
+      output.push(channel, text);
+      emitDelta(text);
+      scanHuman(text);
+    };
+    child.stdout?.on("data", (c: Buffer) => {
+      if (!finished && metrics) {
+        metrics.firstOutputMs ??= elapsed(runningAt);
+        metrics.stdoutBytes! += c.length;
+      }
+      if (!finished) collect("stdout", outAnsi.feed(outDec.feed(c)));
+    });
+    child.stderr?.on("data", (c: Buffer) => {
+      if (finished) return;
+      if (metrics) {
+        metrics.firstOutputMs ??= elapsed(runningAt);
+        metrics.stderrBytes! += c.length;
+      }
+      const text = errAnsi.feed(errDec.feed(c));
+      collect("stderr", ps ? ps.feed(text) : text);
+    });
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
       void command.release?.();
     };
+    const settle = () => {
+      finished = true;
+      signal?.removeEventListener("abort", abort);
+      clearTimeout(timer);
+      clearTimeout(stopDeadline);
+    };
     child.on("error", (err) => {
-      if (finished) return;
+      if (finished || stopping) return;
+      if (metrics) metrics.errorCode = "PROCESS_SPAWN_FAILED";
       settle();
-      reject(new Error(`命令启动失败 (${file}): ${err.message}`));
+      if (!child.pid) release();
+      flushDelta();
+      void output.finish().then(() => reject(new Error("命令启动失败 (" + file + "): " + err.message)), reject);
     });
-    // exit can precede drained stdio: https://nodejs.org/api/child_process.html#event-close
-    child.on("close", (code, exitSignal) => {
+    const complete = async (code: number | null, exitSignal: NodeJS.Signals | null, cleanupExpired = false) => {
       if (finished) return;
+      if (metrics) metrics.executionMs = elapsed(runningAt);
       settle();
-      output += outAnsi.feed(outDec.finish()) + outAnsi.finish();
-      errOutput += errAnsi.feed(errDec.finish()) + errAnsi.finish();
-      // 沙盒违规注解：seatbelt / 代理产生的拦截在此转成可读说明。
-      // 用**执行时那一个** violationKey——srt 的违规存储以 base64(commandId) 为键，
-      // 传命令文本（或包装后的命令）都匹配不上，注解会静默失效（见 manager.annotateSandboxFailures）。
-      if (command.violationKey) errOutput = annotateSandboxFailures(command.violationKey, errOutput);
-      // 凭据脱敏：agent 若违规内联密码/连接串，明文不进模型可见的输出
-      const text = maskSecrets([output, errOutput].filter(Boolean).join("\n") || "(无输出)");
-      const outputText = Buffer.byteLength(text, "utf-8") > 8192
-        ? `${text.slice(-6000)}\n\n[输出过长，仅显示尾部]` : text;
-      const status = timedOut ? "命令超时，已中止" : signal?.aborted ? "命令已中止"
-        : code === null ? `命令已终止${exitSignal ? `（${exitSignal}）` : ""}` : "";
-      const exitCode = typeof code === "number" && code !== 0 ? `退出码: ${code}` : "";
-      const failure = [status, exitCode].filter(Boolean).join("；");
-      const details = includeExitReceipt ? { phase: "exited", exitCode: code, interrupted: timedOut || !!signal?.aborted || !!exitSignal } : undefined;
-      resolve(failure ? { ...ok(`${outputText}\n\n(${failure})`, details), isError: true } : ok(outputText, details));
+      collect("stdout", outAnsi.feed(outDec.finish()) + outAnsi.finish());
+      const tail = errAnsi.feed(errDec.finish()) + errAnsi.finish();
+      collect("stderr", ps ? ps.feed(tail) + ps.finish() : tail);
+      flushDelta();
+      const preview = await output.finish();
+      const stopped = await stopping;
+      // Preserve diagnostics from the execution backend and redact model previews.
+      const stderr = command.violationKey ? annotateSandboxFailures(command.violationKey, preview.stderr) : preview.stderr;
+      const text = maskSecrets([preview.stdout, stderr].filter(Boolean).join("\n") || "(无输出)");
+      const outputText = preview.omitted ? text + "\n\n[输出过长，已省略 " + preview.omitted + " 字节"
+        + (preview.logPath ? "。完整日志: " + preview.logPath : "。完整日志写入失败") + "]" : text;
+      const status = termination === "timeout" ? "命令执行超时（" + timeout + " 秒）"
+        : termination === "aborted" ? "命令已取消（Abort）"
+        : code === null ? "进程异常退出" + (exitSignal ? "（" + exitSignal + "）" : "") : "";
+      const exitCode = typeof code === "number" && code !== 0 ? "退出码: " + code : "";
+      const cleanup = cleanupExpired || stopped === false ? "未能确认整个进程树已退出" : "";
+      const failure = [status, cleanup, exitCode, code === 0 && ps?.hasError ? "PowerShell 返回未处理的错误" : ""].filter(Boolean).join("；");
+      if (metrics) {
+        metrics.exitCode = code;
+        metrics.timedOut = termination === "timeout";
+        metrics.truncated = preview.omitted > 0;
+        if (failure) metrics.errorCode = termination === "timeout" ? "PROCESS_TIMEOUT"
+          : termination === "aborted" ? "PROCESS_ABORTED" : toolError(stderr) === "SHELL_SYNTAX_ERROR" ? "SHELL_SYNTAX_ERROR"
+            : code === 0 && ps?.hasError ? "POWERSHELL_ERROR" : "PROCESS_EXIT_NONZERO";
+      }
+      const details = includeExitReceipt ? { phase: cleanupExpired ? "stopping" : "exited",
+        exitCode: code, interrupted: !!termination || !!exitSignal } : undefined;
+      const syntaxHint = !termination && command.powerShell && ps?.hasError ? powerShellSyntaxHint(preview.stderr) : "";
+      resolve(failure ? { ...ok(outputText + "\n\n(" + failure + ")" + syntaxHint, details), isError: true } : ok(outputText, details));
+    };
+    // exit may precede the last stdout/stderr data, including inherited pipes.
+    child.on("close", (code, exitSignal) => {
+      untrackChild(child);
+      release();
+      void complete(code, exitSignal).catch(reject);
     });
     if (signal) {
-      if (signal.aborted) killTree();
-      else signal.addEventListener("abort", killTree, { once: true });
+      if (signal.aborted) abort();
+      else signal.addEventListener("abort", abort, { once: true });
     }
   });
 }
@@ -258,7 +381,7 @@ const PREVIEW_TAIL_LINES = 10;
 export function formatShellResult(shell: BackgroundShell): string {
   const status = shell.stopped
     ? (shell.stoppedBy === "revoke" ? "已随权限切换中止" : shell.stoppedBy === "user" ? "已由用户中止" : "已中止")
-    : (shell.exitCode === 0 ? "完成" : "失败");
+    : (shell.exitCode === 0 && !shell.powerShellError ? "完成" : "失败");
   const dur = Math.max(0, Math.round((Date.now() - shell.startedAt) / 1000));
   const summary = `⏺ 后台命令 - ${status}${dur > 0 ? ` · ${dur}s` : ""}`;
   const head = `命令: ${shell.command}\n退出码: ${shell.exitCode ?? "?"}`;
@@ -268,7 +391,8 @@ export function formatShellResult(shell: BackgroundShell): string {
     ? `输出(尾部 ${PREVIEW_TAIL_LINES} 行):\n${tail}`
     : "(无输出)";
   const logHint = `完整输出: ${shell.logPath}`;
-  return `${summary}\n${head}\n${output}\n${logHint}`;
+  const syntaxHint = !shell.stopped && shell.powerShellError ? powerShellSyntaxHint(tail) : "";
+  return `${summary}\n${head}\n${output}\n${logHint}${syntaxHint}`;
 }
 
 /**
@@ -318,7 +442,8 @@ export async function createEnhancedShellTool(
       + "命令输出里出现授权链接或输入提示时，系统会直接在当前会话弹出「等待你操作」卡片，不需要你转述。"
       + "禁止在命令中手动重定向输出(如 `> file 2>&1`、`| tee`、`nohup ... &`)——重定向会绕过自动收集,"
       + "输出面板和退出通知将无内容;需要读完整输出时,用 read 工具读系统返回的日志文件路径。"
-      + `每次调用都要填 description：${TOOL_DISPLAY_DESCRIPTION}。`,
+      + (shell === "powershell" && process.platform === "win32" ? POWERSHELL_51_GUIDANCE : "")
+      + `command 必填且不能为空白。可选 description：${TOOL_DISPLAY_DESCRIPTION}。`,
     promptSnippet: "执行 " + shell + " 命令(默认前台同步;仅长驻服务/监听器用后台)",
     promptGuidelines: [
       ...(Array.isArray(native.promptGuidelines) ? native.promptGuidelines : []),
@@ -334,12 +459,12 @@ export async function createEnhancedShellTool(
     parameters: {
       type: "object" as const,
       properties: {
-        command: { type: "string" as const, description: "要执行的命令" },
+        command: { type: "string" as const, minLength: 1, pattern: "\\S", description: "要执行的非空白命令" },
         description: {
           type: "string" as const,
           description: TOOL_DISPLAY_DESCRIPTION,
         },
-        timeout: { type: "number" as const, description: "超时秒数(前台模式)" },
+        timeout: { type: "number" as const, description: "前台命令超时秒数，省略时使用应用默认值 " + foregroundTimeout() + " 秒" },
         background: {
           type: "boolean" as const,
           description: "仅用于必须持续运行且期间还要推进别的事的命令(开发服务器、监听器、长轮询)。默认不要传：登录/发布/安装/测试/构建等一律前台",
@@ -354,15 +479,17 @@ export async function createEnhancedShellTool(
       onUpdate: ((partial: ToolResult) => void) | undefined,
       ctx?: Parameters<ToolDefinition["execute"]>[4],
     ) {
-      const command = String(params.command || "");
-      if (!command) {
-        return ok("请提供 command");
+      const metrics = activeToolMetrics.getStore();
+      const command = params.command;
+      if (typeof command !== "string" || !command.trim()) {
+        if (metrics) metrics.errorCode = "TOOL_ARGUMENT_INVALID";
+        return { ...ok("请提供 command：必须是包含非空白字符的命令字符串。"), isError: true };
       }
 
       // 沙盒标记(权限层「判不了域」放行时经 updatedInput 注入):wrapWithSandbox 后执行。
       // 显示/通知用原命令;实际 spawn 用包装命令(含代理 env 前缀)。wrap 失败 = 明确报错(fail-closed)。
       const executionPolicy = (params as Record<PropertyKey, unknown>)[EXECUTION_POLICY] as ExecutionContext | undefined;
-      const context = executionPolicy ?? createExecutionContext(cwd, "standard");
+      const context = executionPolicy ?? measure(metrics, "environmentBuildMs", () => createExecutionContext(cwd, "standard"));
       // 是否套 OS 沙盒（完全访问恒不套，见 isSandboxBypassedForMode）。
       // ⚠️ 关沙盒**只换执行后端**（srt 包装 → 原生执行），**不跳过环境处理**：
       //    wrapForSandbox 的两条分支都会返回「命令 + 编译后环境」的规格，所以 execTarget
@@ -371,21 +498,24 @@ export async function createEnhancedShellTool(
       const sandboxed = !isSandboxBypassedForMode(context.mode);
       if (sandboxed && !usesWindowsMxc(process.platform, context.mode)) {
         if (process.platform === "win32" && shell === "powershell") onUpdate?.(ok("正在检查 Windows 系统隔离…"));
-        const init = await ensureSandbox(cwd, context.mode);
+        const init = await measureSandbox(metrics, () => ensureSandbox(cwd, context.mode));
         if (!init.ok) {
+          if (metrics) metrics.errorCode = "SANDBOX_PREPARE_FAILED";
           return { ...ok(`系统保护初始化失败：${init.reason}`), isError: true };
         }
       }
       let execTarget: ExecutionTarget;
       try {
         // Windows工具准备与路径选择统一由执行管理器完成。
-        const spec = await wrapForSandbox(command, {
+        const spec = await measureSandbox(metrics, () => wrapForSandbox(command, {
           context, signal, ...(process.platform === "win32" ? { windowsShell: shell } : {}),
           onPreparation: onUpdate ? message => onUpdate(ok(message)) : undefined,
-        });
+        }));
         execTarget = executionTargetForSpec(spec);
+        if (shell === "powershell") execTarget.powerShell = true;
         execTarget.assertCanStart = Reflect.get(params, EXECUTION_START_CHECK) as ExecutionTarget["assertCanStart"];
       } catch (e) {
+        if (metrics) metrics.errorCode = signal?.aborted ? "PROCESS_ABORTED" : "SANDBOX_PREPARE_FAILED";
         return {
           content: [{
             type: "text" as const,

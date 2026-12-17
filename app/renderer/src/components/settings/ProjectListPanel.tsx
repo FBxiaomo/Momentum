@@ -71,12 +71,12 @@ export function ProjectListPanel({
     );
   }, [projects, query]);
 
-  /** 删除：先确认（项目文件夹会进回收站），成功后从本地列表移除并告知父级 */
+  /** 删除：先确认（只注销应用内记录与该项目的对话，磁盘目录保留），成功后从本地列表移除并告知父级 */
   const removeProject = async (project: ListedProject) => {
     const ok = await confirmDialog({
       title: uiText("ui.ProjectTree.deleteProject"),
       message: uiText("ui.ProjectTree.confirmDeleteProject", { name: project.name }),
-      confirmText: uiText("ui.AgentTemplateSettings.delete"),
+      confirmText: uiText("common.remove"),
       danger: true,
     });
     if (!ok) return;

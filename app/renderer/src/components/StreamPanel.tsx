@@ -91,6 +91,7 @@ export type StreamEntry =
   | ToolUseEntry
   | ToolResultEntry
   | ToolOutputEntry
+  | { kind: "model_change"; change: import("@shared/continuation").ContinuationModelChange; timestamp: number }
   | SystemEntry
   | ErrorEntry
   | ExitEntry

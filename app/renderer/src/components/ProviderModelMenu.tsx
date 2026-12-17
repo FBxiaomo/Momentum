@@ -5,7 +5,7 @@ import { ProviderMark } from "./ui/ProviderLogo";
 import { extraModelLabels, officialModelLabels, useSettingsStore } from "../stores/settings-store";
 import { navigateMenu } from "./ui/menu";
 
-export type ChooseModel = (model: string, provider?: string) => void | Promise<void>;
+export type ChooseModel = (model: string, provider?: string, label?: string, previousLabel?: string) => void | Promise<void>;
 
 function Arrow({ direction }: { direction: "back" | "next" | "down" }) {
   return <svg className="shrink-0" width="15" height="15" viewBox="0 0 24 24" fill="none"
@@ -83,7 +83,7 @@ export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelC
     if (!browsing && id === chatModel) return onReselect();
     setPending(true);
     try {
-      await onModelChange(id, provider?.id);
+      await onModelChange(id, provider?.id, names[id] ?? id);
       setQuery("");
     } finally {
       setPending(false);

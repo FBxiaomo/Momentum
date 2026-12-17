@@ -109,11 +109,13 @@ export function IssuePanel({ projectPath }: IssuePanelProps): JSX.Element {
       <div className="flex items-center gap-2 h-9 px-3 shrink-0">
         <span className="text-[length:var(--text-11)] font-semibold tracking-[0.04em] uppercase text-text-secondary">{uiText("ui.IssuePanel.issues")}</span>
         <button
-          className="ml-auto w-6 h-6 flex items-center justify-center rounded-full text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
+          className="ml-auto h-6 px-2 flex items-center gap-1 rounded-full text-[length:var(--text-11)] text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
+          disabled={!projectPath}
           onClick={openNew}
          
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5"><circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/></svg>
+          {uiText("ui.IssuePanel.recordIssue")}
         </button>
       </div>
 
@@ -133,7 +135,7 @@ export function IssuePanel({ projectPath }: IssuePanelProps): JSX.Element {
       {/* 记录/编辑弹层(Modal 经 createPortal 挂 body 脱离抽屉 transform 劫持,全窗口居中大尺寸) */}
       {form && (
         <Modal tier="modal" overlayClassName="bg-black/40" onClose={() => setForm(null)}>
-          <div className="relative bg-[var(--modal-fill)] rounded-[var(--radius-lg)] w-[760px] h-[600px] flex flex-col overflow-hidden shadow-2xl">
+          <div className="relative bg-[var(--modal-fill)] rounded-[var(--radius-lg)] w-[760px] max-w-[calc(100dvw-32px)] h-[600px] max-h-[calc(100dvh-32px)] flex flex-col overflow-hidden shadow-2xl">
             <div className="flex items-center justify-between px-4 py-1.5 shrink-0 bg-[var(--color-surface-alt)]">
               <span className="text-sm font-medium text-text-primary">{form.mode === "new" ? uiText("ui.IssuePanel.recordIssue") : uiText("ui.IssuePanel.editIssue")}</span>
               <DialogCloseButton onClick={() => setForm(null)} />

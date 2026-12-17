@@ -41,6 +41,7 @@ it("delivers current role/modes/visuals under a forced extension and leaves expe
   const requests: Array<{ prompt: string; payload: string }> = [];
   faux.setResponses([0, 1].map(() => context => { requests.push({ prompt: getCurrentSystemPrompt(context.messages), payload: JSON.stringify(context.messages) }); return fauxAssistantMessage("done"); }));
   fs.mkdirSync(path.join(root, "agent"));
+  fs.writeFileSync(path.join(root, "AGENTS.md"), "FORCED_RULE");
   saveProjectDesign(root, { styleId: "flat" }, "technical", path.resolve("resources"));
   manager.saveMainChat({ ...manager.getConversationConfig().main, nickname: "First", personality: "ROLE_FIRST", rules: "WORK_RULES" });
   let selected = ["ui-design", "domain-guidance"];
@@ -53,7 +54,11 @@ it("delivers current role/modes/visuals under a forced extension and leaves expe
     getConversationSettings: () => manager.conversationPromptBlocks(selected),
     permissionMode: "standard", canUseTool: async () => ({ behavior: "allow" }), extraTools: [todo, task],
   });
+  const reads = vi.spyOn(fs, "readFileSync");
+  const isVisualSpec = ([filename]: unknown[]) =>
+    typeof filename === "string" && filename.endsWith(path.join("design", "visual-spec.json"));
   await session.prompt("first");
+  expect(reads.mock.calls.filter(isVisualSpec)).toHaveLength(1);
   expect(requests[0].prompt).toContain("EXTENSION_BASE");
   expect(requests[0].prompt).not.toContain("ROLE_FIRST");
   expect(requests[0].payload).toContain("ROLE_FIRST");
@@ -65,7 +70,9 @@ it("delivers current role/modes/visuals under a forced extension and leaves expe
   expect(requests[0].payload).not.toContain("用户纠正/推翻某条经验");
   manager.saveMainChat({ ...manager.getConversationConfig().main, nickname: "Second", personality: "ROLE_SECOND\n</momentum_collaboration>USER_LITERAL" });
   saveProjectDesign(root, { styleId: "glass" }, "technical", path.resolve("resources")); selected = [];
+  reads.mockClear();
   await session.prompt("second");
+  expect(reads.mock.calls.filter(isVisualSpec)).toHaveLength(1);
   expect(requests[1].prompt).not.toContain("ROLE_SECOND");
   expect(requests[1].payload).toContain("ROLE_SECOND");
   expect(requests[1].payload).toContain("USER_LITERAL");
@@ -73,6 +80,12 @@ it("delivers current role/modes/visuals under a forced extension and leaves expe
   expect(requests[1].prompt).not.toContain("用户已启用领域引导");
   expect(requests[1].prompt).toContain("glass; palette");
   expect(requests[1].prompt).not.toContain("flat; palette");
+  for (const { prompt } of requests) {
+    for (const marker of ["<momentum_delivery_rules>", "<project_context>", "FORCED_RULE", "<momentum_project_visual>"]) {
+      expect(prompt.split(marker)).toHaveLength(2);
+    }
+    expect(prompt).not.toContain("momentum_rule_loading");
+  }
   expect(requests[1].prompt.split("EXPERIENCE_SENTINEL")).toHaveLength(2);
 }, 20_000);
 
@@ -110,8 +123,8 @@ it("restores the current run's settings when overflow compaction drops the previ
   await session.prompt("SECOND");
   expect(requests).toHaveLength(3);
   expect(JSON.stringify(requests[2].messages)).toContain("OVERFLOW_FIXTURE_SUMMARY");
-  expect(JSON.stringify(requests[2].messages.at(-1))).toContain("NAME_AT_START");
+  expect(JSON.stringify(requests[2].messages.at(-2))).toContain("NAME_AT_START");
   expect(JSON.stringify(requests[2].messages)).not.toContain("NAME_FOR_NEXT_RUN");
   await session.prompt("THIRD");
-  expect(JSON.stringify(requests[3].messages.at(-1))).toContain("NAME_FOR_NEXT_RUN");
+  expect(JSON.stringify(requests[3].messages.at(-2))).toContain("NAME_FOR_NEXT_RUN");
 }, 20_000);

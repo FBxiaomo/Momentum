@@ -13,6 +13,7 @@ import { windowsToolchainAt } from "../windows-toolchain";
 import type { WindowsInvocation, WindowsMxcPolicy } from "./windows-mxc-policy";
 import type { NativeMxcRequest, WindowsMxcOutcome, WindowsMxcReply, WindowsMxcRequest } from "./windows-mxc-protocol";
 import { WindowsSandboxChild } from "./windows-command";
+import { activeToolMetrics, elapsed } from "../performance-metrics";
 
 type RuntimeManager = typeof import("@anthropic-ai/sandbox-runtime").SandboxManager;
 type RequestScope = { launcher: Launcher; policy: WindowsMxcPolicy; check: () => void; beforeSpawn: () => void };
@@ -250,6 +251,8 @@ export async function startWindowsMxc(
   context: ExecutionContext, target: WindowsInvocation, env: NodeJS.ProcessEnv, cwd: string, commandId: string, signal?: AbortSignal, guard?: () => void,
 ): Promise<WindowsSandboxChild> {
   const started = performance.now();
+  const metrics = activeToolMetrics.getStore();
+  let spawnAt: number | undefined;
   const deadline = new AbortController();
   const preparing = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   const check = () => { preparing.throwIfAborted(); guard?.(); };
@@ -268,6 +271,7 @@ export async function startWindowsMxc(
     runtime.registerCommandNetworkLists(commandId, { allowedDomains: policy.allowedDomains });
     release = () => runtime.unregisterCommandNetworkLists(commandId);
     const beforeSpawn = () => {
+      if (metrics) spawnAt = performance.now();
       trace("isolation-ready", started, commandId);
       stage = "启动沙箱内进程";
     };
@@ -278,8 +282,13 @@ export async function startWindowsMxc(
       }));
     check();
     trace("process-started", started, commandId);
+    if (metrics && spawnAt !== undefined) metrics.spawnMs = elapsed(spawnAt);
     return new WindowsSandboxChild(child, release);
   } catch (error) {
+    if (metrics && spawnAt !== undefined) {
+      metrics.spawnMs = elapsed(spawnAt);
+      metrics.errorCode = signal?.aborted ? "PROCESS_ABORTED" : "PROCESS_SPAWN_FAILED";
+    }
     launcher?.kill();
     await launcher?.closed;
     release?.();

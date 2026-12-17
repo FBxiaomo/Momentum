@@ -33,7 +33,6 @@ interface ProjectTreePanelProps {
   onShowProjectFiles: (projectId: string) => void;
   onOpenProjectSettings?: (projectId: string) => void;
   onRenameProject?: () => void;
-  onSessionDelete?: (sessionId: string) => void;
   onDelegate?: () => void;
   onNewProject: () => void;
   onImportProject: () => void;
@@ -105,7 +104,6 @@ export function ProjectTreePanel({
   onNewSessionInProject,
   onShowProjectFiles,
   onOpenProjectSettings,
-  onSessionDelete,
   onDelegate,
   onNewProject,
   onImportProject,
@@ -419,26 +417,6 @@ export function ProjectTreePanel({
     }
   }, [loadProjectSessions]);
 
-  const handleDeleteSession = useCallback(async (project: ProjectTreeItem, session: SessionEntry) => {
-    setSessionMenu(null);
-    const ok = await confirmDialog({
-      title: uiText("ui.SessionHistory.deleteSession"),
-      message: uiText("ui.ProjectTree.confirmDeleteSession", { title: session.title || uiText("ui.App.newSession") }) +
-        await squadDeletionNotice(project.id, session.sessionId),
-      confirmText: uiText("ui.AgentTemplateSettings.delete"),
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await window.electronAPI.agent.killSession(session.sessionId);
-      await window.electronAPI.conv.delete(session.sessionId, project.path, false);
-      onSessionDelete?.(session.sessionId);
-      await loadProjectSessions(project);
-    } catch (error) {
-      toast(error instanceof Error ? error.message : String(error ?? ""));
-    }
-  }, [loadProjectSessions, onSessionDelete]);
-
   const handleTogglePinProject = useCallback((projectId: string) => {
     setProjectMenu(null);
     setPinnedProjectIds((prev) => {
@@ -480,7 +458,7 @@ export function ProjectTreePanel({
     const ok = await confirmDialog({
       title: uiText("ui.ProjectTree.deleteProject"),
       message: uiText("ui.ProjectTree.confirmDeleteProject", { name: project.name }) + await squadDeletionNotice(project.id),
-      confirmText: uiText("ui.AgentTemplateSettings.delete"),
+      confirmText: uiText("common.remove"),
       danger: true,
     });
     if (!ok) return;
@@ -1003,15 +981,6 @@ export function ProjectTreePanel({
           >
             <RoundedIcon name="archive" size={14} className="shrink-0" />
             {uiText("ui.SessionHistory.archive")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="md-menu-item pt-menu-item is-danger"
-            onClick={() => void handleDeleteSession(sessionMenu.project, sessionMenu.session)}
-          >
-            <RoundedIcon name="trash" size={14} className="shrink-0" />
-            {uiText("ui.AgentTemplateSettings.delete")}
           </button>
         </div>,
         document.body,

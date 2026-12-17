@@ -38,7 +38,8 @@ export function ExecutionProcess({ id, chunks, active, interrupted, onInspect, o
   // （失败仍有 data-state/样式标记，可发现性不受影响）
   const defaultOpen = false;
   const open = useProcessDisclosure(state => state.expanded[id] ?? defaultOpen);
-  const single = records.length === 1 ? records[0] : undefined;
+  const onlyRecord = records.length === 1 ? records[0] : undefined;
+  const single = onlyRecord?.entries[0]?.kind === "model_change" ? undefined : onlyRecord;
   const summaryIcon = records[0]?.icon ?? "read";
   const summary = [...new Map(records.flatMap(record => record.icon === "thinking"
     ? [["thinking", uiText("ui.ToolActivity.thinking")] as const]
@@ -89,7 +90,7 @@ export function ExecutionProcess({ id, chunks, active, interrupted, onInspect, o
       fallback={latestRunning?.icon === "thinking" ? {text:uiText("ui.ChatPanel.thinking"),icon:"thinking"}
         : latestRunning ? {text:latestRunning.text,fullText:latestRunning.fullText,icon:latestRunning.icon} : {text:uiText("ui.ChatPanel.processing")}} /> : <button type="button" className="execution-process-toggle" aria-expanded={open} data-state={single?.state} onClick={toggleProcess}>
       {summaryIcon === "thinking" ? <ThinkingIcon className="shrink-0" /> : <ToolIcon name={summaryIcon} />}
-      <span className="min-w-0 truncate" title={single?.fullText || summary || undefined}>{summary || single?.text || uiText(records.some(record => record.icon === "thinking") ? "ui.ToolActivity.thinking" : "ui.ToolActivity.notice")}</span>
+      <span className="min-w-0 truncate" title={single?.fullText || summary || undefined}>{summary || single?.text || uiText(onlyRecord ? "ui.ChatPanel.executionProcess" : "ui.ToolActivity.notice")}</span>
       {single?.state === "running" && <span className="process-record-running" aria-label={uiText("ui.ChatPanel.processing")} />}
       <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="shrink-0" style={{ transform: open ? "rotate(90deg)" : undefined }}><path d="m6 3 5 5-5 5" stroke="currentColor" strokeWidth="1.5" /></svg>
     </button>}
@@ -112,6 +113,14 @@ function ProcessRecordView({ record, disclosureId, updateFade, onContextMenu, in
 }): JSX.Element {
   const expanded = useProcessDisclosure(state => state.expanded[disclosureId] ?? initiallyExpanded);
   const setOpen = useProcessDisclosure(state => state.setOpen);
+  if (record.entries[0]?.kind === "model_change") return (
+    <div className="execution-process-record execution-model-change" data-state={record.state}>
+      <div className="execution-process-record-line" title={record.fullText}>
+        <ToolIcon name={record.icon} />
+        <span className="min-w-0 truncate">{record.text}</span>
+      </div>
+    </div>
+  );
   return <details open={expanded} className="execution-process-record" data-state={record.state} data-depth={record.depth ?? 0}
     onToggle={event => {
       if (event.currentTarget.open !== expanded) setOpen(disclosureId, event.currentTarget.open);

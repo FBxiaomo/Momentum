@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { environmentToolInternals } from "./environment-tool";
 
 describe("受管理环境变量", () => {
@@ -37,5 +40,52 @@ describe("受管理环境变量", () => {
       "",
     ].join("\n");
     expect(environmentToolInternals.stripLegacyManagedHook(input)).toBe("export KEEP=1\nalias ll='ls -l'\n");
+  });
+
+  it("reuses the parsed file, reopens to check access and invalidates on replacement or deletion", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "momentum-environment-"));
+    vi.stubEnv("MOMENTUM_HOME", root);
+    vi.resetModules();
+    try {
+      const { readManagedEnvironment } = await import("./environment-tool");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      expect(readManagedEnvironment()).toEqual({});
+      expect(warn).not.toHaveBeenCalled();
+
+      const file = path.join(root, "environment.sh");
+      fs.writeFileSync(file, "export KEY='first'\r\nexport BROKEN=PRIVATE_FIXTURE\r\n");
+      const read = vi.spyOn(fs, "readFileSync");
+      const values = readManagedEnvironment();
+      expect(values).toEqual({ KEY: "first" });
+      values.KEY = "changed by caller";
+      expect(readManagedEnvironment()).toEqual({ KEY: "first" });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("解析异常"));
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("PRIVATE_FIXTURE");
+
+      const openSync = fs.openSync;
+      vi.spyOn(fs, "openSync").mockImplementation((target, ...args) => {
+        if (target === file) throw Object.assign(new Error("PRIVATE_FIXTURE"), { code: "EACCES" });
+        return openSync(target, ...args);
+      });
+      expect(readManagedEnvironment()).toEqual({});
+      expect(readManagedEnvironment()).toEqual({});
+      expect(warn).toHaveBeenLastCalledWith(expect.stringContaining("权限不足（EACCES）"));
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("PRIVATE_FIXTURE");
+      vi.mocked(fs.openSync).mockRestore();
+
+      const replacement = path.join(root, "next.sh");
+      fs.writeFileSync(replacement, "export KEY='second'\n");
+      fs.renameSync(replacement, file);
+      expect(readManagedEnvironment()).toEqual({ KEY: "second" });
+      fs.unlinkSync(file);
+      expect(readManagedEnvironment()).toEqual({});
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

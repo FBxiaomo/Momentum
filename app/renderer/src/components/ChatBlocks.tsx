@@ -14,6 +14,7 @@ import { useIndicatorTransition } from "./ui/useIndicatorTransition";
 import type { StreamEntry } from "./StreamPanel";
 import { inferLang, tokenizeLines } from "../lib/diff-highlight";
 import { MARKDOWN_PROSE_CLASS, renderMarkdownToHtml } from "../lib/markdown";
+import { measureChatMarkdown } from "../lib/render-metrics";
 import { ChatDiagram } from "./ChatDiagram";
 import { ChatHtmlPreview } from "./ChatHtmlPreview";
 import { PlainFenceBlock } from "./PlainFenceBlock";
@@ -295,7 +296,7 @@ const MarkdownHtml = memo(function MarkdownHtml({ content, fadeTail }: { content
   const plain = !!fadeTail && !!content && !/^[\s+=>-]|[\r\n\x60*_[\]\\|<>#~&@:]|^\d+[.)]\s|\bwww\./iu.test(content);
   const inner = useMemo(() => {
     if (plain) return null;
-    const raw = renderMarkdownToHtml(content);
+    const raw = measureChatMarkdown(() => renderMarkdownToHtml(content));
     return { __html: fadeTail ? fadeTailChars(raw, fadeTail) : raw };
   }, [plain, content, fadeTail]);
   if (inner) return <div className="chat-markdown-part" dangerouslySetInnerHTML={inner} />;
@@ -463,7 +464,10 @@ function findStableEnd(text: string, from: number): number {
 
 /** 流式增量构建:冻结已稳定前缀(只 parse 一次),开放尾部每帧重 parse。
  *  cache 持有 frozen 元素(跨帧复用),disp 为当前展示内容。 */
-interface StreamCache { covered: number; coveredText: string; els: JSX.Element[]; }
+const LARGE_STREAM_CODE_CHARS = 8192;
+const LARGE_STREAM_CODE_INTERVAL_MS = 64;
+
+interface StreamCache { covered: number; coveredText: string; els: JSX.Element[]; largeOpenCode: boolean; }
 interface StreamDisp { text: string; els: JSX.Element[]; }
 
 function buildStreamDisp(text: string, cache: StreamCache | null, prefix: string, tail?: boolean): { disp: StreamDisp; cache: StreamCache } {
@@ -489,7 +493,9 @@ function buildStreamDisp(text: string, cache: StreamCache | null, prefix: string
     const fade = tail && idx === tailParts.length - 1 ? TAIL_FADE_CHARS : undefined;
     dispEls.push(renderMdPart(p, `${prefix}:${p.type}:${covered+p.start}`, fade));
   });
-  return { disp: { text, els: dispEls }, cache: { covered, coveredText: text.slice(0, covered), els } };
+  const lastPart = tailParts.at(-1);
+  const largeOpenCode = lastPart?.type === "code" && !!lastPart.openFence && lastPart.content.length >= LARGE_STREAM_CODE_CHARS;
+  return { disp: { text, els: dispEls }, cache: { covered, coveredText: text.slice(0, covered), els, largeOpenCode } };
 }
 
 /** 只对正在增长的尾块分帧，原始消息不排队，复制、中断和结束始终能拿到完整快照。 */
@@ -504,6 +510,7 @@ function BurstMarkdown({ text, prefix, tail, streaming }: { text: string; prefix
   const shown = useRef({ text: disp.text, prefix, tail, streaming });
   const latest = useRef({ text, prefix, tail, streaming });
   const raf = useRef<number | null>(null);
+  const lastPaint = useRef(-Infinity);
   const burst = useRef<ProseBurst | undefined>(undefined);
   const cadence = useRef({ last: 0, windowMs: 76 });
   useLayoutEffect(() => {
@@ -527,8 +534,17 @@ function BurstMarkdown({ text, prefix, tail, streaming }: { text: string; prefix
       raf.current = null;
       const next = latest.current, old = shown.current;
       if (!next.streaming || (old.streaming && old.text === next.text && old.tail === next.tail && old.prefix === next.prefix)) return;
+      const largeOpenCode = cacheRef.current?.largeOpenCode;
+      // Coalesce updates to expensive live code before scanning the tail or
+      // building React elements. Corrections and fence boundaries paint immediately.
+      if (largeOpenCode && old.streaming && old.tail && next.tail && old.prefix === next.prefix &&
+        !document.hidden && now - lastPaint.current < LARGE_STREAM_CODE_INTERVAL_MS &&
+        next.text.startsWith(old.text) && !next.text.includes("```", old.text.length - 2)) {
+        raf.current = requestAnimationFrame(paint);
+        return;
+      }
       const smooth = next.tail && old.tail && old.streaming && old.prefix === next.prefix &&
-        !document.hidden && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        !largeOpenCode && !document.hidden && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
       if (!smooth) burst.current = undefined;
       else burst.current ??= planProseBurst(old.text, next.text, now, cadence.current.windowMs);
       const frameText = burst.current ? burstFrame(burst.current, now) : next.text;
@@ -536,6 +552,7 @@ function BurstMarkdown({ text, prefix, tail, streaming }: { text: string; prefix
         const built = buildStreamDisp(frameText, old.prefix === next.prefix ? cacheRef.current : null, next.prefix, next.tail);
         cacheRef.current = built.cache;
         shown.current = { ...next, text: frameText };
+        lastPaint.current = now;
         setDisp(built.disp);
       }
       if (frameText !== next.text) raf.current = requestAnimationFrame(paint);

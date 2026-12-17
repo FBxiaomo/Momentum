@@ -1,7 +1,7 @@
 import { RoundedIcon } from "../ui/RoundedIcon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MemoryDocument } from "@shared/memory";
-import { appText, uiText, useUiLocale } from "../../lib/i18n";
+import { appText, uiText, uiI18n, useUiLocale } from "../../lib/i18n";
 import { confirmDialog } from "../ui/ConfirmDialog";
 import { toast } from "../ui/Toast";
 import { Toggle } from "../ui/Toggle";
@@ -40,6 +40,12 @@ interface PluginRow {
   fingerprint?: string;
 }
 
+interface ArchivedSessionRow {
+  sessionId: string;
+  title: string;
+  archivedAt: number;
+}
+
 const RULE_CANDIDATES = ["AGENTS.md", "CLAUDE.md", ".momentum/rules.md"] as const;
 const TOKEN_BUDGET = 20_000;
 
@@ -60,6 +66,12 @@ function folderLabel(projectPath: string): string {
   return `${name}/`;
 }
 
+/** 归档时间（按当前界面语言格式化，仅日期） */
+function formatArchivedDate(ts: number): string {
+  if (!ts) return "";
+  return new Date(ts).toLocaleDateString(uiI18n.language, { year: "numeric", month: "2-digit", day: "2-digit" });
+}
+
 export function ProjectSettingsTab({
   projectId,
   projectName,
@@ -73,6 +85,7 @@ export function ProjectSettingsTab({
   const [rules, setRules] = useState<RuleRow[]>([]);
   const [plugins, setPlugins] = useState<PluginRow[]>([]);
   const [conversationCount, setConversationCount] = useState<number>(0);
+  const [archivedSessions, setArchivedSessions] = useState<ArchivedSessionRow[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
 
   const [skillsOpen, setSkillsOpen] = useState(false);
@@ -82,6 +95,8 @@ export function ProjectSettingsTab({
   const [savingName, setSavingName] = useState(false);
   const [renameError, setRenameError] = useState(false);
   const nameSaveLock = useRef(false);
+  const removalLock = useRef(false);
+  const [removing, setRemoving] = useState(false);
 
   // 当前项目独立记忆文档状态（与全局记忆及其他项目严格隔离）
   const [projectMemoryDoc, setProjectMemoryDoc] = useState<MemoryDocument | null>(null);
@@ -212,8 +227,18 @@ export function ProjectSettingsTab({
       ];
       setPlugins(mergedPlugins);
 
-      const activeConvs = (convList as Array<{ archivedAt?: number }>).filter((c) => !c.archivedAt);
-      setConversationCount(activeConvs.length);
+      // 删除提示里的对话数包含已归档会话：删除项目时它们会一并移除
+      setConversationCount(convList.length);
+      setArchivedSessions(
+        convList
+          .filter((conversation) => conversation.archivedAt)
+          .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0))
+          .map((conversation) => ({
+            sessionId: conversation.sessionId,
+            title: conversation.title,
+            archivedAt: conversation.archivedAt ?? 0,
+          })),
+      );
     } finally {
       setLoading(false);
     }
@@ -270,22 +295,46 @@ export function ProjectSettingsTab({
     }
   }, []);
 
-  const handleDelete = useCallback(async () => {
-    if (!projectId) return;
-    const displayName = projectName || projectPath || projectId;
-    const ok = await confirmDialog({
-      title: uiText("ui.ProjectTree.deleteProject"),
-      message: uiText("ui.ProjectTree.confirmDeleteProject", { name: displayName }),
-      confirmText: uiText("ui.AgentTemplateSettings.delete"),
-      danger: true,
-    });
-    if (!ok) return;
+  /** 恢复归档会话：取消归档标记并从本页列表移除，会话回到正常会话列表 */
+  const restoreArchivedSession = async (session: ArchivedSessionRow) => {
     try {
-      await window.electronAPI.project.delete(projectId);
+      await window.electronAPI.conv.unarchiveSession(session.sessionId);
+      setArchivedSessions((prev) => prev.filter((item) => item.sessionId !== session.sessionId));
+    } catch (error) {
+      toast(appText(error instanceof Error ? error.message : String(error ?? "")));
+    }
+  };
+
+  const handleDelete = useCallback(async (complete: boolean) => {
+    if (!projectId || !projectPath || removalLock.current) return;
+    removalLock.current = true;
+    setRemoving(true);
+    try {
+      const name = projectName || projectPath;
+      const ok = await confirmDialog(complete ? {
+        title: uiText("ui.ProjectSettings.deleteCompletely"),
+        message: uiText("ui.ProjectSettings.confirmDeleteCompletely", { name, path: projectPath }),
+        confirmText: uiText("ui.ProjectSettings.deleteCompletely"),
+        danger: true,
+      } : {
+        title: uiText("ui.ProjectTree.deleteProject"),
+        message: uiText("ui.ProjectTree.confirmDeleteProject", { name }),
+        confirmText: uiText("common.remove"),
+        warning: true,
+      });
+      if (!ok) return;
+      if (complete) {
+        await window.electronAPI.project.deleteCompletely(projectId, projectPath);
+      } else {
+        await window.electronAPI.project.delete(projectId);
+      }
       onDeleteProject?.(projectId);
       onRequestClose?.();
     } catch (error) {
       toast(appText(error instanceof Error ? error.message : String(error ?? "")));
+    } finally {
+      removalLock.current = false;
+      setRemoving(false);
     }
   }, [projectId, projectName, projectPath, onDeleteProject, onRequestClose]);
 
@@ -602,19 +651,61 @@ export function ProjectSettingsTab({
         </div>
       </div>
 
+      {/* 已归档会话：不进会话列表，可在此随时恢复 */}
+      <div className="ps-section">
+        <div className="ps-section-label">{uiText("ui.ProjectSettings.archivedSessions")}</div>
+        <div className="ps-list-card">
+          {loading && archivedSessions.length === 0 ? (
+            <div className="ps-list-empty">{uiText("ui.MobileWebTab.loading")}</div>
+          ) : archivedSessions.length === 0 ? (
+            <div className="ps-list-empty">{uiText("sessions.noArchives")}</div>
+          ) : (
+            archivedSessions.map((session) => (
+              <div key={session.sessionId} className="ps-item-row">
+                <div className="ps-item-main">
+                  <div className="ps-item-head">
+                    <span className="ps-item-name">{appText(session.title || uiText("ui.App.newSession"))}</span>
+                  </div>
+                  <div className="ps-item-desc">
+                    {uiText("ui.ProjectSettings.archivedAt", { date: formatArchivedDate(session.archivedAt) })}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="settings-action settings-action--compact"
+                  aria-label={`${uiText("sessions.restore")} ${appText(session.title || uiText("ui.App.newSession"))}`}
+                  onClick={() => void restoreArchivedSession(session)}
+                >
+                  {uiText("sessions.restore")}
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
       {/* 危险操作区 */}
       {projectId && (
         <div className="ps-section">
           <div className="ps-section-label">{uiText("ui.ProjectSettings.dangerZone")}</div>
-          <div className="ps-danger-card">
+          <div className="ps-danger-card" data-tone="warning">
             <div className="ps-danger-info">
               <div className="ps-danger-title">{uiText("ui.ProjectTree.deleteProject")}</div>
               <div className="ps-danger-desc">
                 {uiText("ui.ProjectSettings.deleteProjectDesc", { name: displayName, count: conversationCount })}
               </div>
             </div>
-            <button type="button" className="ps-danger-btn" onClick={() => void handleDelete()}>
+            <button type="button" className="ps-danger-btn" disabled={removing} onClick={() => void handleDelete(false)}>
               {uiText("ui.ProjectTree.deleteProject")}
+            </button>
+          </div>
+          <div className="ps-danger-card">
+            <div className="ps-danger-info">
+              <div className="ps-danger-title">{uiText("ui.ProjectSettings.deleteCompletely")}</div>
+              <div className="ps-danger-desc">{uiText("ui.ProjectSettings.deleteCompletelyDesc")}</div>
+            </div>
+            <button type="button" className="ps-danger-btn" disabled={removing} onClick={() => void handleDelete(true)}>
+              {uiText("ui.ProjectSettings.deleteCompletely")}
             </button>
           </div>
         </div>

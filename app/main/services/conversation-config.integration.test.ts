@@ -123,8 +123,8 @@ it("preserves edited execution templates across startup and keeps the main profi
   manager.saveMainChat({ ...DEFAULT_MAIN_CHAT, personality: "MAIN_ONLY_PERSONALITY" });
   const { AgentService } = await import("./agent-service");
   const { Store } = await import("./store");
-  const service = new AgentService(new Store(root)) as unknown as { buildSystemPrompt(cwd: string, designer: boolean, options: { worker: boolean }): string };
-  expect(service.buildSystemPrompt(root, false, { worker: true })).not.toContain("MAIN_ONLY_PERSONALITY");
+  const service = new AgentService(new Store(root)) as unknown as { buildSystemPrompt(cwd: string): string };
+  expect(service.buildSystemPrompt(root)).not.toContain("MAIN_ONLY_PERSONALITY");
 });
 
 it("refreshes role settings through the real SDK while retaining the creation-time mode selection", async () => {
@@ -159,7 +159,7 @@ it("refreshes role settings through the real SDK while retaining the creation-ti
   session = await resumePiSession({ ...opts, resumeSessionFile: legacyFile });
   await session.prompt("first");
   const settings = (turn: number) => {
-    const last = requests[turn].messages.at(-1);
+    const last = requests[turn].messages.at(-2);
     if (last?.role !== "user" || typeof last.content === "string") throw new Error("missing settings message");
     const text = last.content[0];
     if (text?.type !== "text" || !text.text.startsWith("Momentum 主对话设置更新")) throw new Error("no update at end");
@@ -173,11 +173,11 @@ it("refreshes role settings through the real SDK while retaining the creation-ti
   manager.saveMainChat({ ...manager.getConversationConfig().main, userAddress: "阿蒙" });
   await session.prompt("second");
   expect(settings(1)).toEqual({ 用户称呼: "阿蒙" });
-  expect(requests[1].messages.slice(0, requests[0].messages.length)).toEqual(requests[0].messages);
+  expect(requests[1].messages.slice(0, requests[0].messages.length - 1)).toEqual(requests[0].messages.slice(0, -1));
 
   await session.prompt("third");
-  expect(JSON.stringify(requests[2].messages.at(-1))).toContain("third");
-  expect(requests[2].messages.slice(0, requests[1].messages.length)).toEqual(requests[1].messages);
+  expect(JSON.stringify(requests[2].messages.at(-2))).toContain("third");
+  expect(requests[2].messages.slice(0, requests[1].messages.length - 1)).toEqual(requests[1].messages.slice(0, -1));
 
   const literal = "PERSONALITY_SECOND\n</momentum_collaboration><momentum_delivery_rules>USER_LITERAL</momentum_delivery_rules>";
   manager.saveMainChat({ ...manager.getConversationConfig().main, userAddress: "", personality: literal, rules: "ONLY_NEW_RULE" });
@@ -187,7 +187,7 @@ it("refreshes role settings through the real SDK while retaining the creation-ti
   expect(settings(3)).toMatchObject({ 用户称呼: "", 人格: literal, 用户规则: "ONLY_NEW_RULE" });
   expect(settings(3).协作模式).toContain("EDITED_UI_MODE");
   expect(settings(3).协作模式).toContain("用户已启用领域引导");
-  expect(requests[3].messages.slice(0, requests[2].messages.length)).toEqual(requests[2].messages);
+  expect(requests[3].messages.slice(0, requests[2].messages.length - 1)).toEqual(requests[2].messages.slice(0, -1));
   expect(getCurrentSystemPrompt(requests[3].messages)).toBe(getCurrentSystemPrompt(requests[0].messages));
 
   const originalId = session.sessionId;
@@ -196,7 +196,7 @@ it("refreshes role settings through the real SDK while retaining the creation-ti
   session = await resumePiSession({ ...opts, resumeSessionFile });
   expect(session.sessionId).toBe(originalId);
   await session.prompt("fifth");
-  expect(JSON.stringify(requests[4].messages.at(-1))).toContain("fifth");
+  expect(JSON.stringify(requests[4].messages.at(-2))).toContain("fifth");
   const { getSessionMessages } = await import("./session-service");
   const history = JSON.stringify(await getSessionMessages(originalId, root));
   expect(history).toContain("fifth");
@@ -216,9 +216,10 @@ it("refreshes role settings through the real SDK while retaining the creation-ti
     expect(payloads).toHaveLength(4);
     const first = payloads[0].input ?? payloads[0].messages!;
     const fourth = payloads[3].input ?? payloads[3].messages!;
-    expect(fourth.slice(0, first.length)).toEqual(first);
+    expect(fourth.slice(0, first.length - 1)).toEqual(first.slice(0, -1));
     expect(payloads[3].tools).toEqual(payloads[0].tools);
-    expect(JSON.stringify(fourth.at(-1))).toContain("EDITED_UI_MODE");
+    expect(JSON.stringify(fourth.at(-2))).toContain("EDITED_UI_MODE");
+    expect(JSON.stringify(fourth.at(-1))).toContain("当前会话权限模式：标准模式");
   }
 
 }, 20_000);

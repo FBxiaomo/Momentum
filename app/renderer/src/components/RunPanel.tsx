@@ -8,7 +8,7 @@ import { toast } from "./ui/Toast";
 
 interface RunPanelProps {
   projectPath: string;
-  onCollapse: () => void;
+  open: boolean;
 }
 
 interface PortStatus {
@@ -155,7 +155,7 @@ function TitleMarquee({ text, onClick }: { text: string; onClick: () => void }):
   );
 }
 
-export function RunPanel({ projectPath }: RunPanelProps): JSX.Element {
+export function RunPanel({ projectPath, open }: RunPanelProps): JSX.Element {
   useUiLocale();
   // 细 selector 订阅（zustand 默认整店订阅 → 任意字段变更都重渲染整个面板；
   // 日志行高频追加只动 store.logLines，本面板只关心命令状态，分开订阅后日志不再触发卡片重渲染）
@@ -232,8 +232,8 @@ export function RunPanel({ projectPath }: RunPanelProps): JSX.Element {
   }, [showDetail]);
 
   useEffect(() => {
-    detect(projectPath);
-  }, [projectPath, detect]);
+    if (open) void detect(projectPath);
+  }, [projectPath, detect, open]);
 
   // run.json 变化(Mint 直接写文件)→ 自动重新检测,无需手动刷新
   useEffect(() => {
@@ -271,6 +271,8 @@ export function RunPanel({ projectPath }: RunPanelProps): JSX.Element {
         <div className="flex-1" />
         <button
           className="w-5 h-5 flex items-center justify-center rounded-[var(--radius-lg)] text-text-secondary hover:text-accent hover:bg-surface-hover transition-colors"
+          aria-label={uiText("ui.RunPanel.detectLaunchConfigurations")}
+          title={uiText("ui.RunPanel.detectLaunchConfigurations")}
           onClick={async () => {
             setDetectSpinning(true);
             await detect(projectPath);
@@ -285,8 +287,10 @@ export function RunPanel({ projectPath }: RunPanelProps): JSX.Element {
       {/* 命令列表 */}
       <div className="flex-1 min-h-0 overflow-y-auto px-[9px] pt-[3px] pb-2">
         {runnables.length === 0 ? (
-          <div className="flex items-center justify-center h-full text-[length:var(--text-11)] text-text-muted text-center px-4">
-            {uiText("ui.RunPanel.noLaunchConfigurationDetected")}<br />{uiText("ui.RunPanel.mintGeneratesMomentumRunJsonAfterDevelopment")}</div>
+          <div className="grid content-center gap-1 h-full text-[length:var(--text-11)] text-text-muted text-center px-4">
+            <p>{uiText("ui.RunPanel.noLaunchConfigurationDetected")}</p>
+            <p>{uiText("ui.RunPanel.configureLaunchWithAssistant")}</p>
+          </div>
         ) : (
           <div className="space-y-1.5">
             {runnables.map((r) => {

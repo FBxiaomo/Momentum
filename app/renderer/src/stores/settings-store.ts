@@ -1,4 +1,5 @@
 import { readGlowEffect } from "../../../shared/glow-effect";
+import { DEFAULT_NOTIFICATION_SOUND, DEFAULT_NOTIFICATION_TURN_MODE, readNotificationSound, readNotificationTurnMode, type NotificationSound, type NotificationTurnMode } from "@shared/notifications";
 import { appMessage } from "../lib/i18n";
 import { uiText } from "../lib/i18n";
 import type { UiLanguage, UiLanguageState } from "@shared/i18n/locale";
@@ -105,6 +106,14 @@ interface SettingsState {
   uiFontScale: number;
   /** 生成回复时的输入框微光 */
   glowEffect: import("../../../shared/glow-effect").GlowEffect;
+  /** 轮次完成通知时机 */
+  notificationTurnComplete: NotificationTurnMode;
+  /** 请求权限确认时提醒 */
+  notificationPermission: boolean;
+  /** 提问 / 等待用户输入时提醒 */
+  notificationQuestion: boolean;
+  /** 通知提示音音色 */
+  notificationSound: NotificationSound;
   /** Mint 状态文本样式:单色/流光 */
   statusTextStyle: "solid" | "shimmer";
   /** Mint 状态文本单色(亮色模式,与光效色独立) */
@@ -130,6 +139,10 @@ interface SettingsState {
   setUiFontScale: (scale: number) => void;
   setChatWidth: (mode: "compact" | "wide") => void;
   setGlowEffect: (v: import("../../../shared/glow-effect").GlowEffect) => void;
+  setNotificationTurnComplete: (v: NotificationTurnMode) => void;
+  setNotificationPermission: (v: boolean) => void;
+  setNotificationQuestion: (v: boolean) => void;
+  setNotificationSound: (v: NotificationSound) => void;
   setStatusTextStyle: (v: "solid" | "shimmer") => void;
   setStatusColorLight: (v: string) => void;
   setStatusColorDark: (v: string) => void;
@@ -168,6 +181,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   uiFontScale: 1,
   chatWidth: "compact",
   glowEffect: "subtle",
+  notificationTurnComplete: DEFAULT_NOTIFICATION_TURN_MODE,
+  notificationPermission: true,
+  notificationQuestion: true,
+  notificationSound: DEFAULT_NOTIFICATION_SOUND,
   statusTextStyle: "shimmer",
   statusColorLight: "#7e5bef",
   statusColorDark: "#4ade80",
@@ -222,6 +239,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     applyChatWidth(mode);
   },
   setGlowEffect: (v) => { set({ glowEffect: v }); window.electronAPI?.settings?.set?.("glowEffect", v); },
+  setNotificationTurnComplete: (v) => { set({ notificationTurnComplete: v }); window.electronAPI?.settings?.set?.("notificationTurnComplete", v); },
+  setNotificationPermission: (v) => { set({ notificationPermission: v }); window.electronAPI?.settings?.set?.("notificationPermission", v); },
+  setNotificationQuestion: (v) => { set({ notificationQuestion: v }); window.electronAPI?.settings?.set?.("notificationQuestion", v); },
+  setNotificationSound: (v) => { set({ notificationSound: v }); window.electronAPI?.settings?.set?.("notificationSound", v); },
   setStatusTextStyle: (v) => { set({ statusTextStyle: v }); window.electronAPI?.settings?.set?.("statusTextStyle", v); },
   setStatusColorLight: (v) => { set({ statusColorLight: v }); window.electronAPI?.settings?.set?.("statusColorLight", v); },
   setStatusColorDark: (v) => { set({ statusColorDark: v }); window.electronAPI?.settings?.set?.("statusColorDark", v); },
@@ -266,6 +287,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           uiFontScale: settings.uiFontScale ?? 1,
           chatWidth: settings.chatWidth === "wide" ? "wide" : "compact",
           glowEffect: readGlowEffect(settings.glowEffect),
+          notificationTurnComplete: readNotificationTurnMode(settings.notificationTurnComplete),
+          notificationPermission: settings.notificationPermission ?? true,
+          notificationQuestion: settings.notificationQuestion ?? true,
+          notificationSound: readNotificationSound(settings.notificationSound),
           statusTextStyle: (settings.statusTextStyle as "solid" | "shimmer") ?? "shimmer",
           statusColorLight: settings.statusColorLight ?? "#7e5bef",
           statusColorDark: settings.statusColorDark ?? "#4ade80",

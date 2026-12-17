@@ -1,11 +1,14 @@
 import { randomUUID,randomBytes,createHash } from "crypto";
 import fs from "fs";
 import path from "path";
-import { shell } from "electron";
+import os from "node:os";
+import { app, shell } from "electron";
 import { Store } from "./store";
 import {initializeProjectRules,discoverProjectRules,initialProjectRuleOwnership,applyInitialProjectProfile,assertInitialProjectRules,finishInitialProjectProfile,initialProjectProfileContent,restoreInitialProjectRules,type ProjectRuleOwnership} from "./project-rule-files";
 import {lockConfigDirectory} from "./native-config-storage";
-import {listOpenProjectIds} from "./window-manager";
+import {listActiveChatProjectIds, listOpenProjectIds} from "./window-manager";
+import { canonicalPolicyPath } from "./permission/access-policy";
+import { closeRunJsonWatchers, hasRunningProjectProcess } from "./process-service";
 import { relocateProjectSessions } from "./project-session-relocation";
 import { withSessionCreationLock } from "./session-permission-gate";
 import { t } from "./ui-language";
@@ -128,8 +131,56 @@ export function releaseCreationOwnership(store:Store,projectPath:string):void {
   }finally{release();}
 }
 
+function containsPath(parent: string, target: string): boolean {
+  const relative = path.relative(parent, target);
+  return relative === "" || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep));
+}
+
+type ProjectPathMatcher = (directory: string) => boolean;
+interface ProjectRemovalRuntime {
+  reserve: (matches: ProjectPathMatcher) => () => void;
+  assertIdle: (matches: ProjectPathMatcher) => void;
+  releaseIdle: (matches: ProjectPathMatcher) => Promise<void>;
+}
+
+function getProjectTrashPath(projectPath: string): string {
+  const home = os.homedir();
+  const protectedTrees = [
+    path.join(home, ".momentum"),
+    emHome(),
+    app.getAppPath(),
+    path.dirname(process.execPath),
+    process.resourcesPath,
+  ].filter((directory): directory is string => Boolean(directory));
+  const assertAllowed = (target: string) => {
+    if (target === path.parse(target).root || containsPath(target, home) ||
+      protectedTrees.some(directory => containsPath(target, directory) || containsPath(directory, target))) {
+      throw new Error(t("messages.projectTrashProtected"));
+    }
+  };
+
+  const target = path.resolve(resolveHome(projectPath));
+  assertAllowed(target);
+  // 使用真实路径识别父级目录链接和 Windows 联接点；项目目录本身必须是普通目录。
+  if (!fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(t("messages.projectRelocationInvalidDirectory"));
+  }
+  const realTarget = fs.realpathSync.native(target);
+  assertAllowed(realTarget);
+  for (const directory of [home, ...protectedTrees]) {
+    if (!fs.existsSync(directory)) continue;
+    const realDirectory = fs.realpathSync.native(directory);
+    if (containsPath(realTarget, realDirectory) || (directory !== home && containsPath(realDirectory, realTarget))) {
+      throw new Error(t("messages.projectTrashProtected"));
+    }
+  }
+  return realTarget;
+}
+
 export class ProjectService {
   private templateDir: string;
+  private readonly deletingProjects = new Set<string>();
+  private readonly trashingPaths = new Map<string, ProjectPathMatcher>();
 
   constructor(private store: Store, templateDir?: string) {
     this.templateDir = templateDir ?? getTemplateDir();
@@ -262,43 +313,109 @@ export class ProjectService {
   }
 
   async delete(id: string): Promise<void> {
-    // Hidden tray windows remain live workspaces. Enforce the UI contract here
-    // too, since another window can open a project after the list was rendered.
-    if(listOpenProjectIds().includes(id))throw new Error("This project is open in a window. Leave the project before deleting it.");
-    const project = this.store.getProjects().find((p) => p.id === id);
-    if (project) {
-      if (fs.existsSync(project.path)) {
-        await shell.trashItem(project.path);
-      }
-      // 清理 Pi 会话元数据（cache/pinned/archived/titles）→ session-types
-      const { cleanupProjectSessions } = await import("./session-service");
-      const sids = cleanupProjectSessions(project.path);
-      if (sids.length > 0) {
-        const { removeSessionTypes } = await import("./agent-service");
-        removeSessionTypes(sids);
-      }
-      // Pi 会话目录 → 废纸篓。注意 getPiSessionDir 是经 SessionManager 向 SDK 取路径的，
-      // 副作用是会把该目录 mkdir 出来——空目录（项目从未聊过/会话已清空）直接回收，不塞废纸篓。
-      // 用不抛的 tryGet：启动期 SDK 预热未完成时取不到目录，此时**跳过会话目录处理**即可，
-      // 不能让「删除项目」整条失败（项目记录照删，残留的会话目录留待下次启动清理）。
-      const sessionDir = tryGetPiSessionDir(project.path);
-      if (!sessionDir) {
-        console.warn("[project] 会话目录未就绪（SDK 预热中），删除项目时跳过会话目录处理:", project.path);
-      } else if (isEmptyDirShell(sessionDir)) {
-        try {
-          fs.rmdirSync(sessionDir);
-        } catch { /* 被占用则保留空目录，无数据损失 */ }
-      } else {
-        await shell.trashItem(sessionDir);
-      }
-      // 旧 Claude SDK 遗留目录（v0.7.2 起不再产生，兜底清理）
-      const sdkProjectsDir = path.join(emHome(), "projects");
-      const encodedPath = project.path.replace(/[:/\\]/g, "-");
-      const sdkDir = path.join(sdkProjectsDir, encodedPath);
-      if (fs.existsSync(sdkDir)) await shell.trashItem(sdkDir);
+    await this.removeProject(id);
+  }
+
+  async deleteCompletely(id: string, expectedPath: string, runtime?: ProjectRemovalRuntime): Promise<void> {
+    if (typeof expectedPath !== "string" || !expectedPath) {
+      throw new Error(t("messages.projectRelocationChanged"));
     }
-    const projects = this.store.getProjects().filter((p) => p.id !== id);
-    this.store.saveProjects(projects);
+    await this.removeProject(id, expectedPath, runtime);
+  }
+
+  isTrashingDirectory(directory: string): boolean {
+    return [...this.trashingPaths.values()].some(matches => matches(directory));
+  }
+
+  private async removeProject(id: string, expectedPath?: string, runtime?: ProjectRemovalRuntime): Promise<void> {
+    // 托盘中隐藏的项目窗口也仍在使用项目。
+    if (expectedPath === undefined && listOpenProjectIds().includes(id)) {
+      throw new Error("This project is open in a window. Leave the project before removing it.");
+    }
+    if (this.deletingProjects.has(id)) throw new Error(t("messages.projectRemovalInProgress"));
+    const project = this.store.getProjects().find(p => p.id === id);
+    if (expectedPath !== undefined && project?.path !== expectedPath) {
+      throw new Error(t("messages.projectRelocationChanged"));
+    }
+    if (!project) return;
+
+    this.deletingProjects.add(id);
+    let releaseRuntime: (() => void) | undefined;
+    let reservedPath: string | undefined;
+    try {
+      if (expectedPath !== undefined) {
+        const target = getProjectTrashPath(project.path);
+        const original = path.resolve(resolveHome(project.path));
+        const matches = (directory: string) => containsPath(original, path.resolve(resolveHome(directory)))
+          || containsPath(target, canonicalPolicyPath(resolveHome(directory), target));
+        const assertIdle = () => {
+          const active = new Set(listActiveChatProjectIds());
+          if (active.has(id) || this.store.getProjects().some(p => active.has(p.id) && matches(p.path))) {
+            throw new Error(t("project.deleteOpen"));
+          }
+          if (hasRunningProjectProcess(matches)) throw new Error(t("messages.projectTrashBusy"));
+          runtime?.assertIdle(matches);
+        };
+        const assertUnchanged = () => {
+          if (this.store.getProjects().find(p => p.id === id)?.path !== expectedPath ||
+            getProjectTrashPath(project.path) !== target) {
+            throw new Error(t("messages.projectRelocationChanged"));
+          }
+        };
+        assertIdle();
+        if (this.isTrashingDirectory(target) || [...this.trashingPaths.keys()].some(matches)) {
+          throw new Error(t("messages.projectRemovalInProgress"));
+        }
+        this.trashingPaths.set(target, matches);
+        reservedPath = target;
+        releaseRuntime = runtime?.reserve(matches);
+        // Startup prewarm must finish before deleting the associated transcript directory.
+        await ensureSessionManagerClass();
+        assertUnchanged();
+        assertIdle();
+        await runtime?.releaseIdle(matches);
+        await closeRunJsonWatchers(matches);
+        assertUnchanged();
+        assertIdle();
+        await shell.trashItem(target);
+      }
+      await this.cleanupProjectAssociations(project);
+      const projects = this.store.getProjects().filter(p => p.id !== id);
+      this.store.saveProjects(projects);
+    } finally {
+      releaseRuntime?.();
+      if (reservedPath) this.trashingPaths.delete(reservedPath);
+      this.deletingProjects.delete(id);
+    }
+  }
+
+  private async cleanupProjectAssociations(project: Project): Promise<void> {
+    // 清理 Pi 会话元数据（cache/pinned/archived/titles）→ session-types
+    const { cleanupProjectSessions } = await import("./session-service");
+    const sids = cleanupProjectSessions(project.path);
+    if (sids.length > 0) {
+      const { removeSessionTypes } = await import("./agent-service");
+      removeSessionTypes(sids);
+    }
+    // Pi 会话目录 → 废纸篓。注意 getPiSessionDir 是经 SessionManager 向 SDK 取路径的，
+    // 副作用是会把该目录 mkdir 出来——空目录（项目从未聊过/会话已清空）直接回收，不塞废纸篓。
+    // 用不抛的 tryGet：启动期 SDK 预热未完成时取不到目录，此时**跳过会话目录处理**即可，
+    // 不能让「删除项目」整条失败（项目记录照删，残留的会话目录留待下次启动清理）。
+    const sessionDir = tryGetPiSessionDir(project.path);
+    if (!sessionDir) {
+      console.warn("[project] 会话目录未就绪（SDK 预热中），删除项目时跳过会话目录处理:", project.path);
+    } else if (isEmptyDirShell(sessionDir)) {
+      try {
+        fs.rmdirSync(sessionDir);
+      } catch { /* 被占用则保留空目录，无数据损失 */ }
+    } else {
+      await shell.trashItem(sessionDir);
+    }
+    // 旧 Claude SDK 遗留目录（v0.7.2 起不再产生，兜底清理）
+    const sdkProjectsDir = path.join(emHome(), "projects");
+    const encodedPath = project.path.replace(/[:/\\]/g, "-");
+    const sdkDir = path.join(sdkProjectsDir, encodedPath);
+    if (fs.existsSync(sdkDir)) await shell.trashItem(sdkDir);
   }
 
   get(id: string): (Project & { exists: boolean; canResumeCreation: boolean }) | undefined {
@@ -322,6 +439,7 @@ export class ProjectService {
     const initial = readTarget();
     const target = initial.path;
     const check = (): void => {
+      if (this.deletingProjects.has(id)) throw new Error(t("messages.projectRemovalInProgress"));
       const projects = this.store.getProjects();
       const project = projects.find(item => item.id === id);
       if (project?.path !== expectedPath || hasProjectDirectory(expectedPath)) {
@@ -357,6 +475,9 @@ export class ProjectService {
 
   /** 更新项目名称/路径，路径变更时自动迁移 SDK session 数据 */
   update(id: string, patch_: { name?: string; path?: string }): (Project & { exists: boolean }) | undefined {
+    if (patch_.path !== undefined && this.deletingProjects.has(id)) {
+      throw new Error(t("messages.projectRemovalInProgress"));
+    }
     const project = this.store.getProjects().find((p) => p.id === id);
     if (!project) return undefined;
 

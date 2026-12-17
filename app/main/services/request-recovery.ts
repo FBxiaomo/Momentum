@@ -1,11 +1,13 @@
 import { net } from "electron";
 import { channel } from "node:diagnostics_channel";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Api, AssistantMessage, AssistantMessageEvent, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { classifyApiError } from "../../shared/api-errors";
 import { requestPolicy, type RequestPolicy } from "../../shared/request-policy";
 import { pause, ProviderQueue, requestScope, retryAfter, type Outcome, type RecoveryUpdate } from "./request-scheduler";
+import { activeToolMetrics, elapsed, modelError, writeMetric } from "./performance-metrics";
 
 type Ai = typeof import("@earendil-works/pi-ai");
 type Stream = ReturnType<ModelRuntime["streamSimple"]>;
@@ -56,10 +58,16 @@ function verdict(ai: Ai, msg: AssistantMessage, status: number, contextWindow: n
 
 /** One physical request. A failed stream is only replayable before any output or tool call. */
 async function attempt(model: ChatModel, start: Start, options: Inputs, signal: AbortSignal,
-  deadline: number, emit: (event: AssistantMessageEvent) => void, latency: number, onProgress: () => void) {
+  deadline: number, emit: (event: AssistantMessageEvent) => void, latency: number, onProgress: () => void, measured: boolean) {
   const abort = new AbortController();
   const combined = AbortSignal.any([signal, abort.signal]);
   const began = Date.now();
+  const dispatchedAt = measured ? performance.now() : 0;
+  let firstTokenAt: number | null = null;
+  const timing = () => ({
+    firstTokenMs: firstTokenAt === null ? null : firstTokenAt - dispatchedAt,
+    generationMs: firstTokenAt === null ? null : elapsed(firstTokenAt),
+  });
   let settled = false, status = 0, delay = 0, responded = false, output = false, firstMs = 0;
   let partial: AssistantMessage | undefined;
   let timer: ReturnType<typeof setTimeout>;
@@ -104,6 +112,7 @@ async function attempt(model: ChatModel, start: Start, options: Inputs, signal: 
       }
       response();
       partial = event.partial;
+      if (measured && firstTokenAt === null && "delta" in event && event.delta) firstTokenAt = performance.now();
       if (!output && (event.type === "start" || event.type === "text_start" || event.type === "thinking_start"
         || ("delta" in event && !event.delta) || ("content" in event && !event.content))) {
         if (!("delta" in event)) initial.push(event);
@@ -128,10 +137,10 @@ async function attempt(model: ChatModel, start: Start, options: Inputs, signal: 
       connecting: () => { if (!responded && !combined.aborted) arm(Math.min(10000, responseMs - (Date.now() - began))); },
       connected: headers,
     }, run)]);
-    return { result, output, status, delay, firstMs };
+    return { result, output, status, delay, firstMs, ...timing() };
   } catch (error) {
     return { result: combined.aborted ? expired() : failure(model, error instanceof Error ? error.message : String(error), false, partial),
-      output, status, delay, firstMs };
+      output, status, delay, firstMs, ...timing() };
   } finally {
     settled = true;
     clearTimeout(timer!);
@@ -151,6 +160,21 @@ export class RequestRecovery {
     // Charge them to the same queue without retrying or changing the visible chat state.
     const warming = options.maxTokens === 1 && options.disableContinuation && options.maxRetries === 0;
     const scope = warming ? undefined : requestScope.getStore();
+    // Auxiliary model work started by a tool belongs to its tool/review span.
+    const metrics = activeToolMetrics.getStore() ? undefined : scope?.metrics;
+    const requestId = metrics ? randomUUID() : undefined;
+    const memoryLoadMs = metrics && !metrics.requestId ? metrics.memoryLoadMs : null;
+    const contextBuildMs = metrics && !metrics.requestId ? Math.max(0, elapsed(metrics.started) - (memoryLoadMs ?? 0))
+      : metrics?.contextTransformMs ?? null;
+    if (metrics) {
+      metrics.requestId = requestId;
+      metrics.contextTransformMs = undefined;
+    }
+    let queueMs = 0;
+    let firstTokenMs: number | null = null;
+    let generationMs: number | null = null;
+    let retryCount = 0;
+    let responseStatus = 0;
     const signal = AbortSignal.any([options.signal, scope?.signal].filter((s): s is AbortSignal => !!s));
     const run = async () => {
       const configured = this.policyFor(model.provider);
@@ -185,7 +209,9 @@ export class RequestRecovery {
       try {
         for (;;) {
           if (retry && Date.now() >= deadline) return last!;
-          const release = await queue.enter(policy, priority, retry ? deadline : queueDeadline, signal, waiting);
+          const queuedAt = metrics ? performance.now() : 0;
+          const admission = queue.enter(policy, priority, retry ? deadline : queueDeadline, signal, waiting);
+          const release = await (metrics ? admission.finally(() => { queueMs += elapsed(queuedAt); }) : admission);
           if (visible || retry) waiting(0);
           let wait = 0;
           try {
@@ -197,8 +223,14 @@ export class RequestRecovery {
             }
             const latency = this.latency.get(key) ?? 0;
             scope?.beforeDispatch?.();
-            const { result, output, status, delay, firstMs } = await attempt(model, start, options, signal, deadline,
-              event => stream.push(event), latency, () => finish(true));
+            retryCount = retry;
+            const { result, output, status, delay, firstMs, firstTokenMs: ttft, generationMs: generation } = await attempt(
+              model, start, options, signal, deadline, event => stream.push(event), latency, () => finish(true), !!metrics);
+            if (metrics) {
+              responseStatus = status;
+              firstTokenMs = ttft;
+              generationMs = generation;
+            }
             if (result.stopReason !== "error" && result.stopReason !== "aborted") {
               queue.record(policy, "ok");
               if (firstMs) this.latency.set(key, Math.min(60000, latency ? latency * .75 + firstMs * .25 : firstMs));
@@ -238,6 +270,18 @@ export class RequestRecovery {
       } finally { finish(false); }
     };
     void run().catch(error => failure(model, String(error))).then(message => {
+      if (metrics) try {
+        for (const block of message.content) {
+          if (block.type === "toolCall") metrics.toolRequests.set(block.id, requestId);
+        }
+        const failed = ["pending", "error", "aborted"].includes(message.stopReason);
+        const { input = 0, cacheRead = 0, cacheWrite = 0, output = 0 } = message.usage ?? {};
+        writeMetric("model_request_metrics", { sessionId: metrics.sessionId, turnId: metrics.turnId, requestId,
+          queueMs, contextBuildMs, memoryLoadMs, firstTokenMs, generationMs, retryCount, contextWindow: model.contextWindow,
+          tokensPerSecond: generationMs && output ? output * 1000 / generationMs : null,
+          inputTokens: input + cacheRead + cacheWrite, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite, outputTokens: output,
+          errorCode: failed ? modelError(message.errorMessage, message.stopReason === "aborted", responseStatus) : undefined });
+      } catch { /* The provider result must settle even if observation fails. */ }
       if (message.stopReason === "pending") {
         stream.push({ type: "error", reason: "error", error: failure(model, "Stream ended unexpectedly", false, message) });
       } else if (message.stopReason === "error" || message.stopReason === "aborted") {

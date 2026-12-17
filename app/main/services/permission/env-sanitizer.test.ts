@@ -6,11 +6,14 @@ import {
   collectSanitizedCredentialNames,
   isCredentialEnvName,
   isProviderCredentialEnvName,
+  normalizeWindowsPath,
   sanitizeInheritedEnvironment,
   stripUnsafeExecutionEnv,
 } from "./env-sanitizer";
 import { createExecutionContext } from "./execution-context";
 import { cleanEnv } from "../provisioning/probe";
+import { windowsToolchainAt, windowsToolchainEnvironment } from "../windows-toolchain";
+import { prepareWindowsMxcPolicy } from "../sandbox/windows-mxc-policy";
 
 describe("子进程凭据环境变量清洗（Credential Isolation）", () => {
   const tempRoots: string[] = [];
@@ -31,6 +34,56 @@ describe("子进程凭据环境变量清洗（Credential Isolation）", () => {
     fs.mkdirSync(runtimes, { recursive: true, mode: 0o700 });
     return { workspace, runtimes };
   }
+
+  it.each([
+    { Path: "C:\\Windows\\System32" },
+    { PATH: "C:\\Windows\\System32" },
+    { PATH: "C:\\Windows\\System32", Path: "c:\\windows\\system32;D:\\User Tools" },
+  ])("normalizes Windows PATH aliases and preserves their directories: %j", source => {
+    const entries = ["C:\\Windows\\System32"];
+    if (source.Path?.includes("D:\\")) entries.push("D:\\User Tools");
+    const expected = { PATH: entries.join(";"), PATHEXT: ".EXE;.CMD" };
+    expect(normalizeWindowsPath({ ...source, PATHEXT: expected.PATHEXT })).toEqual(expected);
+    if (process.platform === "win32") {
+      expect(sanitizeInheritedEnvironment({ ...source, PATHEXT: expected.PATHEXT, GH_TOKEN: "secret" })).toEqual(expected);
+      expect(stripUnsafeExecutionEnv({ ...source, PATHEXT: expected.PATHEXT, NODE_OPTIONS: "unsafe" })).toEqual(expected);
+      expect(sanitizeInheritedEnvironment(source, { extraDeny: ["Path"] })).toEqual({});
+    } else {
+      expect(sanitizeInheritedEnvironment(source)).toEqual(source);
+    }
+  });
+
+  it("keeps bundled tools before system and user tools without mutating the input", () => {
+    const tools = windowsToolchainAt("bundled-toolchain");
+    const source = { Path: "D:\\User Tools;C:\\WINDOWS\\SYSTEM32", PATH: "C:\\Windows\\System32" };
+    const environment = windowsToolchainEnvironment(source, tools);
+    expect(environment).toEqual({ PATH: [...tools.pathEntries, "C:\\Windows\\System32", "D:\\User Tools"].join(";") });
+    expect(source.Path).toBe("D:\\User Tools;C:\\WINDOWS\\SYSTEM32");
+  });
+
+  it.skipIf(process.platform !== "win32")("preserves custom and inherited PATH entries in the standard MXC launch policy", () => {
+    const { workspace, runtimes } = makeWorkspaceFixture();
+    const fixtureRoot = fs.realpathSync.native(path.dirname(workspace));
+    const userBin = path.join(fixtureRoot, "user-cli");
+    const extraBin = path.join(fixtureRoot, "extra-cli");
+    fs.mkdirSync(userBin);
+    fs.mkdirSync(extraBin);
+    vi.stubEnv("Path", [process.env.Path, userBin].filter(Boolean).join(";"));
+    const context = createExecutionContext(workspace, "standard", { Path: extraBin }, runtimes);
+    const entries = context.environment.PATH!.split(";");
+    expect(context.environment.Path).toBeUndefined();
+    expect(entries.indexOf(extraBin)).toBeGreaterThan(0);
+    expect(entries.indexOf(userBin)).toBeGreaterThan(entries.indexOf(extraBin));
+
+    const policy = prepareWindowsMxcPolicy({
+      context, cwd: workspace,
+      env: { ...context.environment, PATH: entries.filter(entry => entry !== userBin).join(";"), Path: userBin },
+      target: { shell: "powershell", command: "Get-Location" },
+    });
+    expect(policy.environment.PATH).toBe(context.environment.PATH);
+    expect(policy.environment.Path).toBeUndefined();
+    expect(policy.readRoots).toEqual(expect.arrayContaining([extraBin, userBin]));
+  });
 
   it("provider 档精确剥离 AI 供应商密钥与 Momentum/Pi 引擎变量，但保留普通云与 CLI 凭据", () => {
     const source: NodeJS.ProcessEnv = {

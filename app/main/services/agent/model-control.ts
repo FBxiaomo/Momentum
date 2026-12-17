@@ -57,11 +57,26 @@ export class ModelController {
 
   /** 会话热切模型并广播前端（手动切换与 skill model 字段共用收口） */
   private async applySessionModel(chat: ActiveChat, model: Model<any>, modelName: string): Promise<void> {
-    await chat.session!.setModel(model as any);
-    this.host.frontActivity();
+    const session = chat.session!;
+    const original = session.model;
+    const thinking = session.thinkingLevel;
+    try {
+      await session.setModel(model);
+      writeCache(chat.sessionId, { model: modelName, provider: model.provider });
+    } catch (error) {
+      if (original && session.model !== original) {
+        try {
+          await session.setModel(original);
+          session.setThinkingLevel(thinking);
+        } catch (rollbackError) {
+          console.warn("[agent] 恢复会话原模型失败:", rollbackError);
+        }
+      }
+      throw error;
+    }
     chat.currentModel = modelName;
     chat.provider = model.provider;
-    writeCache(chat.sessionId, { model: modelName, provider: model.provider });
+    this.host.frontActivity();
     broadcast("agent:model-changed", { sessionId: chat.sessionId, model: modelName, provider: model.provider });
     // SDK 切模型时已按全局默认推导过等级；用本会话用户选过的等级恢复，并回传实际生效值
     if (chat.thinkingLevel) this.applyThinkingLevel(chat, chat.thinkingLevel);

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +7,22 @@ import { createPiSession, resumePiSession, listPiSessions, disposePiSession } fr
 import { discoverAvailableExtensions, setPiExtensionApproved } from "./pi-extension-service";
 import { withSessionCreationLock } from "./session-permission-gate";
 import { writeCache, readCache, deleteCache } from "./session-cache";
+
+const sessionCacheFixture = vi.hoisted(() => {
+  const { mkdtempSync } = process.getBuiltinModule("node:fs")!;
+  const { tmpdir } = process.getBuiltinModule("node:os")!;
+  const { join } = process.getBuiltinModule("node:path")!;
+  const root = mkdtempSync(join(tmpdir(), "em-pi-gate-cache-"));
+  const previous = process.env.MOMENTUM_HOME;
+  process.env.MOMENTUM_HOME = root;
+  return { root, previous };
+});
+
+afterAll(() => {
+  if (sessionCacheFixture.previous === undefined) delete process.env.MOMENTUM_HOME;
+  else process.env.MOMENTUM_HOME = sessionCacheFixture.previous;
+  fs.rmSync(sessionCacheFixture.root, { recursive: true, force: true });
+});
 
 /**
  * 创建会话期间切档的竞态（Pi 原生扩展集成方案 · 复查待修清单 #2 与复查第二轮 #2）——pi-session 侧：

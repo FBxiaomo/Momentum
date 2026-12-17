@@ -1,7 +1,10 @@
 /** 自动审查在宿主执行前独立判断敏感操作。硬性禁区由权限服务直接拒绝。 */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { emHome } from "../../utils/paths";
+import { activeToolMetrics, elapsed, opaqueId, toolIds, writeMetric, type MetricErrorCode } from "../performance-metrics";
+import { requestScope } from "../request-scheduler";
 
 /** 允许送审的规则。其余规则在调用方保持「直接拒绝」。 */
 export const REVIEWABLE_RULES = new Set([
@@ -45,6 +48,7 @@ export interface ReviewContext {
 export interface ReviewDecision {
   allow: boolean;
   reason: string;
+  errorCode?: MetricErrorCode;
   /** 超时导致的不放行，与明确拒绝区分（对主智能体的指令强度不同）。 */
   timedOut?: boolean;
   /** 审查器不可用（无模型/网络失败/输出不可解析），调用方应提示用户而非静默拒绝。 */
@@ -150,17 +154,6 @@ function recordOutcome(sessionId: string, allow: boolean): void {
   else item.streak += 1;
 }
 
-/** 审查历史落盘：一行一次审查，便于事后核对与调参。 */
-function appendHistory(entry: Record<string, unknown>): void {
-  try {
-    const dir = path.join(emHome(), "auto-review");
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    appendFileSync(path.join(dir, "history.jsonl"), `${JSON.stringify(entry)}\n`, "utf8");
-  } catch {
-    /* 记录失败不影响判定 */
-  }
-}
-
 /** 允许解释文字、代码围栏，但多个结论或相互矛盾的字段不能当作批准。 */
 export function parseDecision(raw: string): { allow: boolean; reason: string } | null {
   const start = raw.indexOf("{");
@@ -210,8 +203,10 @@ function buildPrompt(request: ReviewRequest, context: ReviewContext | undefined,
 export class AutoReviewService {
   private executor: ReviewExecutor | null = null;
   private deps: AutoReviewDeps = {};
+  private readonly pending = new Map<string, { id: string; result: Promise<ReviewDecision> }>();
 
   configure(deps: AutoReviewDeps): void {
+    this.pending.clear();
     this.deps = deps;
     if (deps.executor !== undefined) this.executor = deps.executor;
     loadPolicyFile();
@@ -222,24 +217,62 @@ export class AutoReviewService {
     return this.executor !== null;
   }
 
-  async decide(request: ReviewRequest, turnContext?: ReviewContext): Promise<ReviewDecision> {
+  async decide(request: ReviewRequest, turnContext?: ReviewContext, toolCallId?: string): Promise<ReviewDecision> {
+    const began = performance.now();
+    const activeTool = activeToolMetrics.getStore();
+    const turn = requestScope.getStore()?.metrics;
+    const explicit = toolCallId ? toolIds(turn, toolCallId) : undefined;
+    const tool = !explicit || activeTool?.ids.toolCallId === explicit.toolCallId ? activeTool : undefined;
+    const ids = tool?.ids ?? (explicit ? { ...explicit, requestId: explicit.requestId ?? activeTool?.ids.requestId } : {});
+    const finish = (decision: ReviewDecision, outcome: string, reviewId?: string, shared = false) => {
+      const ms = elapsed(began);
+      if (tool) {
+        tool.reviewMs = (tool.reviewMs ?? 0) + ms;
+        tool.errorCode ??= decision.errorCode;
+      } else if (toolCallId && turn?.toolRequests.has(toolCallId)) {
+        const previous = turn.toolReviews.get(toolCallId);
+        turn.toolReviews.set(toolCallId, { reviewMs: (previous?.reviewMs ?? 0) + ms, errorCode: decision.errorCode });
+      }
+      writeMetric("review_metrics", { ...ids, sessionId: ids.sessionId ?? opaqueId(request.sessionId), reviewId, shared, outcome, ms,
+        errorCode: decision.errorCode });
+      return decision;
+    };
     if (!REVIEWABLE_RULES.has(request.rule)) {
-      return { allow: false, reason: "该操作不属于可审查范围", unavailable: true };
+      return finish({ allow: false, reason: "该操作不属于可审查范围", unavailable: true, errorCode: "PERMISSION_DENIED" }, "deny");
     }
     const executor = this.executor;
     if (!executor) {
-      return { allow: false, reason: "自动审查尚未配置模型", unavailable: true };
+      return finish({ allow: false, reason: "自动审查尚未配置模型", unavailable: true, errorCode: "REVIEW_UNAVAILABLE" }, "failed");
     }
 
     const context = turnContext ?? this.deps.resolveContext?.(request.sessionId, request.cwd);
     const prompt = buildPrompt(request, context, loadPolicyFile());
+    // IDs belong to the waiters, never to the equality check for a shared decision.
+    const shareable = request.mode === "auto-review" && ["powershell", "bash"].includes(request.toolName.toLowerCase())
+      && typeof request.input.command === "string";
+    const key = shareable ? createHash("sha256").update(JSON.stringify([request, context, prompt])).digest("hex") : undefined;
+    const existing = key ? this.pending.get(key) : undefined;
+    const review = existing ?? { id: randomUUID(), result: this.runReview(request, prompt, executor) };
+    if (key && !existing) this.pending.set(key, review);
+    try {
+      const decision = await review.result;
+      const outcome = decision.allow ? "allow" : decision.timedOut ? "timeout" : decision.errorCode === "REVIEW_PARSE_ERROR"
+        ? "unparsed" : decision.unavailable ? "failed" : "deny";
+      return finish(decision, outcome, review.id, !!existing);
+    } finally {
+      if (key && !existing && this.pending.get(key) === review) this.pending.delete(key);
+    }
+  }
+
+  private async runReview(request: ReviewRequest, prompt: string, executor: ReviewExecutor): Promise<ReviewDecision> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const startedAt = Date.now();
 
     try {
       const raw = await Promise.race([
-        executor(prompt, controller.signal),
+        requestScope.getStore()?.metrics
+          ? requestScope.run({ ...requestScope.getStore()!, metrics: undefined }, () => executor(prompt, controller.signal))
+          : executor(prompt, controller.signal),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             controller.abort();
@@ -250,21 +283,18 @@ export class AutoReviewService {
       const parsed = parseDecision(raw);
       if (!parsed) {
         this.deps.log?.("[auto-review] 审查输出无法解析");
-        appendHistory({ at: startedAt, sessionId: request.sessionId, tool: request.toolName, rule: request.rule, target: request.target, outcome: "unparsed" });
-        return { allow: false, reason: "审查输出无法解析，按拒绝处理", unavailable: true };
+        return { allow: false, reason: "审查输出无法解析，按拒绝处理", unavailable: true, errorCode: "REVIEW_PARSE_ERROR" };
       }
       recordOutcome(request.sessionId, parsed.allow);
-      appendHistory({ at: startedAt, sessionId: request.sessionId, tool: request.toolName, rule: request.rule, target: request.target, outcome: parsed.allow ? "allow" : "deny", reason: parsed.reason, ms: Date.now() - startedAt });
-      return { allow: parsed.allow, reason: parsed.reason };
+      return parsed.allow ? { allow: true, reason: parsed.reason } : { allow: false, reason: parsed.reason, errorCode: "PERMISSION_DENIED" };
     } catch (error) {
       const aborted = controller.signal.aborted;
       const reason = error instanceof Error ? error.message : String(error);
-      this.deps.log?.(aborted ? "[auto-review] 审查超时" : "[auto-review] 审查失败", reason);
-      appendHistory({ at: startedAt, sessionId: request.sessionId, tool: request.toolName, rule: request.rule, target: request.target, outcome: aborted ? "timeout" : "failed", reason });
+      this.deps.log?.(aborted ? "[auto-review] 审查超时" : "[auto-review] 审查失败");
       // 超时与失败都不算「操作不安全」，不累积连续拒绝计数。
       return aborted
-        ? { allow: false, reason: "审查超时，按未获批准处理", timedOut: true, unavailable: true }
-        : { allow: false, reason: `审查服务不可用：${reason}`, unavailable: true };
+        ? { allow: false, reason: "审查超时，按未获批准处理", timedOut: true, unavailable: true, errorCode: "REVIEW_TIMEOUT" }
+        : { allow: false, reason: `审查服务不可用：${reason}`, unavailable: true, errorCode: "REVIEW_UNAVAILABLE" };
     } finally {
       clearTimeout(timer);
     }

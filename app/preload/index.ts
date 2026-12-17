@@ -1,4 +1,5 @@
 import { desktopCodec, type DesktopFrame } from "../shared/desktop-stream";
+import { createStreamMetrics } from "./stream-metrics";
 import type { UiLanguageState } from "../shared/i18n/locale";
 import type { MlinConfigPatch, MlinScheduleInput, MlinStatus } from "../shared/mlin";
 import type { SessionForkResult } from "../shared/session-fork";
@@ -8,10 +9,14 @@ import type { TurnFileChangesApi } from "../shared/turn-file-changes";
 import type { ConversationConfig, MainChatProfile, CollaborationMode } from "../shared/collaboration";
 import type { TrayCloseRequest, TrayCloseResponse } from "../shared/window-tray";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { UpdateAction, UpdateCheckResult, UpdateSnapshot } from "../shared/app-update";
 
 const decoder = desktopCodec();
+const streamMetrics = createStreamMetrics();
+let streamSample: ReturnType<typeof streamMetrics.take> | undefined;
 const streamListeners = new Set<(event: unknown) => void>();
 ipcRenderer.on("agent:stream", (_event, packet: DesktopFrame) => {
+  streamMetrics.record(packet);
   const event = decoder.decode(packet);
   if (!event) return;
   for (const listener of streamListeners) {
@@ -53,6 +58,20 @@ interface WechatStatusShape {
 }
 
 contextBridge.exposeInMainWorld("electronAPI", {
+  performanceMetrics: {
+    takeStream: () => {
+      streamSample = streamMetrics.take();
+      return { streamEventsPerSecond: streamSample.streamEventsPerSecond };
+    },
+    reportRenderer: (summary: Record<string, unknown>) => {
+      if (!streamSample || !summary || typeof summary !== "object") return;
+      const packet = streamSample;
+      streamSample = undefined;
+      const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
+      ipcRenderer.send("metrics:renderer", { ...packet, markdownParseMs: number(summary.markdownParseMs),
+        reactCommitMs: number(summary.reactCommitMs), paintLagMs: number(summary.paintLagMs), longTaskCount: number(summary.longTaskCount) });
+    },
+  },
   squad: {
     image: ref => ipcRenderer.invoke("squad:image", ref),
     openMonitor: () => ipcRenderer.invoke("squad:monitor"),
@@ -101,7 +120,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
   editor: {
     open: (filePath?: string) => ipcRenderer.invoke("editor:open", filePath),
-    openInBrowser: (filePath?: string) => ipcRenderer.invoke("editor:open-in-browser", filePath),
     onOpenPrototype: (callback: (data: { projectPath: string; filePath?: string }) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, data: { projectPath: string; filePath?: string }) => callback(data);
       ipcRenderer.on("editor:open-prototype", handler);
@@ -122,7 +140,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
       conflict: boolean; resumeProject?: { id: string; path: string; directoryName: string };
     }>,
     openedInWindows: () => ipcRenderer.invoke("project:opened-in-windows") as Promise<string[]>,
+    reportActiveChat: (route: string | undefined, projectId: string | null) =>
+      ipcRenderer.send("project:active-chat", { route, projectId }),
     delete: (id: string) => ipcRenderer.invoke("project:delete", { id }),
+    deleteCompletely: (id: string, expectedPath: string) => ipcRenderer.invoke("project:delete-completely", { id, expectedPath }) as Promise<void>,
     get: (id: string) => ipcRenderer.invoke("project:get", { id }),
     update: (id: string, patch: { name?: string; path?: string }) => ipcRenderer.invoke("project:update", { id, patch }),
     relocate: (id: string) => ipcRenderer.invoke("project:relocate", { id }),
@@ -132,6 +153,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     saveProfile: (projectPath: string, platformSpec: string, visualSelection?: import("../shared/visual-design/spec").VisualSelection) => ipcRenderer.invoke("project:saveProfile", { projectPath, platformSpec, visualSelection }),
   },
   file: {
+    chatDelivery: (project: string, path: string, action: import("../shared/project-deliveries").ChatDeliveryAction) =>
+      ipcRenderer.invoke("file:chatDelivery", { project, path, action }),
     readTree: (dirPath: string) => ipcRenderer.invoke("file:readTree", { dirPath }),
     previewDocument: (filePath: string) => ipcRenderer.invoke("file:previewDocument", { filePath }),
     readContent: (filePath: string, textOnly?: boolean) => ipcRenderer.invoke("file:readContent", { filePath, textOnly }),
@@ -302,6 +325,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.invoke("settings:discoverModels", input) as Promise<import("../shared/provider-test").ModelDiscoveryResult>,
     testProvider: (input: { baseUrl: string; apiKey: string; model?: string; apiType?: string; verifyKey?: boolean }) => ipcRenderer.invoke("settings:testProvider", input),
     fetchBalance: () => ipcRenderer.invoke("settings:fetchBalance") as Promise<{ balance_infos?: { currency: string; total_balance: string; granted_balance: string }[] } | null>,
+  },
+  /** 桌面通知：主进程裁决开关/聚焦/去重并弹系统通知，返回本次归本窗口播放的提示音 */
+  notify: {
+    dispatch: (request: { key: string; kind: "turn" | "permission" | "question"; title: string; body?: string }) =>
+      ipcRenderer.invoke("notify:dispatch", request) as Promise<{ notified: boolean; sound: import("../shared/notifications").NotificationSound }>,
   },
   // 供应商账号登录（OAuth）：凭据落盘与刷新在 SDK，这里只驱动流程与查状态
   provider: {
@@ -482,17 +510,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
   app: {
     getVersion: () => ipcRenderer.invoke("app:get-version") as Promise<string>,
-    checkUpdate: () => ipcRenderer.invoke("app:check-update") as Promise<boolean>,
-    installUpdate: () => ipcRenderer.invoke("app:install-update") as Promise<boolean>,
-    hasUpdate: () => ipcRenderer.invoke("app:has-update") as Promise<{ hasUpdate: boolean; version: string | null }>,
+    checkUpdate: () => ipcRenderer.invoke("app:check-update") as Promise<UpdateCheckResult>,
+    getUpdateState: () => ipcRenderer.invoke("app:get-update-state") as Promise<UpdateSnapshot>,
+    updateAction: (version: string, action: UpdateAction) => ipcRenderer.invoke("app:update-action", version, action) as Promise<boolean>,
     clearUpdateCache: () => ipcRenderer.invoke("app:clear-update-cache") as Promise<{ cleaned: string[]; errors: string[] }>,
     updateCacheSize: () => ipcRenderer.invoke("app:update-cache-size") as Promise<number>,
     openUpdateCache: () => ipcRenderer.invoke("app:open-update-cache"),
-    // 更新状态广播。errorMessage / errorPhase 仅在 status === "error" 时有值，
-    // errorPhase 区分失败发生在检测阶段还是下载阶段（主进程按是否已进过下载阶段判定）
-    onUpdateStatus: (callback: (data: { status: string; version?: string; percent?: number; transferred?: number; totalSize?: number; errorMessage?: string; errorPhase?: "check" | "download" }) => void) => {
-      const handler = (_e: Electron.IpcRendererEvent, data: { status: string; version?: string; percent?: number; transferred?: number; totalSize?: number; errorMessage?: string; errorPhase?: "check" | "download" }) =>
-        callback(data);
+    onUpdateStatus: (callback: (data: UpdateSnapshot) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, data: UpdateSnapshot) => callback(data);
       ipcRenderer.on("app:update-status", handler);
       return () => ipcRenderer.removeListener("app:update-status", handler);
     },
@@ -535,8 +560,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.invoke("agent:stop-shell", { shellId }),
     followUp: (sessionId: string, text: string) =>
       ipcRenderer.invoke("agent:followUp", { sessionId, text }),
-    queueMessage: (sessionId: string, draft: import("../shared/chat-message-queue").ChatQueueSubmission) =>
-      ipcRenderer.invoke("agent:queue-message", { sessionId, draft }) as Promise<boolean>,
+    queueMessage: (sessionId: string, draft: import("../shared/chat-message-queue").ChatQueueSubmission, id?: string) =>
+      ipcRenderer.invoke("agent:queue-message", { sessionId, draft, id }) as Promise<boolean>,
     readChatQueue: (sessionId: string) =>
       ipcRenderer.invoke("agent:read-chat-queue", sessionId) as Promise<import("../shared/chat-message-queue").ChatQueueItem[]>,
     actOnChatQueue: (sessionId: string, id: string, action: import("../shared/chat-message-queue").ChatQueueAction) =>
@@ -573,7 +598,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.on("agent:todos", handler);
       return () => ipcRenderer.removeListener("agent:todos", handler);
     },
-    abort: (runId: string, opts?: { clearQueue?: boolean; rewind?: boolean }) => ipcRenderer.invoke("agent:abort", { runId, ...opts }) as Promise<{ rewound: boolean; stopTimedOut?: boolean }>,
+    abort: (runId: string, opts?: { clearQueue?: boolean; rewind?: boolean; allowContinue?: boolean }) => ipcRenderer.invoke("agent:abort", { runId, ...opts }) as Promise<{ rewound: boolean; stopTimedOut?: boolean; resumable?: boolean }>,
     rewindToNode: (sessionId: string, entryId: string, target?: "entry" | "prompt", projectPath?: string) => ipcRenderer.invoke("agent:rewindToNode", { sessionId, entryId, target, projectPath }) as Promise<{ ok: boolean; error?: string; promptEntryId?: string }>,
     setEntryInContext: (sessionId: string, entryId: string, inContext: boolean, projectPath?: string) => ipcRenderer.invoke("agent:setEntryInContext", { sessionId, entryId, inContext, projectPath }) as Promise<{ ok: boolean; error?: string }>,
     imageRetryCandidates: (sessionId: string, failedEntryId: string, projectPath?: string) => ipcRenderer.invoke("agent:imageRetryCandidates", { sessionId, failedEntryId, projectPath }) as Promise<{ ok: boolean; error?: string; candidates?: Array<{ entryId: string; imageCount: number; encodedBytes: number; preview: string; timestamp: number }> }>,

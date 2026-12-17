@@ -1,11 +1,15 @@
 import { EventEmitter } from "node:events";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { finished } from "node:stream/promises";
 import path from "node:path";
 import crossSpawn from "cross-spawn";
 import type { SandboxedProcess } from "@anthropic-ai/sandbox-runtime";
 
-type CommandEvents = { close: [code: number | null, signal: NodeJS.Signals | null]; error: [error: Error] };
+type CommandEvents = {
+  close: [code: number | null, signal: NodeJS.Signals | null];
+  exit: [code: number | null, signal: NodeJS.Signals | null];
+  error: [error: Error];
+};
 export type CommandChild = Pick<ChildProcess, "pid" | "stdin" | "stdout" | "stderr" | "kill"> & {
   on<E extends keyof CommandEvents>(event: E, listener: (...args: CommandEvents[E]) => void): unknown;
   once<E extends keyof CommandEvents>(event: E, listener: (...args: CommandEvents[E]) => void): unknown;
@@ -131,6 +135,62 @@ export function stopWindowsCommand(child: CommandChild): void {
     proc.once("error", () => child.kill());
     proc.once("exit", code => { if (code !== 0) child.kill(); });
   } catch { child.kill(); }
+}
+
+/** Stop a foreground tree, even if its original process already exited. */
+export async function stopWindowsForegroundTree(
+  child: CommandChild, startedAt: number, exitedAt: () => number | undefined,
+): Promise<boolean> {
+  if (child instanceof WindowsSandboxChild) {
+    // The sandbox may already be stopping via its own AbortSignal.
+    child.kill();
+    return true;
+  }
+  if (!child.pid) return child.kill();
+  const pid = child.pid;
+  const opts: SpawnOptions = { windowsHide: true, stdio: "ignore" };
+  const run = (file: string, args: string[]) => new Promise<boolean>(resolve => {
+    try {
+      const proc = spawn(file, args, opts);
+      const timer = setTimeout(() => { proc.kill(); resolve(false); }, 5_000);
+      const complete = (ok: boolean) => { clearTimeout(timer); resolve(ok); };
+      proc.once("error", () => complete(false));
+      proc.once("close", code => complete(code === 0));
+    } catch { resolve(false); }
+  });
+  const taskkill = path.win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+  if (exitedAt() === undefined && await run(taskkill, ["/pid", String(pid), "/T", "/F"])) return true;
+  const exited = exitedAt();
+  if (exited === undefined) {
+    child.kill();
+    return false;
+  }
+  // Windows preserves ParentProcessId after a parent exits. Restrict the walk
+  // to creation times in the original PID's lifetime to avoid following PID reuse.
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$table = @{}",
+    "$visited = @{}",
+    "foreach ($p in (Get-CimInstance Win32_Process)) {",
+    "  if ($p.CreationDate) { $table[[int]$p.ParentProcessId] += @($p) }",
+    "}",
+    "function Stop-Descendants($ownerId, $start, $end) {",
+    "  if ($visited[$ownerId]) { return }",
+    "  $visited[$ownerId] = $true",
+    "  foreach ($p in $table[$ownerId]) {",
+    "    $created = ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds()",
+    "    if ($created -lt $start -or $created -gt $end) { continue }",
+    "    Stop-Descendants ([int]$p.ProcessId) $created ([long]::MaxValue)",
+    "    $live = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue",
+    "    if ($live -and [Math]::Abs(([DateTimeOffset]$live.StartTime).ToUnixTimeMilliseconds() - $created) -le 1) {",
+    "      Stop-Process -InputObject $live -Force -ErrorAction Stop",
+    "      if (!$live.WaitForExit(750)) { throw 'A descendant did not exit' }",
+    "    }",
+    "  }",
+    "}",
+    "Stop-Descendants " + pid + " " + startedAt + " " + exited,
+  ].join("\n");
+  return run(systemPowerShell(), powerShellArgs(script));
 }
 
 function register(owner: string, command: OwnedCommand): () => void {

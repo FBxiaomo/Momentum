@@ -7,6 +7,7 @@ interface PermissionTransitionService {
   stopSandboxPrewarm(sessionId: string): Promise<void>;
   revokeElevatedExecution(sessionId: string): Promise<void>;
   refreshPermissionMcp(sessionId: string): Promise<void>;
+  refreshPermissionTools(sessionId: string): void;
   schedulePermissionToolRebuild(sessionId: string, closingFull?: boolean): void;
 }
 
@@ -38,6 +39,9 @@ async function transition(sessionId: string, data: Partial<SessionCache>, servic
         return { session, cleanup };
       }
       writeClientCache(sessionId, data);
+      if (next !== undefined && normalizePermissionMode(previous) !== normalizePermissionMode(next)) {
+        service.refreshPermissionTools(sessionId);
+      }
       const leavingSandbox = next !== undefined && normalizePermissionMode(previous) === "standard" &&
         ["auto-review", "full"].includes(normalizePermissionMode(next));
       const closingFull = next !== undefined && normalizePermissionMode(previous) === "full" && normalizePermissionMode(next) !== "full";

@@ -27,8 +27,6 @@ import { useTabStore } from "../stores/tab-store";
 import { sessionListActions } from "../stores/session-list-actions";
 import { setSessionNaming } from "../components/SessionAutoNameItem";
 import { useViewerStore, baseName } from "../stores/viewer-store";
-import { useTaskStore, type TaskStatus } from "../stores/task-store";
-import { useProjectStatusStore } from "../stores/project-status-store";
 import { getWorkspaceDir } from "../lib/getWorkspaceDir";
 import { extractDroppedDirectory, hasDraggedFiles, mightContainDirectory } from "../lib/drop-directory";
 import { animateSharedAxis } from "../lib/material-motion";
@@ -177,6 +175,15 @@ export function ProjectPage(): JSX.Element {
 
   const tabs = useTabStore((s) => s.tabs);
   const activeTabId = useTabStore((s) => s.activeTabId);
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  const activeChatProjectId = activeTab?.type === "chat" && !activeTab.isMlin
+    ? activeTab.projectId ?? projectId ?? null
+    : null;
+  useLayoutEffect(() => {
+    // Keep the route fallback until the new workspace has selected its initial tab.
+    if (projectId && loadedProject !== projectId) return;
+    window.electronAPI.project.reportActiveChat(projectId, activeChatProjectId);
+  }, [projectId, loadedProject, activeChatProjectId]);
   /** 当前前台标签页是否就是 Mlin（侧栏高亮 + 未读清零共用） */
   const mlinTabActive = tabs.some((tab) => tab.id === activeTabId && tab.isMlin);
   const squadActive = tabs.some(tab => tab.id === activeTabId && tab.type === "squad");
@@ -199,7 +206,6 @@ export function ProjectPage(): JSX.Element {
     return animateSharedAxis({ viewport, incoming, outgoing, direction: activeTabIndex >= previous.index ? 1 : -1 });
   }, [activeTabId, activeTabIndex, projectExists]);
   const openTab = useTabStore((s) => s.openTab);
-  const closeTab = useTabStore((s) => s.closeTab);
   // 图片查看器挂在这一层（全局唯一）：文件树与聊天里的图片入口都要能打开它，
   // 挂进 ChatPanel 时「没有聊天 tab / 多个聊天 tab」两种情况下会分别失效与重复挂载
   const viewerImage = useViewerStore((s) => s.image);
@@ -254,8 +260,6 @@ export function ProjectPage(): JSX.Element {
     let current = true;
     const ts = useTabStore.getState();
     ts.switchProjectTabs(projectId);
-    useTaskStore.getState().clearTasks();
-    useProjectStatusStore.getState().reset();
     if (projectId) {
       window.electronAPI.project.get(projectId).then((p) => {
         if (!current) return;
@@ -273,8 +277,6 @@ export function ProjectPage(): JSX.Element {
           setProjectName(p.name);
           document.title = `${p.name} — Momentum`;
           if (shouldRememberProject(location.search)) window.electronAPI.settings.setLastProject(projectId);
-          // 加载项目开发状态 + 同步任务（集中式 refreshAll）
-          refreshAll(p.path);
           const params = new URLSearchParams(location.search);
           const urlSessionId = params.get("session");
           const isNewProject = params.get("init") === "1";
@@ -366,23 +368,14 @@ export function ProjectPage(): JSX.Element {
     }
   }, [activeTabId]);
 
-  // Listen for real-time task status updates from set_task_status MCP tool
+  // 任务完成后重新检测项目的启动配置。
   useEffect(() => {
-    const unsub = window.electronAPI.agent.onTaskStatus(({ status, projectPath: eventPath }) => {
-      if (eventPath && projectPath && eventPath !== projectPath) return;
-      if (projectPath) {
-        window.electronAPI.task.read(projectPath).then(function(r) {
-          const ts = useTaskStore.getState();
-          ts.clearTasks();
-          r.tasks.filter(function(t) { return !t.title.includes("{{"); }).forEach(function(t) {
-            ts.addTask({ id: t.id, title: t.title, description: t.description, command: t.command, status: (t.status || "pending") as TaskStatus });
-          });
-          useProjectStatusStore.getState().refreshAll(projectPath);
-          if (status === "done") useProcessStore.getState().detect(projectPath);
-        });
+    if (!projectPath) return;
+    return window.electronAPI.agent.onTaskStatus(({ status, projectPath: eventPath }) => {
+      if (status === "done" && (!eventPath || eventPath === projectPath)) {
+        void useProcessStore.getState().detect(projectPath);
       }
     });
-    return () => unsub();
   }, [projectPath]);
 
   // 项目切换时检测可运行程序（开启软件/打开项目自动检测）
@@ -449,46 +442,13 @@ export function ProjectPage(): JSX.Element {
     ts.openTab({ id: tabId, type: "chat" as const, title: uiText("ui.App.newSession"), titleKey: "ui.App.newSession", projectId, projectPath });
   }, [projectId, projectPath]);
 
-  const handleSessionDelete = useCallback((sessionId: string) => {
-    if (activeSessionId === sessionId) setActiveSessionId(undefined);
-    // Close any tab that holds this session (match by sessionId, not tab id)
-    const tab = tabs.find((t) => t.type === "chat" && t.sessionId === sessionId);
-    if (tab) closeTab(tab.id);
-    if (mlinStatus?.config.primarySessionId === sessionId && window.electronAPI?.mlin?.resetPrimarySession) {
-      void window.electronAPI.mlin.resetPrimarySession().then(setMlinStatus).catch(() => {});
-    }
-  }, [activeSessionId, closeTab, tabs, mlinStatus]);
-
-  // Sync tasks from task.json → taskStore, then refresh button states
-  const refreshAll = useCallback((path?: string) => {
-    const p = path || projectPath;
-    if (!p) return;
-    window.electronAPI.task.read(p).then((r) => {
-      const ts = useTaskStore.getState();
-      const jsonIds = new Set(r.tasks.map((t) => t.id));
-      ts.tasks.forEach((t) => { if (!jsonIds.has(t.id)) ts.updateTask(t.id, { status: "pending" }); });
-      const realTasks = r.tasks.filter((t) => !t.title.includes("{{"));
-      realTasks.forEach((t) => {
-        const existing = ts.tasks.find((x) => x.id === t.id);
-        const newStatus = (t.status || "pending") as TaskStatus;
-        if (existing) {
-          if (existing.status !== newStatus) ts.updateTask(t.id, { status: newStatus });
-        } else {
-          ts.addTask({ id: t.id, title: t.title, description: t.description, command: t.command, status: newStatus });
-        }
-      });
-      // Refresh button states after task sync
-      useProjectStatusStore.getState().refreshAll(p);
-    }).catch((e: unknown) => { console.error("[refreshAll]", e); });
-  }, [projectPath]);
-
   const handleOpenProject = useCallback(async () => {
     const projects = await window.electronAPI.project.list();
     setOpenProjectList(projects);
     setShowOpenProject(true);
   }, []);
 
-  // 删除确认弹窗：项目会移到系统回收站/废纸篓（主进程 shell.trashItem）
+  // 删除确认弹窗：只在应用内注销项目与该项目的对话，磁盘上的项目目录保持原样
   const [deleteTarget, setDeleteTarget] = useState<{ id: string } | null>(null);
   const handleDeleteProject = useCallback((e: React.MouseEvent, projectIdToDelete: string) => {
     e.stopPropagation();
@@ -856,7 +816,6 @@ export function ProjectPage(): JSX.Element {
         onResetMlinPrimary={() => void handleResetMlinPrimary()}
         activeSessionId={activeSessionId}
         sessionRefreshKey={sessionRefreshKey}
-        onSessionDelete={handleSessionDelete}
         onNewSession={handleNewSession}
         mlinUnread={mlinUnread}
         onSelectProject={handleSelectProject}
@@ -953,8 +912,19 @@ export function ProjectPage(): JSX.Element {
           setSessionRefreshKey((value) => value+1);
         }}
         onDeleteProject={(deletedId) => {
+          const tabStore = useTabStore.getState();
+          for (const tab of tabStore.tabs) {
+            if (tab.projectId === deletedId) tabStore.closeTab(tab.id, true);
+          }
           // 只在自己打开的项目被删时换项目；删列表里的其他项目不打断当前会话
           if (deletedId !== projectId) return;
+          const { tabs, activeTabId } = useTabStore.getState();
+          const current = tabs.find(tab => tab.id === activeTabId);
+          if (current?.type === "chat" && current.projectId && current.projectId !== deletedId) {
+            const query = current.sessionId ? `?session=${encodeURIComponent(current.sessionId)}` : "";
+            navigate(`/project/${current.projectId}${query}`);
+            return;
+          }
           void window.electronAPI.project.list().then((list) => {
             if (list[0]) navigate(`/project/${list[0].id}`);
             else navigate("/");
@@ -1145,12 +1115,12 @@ export function ProjectPage(): JSX.Element {
         </Modal>
       )}
 
-      {/* 删除项目确认弹窗：与窗口选择弹窗同风格 */}
+      {/* 删除项目确认弹窗：与窗口选择弹窗同风格。删除只注销应用内记录与该项目的对话，磁盘目录保留。 */}
       {deleteTarget && (
         <Modal overlayClassName="bg-black/40" overlayClose={false} onClose={() => setDeleteTarget(null)}>
           <div className="bg-[var(--modal-fill)] rounded-[var(--radius-lg)] shadow-2xl p-6 w-[400px] flex flex-col gap-4">
             <p className="text-sm text-text-primary font-medium">{uiText("ui.ProjectPage.deleteThisProject")}</p>
-            <p className="text-xs text-text-secondary">{uiText("ui.ProjectPage.moveTo")}{window.electronAPI?.platform === "darwin" ? uiText("ui.ProjectPage.trash") : uiText("ui.ProjectPage.recycleBin")}）</p>
+            <p className="text-xs text-text-secondary">{uiText("ui.ProjectPage.keepFolder")}</p>
             <div className="flex gap-3 justify-end">
               <button
                 className="px-5 py-2 rounded-[var(--radius-lg)] text-text-secondary text-sm hover:bg-surface-hover transition-colors"
@@ -1161,7 +1131,7 @@ export function ProjectPage(): JSX.Element {
                 className="px-5 py-2 rounded-[var(--radius-lg)] bg-danger text-white text-sm hover:opacity-90 transition-opacity font-medium"
                 onClick={confirmDeleteProject}
               >
-                {uiText("ui.AgentTemplateSettings.delete")}</button>
+                {uiText("common.remove")}</button>
             </div>
           </div>
         </Modal>

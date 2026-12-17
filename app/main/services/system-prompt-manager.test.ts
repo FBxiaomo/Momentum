@@ -1,3 +1,4 @@
+import beforeAssembly from "./__fixtures__/prompts-before-assembly.json";
 import beforeFocus from "./__fixtures__/prompts-before-focus.json";
 import fs from "node:fs";
 import os from "node:os";
@@ -308,4 +309,37 @@ it("preserves explicitly customized legacy templates whose text equals a known o
  for(const previous of beforeFocus.templates)expect(manager.getConfiguredTemplates().find(template=>template.id===previous.id)).toMatchObject({prompt:previous.prompt,customized:true});
  const backup=path.join(root,"config-backups",read().migration.backup,"agent-templates.json");expect(fs.readFileSync(backup,"utf8")).toBe(raw);
  vi.resetModules();const reopened=await import("./system-prompt-manager");for(const previous of beforeFocus.templates)expect(reopened.getConfiguredTemplates().find(template=>template.id===previous.id)?.prompt).toBe(previous.prompt);
+});
+
+describe("assembly defaults upgrade", () => {
+  it.each(["pending", "edited", "completed"] as const)("preserves explicit choices (%s)", async state => {
+    const manager = await import("./system-prompt-manager");
+    const defaults = manager.getPromptDefaults();
+    const suffix = state === "edited" ? "\nUSER_EDIT" : "";
+    const personality = beforeAssembly.personality + suffix;
+    const templates = beforeAssembly.templates.map(t => ({ ...t, prompt: t.prompt + suffix, name: "MY_" + t.id }));
+    const modes = defaults.modes.map(m => ({ id: m.id, prompt: "CUSTOM_" + m.id }));
+    write({ version: 2, rolesInJson: true, ...(state === "completed" ? { defaultUpgrade: 1 } : {}),
+      main: { personality, rules: "USER_RULES" }, templates, modes });
+    const raw = fs.readFileSync(file(), "utf8");
+    const check = () => {
+      const config = manager.getConversationConfig();
+      expect(config.main).toMatchObject({ personality: state === "pending" ? defaults.main.personality : personality, rules: "USER_RULES" });
+      expect(config.modes).toMatchObject(modes);
+      for (const t of templates) {
+        const current = defaults.templates.find(item => item.id === t.id)!;
+        expect(manager.getConfiguredTemplates().find(item => item.id === t.id)).toMatchObject({
+          name: t.name, prompt: state === "pending" ? current.prompt : t.prompt, customized: state !== "pending",
+        });
+      }
+    };
+    check();
+    expect(fs.readFileSync(file(), "utf8")).toBe(raw);
+    manager.initializePromptConfiguration();
+    expect(read().defaultUpgrade).toBe(1);
+    check();
+    const saved = fs.readFileSync(file(), "utf8");
+    manager.initializePromptConfiguration();
+    expect(fs.readFileSync(file(), "utf8")).toBe(saved);
+  });
 });

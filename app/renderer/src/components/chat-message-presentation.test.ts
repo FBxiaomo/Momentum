@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createTimelineSelector, startsMessageIdentity } from "./chat-message-presentation";
-import type { ChatMessage } from "./chat-utils";
+import { mergeContinuationText, createTimelineSelector, startsMessageIdentity } from "./chat-message-presentation";
+import { mapSessionMessages, type ChatMessage } from "./chat-utils";
 
 const ai = (id: number, patch: Partial<ChatMessage> = {}): ChatMessage => ({
   id, role: "ai", timestamp: id, entries: [{ kind: "text", text: "reply", timestamp: id }], ...patch,
@@ -71,4 +71,36 @@ describe("message identity presentation", () => {
     expect(messageIdentityStarts([ai(1), ai(2, { [flag]: true }), ai(3)]))
       .toEqual([true, true, true]);
   });
+});
+
+it("projects repeated continuation prose without altering raw entries or crossing real boundaries", () => {
+  const before = ai(2, { entryId: "source", model: "a", turnOutcome: "cancelled" });
+  const next = ai(3, { model: "b", continuationOfTurnId: "source", turnOutcome: "cancelled" });
+  const after = ai(4, { model: "c", continuationOfTurnId: "source" });
+  expect(startsMessageIdentity([before, next], 1)).toBe(false);
+  const projection = mergeContinuationText([before, next, after]);
+  expect(projection).toHaveLength(1);
+  expect(mergeContinuationText([before, next, after])[0]).toBe(projection[0]);
+  expect(projection[0]).toMatchObject({ id: 4, continuationDisplayId: 2, continuationPrefix: "replyreply",
+    entries: [{ text: "replyreplyreply" }] });
+  expect(before.entries?.[0]).toHaveProperty("text", "reply");
+  expect(mergeContinuationText([before, user(5), after])).toHaveLength(3);
+  expect(mergeContinuationText([before, { ...after, forwarded: true }])).toHaveLength(2);
+  expect(mergeContinuationText([before, { ...after, continuationOfTurnId: "unknown" }])).toHaveLength(2);
+});
+
+it("restores the clean display from hidden signals and a temporary id after switching models", () => {
+  const history = mapSessionMessages([
+    { type: "user", message: { content: "任务" } },
+    { type: "assistant", uuid: "first", message: { stopReason: "aborted", model: "a",
+      content: [{ type: "text", text: "我先" }] } },
+    { type: "user", message: { hidden: true, content: "hidden" } },
+    { type: "user", message: { details: { synthetic: true }, content: "synthetic" } },
+    { type: "assistant", uuid: "second", message: { continuationOfTurnId: "12345", model: "b",
+      stopReason: "stop", content: [{ type: "text", text: "检查。" }] } },
+  ]);
+  expect(history).toHaveLength(3);
+  const view = mergeContinuationText(history);
+  expect(view).toHaveLength(2);
+  expect(view[1]).toMatchObject({ model: "b", entries: [{ text: "我先检查。" }] });
 });

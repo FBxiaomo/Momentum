@@ -2,6 +2,7 @@ import { readGlowEffect } from "../../shared/glow-effect";
 import { parseMemorySettings, type MemorySettings } from "../../shared/memory";
 import type {ProjectRuleOwnership} from "./project-rule-files";
 import { parseNativeAiSettings, type NativeAiSettings } from "../../shared/native-ai";
+import { readNotificationSound, readNotificationTurnMode, type NotificationSound, type NotificationTurnMode } from "../../shared/notifications";
 import fs from "fs";
 import { normalizeUiLanguage, type UiLanguage } from "../../shared/i18n/locale";
 import path from "path";
@@ -59,6 +60,14 @@ export interface Settings {
   memory?: MemorySettings;
   /** 发现外部生态 skill 目录（~/.claude/skills、<p>/.github/skills 等，只读发现，默认开启） */
   importExternalSkills?: boolean;
+  /** 轮次完成通知时机：始终 / 仅在窗口未聚焦时 / 关闭 */
+  notificationTurnComplete?: NotificationTurnMode;
+  /** 扩展需要用户批准工具或命令时提醒 */
+  notificationPermission?: boolean;
+  /** Agent 提问或等待补充信息时提醒 */
+  notificationQuestion?: boolean;
+  /** 通知提示音音色（none = 不播放） */
+  notificationSound?: NotificationSound;
   lastProjectId?: string;
   setupComplete?: boolean;
   contextThreshold?: number;
@@ -351,6 +360,10 @@ export class Store {
       manageSkillEnabled: emData.manageSkillEnabled as boolean | undefined,
         memory: parseMemorySettings(emData.memory),
       importExternalSkills: emData.importExternalSkills as boolean | undefined,
+      notificationTurnComplete: readNotificationTurnMode(emData.notificationTurnComplete),
+      notificationPermission: (emData.notificationPermission as boolean) ?? true,
+      notificationQuestion: (emData.notificationQuestion as boolean) ?? true,
+      notificationSound: readNotificationSound(emData.notificationSound),
       setupComplete: emData.setupComplete as boolean | undefined,
       lastProjectId: emData.lastProjectId as string | undefined,
       contextThreshold: (emData.contextThreshold as number) ?? EM_DEFAULTS.contextThreshold,

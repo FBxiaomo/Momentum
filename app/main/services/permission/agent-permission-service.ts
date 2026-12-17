@@ -15,6 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   canonicalPolicyPath,
+  createPolicyPathResolver,
   isStandardWritableTarget,
   isWithin,
   pathHitsAny,
@@ -28,6 +29,7 @@ import { emHome } from "../../utils/paths";
 import { bindExecutionOwner, createExecutionContext, isPermissionModeTightening, normalizePermissionMode, type ExecutionContext } from "./execution-context";
 import { isSensitiveFile, needsCommandReview, needsMcpReview } from "./auto-review-risk";
 import { autoReviewService, reviewBudgetExhausted } from "./auto-review";
+import { activeToolMetrics, measure } from "../performance-metrics";
 
 type PermissionBehavior = "allow" | "deny";
 type PermissionUpdateDestination = "userSettings" | "projectSettings" | "localSettings" | "session" | "cliArg";
@@ -91,6 +93,7 @@ export class AgentPermissionService {
       const sid = resolveSessionId ? resolveSessionId(sessionId) : sessionId;
       turn?.guard();
       const mode = turn?.mode ?? normalizeMode(readCache(sid)?.permissionMode);
+      const resolvePath = createPolicyPathResolver();
       const currentMode = () => normalizeMode(readCache(resolveSessionId?.(sessionId) ?? sessionId)?.permissionMode);
       const assertExecutionCanStart = () => {
         if (turn) return turn.guard();
@@ -120,7 +123,8 @@ export class AgentPermissionService {
         const approved = (): PermissionResult => ({
           behavior: "allow", updatedInput: input,
           ...(execute ? {
-            executionPolicy: bindExecutionOwner(createExecutionContext(cwd, mode), sid),
+            executionPolicy: measure(activeToolMetrics.getStore(), "environmentBuildMs",
+              () => bindExecutionOwner(createExecutionContext(cwd, mode), sid)),
             assertExecutionCanStart,
           } : {}),
         });
@@ -129,7 +133,7 @@ export class AgentPermissionService {
         const detail = risks.map(risk => risk.detail + "（" + risk.target + "）").join("、");
         const decision = await autoReviewService.decide({
           sessionId: sid, toolName, rule, operation, target, detail, input, cwd, mode,
-        }, turn && { userGoal: turn.userGoal });
+        }, turn && { userGoal: turn.userGoal }, options.toolUseID);
         if (decision.allow) {
           turn?.guard();
           if (options.signal.aborted || (!turn && isPermissionModeTightening(mode, currentMode()))) {
@@ -168,7 +172,7 @@ export class AgentPermissionService {
       // A project session's permission mode is not authority over the private approval store.
       const privateRoots=[...privateMlinControlPaths(), path.join(emHome(), "squad")];
       for(const p of explicitPaths) {
-        if(pathHitsAny(p,privateRoots,cwd)) return deny("core.credential_read","read",p,"Mlin 和 Squad 私人记录不向项目工具开放。");
+        if(pathHitsAny(p,privateRoots,cwd,resolvePath)) return deny("core.credential_read","read",p,"Mlin 和 Squad 私人记录不向项目工具开放。");
       }
 
       // 只读档使用纯读白名单，未知工具默认拒绝；不能靠“新增危险工具时记得补黑名单”。
@@ -177,7 +181,7 @@ export class AgentPermissionService {
         const blocked = readonlyDenyReason(name, input);
         if (blocked) return deny("readonly.blocked", blocked.operation, name, blocked.detail);
         for (const requested of explicitPaths) {
-          if (pathHitsAny(requested, protectedCredentialPaths(), cwd)) {
+          if (pathHitsAny(requested, protectedCredentialPaths(), cwd, resolvePath)) {
             return deny("core.credential_read", "read", requested, "只读模式也不读取高度敏感凭据（内容会进入模型上下文）");
           }
         }
@@ -186,7 +190,7 @@ export class AgentPermissionService {
 
       if (mode === "auto-review" && (isReadTool(name) || isWriteTool(name) || name.startsWith("mcp__") || name === "read_mcp_resource")) {
         for (const requested of explicitPaths) {
-          const target = canonicalPolicyPath(requested, cwd);
+          const target = resolvePath(requested, cwd);
           if (isSensitiveFile(target)) escalate("review.sensitive_file", isReadTool(name) ? "read" : "access", target, "访问可能含有凭据的文件");
         }
       }
@@ -195,7 +199,7 @@ export class AgentPermissionService {
         // 标准档拒绝凭据读取，自动审查档交给独立审查器。
         if (mode !== "full") {
           for (const requested of explicitPaths) {
-            if (pathHitsAny(requested, protectedCredentialPaths(), cwd)) {
+            if (pathHitsAny(requested, protectedCredentialPaths(), cwd, resolvePath)) {
               const gate = escalate("core.credential_read", "read", requested, "读取高度敏感凭据");
               if (gate) return gate;
             }
@@ -207,12 +211,12 @@ export class AgentPermissionService {
       if (isWriteTool(name)) {
         const protectedTargets = protectedTargetsForMode(mode, cwd);
         for (const requested of explicitPaths) {
-          const target = canonicalPolicyPath(requested, cwd);
-          if (pathHitsAny(target, protectedTargets, cwd)) {
+          const target = resolvePath(requested, cwd);
+          if (pathHitsAny(target, protectedTargets, cwd, resolvePath)) {
             return deny("core.protected_write", "write", target, "修改系统核心、原始设备或持久化执行配置（完全访问也不允许）");
           }
           // 普通会话的开发运行区还包含系统临时目录。群聊文件工具只把明确选中的目录视为工作区。
-          if (mode !== "full" && !(turn ? isWithin(cwd, target) : isStandardWritableTarget(cwd, target))) {
+          if (mode !== "full" && !(turn ? isWithin(cwd, target) : isStandardWritableTarget(cwd, target, resolvePath))) {
             const gate = escalate("standard.write_scope", "write", target, "写入工作区外文件");
             if (gate) return gate;
           }
@@ -238,7 +242,7 @@ export class AgentPermissionService {
         const targets = collectCommandTargets(inspected);
         for(const raw of [...targets.reads,...targets.writes,...targets.destructive]) {
           const token=cleanTarget(raw);
-          if(token && pathHitsAny(canonicalCommandPath(token,cwd),privateRoots,cwd)) return deny("core.credential_read","execute",token,"Mlin 和 Squad 私人记录不向项目工具开放。");
+          if(token && pathHitsAny(canonicalCommandPath(token,cwd,resolvePath),privateRoots,cwd,resolvePath)) return deny("core.credential_read","execute",token,"Mlin 和 Squad 私人记录不向项目工具开放。");
         }
         if (!command.trim()) return decide();
         if (isSystemMutationCommand(command)) {
@@ -249,21 +253,21 @@ export class AgentPermissionService {
           return deny("core.privileged_operation", "execute", unsafeScript, "执行包含提权或系统控制命令的本地脚本（完全访问也不允许）");
         }
         // 先拒绝受保护目标，再收集需要审批的风险。
-        const protectedTarget = findProtectedWriteTarget(inspected, cwd, mode);
+        const protectedTarget = findProtectedWriteTarget(inspected, cwd, mode, resolvePath);
         if (protectedTarget) {
           return deny("core.protected_write", "write", protectedTarget, "写入系统核心、原始设备或持久化执行配置（不可放开）");
         }
-        const outOfScope = mode !== "full" ? findOutOfScopeWriteTarget(inspected, cwd) : null;
+        const outOfScope = mode !== "full" ? findOutOfScopeWriteTarget(inspected, cwd, resolvePath) : null;
         if (outOfScope) {
           const gate = escalate("standard.write_scope", "write", outOfScope, "写入工作区与开发运行区之外");
           if (gate) return gate;
         }
-        const secretRead = mode !== "full" ? findProtectedReadTarget(inspected, cwd) : null;
+        const secretRead = mode !== "full" ? findProtectedReadTarget(inspected, cwd, resolvePath) : null;
         if (secretRead) {
           const gate = escalate("core.credential_read", "read", secretRead, "读取高度敏感凭据");
           if (gate) return gate;
         }
-        if (mode === "auto-review" && needsCommandReview(command)) {
+        if (mode === "auto-review" && needsCommandReview(command, name, cwd, resolvePath)) {
           escalate("review.command", "execute", firstCommand(command), "命令可能修改数据、执行脚本或向外部发送信息");
         }
         if (!usesWindowsMxc(process.platform, mode) && !isSandboxBypassedForMode(mode)) {
@@ -280,15 +284,15 @@ export class AgentPermissionService {
         const readLike = /(?:read|get|list|search|find|fetch|download)/.test(name);
         const protectedTargets = protectedTargetsForMode(mode, cwd);
         for (const requested of explicitPaths) {
-          const target = canonicalPolicyPath(requested, cwd);
-          if (readLike && mode !== "full" && pathHitsAny(target, protectedCredentialPaths(), cwd)) {
+          const target = resolvePath(requested, cwd);
+          if (readLike && mode !== "full" && pathHitsAny(target, protectedCredentialPaths(), cwd, resolvePath)) {
             const gate = escalate("core.credential_read", "read", target, "读取高度敏感凭据");
             if (gate) return gate;
           }
-          if (writeLike && pathHitsAny(target, protectedTargets, cwd)) {
+          if (writeLike && pathHitsAny(target, protectedTargets, cwd, resolvePath)) {
             return deny("core.protected_write", "write", target, "修改系统核心、原始设备或持久化执行配置（完全访问也不允许）");
           }
-          if (writeLike && mode !== "full" && !isStandardWritableTarget(cwd, target)) {
+          if (writeLike && mode !== "full" && !isStandardWritableTarget(cwd, target, resolvePath)) {
             const gate = escalate("standard.write_scope", "write", target, "写入工作区外文件");
             if (gate) return gate;
           }
@@ -846,8 +850,9 @@ function cleanTarget(raw: string): string | null {
  * 命中**保护面**（系统核心 / 原始设备 / 持久化执行配置；标准模式另含凭据与 Momentum 状态）的写目标。
  * 保护面按模式取，见 `protectedTargetsForMode`。
  */
-export function findProtectedWriteTarget(command: string, cwd: string, mode: PermissionMode = "standard"): string | null {
+export function findProtectedWriteTarget(command: string, cwd: string, mode: PermissionMode = "standard", resolve = canonicalPolicyPath): string | null {
   const { writes, destructive } = collectCommandTargets(command);
+  if (!writes.length && !destructive.length) return null;
   const protectedRoots = protectedTargetsForMode(mode, cwd);
   const home = os.homedir();
   // 写目标 + 会被搬走的目标一起过。只查写目标的话，`mv <保护目录> <任意位置>` 是"合法的"，
@@ -855,10 +860,10 @@ export function findProtectedWriteTarget(command: string, cwd: string, mode: Per
   for (const raw of [...writes, ...destructive]) {
     const token = cleanTarget(raw);
     if (!token) continue;
-    const absolute = canonicalCommandPath(token, cwd);
+    const absolute = canonicalCommandPath(token, cwd, resolve);
     // 根目录与 home 本身不算"保护面的子路径"，但整棵删除同样是灾难，单独拦
     if (absolute === "/" || absolute === home) return absolute;
-    if (pathHitsAny(absolute, protectedRoots, cwd)) return absolute;
+    if (pathHitsAny(absolute, protectedRoots, cwd, resolve)) return absolute;
   }
   return null;
 }
@@ -895,19 +900,19 @@ function msysPathToWindows(token: string): string | null {
 }
 
 /** 命令里写的路径 → 真实落点（Windows 走 MSYS 映射，其余平台就是普通规范化）。 */
-function canonicalCommandPath(token: string, cwd: string): string {
+function canonicalCommandPath(token: string, cwd: string, resolve: typeof canonicalPolicyPath): string {
   if (process.platform === "win32") {
     const windows = msysPathToWindows(token);
     if (windows) return windows;
   }
-  return canonicalPolicyPath(token, cwd);
+  return resolve(token, cwd);
 }
 
 /**
  * 标准模式下**越界**的写目标（原由沙盒的 allowWrite「只放工作区与运行区」承担）。
  * 设备文件不算越界（`> /dev/null` 是最常见的一条；裸设备已由保护面先拦）。
  */
-export function findOutOfScopeWriteTarget(command: string, cwd: string): string | null {
+export function findOutOfScopeWriteTarget(command: string, cwd: string, resolve = canonicalPolicyPath): string | null {
   const { writes } = collectCommandTargets(command);
   for (const raw of writes) {
     const token = cleanTarget(raw);
@@ -916,9 +921,9 @@ export function findOutOfScopeWriteTarget(command: string, cwd: string): string 
     // `C:\dev\null`，后面的 startsWith("/dev/") 永远命中不了——于是 Git Bash 里最常见的
     // `cmd > /dev/null` 被判成"写入工作区外"而拦下（Windows 开发者的高频动作）。
     if (token.startsWith("/dev/")) continue;
-    const absolute = canonicalCommandPath(token, cwd);
+    const absolute = canonicalCommandPath(token, cwd, resolve);
     if (absolute === "/dev" || absolute.startsWith("/dev/")) continue;
-    if (!isStandardWritableTarget(cwd, absolute)) return absolute;
+    if (!isStandardWritableTarget(cwd, absolute, resolve)) return absolute;
   }
   return null;
 }
@@ -934,14 +939,14 @@ export function findOutOfScopeWriteTarget(command: string, cwd: string): string 
  * 已知缺口：`cd ~ && cat .ssh/id_rsa` 这类**相对路径**不判（凭据都在 home，cwd 在项目内时碰不到；
  * 只有先 cd 出去才可能，属启发式的固有边界）。
  */
-export function findProtectedReadTarget(command: string, cwd: string): string | null {
+export function findProtectedReadTarget(command: string, cwd: string, resolve = canonicalPolicyPath): string | null {
   const { reads } = collectCommandTargets(command);
   const credentials = protectedCredentialPaths();
   for (const raw of reads) {
     const token = cleanTarget(raw);
     if (!token || !/^(?:\/|~|\.\.?[\\/]|[A-Za-z]:[\\/]|\\\\)/.test(token)) continue;
-    const absolute = canonicalCommandPath(token, cwd);
-    if (pathHitsAny(absolute, credentials, cwd)) return absolute;
+    const absolute = canonicalCommandPath(token, cwd, resolve);
+    if (pathHitsAny(absolute, credentials, cwd, resolve)) return absolute;
   }
   return null;
 }

@@ -369,14 +369,16 @@ function windowsVolumeMetadataPaths(roots: readonly string[], platform: NodeJS.P
   ] : []);
 }
 
-/** 规范化用于策略提前判定；真实强制边界仍由 OS 沙盒负责。 */
-export function canonicalPolicyPath(input: string, cwd: string): string {
+function absolutePolicyPath(input: string, cwd: string): string {
   let expanded = input.trim();
   if (expanded === "~") expanded = os.homedir();
   else if (expanded.startsWith("~/") || expanded.startsWith("~\\")) {
     expanded = path.join(os.homedir(), expanded.slice(2));
   }
-  const absolute = path.resolve(cwd, expanded);
+  return path.resolve(cwd, expanded);
+}
+
+function resolvePolicyPath(absolute: string): string {
   let cursor = absolute;
   const suffix: string[] = [];
   while (!fs.existsSync(cursor)) {
@@ -392,25 +394,43 @@ export function canonicalPolicyPath(input: string, cwd: string): string {
   }
 }
 
+/** 规范化用于策略提前判定；真实强制边界仍由 OS 沙盒负责。 */
+export function canonicalPolicyPath(input: string, cwd: string): string {
+  return resolvePolicyPath(absolutePolicyPath(input, cwd));
+}
+
+/** Share filesystem lookups within one synchronous decision only. */
+export function createPolicyPathResolver(): typeof canonicalPolicyPath {
+  const seen = new Map<string, string>();
+  return (input, cwd) => {
+    const absolute = absolutePolicyPath(input, cwd);
+    const cached = seen.get(absolute);
+    if (cached !== undefined) return cached;
+    const target = resolvePolicyPath(absolute);
+    seen.set(absolute, target);
+    return target;
+  };
+}
+
 export function isWithin(root: string, candidate: string): boolean {
   const rel = path.relative(root, candidate);
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-export function pathHitsAny(candidate: string, roots: readonly string[], cwd: string): boolean {
-  const target = canonicalPolicyPath(candidate, cwd);
-  return roots.some((root) => isWithin(canonicalPolicyPath(root, cwd), target));
+export function pathHitsAny(candidate: string, roots: readonly string[], cwd: string, resolve = canonicalPolicyPath): boolean {
+  const target = resolve(candidate, cwd);
+  return roots.some((root) => isWithin(resolve(root, cwd), target));
 }
 
 /**
  * 完整访问（standard / readonly）档的可写目标判定。
  * 与沙盒的 `allowWrite` 同源（`standardWriteRoots`）——两处必须一致，否则同一操作两套语义。
  */
-export function isStandardWritableTarget(cwd: string, candidate: string): boolean {
-  const workspace = canonicalPolicyPath(cwd, cwd);
-  const target = canonicalPolicyPath(candidate, cwd);
-  const runtime = canonicalPolicyPath(developmentRuntimeFor(workspace).root, workspace);
-  return standardWriteRoots(workspace, runtime).some((root) => isWithin(canonicalPolicyPath(root, cwd), target));
+export function isStandardWritableTarget(cwd: string, candidate: string, resolve = canonicalPolicyPath): boolean {
+  const workspace = resolve(cwd, cwd);
+  const target = resolve(candidate, cwd);
+  const runtime = resolve(developmentRuntimeFor(workspace).root, workspace);
+  return standardWriteRoots(workspace, runtime).some((root) => isWithin(resolve(root, cwd), target));
 }
 
 export const accessPolicyInternals = { filesystemRoots, windowsDriveRoots, windowsVolumeMetadataPaths, windowsSandboxSystemWriteDenies };

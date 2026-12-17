@@ -241,7 +241,7 @@ describe("phase and terminal metadata", () => {
     ]);
     const turn = buildTurnPresentations(messages, false).get(1)!;
     expect(turn.interrupted).toBe(true);
-    expect(turn.preserveSegments).toBe(true);
+    expect(turn.preserveSegments).toBe(false);
     expect(turn.finalEntries.size).toBe(0);
   });
   it("does not lose an empty error ending when loading history", () => {
@@ -346,5 +346,33 @@ describe("identity timing independent of disclosure", () => {
   });
   it("preserves unknown historical durations without inventing zero", () => {
     expect(buildTurnTimings([question, ai(2, [text("answer")])], false).get(1)?.durationMs).toBeUndefined();
+  });
+});
+
+describe("hidden continuation ownership", () => {
+  const partial = ai(2, [text("我先", "final_answer")], {
+    model: "a", entryId: "original", stopReason: "aborted", turnOutcome: "cancelled",
+  });
+  it("reuses only the matched assistant clock while waiting, then selects the new conclusion", () => {
+    const select = createPresentationSelector();
+    const before = [question, partial];
+    expect(select(before, true, "another").turnTimings.get(1)?.active).toBe(false);
+    const waiting = select(before, true, "original").turnPresentations.get(1)!;
+    expect(waiting.active).toBe(true);
+    const next = ai(3, [text("查看结果")], { model: "b", continuationOfTurnId: "original" });
+    const done = select([...before, next], false);
+    expect(done.turnPresentations.get(2)?.key).toBe(waiting.key);
+    expect(done.turnTimings.get(1)).toBe(done.turnTimings.get(2));
+    expect(done.finalAnswerEntries.get(2)).toEqual(next.entries);
+    expect(done.finalAnswerEntries.has(1)).toBe(false);
+    const separate = select([...before, { ...question, id: 4 }, next], false);
+    expect(separate.turnTimings.get(1)).not.toBe(separate.turnTimings.get(3));
+  });
+  it("keeps tool steps and repeated resumes in the same group", () => {
+    const second = ai(3, [text("progress")], { continuationOfTurnId: "original", stopReason: "toolUse" });
+    const third = ai(4, [text("working")], { turnOutcome: "cancelled", stopReason: "aborted" });
+    const fourth = ai(5, [text("done")], { continuationOfTurnId: "original" });
+    const rows = [question, partial, second, third, fourth];
+    expect(buildTurnPresentations(rows, false).get(1)?.indices).toEqual([1, 2, 3, 4]);
   });
 });

@@ -5,7 +5,7 @@ const draft = (text: string) => ({ text, prompt: text, attaches: [] });
 
 it("uses message identity for edits and removals and reserves remaining messages in order", () => {
   const queue = new ChatMessageQueue();
-  const first = queue.add("chat", "/project", draft("same text"));
+  const first = queue.add("chat", "/project", draft("same text"), "optimistic-id");
   const second = queue.add("chat", "/project", draft("same text"));
   const third = queue.add("chat", "/project", draft("third"));
   queue.add("elsewhere", "/project", draft("separate"));
@@ -13,6 +13,7 @@ it("uses message identity for edits and removals and reserves remaining messages
   expect(queue.take("chat", second.id)).toBe(second);
   expect(queue.take("chat", second.id)).toBeUndefined();
   expect(queue.reserve("chat")).toBe(first);
+  expect(queue.list("chat").map(item => item.id)).toEqual(["optimistic-id", third.id]);
   expect(queue.take("chat", first.id)).toBeUndefined();
   expect(queue.reserve("chat", third.id)).toBeUndefined();
   expect(queue.settle("chat", first, false)).toBe(true);

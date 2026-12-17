@@ -1,4 +1,6 @@
+import { matchesContinuation } from "./chat-message-presentation";
 import { hasVisibleProcessFailure } from "./execution-process-model";
+import { collectDeliveries, type DeliveryRow } from "./chat-delivery";
 import { uiI18n } from "../lib/i18n";
 import type { ChatMessage } from "./chat-utils";
 import type { StreamEntry } from "./StreamPanel";
@@ -14,6 +16,7 @@ export interface TurnPresentation {
   interrupted?: boolean;
   /** Interrupted/no-final executions retain their original interleaved presentation. */
   preserveSegments?: boolean;
+  hasModelChange?: boolean;
 }
 
 /** Explicit markers survive reloads. Legacy notifications split only after a terminal reply. */
@@ -42,7 +45,8 @@ function executionGroups(messages: readonly ChatMessage[]): Array<{ start?: Chat
       previousAi = undefined;
     } else if (message.role === "ai") {
       // Completed runs may be followed by automatic output without a visible trigger.
-      if (previousAi?.turnOutcome !== undefined) {
+      if (previousAi?.turnOutcome !== undefined && !(message.continuationOfTurnId &&
+          group.indices.some(i => matchesContinuation(messages[i]!, message.continuationOfTurnId)))) {
         groups.push(group);
         group = { indices: [] };
       }
@@ -70,7 +74,7 @@ function groupIsTerminal(messages: readonly ChatMessage[], indices: readonly num
 }
 
 /** User/system-triggered segments stay in one execution through settlement and history reload. */
-function presentationGroups(messages: readonly ChatMessage[], busy: boolean): Array<{ start?: ChatMessage; indices: number[]; active: boolean }> {
+function presentationGroups(messages: readonly ChatMessage[], busy: boolean, resumingTurnId?: string): Array<{ start?: ChatMessage; indices: number[]; active: boolean }> {
   const groups: Array<{ start?: ChatMessage; indices: number[] }> = [];
   for (const group of executionGroups(messages)) {
     const previous = groups.at(-1);
@@ -78,21 +82,28 @@ function presentationGroups(messages: readonly ChatMessage[], busy: boolean): Ar
     else groups.push(group);
   }
   return groups.map((group, index) => ({ ...group,
-    active: index === groups.length - 1 && groupIsActive(messages, group.indices, busy),
+    active: index === groups.length - 1 && (groupIsActive(messages, group.indices, busy) ||
+      (busy && !!resumingTurnId && group.indices.some(i => matchesContinuation(messages[i]!, resumingTurnId)))),
   }));
 }
 
 /** A finished model/tool step alone is not an authoritative conclusion. */
-function selectFinalEntries(messages: readonly ChatMessage[], indices: number[], active: boolean): Map<number, StreamEntry[]> {
+function selectFinalEntries(messages: readonly ChatMessage[], indices: number[], lastAi: number, interrupted: boolean): Map<number, StreamEntry[]> {
   const result = new Map<number, StreamEntry[]>();
-  const lastAi = [...indices].reverse().find(i => messages[i]!.role === 'ai');
-  if (active || lastAi === undefined) return result;
   const last = messages[lastAi]!;
-  const interrupted = last.turnOutcome ? last.turnOutcome === 'cancelled' : last.stopReason === 'aborted';
   const terminal = (!last.stopReason || last.stopReason === 'stop') &&
     (last.turnOutcome === 'completed' || (!last.streaming && last.stopReason === 'stop'));
   if (!interrupted && (!terminal || (last.turnOutcome && last.turnOutcome !== 'completed'))) return result;
-  const taggedIndex = [...indices].reverse().find(i => messages[i]!.entries?.some(e => e.kind === 'text' && e.phase === 'final_answer'));
+  // A tagged fragment from the aborted request must not hide the resumed answer.
+  let taggedIndex: number | undefined;
+  for (let n = indices.length - 1; n >= 0; n--) {
+    const i = indices[n]!;
+    if (messages[i]!.entries?.some(e => e.kind === "text" && e.phase === "final_answer")) {
+      taggedIndex = i;
+      break;
+    }
+    if (messages[i]!.continuationOfTurnId) break;
+  }
   // Only the latest conclusion stays outside the unified completed process.
   const finalIndex = taggedIndex ?? lastAi;
   for (const index of indices) {
@@ -135,8 +146,9 @@ export function buildTurnPresentations(messages: readonly ChatMessage[], busy: b
 }
 
 /** 一次划分执行轮次，让用时、结论、过程折叠使用同一份边界和条目。 */
-export function buildChatPresentation(messages: readonly ChatMessage[], busy: boolean) {
+export function buildChatPresentation(messages: readonly ChatMessage[], busy: boolean, resumingTurnId?: string) {
   const turnTimings = new Map<number, TurnTiming>();
+  const deliveries = new Map<number, DeliveryRow>();
   const finalAnswerEntries = new Map<number, StreamEntry[]>();
   const result = new Map<number, TurnPresentation>();
   const finish = (indices: number[], userStart: ChatMessage | undefined, active: boolean) => {
@@ -149,29 +161,36 @@ export function buildChatPresentation(messages: readonly ChatMessage[], busy: bo
     const durationMs = active ? undefined : turnDuration(messages, first, lastAi, userStart);
     const timing = { first, startedAt: messageTime(userStart ?? messages[first]!), durationMs, active };
     for (const index of indices) if (messages[index]!.role === "ai") turnTimings.set(index, timing);
-    const finalEntries = selectFinalEntries(messages, indices, active);
-    for (const [index, entries] of finalEntries) finalAnswerEntries.set(index, entries);
     const last = messages[lastAi]!;
+    // Shutdown can leave a saved tool step without a terminal assistant message.
+    const restoredInterruption = !active && last.fromHistory && !last.turnOutcome &&
+      (last.stopReason === "aborted" || last.stopReason === "toolUse" || last.stopReason === "pending");
+    const interrupted = !!restoredInterruption || (last.turnOutcome ? last.turnOutcome === "cancelled" : last.stopReason === "aborted");
+    const finalEntries = active ? new Map<number, StreamEntry[]>() : selectFinalEntries(messages, indices, lastAi, interrupted);
+    for (const [index, entries] of finalEntries) finalAnswerEntries.set(index, entries);
+    collectDeliveries(deliveries, messages, indices, userStart?.text, finalEntries, active || interrupted);
     if (active) {
-      const turn = { key: String(messages[first]!.id), first, last: lastAi, indices, finalEntries, active: true };
+      const turn = { key: String(messages[first]!.continuationDisplayId ?? messages[first]!.id), first, last: lastAi, indices, finalEntries, active: true };
       for (const i of indices) result.set(i, turn);
       return;
     }
-    const interrupted = last.turnOutcome ? last.turnOutcome === "cancelled" : last.stopReason === "aborted";
     const terminal = (!last.stopReason || last.stopReason === "stop") && (last.turnOutcome === "completed" || (!last.streaming && last.stopReason === "stop"));
-    if (!interrupted && ((last.turnOutcome && last.turnOutcome !== "completed") || !terminal)) return;
+    const hasModelChange = indices.some(i => messages[i]!.entries?.some(entry => entry.kind === "model_change"));
+    if (!hasModelChange && !interrupted && ((last.turnOutcome && last.turnOutcome !== "completed") || !terminal)) return;
     if (indices.some(i => {
       const m = messages[i]!;
       return m.agentRole || m.forwarded || m.outOfContext || m.imageStripped;
     })) return;
-    const hasProcess = indices.some(i => messages[i]!.customType || (messages[i]!.entries ?? []).some(e => !finalEntries.get(i)?.includes(e)));
-    if (!hasProcess) return;
+    if (!indices.some(i => messages[i]!.customType || (messages[i]!.entries ?? []).some(e => !finalEntries.get(i)?.includes(e)))) return;
     // Missing tool results stay explicit as unfinished records inside the replay.
-    const turn = { key: String(messages[first]!.id), first, last: indices.at(-1)!, indices, finalEntries, durationMs, interrupted, preserveSegments: finalEntries.size === 0 };
+    const turn = { key: String(messages[first]!.continuationDisplayId ?? messages[first]!.id), first, last: indices.at(-1)!, indices, finalEntries, durationMs, interrupted,
+      ...(hasModelChange ? { hasModelChange } : {}),
+      preserveSegments: !restoredInterruption && finalEntries.size === 0 &&
+        (!hasModelChange || indices.some(i => messages[i]!.entries?.some(entry => entry.kind === "text"))) };
     for (const i of indices) result.set(i, turn);
   };
-  for (const group of presentationGroups(messages, busy)) finish(group.indices, group.start, group.active);
-  return { turnTimings, turnPresentations: result, finalAnswerEntries };
+  for (const group of presentationGroups(messages, busy, resumingTurnId)) finish(group.indices, group.start, group.active);
+  return { turnTimings, turnPresentations: result, finalAnswerEntries, deliveries };
 }
 
 /** An active turn has no final entries. Its text may change without invalidating
@@ -179,26 +198,28 @@ export function buildChatPresentation(messages: readonly ChatMessage[], busy: bo
 export function createPresentationSelector() {
   let previous: readonly ChatMessage[] | undefined;
   let presentation: ReturnType<typeof buildChatPresentation> | undefined;
-  return (messages: readonly ChatMessage[], busy: boolean) => {
+  return (messages: readonly ChatMessage[], busy: boolean, resumingTurnId?: string) => {
     const tail = messages.at(-1);
     const old = previous?.at(-1);
     const end = messages.length - 1;
     if (busy && presentation?.turnPresentations.get(end)?.active && previous?.length === messages.length &&
         tail?.role === "ai" && old?.role === "ai" && old.streaming && tail.streaming &&
-        tail.id === old.id && tail.timestamp === old.timestamp && tail.piTs === old.piTs &&
+        tail.id === old.id && tail.continuationOfTurnId === old.continuationOfTurnId && tail.timestamp === old.timestamp && tail.piTs === old.piTs &&
         !tail.turnOutcome && !tail.stopReason && messages.every((row, i) => i === end || previous![i] === row)) {
       previous = messages;
       return presentation;
     }
     previous = messages;
-    presentation = buildChatPresentation(messages, busy);
+    presentation = buildChatPresentation(messages, busy, resumingTurnId);
     return presentation;
   };
 }
 
 /** Mlin 顶部已表达思考状态。只有可回看的操作、说明或中断才需要过程入口。 */
 export function hasMlinReplay(messages: readonly ChatMessage[], turn: TurnPresentation): boolean {
-  if (turn.active || turn.preserveSegments) return false;
+  if (turn.active) return false;
+  if (turn.preserveSegments) return false;
+  if (turn.hasModelChange) return true;
   if (turn.interrupted) return true;
   return turn.indices.some(index => {
     const row = messages[index]!;

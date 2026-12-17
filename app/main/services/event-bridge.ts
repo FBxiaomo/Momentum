@@ -1,3 +1,4 @@
+import { isHiddenMessage } from "../../shared/continuation";
 import { responsePhase, type ResponsePhase } from "../../shared/response-phase";
 import { toolResultForUi, type ToolPresentation } from "../../shared/tool-presentation";
 /**
@@ -10,6 +11,8 @@ import { toolResultForUi, type ToolPresentation } from "../../shared/tool-presen
 import type { AgentSessionEvent, SessionEntry, SessionManager, SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 import { compactionCardFields } from "../../shared/prompts";
 import type { NestedToolCalls } from "../../shared/nested-calls";
+import { batchStream } from "./stream-pipeline";
+import { toolError, toolIds, writeMetric, type TurnMetrics } from "./performance-metrics";
 
 export interface PiChatEvent {
   type: string;
@@ -72,6 +75,19 @@ export interface PiChatEvent {
   queueDropped?: string[];
 }
 
+/** SDK validation, extension blocks and missing tools may bypass the wrapper. */
+export function observeToolMetrics(event: AgentSessionEvent, turn: TurnMetrics): void {
+  if (event.type !== "message_start" || event.message.role !== "toolResult") return;
+  const result = event.message;
+  const ids = toolIds(turn, result.toolCallId);
+  const review = turn.toolReviews.get(result.toolCallId);
+  turn.toolReviews.delete(result.toolCallId);
+  turn.toolRequests.delete(result.toolCallId);
+  if (turn.wrappedTools.delete(result.toolCallId)) return;
+  writeMetric("tool_execution_metrics", { ...ids, reviewMs: review?.reviewMs, totalMs: result.durationMs,
+    errorCode: result.isError ? review?.errorCode ?? toolError(extractUserText(result)) : undefined });
+}
+
 /** 条目的消息角色(AgentMessage.role 全集)——不对应气泡的角色由前端忽略 */
 export type PiEntryRole = SessionMessageEntry["message"]["role"];
 
@@ -87,6 +103,7 @@ interface ChatBlock {
 
 interface AssistantMessageLike {
   role: "assistant";
+  timestamp?: number;
   stopReason?: string;
   durationMs?: number;
   provider?: string;
@@ -120,6 +137,13 @@ function messageToBlocks(msg: AssistantMessageLike): ChatBlock[] {
     }
   }
   return blocks;
+}
+
+function partialMessage(msg: AssistantMessageLike, activity: PiChatEvent["activity"]): PiChatEvent | undefined {
+  const blocks = messageToBlocks(msg);
+  if (blocks.length === 0) return undefined;
+  return { type: "message", sessionId: "", blocks, partial: true, activity, timestamp: msg.timestamp,
+    provider: msg.provider, model: msg.model, stopReason: msg.stopReason };
 }
 
 function isAssistantMessage(msg: unknown): msg is AssistantMessageLike {
@@ -222,7 +246,7 @@ export function createMessageEntryTracker(opts: {
       if (event.type === "message_end") {
         // Only user/assistant bubbles need entryIds. Custom messages are persisted as
         // custom_message entries; other roles do not have independently editable bubbles.
-        if (event.message.role !== "user" && event.message.role !== "assistant") return;
+        if (isHiddenMessage(event.message) || (event.message.role !== "user" && event.message.role !== "assistant")) return;
         pending.push(event.message);
         if (!scheduled) {
           scheduled = true;
@@ -245,12 +269,81 @@ interface BridgeCallbacks {
   onEvent: (event: PiChatEvent) => void;
   getSession: () => { getLastAssistantText(): string | undefined; messages?: readonly { role: string; stopReason?: string }[] } | null;
   setPendingResult: (result: PiChatEvent) => void;
+  onError?: (error: unknown) => void;
+}
+
+/** Batch only SDK tool argument deltas. Start/end and all other SDK events
+ * stay on the normal bridge path, including events with no UI representation. */
+export function createSessionEventStream(callbacks: BridgeCallbacks, signal?: AbortSignal) {
+  const stream = batchStream(callbacks.onEvent, callbacks.onError);
+  const forward = { ...callbacks, onEvent: stream.push };
+  let phase: {
+    key: symbol;
+    timestamp?: number;
+    index: number;
+    id?: string;
+    content: AssistantMessageLike["content"];
+  } | undefined;
+  let closed = false;
+  let settled = false;
+
+  const flush = () => {
+    phase = undefined;
+    stream.flush();
+  };
+  signal?.addEventListener("abort", flush, { once: true });
+
+  const observe = (event: AgentSessionEvent) => {
+    if (closed) return;
+    if (event.type === "turn_start") settled = false;
+    if (event.type === "agent_settled") settled = true;
+    if (event.type === "message_update" && event.assistantMessageEvent.type === "toolcall_delta") {
+      // The final toolcall_end/message_end still reconcile state after abort.
+      if (settled || signal?.aborted || isHiddenMessage(event.message)) return;
+      const { message } = event;
+      const index = event.assistantMessageEvent.contentIndex;
+      const block = message.role === "assistant" ? message.content[index] : undefined;
+      if (message.role === "assistant" && block?.type === "toolCall") {
+        if (!phase || phase.index !== index || phase.id !== block.id
+          || phase.timestamp !== message.timestamp || phase.content.length !== message.content.length) {
+          flush();
+          // Providers mutate the SDK content array and block objects. Take one
+          // shallow copy per phase, then replace just the active block per delta.
+          // The SDK's streaming JSON parser provides immutable argument snapshots.
+          phase = { key: Symbol(), index, id: block.id, timestamp: message.timestamp,
+            content: message.content.map(item => ({ ...item })) };
+        }
+        phase.content[index] = { ...block };
+        const { key, content, timestamp } = phase;
+        stream.pushToolDelta(key, () => partialMessage({ role: "assistant", content, timestamp }, "tool"));
+        return;
+      }
+    }
+    if (phase || event.type === "agent_settled") flush();
+    bridgeSessionEvents(event, forward);
+  };
+
+  return {
+    observe,
+    emit(event: PiChatEvent) {
+      if (phase) flush();
+      stream.push(event);
+    },
+    flush,
+    close() {
+      closed = true;
+      phase = undefined;
+      signal?.removeEventListener("abort", flush);
+      stream.close();
+    },
+  };
 }
 
 export function bridgeSessionEvents(
   event: AgentSessionEvent,
   callbacks: BridgeCallbacks,
 ): void {
+  if ("message" in event && isHiddenMessage(event.message)) return;
   if ("parentToolCallId" in event && event.parentToolCallId && event.type.startsWith("tool_execution_")) {
     const nested = event as { type: string; parentToolCallId: string; toolCallId: string; toolName: string; args?: Record<string, unknown>; isError?: boolean; result?: unknown; durationMs?: number };
     callbacks.onEvent({ type: "nested_tool", sessionId: "", parentToolCallId: nested.parentToolCallId,
@@ -326,18 +419,10 @@ export function bridgeSessionEvents(
       // 直接取 event.message.content（全部内容块），不做增量逻辑
       const msg = event.message;
       if (!isAssistantMessage(msg)) break;
-      const blocks = messageToBlocks(msg);
-      if (blocks.length > 0) {
-        callbacks.onEvent({
-          type: "message" as const, sessionId: "", blocks, partial: true,
-          // Pi 1.5.0 AssistantMessageEvent discriminant (pi-ai/dist/types.d.ts).
-          activity: event.assistantMessageEvent.type.startsWith("thinking_") ? "thinking"
-            : event.assistantMessageEvent.type.startsWith("text_") ? "text"
-              : event.assistantMessageEvent.type.startsWith("toolcall_") ? "tool" : undefined,
-          // Pi 落盘时间戳——前端按此拆分/排序回合输出块(与磁盘逐条 assistant 对齐)
-          timestamp: (msg as { timestamp?: number }).timestamp,
-        });
-      }
+      const kind = event.assistantMessageEvent.type;
+      const snapshot = partialMessage(msg, kind.startsWith("thinking_") ? "thinking"
+        : kind.startsWith("text_") ? "text" : kind.startsWith("toolcall_") ? "tool" : undefined);
+      if (snapshot) callbacks.onEvent(snapshot);
       break;
     }
 

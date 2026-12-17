@@ -1,4 +1,6 @@
+import { continuationContext } from "./continuation-context";
 import { usesRequestScheduler } from "./request-recovery";
+import { foldEarlyContext } from "./early-context";
 /**
  * Pi 单会话封装 — create/resume/prompt/steer/abort/dispose
  *
@@ -40,10 +42,14 @@ import { mergeIntoPiSkills } from "./skill-service";
 import { discoverAvailableExtensions, recordPiExtensionError, recordPiExtensionStats } from "./pi-extension-service";
 import { createPiExtensionUi } from "./pi-extension-ui";
 import { normalizePermissionMode } from "./permission/execution-context";
+import { withCurrentPermissionMode } from "./permission/prompt-context";
+import { requestScope } from "./request-scheduler";
+import { elapsed } from "./performance-metrics";
+import { bindPermissionTools, syncPermissionTools } from "./permission/tool-availability";
 import { createMcpSessionExtensions, disposeMcpSession } from "./mcp-runtime";
 import { safeProjectDesignSection } from "./project-design";
 import { trackRoutingSession } from "./auto-model-routing";
-import { loadProjectRuleFiles, getAgentDeliveryRules, withAgentDeliveryRules } from "./agent-context-rules";
+import { loadProjectRuleFiles, completeForcedPrompt, ruleLoadingDiagnostic, withAgentDeliveryRules } from "./agent-context-rules";
 import type { AgentDeliveryMode } from "./agent-context-rules";
 import { conversationSettingsUpdate } from "./system-prompt-manager";
 import { startWindowsSessionPrewarm, stopWindowsSessionPrewarm } from "./sandbox/windows-session-prewarm";
@@ -263,29 +269,31 @@ async function buildSession(
     extensionFactories: [...mcpExtensions, permissionExtension, {
       name: "momentum-project-visual", hidden: true, factory: pi => {
         pi.on("before_agent_start", async (event) => {
+          syncPermissionTools(session);
           if(ruleRevision!==projectRuleRevision(opts.cwd)||event.messageType==="user"&&/(重新|刷新|重读|reload|refresh).{0,12}(项目规则|AGENTS|CLAUDE|CODEBUDDY|project rules)/iu.test(event.prompt)){
             ruleWarnings=[];ruleFiles=loadProjectRuleFiles(opts.cwd,ruleFiles,message=>ruleWarnings.push(message));ruleRevision=projectRuleRevision(opts.cwd);
           }
           event.systemPromptOptions.contextFiles=ruleFiles;
+          // Resolve and validate once per run, after input/extension preflight.
           const visual = safeProjectDesignSection(opts.cwd).trim();
           const sections = event.systemPromptOptions.sections;
-          sections.momentum_rule_loading=ruleWarnings.length?`项目规则加载诊断（不是新规则）：\n${ruleWarnings.join("\n")}\n不得声称已读取失败的文件。`:"";
+          sections.momentum_rule_loading = ruleLoadingDiagnostic(ruleWarnings);
           const open = "<momentum_project_visual>", close = "</momentum_project_visual>";
           // 只切掉宿主生成的外壳，不解析／替换任意用户正文中的标签。
           sections.momentum_project_visual = visual.startsWith(open) && visual.endsWith(close)
             ? visual.slice(open.length, -close.length).trim() : visual;
           if (event.systemPromptOptions.forceSystemPrompt !== undefined) {
-            // 已授权扩展可以提供opaque基底；SDK的force会跳过sections，补上当轮宿主拥有的段。
-            const current = ["momentum_rule_loading","momentum_project_visual"]
-              .filter(key => sections[key]).map(key => `<${key}>\n${sections[key]}\n</${key}>`).join("\n\n");
-            const core=getAgentDeliveryRules(opts.deliveryMode);
-            const project=ruleFiles.length?`<project_context>\n${ruleFiles.map(file=>`## ${file.path}\n${file.content}`).join("\n\n")}\n</project_context>`:"";
-            const required=[core,project,current].filter(value=>value&&!event.systemPromptOptions.forceSystemPrompt!.includes(value));
-            event.systemPromptOptions.forceSystemPrompt+=required.length?`\n\n${required.join("\n\n")}`:"";
+            // SDK force 跳过所有结构化段，逐段补齐本轮宿主契约。
+            event.systemPromptOptions.forceSystemPrompt = completeForcedPrompt(
+              event.systemPromptOptions.forceSystemPrompt, opts.deliveryMode, ruleFiles,
+              sections.momentum_rule_loading, sections.momentum_project_visual);
           }
           if (opts.getMemoryReference && event.messageType === "user") {
+            const metrics = requestScope.getStore()?.metrics;
+            const started = metrics ? performance.now() : 0;
             try { const message = await opts.getMemoryReference(event.prompt); if (message) return { message }; }
             catch (error) { console.warn("[memory] 本轮参考未加载:", (error as Error).message); }
+            finally { if (metrics) metrics.memoryLoadMs = (metrics.memoryLoadMs ?? 0) + elapsed(started); }
           }
         });
         const getSettings = opts.getConversationSettings;
@@ -308,9 +316,9 @@ async function buildSession(
     systemPromptOverride: base => {
       const effective = opts.systemPrompt || base;
       usesSdkDefaultPrompt = !effective;
-      return effective ? withAgentDeliveryRules(effective, ruleWarnings, opts.deliveryMode) : effective;
+      return effective ? withAgentDeliveryRules(effective, opts.deliveryMode) : effective;
     },
-    appendSystemPromptOverride: base => usesSdkDefaultPrompt ? [...base, withAgentDeliveryRules("", ruleWarnings, opts.deliveryMode)] : base,
+    appendSystemPromptOverride: base => usesSdkDefaultPrompt ? [...base, withAgentDeliveryRules("", opts.deliveryMode)] : base,
     agentsFilesOverride: ({ agentsFiles }) => {
       ruleWarnings = [];
       ruleFiles=loadProjectRuleFiles(opts.cwd,agentsFiles,message=>{ruleWarnings.push(message);console.warn(message);});ruleRevision=projectRuleRevision(opts.cwd);
@@ -346,18 +354,19 @@ async function buildSession(
   };
 
   const { session } = await createAgentSession(sessionOpts);
-  // Pi 1.3 catches before_agent_start errors (extensions/runner.js). Validate public
-  // turn entry points before Pi mutates history; the hook also aborts queued turns.
-  const prompt = session.prompt.bind(session);
-  session.prompt = async (...args) => { safeProjectDesignSection(opts.cwd); return prompt(...args); };
-  const customMessage = session.sendCustomMessage.bind(session);
-  session.sendCustomMessage = async (...args) => { safeProjectDesignSection(opts.cwd); return customMessage(...args); };
-  const userMessage = session.sendUserMessage.bind(session);
-  session.sendUserMessage = async (...args) => { safeProjectDesignSection(opts.cwd); return userMessage(...args); };
-  const steer = session.steer.bind(session);
-  session.steer = async (...args) => { safeProjectDesignSection(opts.cwd); return steer(...args); };
-  const followUp = session.followUp.bind(session);
-  session.followUp = async (...args) => { safeProjectDesignSection(opts.cwd); return followUp(...args); };
+  const transformContext = session.agent.transformContext;
+  session.agent.transformContext = async (messages, signal) => {
+    const metrics = requestScope.getStore()?.metrics;
+    const started = metrics ? performance.now() : 0;
+    try {
+      const context = transformContext ? await transformContext(messages, signal) : messages;
+      const projected = foldEarlyContext(continuationContext(context), session.model?.contextWindow, sdk.estimateTokens);
+      return withCurrentPermissionMode(projected, liveMode());
+    } finally {
+      if (metrics) metrics.contextTransformMs = (metrics.contextTransformMs ?? 0) + elapsed(started);
+    }
+  };
+  if (opts.canUseTool) bindPermissionTools(session, liveMode);
   routingReleases.set(session, trackRoutingSession(modelRuntime, session));
   // reload 期间切档的兜底：工厂已在 reload 中执行（单个 await 内无法抢占），但不再把
   // 扩展事件与 UI 绑定进会话；调用方（agent-service 的创建门禁）会弃用此会话按收紧后的模式重建。

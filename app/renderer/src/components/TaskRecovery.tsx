@@ -1,9 +1,35 @@
 import { useEffect, useState } from "react";
 import { uiText, useUiLocale } from "../lib/i18n";
 
-export function TaskRecovery({ root, sid, projectId, busy, resume }: {
-  root: string; sid: string; projectId: string; busy: boolean; resume: (text: string) => Promise<unknown>;
-}) {
+export function useInterruptedTask(root: string, sessionId: string, enabled: boolean) {
+  const [task, setTask] = useState<{ root: string; sessionId: string; id: string; updated: number }>();
+  useEffect(() => {
+    if (!enabled || !sessionId || sessionId.startsWith("__new_")) {
+      setTask(undefined);
+      return;
+    }
+    const project = window.electronAPI.project;
+    if (!project?.interrupted) return;
+    let live = true;
+    let request = 0;
+    const load = async () => {
+      const revision = ++request;
+      try {
+        const [latest] = await project.interrupted(root, sessionId);
+        if (live && revision === request) setTask(latest && { root, sessionId, id: latest.id, updated: latest.updated });
+      } catch (error) {
+        if (live && revision === request) setTask(undefined);
+        console.warn("Task recovery", error);
+      }
+    };
+    void load();
+    window.addEventListener("focus", load);
+    return () => { live = false; window.removeEventListener("focus", load); };
+  }, [root, sessionId, enabled]);
+  return enabled && task?.root === root && task.sessionId === sessionId ? task : undefined;
+}
+
+export function ProjectWorktreeAction({ projectId, root }: { projectId: string; root: string }) {
   useUiLocale();
   const [git, setGit] = useState(false);
   useEffect(() => {
@@ -13,36 +39,20 @@ export function TaskRecovery({ root, sid, projectId, busy, resume }: {
     }).catch(() => { if (live) setGit(false); });
     return () => { live = false; };
   }, [projectId, root]);
-  const [jobs, setJobs] = useState<Array<{ id: string; title: string; phase: string }>>([]);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  useEffect(() => {
-    if (busy || !sid || sid.startsWith("__new_")) return;
-    let live = true;
-    const load = () => window.electronAPI?.project?.interrupted?.(root, sid).then(rows => {
-      if (live) setJobs(rows);
-    }).catch(e => { if (live) console.warn("Task recovery", e); });
-    void load();
-    window.addEventListener("focus", load);
-    return () => { live = false; window.removeEventListener("focus", load); };
-  }, [root, sid, busy]);
-  async function action(id?: string) {
+  async function openWorktree() {
     setPending(true);
     setError("");
     try {
-      if (id) await resume(uiText("workspace.resumeRequest", { v0: id }));
-      else {
-        const target = await window.electronAPI.project.worktree(projectId);
-        if (target) await window.electronAPI.window.openProject(target);
-      }
+      const target = await window.electronAPI.project.worktree(projectId);
+      if (target) await window.electronAPI.window.openProject(target);
     } catch (e) { setError(String(e)); }
     finally { setPending(false); }
   }
-  if (!git && (!jobs.length || busy) && !error) return null;
+  if (!git && !error) return null;
   return <div className="ml-[var(--chat-content-inset)] mr-[var(--chat-content-inset-right)] mb-1 flex flex-wrap items-center gap-2 text-xs text-text-muted">
-    {git && <button type="button" className="hover:text-accent" disabled={pending} onClick={() => void action()}>⑂ {uiText("workspace.create")}</button>}
-    {!busy && jobs.map(job => <button key={job.id} type="button" disabled={pending} className="max-w-full truncate text-accent hover:underline"
-      title={job.title} onClick={() => void action(job.id)}>{uiText("workspace.resume")} · {job.title}</button>)}
+    {git && <button type="button" className="hover:text-accent" disabled={pending} onClick={() => void openWorktree()}>⑂ {uiText("workspace.create")}</button>}
     {error && <span role="alert" className="break-all text-danger">{error}</span>}
   </div>;
 }

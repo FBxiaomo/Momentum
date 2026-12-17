@@ -1,4 +1,6 @@
+import { isHiddenMessage } from "../shared/continuation";
 import { registerMemoryIpc } from "./services/memory/ipc";
+import { writeMetric } from "./services/performance-metrics";
 import { registerSquadIpc } from "./services/squad/ipc";
 import { wechatController } from "./services/wechat-controller";
 import { FORM_ASSIST_KINDS } from "../shared/form-assist";
@@ -19,6 +21,7 @@ import { bundledWindowsToolchain } from "./services/windows-toolchain";
 import { checkpointDir, interruptedTasks } from "./services/task/checkpoint";
 import { getPiSessionDir } from "./services/pi-session-dir";
 import { undoRecordedChanges, getTurnFileChangeDetails, listTurnFileChanges } from "./services/turn-file-changes";
+import { chatDelivery } from "./services/chat-delivery";
 import { isSafeSessionId } from "../shared/session-id";
 import { saveCreationProjectAssets } from "./services/project-design";
 import { parseNativeAiSettings } from "../shared/native-ai";
@@ -56,7 +59,7 @@ import { pathHitsAny, protectedCredentialPaths } from "./services/permission/acc
 import { backgroundShellRegistry } from "./services/background-shell/registry";
 import { getRunningSummary } from "./services/task/registry";
 import { readShellLogTail } from "./services/shell-log";
-import { getWindowProjectId, isProjectOpenInAnotherWindow, isWorkspaceWindow, listOpenProjectIds } from "./services/window-manager";
+import { getWindowProjectId, isProjectOpenInAnotherWindow, isWorkspaceWindow, listOpenProjectIds, setWindowActiveChat } from "./services/window-manager";
 import { detectGit } from "./utils/git-detector";
 import { detectNode } from "./utils/node-detector";
 import { detectCodegraph } from "./utils/codegraph-detector";
@@ -149,6 +152,18 @@ interface Services {
 }
 
 export function registerIpcHandlers({ projectService, fileService, agentService, store, remoteTerminalService }: Services): void {
+  const shellJobs = new Map<number, { id: string; root: string; controller: AbortController }>();
+  const assertProjectAvailable = (directory: string) => {
+    if (projectService.isTrashingDirectory(directory)) throw new Error(t("messages.projectRemovalInProgress"));
+  };
+  const lastRendererSummary = new WeakMap<object, number>();
+  ipcMain.on("metrics:renderer", (event, input: unknown) => {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !input || typeof input !== "object") return;
+    const now = performance.now();
+    if (now - (lastRendererSummary.get(event.sender) ?? -Infinity) < 1000) return;
+    lastRendererSummary.set(event.sender, now);
+    writeMetric("renderer_metrics", input as Record<string, unknown>);
+  });
   ipcMain.handle("chat-diagram:render", (event, input: unknown) => {
     if (event.senderFrame !== event.sender.mainFrame) throw new Error("预览仅可由主界面打开");
     return renderChatDiagram(expectPayload(z.string().max(32000), input));
@@ -378,8 +393,27 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   ipcMain.handle("project:opened-in-windows", () => {
     return listOpenProjectIds();
   });
+  const activeChatReport = z.object({ route: nonEmptyString.max(256).optional(), projectId: nonEmptyString.max(256).nullable() });
+  ipcMain.on("project:active-chat", (event, input: unknown) => {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return;
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const report = activeChatReport.safeParse(input);
+    if (window && report.success) setWindowActiveChat(window, report.data.route, report.data.projectId);
+  });
   ipcMain.handle("project:delete", async (_e, { id }) => {
     await projectService.delete(id);
+    squad.detach(id);
+  });
+  ipcMain.handle("project:delete-completely", async (_e, { id, expectedPath }) => {
+    await projectService.deleteCompletely(id, expectedPath, {
+      reserve: matches => agentService.reserveProjectRemoval(matches),
+      assertIdle: matches => {
+        if (agentService.hasRunningProjectWork(matches) || [...shellJobs.values()].some(job => matches(job.root))) {
+          throw new Error(t("messages.projectTrashBusy"));
+        }
+      },
+      releaseIdle: matches => agentService.releaseIdleProjectChats(matches),
+    });
     squad.detach(id);
   });
   ipcMain.handle("project:get", (_e, { id }) => projectService.get(id));
@@ -446,6 +480,18 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
 
   // file:*（目标路径必须在项目根内——见 projectRootContaining；FileService 内部再做一次 baseDir 包含校验）
   // 1.7：参数经 zod 运行时校验——畸形 payload（非字符串路径/缺字段）返回明确错误而非静默失败
+  const deliveryQuery = z.object({ project: pathString, path: pathString, action: z.enum(["inspect", "open", "reveal"]) });
+  ipcMain.handle("file:chatDelivery", (event, payload: unknown) => {
+    const input = expectPayload(deliveryQuery, payload);
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    if (!owner || owner.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return null;
+    const id = getWindowProjectId(owner.id);
+    const project = id ? projectService.get(id) : undefined;
+    if (!project?.exists) return null;
+    const root = p.resolve(resolveHome(project.path));
+    if (root !== p.resolve(resolveHome(input.project))) return null;
+    return chatDelivery(root, input.path, input.action, fileService, shell);
+  });
   ipcMain.handle("file:readTree", guard(z.object({ dirPath: pathString }).loose(), async (data) =>
     fileService.readTree(projectRootContaining(data.dirPath) ?? "", data.dirPath)));
   ipcMain.handle("file:previewDocument", guard(z.object({ filePath: pathString }).loose(), ({ filePath }) =>
@@ -483,11 +529,11 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     bindPiExtensionWindow(projectPath, event.sender.id);
     return agentService.runWorker(projectPath, prompt, BrowserWindow.fromWebContents(event.sender) ?? undefined);
   });
-  ipcMain.handle("agent:abort", async (_e, { runId, clearQueue, rewind }) => {
+  ipcMain.handle("agent:abort", async (_e, { runId, clearQueue, rewind, allowContinue }) => {
     // 打断（chat 与 worker 统一处理）：abort 当前回合，保留会话/run 注册表。
     // clearQueue（停止按钮 / 重发前兜底）丢弃未投递的插话；rewind（仅停止按钮）在本轮
     // 无产出时把分支退回本轮起点，让该消息退出上下文；返回 rewound 供页面同步裁剪气泡
-    const result = await agentService.abort(runId, { clearQueue: clearQueue === true, rewind: rewind === true });
+    const result = await agentService.abort(runId, { clearQueue: clearQueue === true, rewind: rewind === true, allowContinue: allowContinue === true });
     if (result.rewound) {
       broadcastDesktop("squad:changed", { kind: "source" });
       void squad.recheck();
@@ -562,7 +608,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
       const draftKey = typeof tabId === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(tabId) ? windowsDraftKey(event.sender.id, tabId) : undefined;
       const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
       const result = await agentService.sendMessage(projectPath, message, sessionId ?? null, permissionMode, window, provider && model ? { provider, model } : model, isDesigner, images, thinkingLevel, systemPayload, tabId, collaborationModeIds === undefined ? undefined : z.array(z.string()).parse(collaborationModeIds), memoryMode === undefined ? undefined : z.enum(["record", "use", "off"]).parse(memoryMode),creationSessionReady(projectService,projectPath,sessionId,systemPayload),draftKey, data => { if (!event.sender.isDestroyed()) event.sender.send("agent:sandbox-preparation", data); });
-      broadcast("agent:stream", {
+      if (!isHiddenMessage(systemPayload)) broadcast("agent:stream", {
         type: "user_message",
         sessionId: result.sessionId,
         chatId: result.chatId,
@@ -627,8 +673,8 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     images: z.array(z.object({ type: z.literal("image"), data: z.string(), mimeType: z.string() })).optional(),
   }).refine(draft => draft.text.trim() || draft.attaches.length > 0);
   ipcMain.handle("agent:queue-message", (_e, payload: unknown) => {
-    const { sessionId, draft } = z.object({ sessionId: chatQueueSessionId, draft: chatQueueDraft }).parse(payload);
-    return agentService.enqueueChatMessage(sessionId, draft);
+    const { sessionId, draft, id } = z.object({ sessionId: chatQueueSessionId, draft: chatQueueDraft, id: z.uuid().optional() }).parse(payload);
+    return agentService.enqueueChatMessage(sessionId, draft, id);
   });
   ipcMain.handle("agent:read-chat-queue", (_e, sessionId: unknown) => agentService.getChatQueue(chatQueueSessionId.parse(sessionId)));
   ipcMain.handle("agent:chat-queue-action", (_e, payload: unknown) => {
@@ -834,12 +880,24 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   ipcMain.handle("issue:delete", (_e, { projectPath, id }) => deleteIssue(projectPath, id));
 
   // process:* - 项目运行进程管理（按 commandId）
-  ipcMain.handle("process:detect", (_e, { projectPath }) => { ensureRunJsonWatch(projectPath); return detectRunnable(projectPath); });
-  ipcMain.handle("process:save-run-json", (_e, { projectPath, runnables }) => { saveRunJson(projectPath, runnables); });
+  ipcMain.handle("process:detect", (_e, { projectPath }) => {
+    if (!projectService.isTrashingDirectory(projectPath)) ensureRunJsonWatch(projectPath);
+    return detectRunnable(projectPath);
+  });
+  ipcMain.handle("process:save-run-json", (_e, { projectPath, runnables }) => {
+    assertProjectAvailable(projectPath);
+    saveRunJson(projectPath, runnables);
+  });
   ipcMain.handle("process:ask-repair", (_e, { projectPath, summary }) => agentService.steerProjectRepair(projectPath, summary));
-  ipcMain.handle("process:start", (_e, { projectPath, commandId, port }) => startProcess(projectPath, commandId, port));
+  ipcMain.handle("process:start", (_e, { projectPath, commandId, port }) => {
+    assertProjectAvailable(projectPath);
+    return startProcess(projectPath, commandId, port, assertProjectAvailable);
+  });
   ipcMain.handle("process:stop", (_e, { commandId }) => stopProcess(commandId));
-  ipcMain.handle("process:restart", (_e, { projectPath, commandId }) => restartProcess(projectPath, commandId));
+  ipcMain.handle("process:restart", (_e, { projectPath, commandId }) => {
+    assertProjectAvailable(projectPath);
+    return restartProcess(projectPath, commandId, assertProjectAvailable);
+  });
   ipcMain.handle("process:status", (_e, { commandId }) => getStatus(commandId));
   ipcMain.handle("process:running-ids", () => getRunningIds());
   ipcMain.handle("process:checkPort", (_e, { port }) => checkPort(port));
@@ -1399,7 +1457,6 @@ const filePath = p.join(projectPath, "task.json");
 
   // shell:exec — run a shell command in project directory, stream output。
   // 命令由 shell-service 统一放入标准模式 OS 沙盒；参数这里做类型/空值校验。
-  const shellJobs = new Map<number, { id: string; controller: AbortController }>();
   ipcMain.handle("shell:cancel", (event, id: unknown) => {
     const job = shellJobs.get(event.sender.id);
     if (job && job.id === id) job.controller.abort();
@@ -1413,10 +1470,11 @@ const filePath = p.join(projectPath, "task.json");
     const owner = sender.id;
     const root = p.resolve(resolveHome(projectPath));
     if (!projectService.list().some(project => p.resolve(resolveHome(project.path)) === root)) throw new Error("Unknown project directory");
+    assertProjectAvailable(root);
     if (shellJobs.has(owner)) throw new Error("A command is already running");
     const controller = new AbortController();
     const stop = () => controller.abort();
-    shellJobs.set(owner, { id: runId ?? "", controller });
+    shellJobs.set(owner, { id: runId ?? "", root, controller });
     sender.once("destroyed", stop);
     sender.once("render-process-gone", stop);
     let reported = false;

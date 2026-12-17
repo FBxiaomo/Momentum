@@ -5,6 +5,7 @@ import { appEventBus } from "./app-event-bus";
 const projectWindows = new Map<number, string>();
 /** Track live watched BrowserWindow instances so CLI/drop can focus or reuse them */
 const trackedWindows = new Map<number, BrowserWindow>();
+const activeChats = new Map<number, { route: string | undefined; projectId: string | null }>();
 
 function publishIfChanged(before: string[]): void {
   const after = listOpenProjectIds();
@@ -29,17 +30,44 @@ export function watchProjectWindow(win: BrowserWindow): void {
     else projectWindows.delete(windowId);
     publishIfChanged(before);
   };
-  win.webContents.on("did-navigate", (_event, url) => sync(url));
-  win.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
-    if (isMainFrame) sync(url);
+  win.webContents.on("did-navigate", (_event, url) => {
+    activeChats.delete(windowId);
+    sync(url);
   });
+  win.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+    if (!isMainFrame) return;
+    if (activeChats.get(windowId)?.route !== (projectIdFromUrl(url) ?? undefined)) {
+      activeChats.delete(windowId);
+    }
+    sync(url);
+  });
+  win.webContents.on("render-process-gone", () => activeChats.delete(windowId));
   win.on("closed", () => {
     const before = listOpenProjectIds();
     projectWindows.delete(windowId);
+    activeChats.delete(windowId);
     trackedWindows.delete(windowId);
     publishIfChanged(before);
   });
   sync(win.webContents.getURL());
+}
+
+export function setWindowActiveChat(win: BrowserWindow, route: string | undefined, projectId: string | null): void {
+  if (!isWorkspaceWindow(win) || (projectIdFromUrl(win.webContents.getURL()) ?? undefined) !== route) return;
+  activeChats.set(win.id, { route, projectId });
+}
+
+/** Route is the fallback while a workspace is loading its first active tab. */
+export function listActiveChatProjectIds(): string[] {
+  const ids = new Set<string>();
+  for (const [id, win] of trackedWindows) {
+    if (win.isDestroyed() || win.webContents.isDestroyed() || win.webContents.isCrashed()) continue;
+    const route = projectIdFromUrl(win.webContents.getURL()) ?? undefined;
+    const active = activeChats.get(id);
+    const projectId = active && active.route === route ? active.projectId : route;
+    if (projectId) ids.add(projectId);
+  }
+  return [...ids];
 }
 
 export function listOpenProjectIds(): string[] {

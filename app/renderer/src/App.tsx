@@ -17,6 +17,8 @@ import { MobilePairRequestModal } from "./components/device/MobilePairRequestMod
 import { ToastHost, toast } from "./components/ui/Toast";
 import { SplashOverlay } from "./components/SplashOverlay";
 import { PiExtensionPromptHost } from "./components/settings/PiExtensionPromptHost";
+import { NotificationHost } from "./components/NotificationHost";
+import { AppUpdateDialog } from "./components/AppUpdateDialog";
 import { useSettingsStore } from "./stores/settings-store";
 import { shouldToastExtensionError } from "./lib/pi-extension-error";
 import { useTabStore, type Tab } from "./stores/tab-store";
@@ -192,6 +194,9 @@ export function App(): JSX.Element {
         <ConfirmHost />
         <CloseToTrayPrompt />
         <PiExtensionPromptHost />
+        {/* 桌面通知与提示音：回合完成 / 需要批准 / Agent 提问三个节点 */}
+        <NotificationHost />
+        <AppUpdateDialog />
         <ToastHost />
         {/* 迁移回执提示(发送端,3-5s 自动消失)。无描边:靠投影 + 底色分层;
             失败态保留 danger 描边——危险语义元素的描边按约定不参与去边框 */}

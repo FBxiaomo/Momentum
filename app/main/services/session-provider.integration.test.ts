@@ -94,6 +94,8 @@ it("keeps one chat turn through a real 429 and reports a permanent error just on
     if (!address || typeof address === "string") throw Error("No HTTP port");
     const { Store } = await import("./store");
     const { getNativeConfig } = await import("./native-config");
+    vi.spyOn(await import("./session-service"), "autoNameSession")
+      .mockResolvedValue({ ok: false, reason: "no-model" });
     const { AgentService } = await import("./agent-service");
     const store = new Store(root);
     const config = await getNativeConfig(store);

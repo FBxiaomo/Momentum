@@ -47,8 +47,8 @@ it("sends real memory-service references after the current user, with unchanged 
     expect(JSON.stringify(requests[3]).indexOf("MEMORY_UPDATED_AGAIN")).toBeGreaterThan(JSON.stringify(requests[3]).indexOf("USER_FOURTH"));
     expect(getCurrentSystemPrompt(requests[1])).toBe(getCurrentSystemPrompt(requests[0]));
     expect(getCurrentSystemPrompt(requests[2])).toBe(getCurrentSystemPrompt(requests[0]));
-    expect(requests[1]!.slice(0,requests[0]!.length)).toEqual(requests[0]);
-    expect(requests[2]!.slice(0,requests[1]!.length)).toEqual(requests[1]);
+    expect(requests[1]!.slice(0,requests[0]!.length-1)).toEqual(requests[0]!.slice(0,-1));
+    expect(requests[2]!.slice(0,requests[1]!.length-1)).toEqual(requests[1]!.slice(0,-1));
     const first=JSON.stringify(requests[0]),second=JSON.stringify(requests[1]),third=JSON.stringify(requests[2]);
     expect(first.indexOf("MEMORY_REV1")).toBeGreaterThan(first.indexOf("USER_FIRST"));
     expect(second.match(/MEMORY_REV1/g)).toHaveLength(1);

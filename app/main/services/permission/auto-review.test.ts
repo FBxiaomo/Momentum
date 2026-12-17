@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushMetrics } from "../performance-metrics";
 import {
   AutoReviewService,
   REVIEW_TIMEOUT_MS,
@@ -39,7 +40,8 @@ function request(overrides: Partial<Parameters<AutoReviewService["decide"]>[0]> 
 }
 
 beforeEach(fixture);
-afterEach(() => {
+afterEach(async () => {
+  await flushMetrics();
   clearReviewState("session-a");
   clearReviewState("session-b");
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
@@ -75,6 +77,68 @@ describe("自动审查：范围与失败取向", () => {
 });
 
 describe("自动审查：判定结果", () => {
+  const shell = () => request({
+    toolName: "powershell", rule: "review.command", operation: "execute", target: "npm",
+    input: { command: "npm run build" },
+  });
+
+  it("只合并仍在等待的相同命令，拒绝只计一次，完成后重新审查", async () => {
+    const service = new AutoReviewService();
+    const executor = vi.fn(async () => '{"allow":false,"reason":"denied"}');
+    service.configure({ executor });
+    const results = await Promise.all(Array.from({ length: 8 }, () => service.decide(shell())));
+    expect(executor).toHaveBeenCalledOnce();
+    expect(results.every(item => !item.allow)).toBe(true);
+    expect(reviewBudgetExhausted("session-a")).toBe(false);
+    await service.decide(shell());
+    expect(executor).toHaveBeenCalledTimes(2);
+    expect(reviewBudgetExhausted("session-a")).toBe(false);
+  });
+
+  it("会话、目录、权限、命令、解释器、脱敏前参数或目标不同均独立送审", async () => {
+    const service = new AutoReviewService();
+    const executor = vi.fn(async () => '{"allow":true}');
+    service.configure({ executor });
+    const base = shell();
+    const requests = [base, { ...base, sessionId: "session-b" }, { ...base, cwd: "D:\\other" },
+      { ...base, mode: "standard" }, { ...base, toolName: "bash" },
+      { ...base, input: { command: "npm run test" } },
+      { ...base, input: { ...base.input, token: "one" } }, { ...base, input: { ...base.input, token: "two" } }];
+    await Promise.all([...requests.map(item => service.decide(item)), service.decide(base, { userGoal: "other" }),
+      service.decide(base, {}), service.decide(base, { userGoal: "未提供" })]);
+    expect(executor).toHaveBeenCalledTimes(requests.length + 3);
+  });
+
+  it("重配审查器后旧请求的清理不能删除新请求", async () => {
+    const service = new AutoReviewService();
+    service.configure({ executor: async () => '{"allow":true}' });
+    const old = service.decide(shell());
+    let finish!: (result: string) => void;
+    const executor = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+    service.configure({ executor });
+    const pending = service.decide(shell());
+    await old;
+    const duplicate = service.decide(shell());
+    expect(executor).toHaveBeenCalledOnce();
+    finish('{"allow":false}');
+    for (const result of await Promise.all([pending, duplicate])) expect(result.allow).toBe(false);
+  });
+
+  it("共享超时拒绝后清理，后续调用可重试", async () => {
+    vi.useFakeTimers();
+    try {
+      const service = new AutoReviewService();
+      const executor = vi.fn(async () => '{"allow":true}').mockImplementationOnce(() => new Promise<string>(() => {}));
+      service.configure({ executor });
+      const pending = Promise.all([service.decide(shell()), service.decide(shell())]);
+      await vi.advanceTimersByTimeAsync(REVIEW_TIMEOUT_MS);
+      for (const result of await pending) expect(result).toMatchObject({ allow: false, timedOut: true });
+      expect(executor).toHaveBeenCalledOnce();
+      expect((await service.decide(shell())).allow).toBe(true);
+      expect(executor).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("审查执行器不响应中止时也能超时拒绝", async () => {
     vi.useFakeTimers();
     try {
@@ -126,6 +190,7 @@ describe("自动审查：判定结果", () => {
     const service = new AutoReviewService();
     service.configure({ executor: async () => { throw new Error("boom"); } });
     await service.decide(request());
+    await flushMetrics();
     const file = path.join(process.env.MOMENTUM_HOME as string, "auto-review", "history.jsonl");
     expect(fs.existsSync(file)).toBe(true);
     expect(fs.readFileSync(file, "utf8")).toContain('"outcome":"failed"');

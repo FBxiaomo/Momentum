@@ -106,6 +106,11 @@ export const EM_PATH = {
   // ── providers（供应商 UI 元数据与旧 ID 兼容索引）──
   providerPreferences: "providers.preferences",
   providerLegacyIds: "providers.legacyIds",
+  // ── notifications（桌面通知与提示音）──
+  notificationsTurnComplete: "notifications.turnComplete",
+  notificationsPermission: "notifications.permission",
+  notificationsQuestion: "notifications.question",
+  notificationsSound: "notifications.sound",
   // ── mobileWeb（手机浏览器访问：静态 HTTP 服务开关与端口）──
   mobileAppEnabled: "mobileApp.enabled",
   mobileConnectionGuideDismissed: "mobileApp.connectionGuideDismissed",
@@ -159,6 +164,10 @@ export const SETTINGS_FIELDS = [
   [EM_PATH.skillsManageEnabled, "manageSkillEnabled"],
   [EM_PATH.memory, "memory"],
   [EM_PATH.skillsImportExternal, "importExternalSkills"],
+  [EM_PATH.notificationsTurnComplete, "notificationTurnComplete"],
+  [EM_PATH.notificationsPermission, "notificationPermission"],
+  [EM_PATH.notificationsQuestion, "notificationQuestion"],
+  [EM_PATH.notificationsSound, "notificationSound"],
   [EM_PATH.mobileAppEnabled, "mobileAppEnabled"],
   [EM_PATH.mobileConnectionGuideDismissed, "mobileConnectionGuideDismissed"],
   [EM_PATH.mobileAppPort, "mobileAppPort"],

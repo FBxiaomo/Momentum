@@ -1,5 +1,6 @@
 
 import { broadcast } from "../ipc-broadcast";
+import { continuation } from "../../../shared/continuation";
 import { canRewindDetachedUser, isStaleSdkBusyRefusal } from "../rewind-policy";
 import { settleSessionIdle } from "../abort-settlement";
 import { contentWithoutImages, contextImageEntries, type ContextImageEntry } from "../../../shared/image-context";
@@ -33,7 +34,7 @@ export class ContextEditingController {
   constructor(private host: AgentContextHost, private abortSettlementTimeoutMs: number) {}
 
   /** 打断撤回：仅当本轮没有产出可见内容时，把会话分支退回本轮起点。 */
-  async rewindIfNoOutput(chat: ActiveChat): Promise<boolean> {
+  async rewindIfNoOutput(chat: ActiveChat, keepAcceptedPrompt = false): Promise<boolean> {
     const session = chat.session;
     const mgr = session?.sessionManager;
     const startId = chat.leafBeforePrompt ?? null;
@@ -42,7 +43,7 @@ export class ContextEditingController {
       return false;
     }
     try {
-      const entries = mgr.getEntries() as Array<{ id: string; parentId?: string | null; type?: string; message?: { role?: string; content?: unknown } }>;
+      const entries = mgr.getEntries() as Array<{ id: string; parentId?: string | null; type?: string; customType?: string; message?: { role?: string; content?: unknown } }>;
       const byId = new Map(entries.map((e) => [e.id, e]));
       let cur: { id: string; parentId?: string | null } | undefined = mgr.getLeafEntry();
       const turn: typeof entries = [];
@@ -56,6 +57,10 @@ export class ContextEditingController {
         console.warn(`[agent] 撤回跳过：回合起点不在当前分支（startId=${startId} leaf=${mgr.getLeafId() ?? "null"}）`);
         return false;
       }
+      // A resumed run starts with a custom entry, not another user message.
+      // Stopping again before its first token must keep the same reply resumable.
+      if (keepAcceptedPrompt && turn.some(e => (e.type === "message" && e.message?.role === "user")
+        || (e.type === "custom_message" && e.customType === continuation.customType))) return false;
       const hasOutput = turn.some((e) => {
         if (e.type !== "message" || e.message?.role !== "assistant") return false;
         const content = e.message.content;

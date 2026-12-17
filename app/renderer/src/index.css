@@ -45,11 +45,11 @@
   --color-text-primary: #1a1a1a;
   --color-text-secondary: #555555;
   --color-text-inverse: #fff;
-  --color-text-muted: #999999;
-  --color-border: #e0e0db;
-  --color-border-light: #e6e6e0;
+  --color-text-muted: #9a9a9a;
+  --color-border: #e2e2e2;
+  --color-border-light: #ebebeb;
   --color-border-strong: #a3a3a0;
-  --color-border-light: #e6e6e0;
+  --color-border-light: #ebebeb;
   --color-accent: #7e5bef;
   --color-accent-hover: #6d48e5;
   --color-accent-light: #d8ccfb;
@@ -96,17 +96,17 @@
   --color-terminal-bg: #0d1f17;
   --color-terminal-text: #e0f0e8;
   /* ── v3 Layer tokens（Tailwind 编译期默认值，:root 覆盖）── */
-  --color-canvas: #e0e0de;
-  --color-sidebar: #ededeb;
-  --color-sidebar-hover: #e5e5e1;
-  --color-sidebar-active: #f6f6f3;
-  --color-content: #f4f4f2;
+  --color-canvas: #e6e6e6;
+  --color-sidebar: #f0f0f0;
+  --color-sidebar-hover: #e9e9e9;
+  --color-sidebar-active: #fafafa;
+  --color-content: #f7f7f7;
   --color-card: #fdfdfd;
-  --color-card-agent: #f6f4f4;
+  --color-card-agent: #f6f6f6;
   --color-elevated: #ffffff;
-  --color-input-field: #f5f5f2;
-  --color-tab-active: #f1f1ee;
-  --color-divider: #e5e5e0;
+  --color-input-field: #f2f2f2;
+  --color-tab-active: #f2f2f2;
+  --color-divider: #e9e9e9;
   --color-accent-ring: rgba(126, 91, 239, 0.22);
   --radius-sm: 0.25rem;  /* 官方默认(用户 2026-09-09:不覆盖语义档) */
   --radius-md: 0.375rem;
@@ -192,11 +192,11 @@ html[data-chat-width="wide"] .main-area {
   --color-text-primary: #1a1a1a;
   --color-text-secondary: #555555;
   --color-text-inverse: #ffffff;
-  --color-text-muted: #999999;
+  --color-text-muted: #9a9a9a;
 
-  /* ── Border（暖灰，对齐原型 --divider）────────────── */
-  --color-border: #e0e0db;
-  --color-border-light: #e6e6e0;
+  /* ── Border（中性灰，对齐原型 --divider）────────────── */
+  --color-border: #e2e2e2;
+  --color-border-light: #ebebeb;
 
   /* ── Brand / Accent（亮色：Momentum 品牌紫）── */
   --color-accent: var(--md-brand-light);
@@ -264,8 +264,8 @@ html[data-chat-width="wide"] .main-area {
   --color-dot-blue: #3b82f6;
 
   /* ── Thinking 思考过程(融入气泡:标题中性灰 + 内容底色)── */
-  --thinking-body: #e9ece9;   /* 内容底:比气泡 card-agent(#f3f6f3)深一档 */
-  --color-cmd-box: #f3f3f1;   /* 命令展开区的命令底色:比 thinking-body 亮一档 */
+  --thinking-body: #ededed;   /* 内容底:比气泡 card-agent(#f6f6f6)深一档 */
+  --color-cmd-box: #f2f2f2;   /* 命令展开区的命令底色:比 thinking-body 亮一档 */
 
   /* ── Code highlight（GitHub Light 中性色板）── */
   --color-code-kw: #cf222e;
@@ -280,27 +280,27 @@ html[data-chat-width="wide"] .main-area {
   --color-editor-gutter-bg: #f1f3f5;
   --color-editor-line-highlight: #e2e8f0;
 
-  /* ── Monaco（暖乳白色系，对齐 v3 层级）── */
-  --color-monaco-bg: #fafaf8;
+  /* ── Monaco（中性灰白系，对齐 v3 层级）── */
+  --color-monaco-bg: #fafafa;
   --color-monaco-fg: #374151;
-  --color-monaco-line-highlight: #f0f0ec;
+  --color-monaco-line-highlight: #f0f0f0;
   --color-monaco-selection: #bfdbfe;
-  --color-monaco-inactive-selection: #e5e5e0;
-  --color-monaco-gutter-bg: #f4f4f0;
+  --color-monaco-inactive-selection: #e9e9e9;
+  --color-monaco-gutter-bg: #f4f4f4;
   --color-monaco-widget-bg: #ffffff;
   --color-monaco-widget-border: #d1d5db;
   --color-monaco-focus: var(--color-accent);
   --color-monaco-cursor: var(--color-accent);
-  --color-monaco-line-number: #a3a39d;
+  --color-monaco-line-number: #a3a3a3;
   --color-monaco-line-number-active: var(--color-accent);
 
   /* ── Terminal ────────────────────── */
   --color-terminal-bg: #1a2e1f;
   --color-terminal-text: #86efac;
 
-  /* ── Code block（亮色：淡暖白） ── */
-  --color-code-block-bg: #faf7f1;
-  --color-code-block-header: #f0ebe3;
+  /* ── Code block（亮色：中性灰白） ── */
+  --color-code-block-bg: #fafafa;
+  --color-code-block-header: #f0f0f0;
 
   /* ── Radius ──────────────────────── */
   --radius-sm: 0.25rem;
@@ -317,9 +317,9 @@ html[data-chat-width="wide"] .main-area {
   /* 菜单阴影:暗色下不带 inset 顶高光(与 shadow-xl 区分) */
   --shadow-menu: 0 12px 40px rgba(0,0,0,0.16);
   --msg-agent-shadow: 0 1px 4px rgba(0,0,0,0.07),0 0 0 1px rgba(0,0,0,0.03);
-  --color-chat-surface: #f6f5f3;
-  --chat-edge-shade: rgb(224 223 221 / 62%);
-  --color-chat-text: #25232a;
+  --color-chat-surface: #f5f5f5;
+  --chat-edge-shade: rgb(230 230 230 / 62%);
+  --color-chat-text: #212121;
   /* 浅紫描边让气泡轮廓在浅色画布上保持清晰。 */
   --msg-user-bg: #eae1f5;
   --msg-user-shadow: inset 0 1px 0 rgb(255 255 255 / 45%), 0 0 0 1px rgb(94 72 123 / 14%), 0 2px 6px rgb(54 35 78 / 7%);
@@ -337,17 +337,17 @@ html[data-chat-width="wide"] .main-area {
 
 
   /* ── v3 Layer tokens ─────────────── */
-  --color-canvas: #e0e0de;
-  --color-sidebar: #ededeb;
-  --color-sidebar-hover: #e5e5e1;
-  --color-sidebar-active: #f6f6f3;
-  --color-content: #f4f4f2;
+  --color-canvas: #e6e6e6;
+  --color-sidebar: #f0f0f0;
+  --color-sidebar-hover: #e9e9e9;
+  --color-sidebar-active: #fafafa;
+  --color-content: #f7f7f7;
   --color-card: #fdfdfd;
-  --color-card-agent: #f6f4f4;
+  --color-card-agent: #f6f6f6;
   --color-elevated: #ffffff;
-  --color-input-field: #f5f5f2;
-  --color-tab-active: #f1f1ee;
-  --color-divider: #e5e5e0;
+  --color-input-field: #f2f2f2;
+  --color-tab-active: #f2f2f2;
+  --color-divider: #e9e9e9;
   --color-accent-ring: rgba(126, 91, 239, 0.22);
 
   /* ── Typography v3(px 基准,随 --ui-scale 缩放;默认 100% 与原 rem 值一致)── */
@@ -620,8 +620,8 @@ html[data-chat-width="wide"] .main-area {
 /* Keep the brand clear of the native macOS window controls. */
 html[data-platform="darwin"] .sidebar:not(.sidebar-collapsed) .sb-drag-strip { padding-inline-start: 80px; }
 html[data-platform="darwin"] .sidebar-collapsed .sb-drag-strip { height: 62px; padding-top: 29px; }
-/* One-time hint anchored above the toolbox entry. */
-.mobile-connection-guide { position: absolute; z-index: var(--z-index-float); bottom: 56px; right: 12px; width: 264px; max-width: calc(100% - 24px);
+/* Anchor the hint above both rows of sidebar controls. */
+.mobile-connection-guide { position: absolute; z-index: var(--z-index-float); bottom: calc(100% + 8px); right: 12px; width: 264px; max-width: calc(100% - 24px);
   padding: 14px; border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent); border-radius: var(--radius-lg);
   box-shadow: 0 10px 28px rgba(0,0,0,.14), inset 0 1px 0 rgba(255,255,255,.14); color: var(--color-text-primary); }
 .mobile-connection-guide::after { content: ''; position: absolute; right: 47px; bottom: -6px; width: 10px; height: 10px;
@@ -1424,7 +1424,8 @@ html[data-platform="darwin"] .sidebar-collapsed .sb-drag-strip { height: 62px; p
 
 /* ── Drawer ───────────────────────────────────── */
 .sb-drawer {
-  position: absolute; left: var(--s2); right: var(--s2); bottom: 86px;
+  --sb-drawer-bottom: 86px;
+  position: absolute; left: var(--s2); right: var(--s2); bottom: var(--sb-drawer-bottom);
   z-index: var(--z-index-dialog);
   /* 玻璃基色**不在此覆盖**：本抽屉曾按主题各取一档（亮色 --color-surface / 暗色 --color-surface-alt），
      为的是与侧栏、与抽屉内卡片（--color-drawer-card）都拉开层次。2026-09-15 复算后统一改用
@@ -1439,7 +1440,7 @@ html[data-platform="darwin"] .sidebar-collapsed .sb-drag-strip { height: 62px; p
     transform var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default),
     opacity var(--md-spring-effects-default-dur) var(--md-spring-effects-default);
 }
-.sb-drawer.open { transform: none; pointer-events: auto; opacity: 1; }
+.sb-drawer.open { transform: none; pointer-events: auto; opacity: 1; -webkit-app-region: no-drag; }
 /* 外框材质 = 毛玻璃（.em-glass，与右侧滑出抽屉同一观感）——不再实色，透出后面的会话列表 */
 .sb-drawer-body-wrap { border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); overflow: hidden; }
 .sb-drawer-arrow {
@@ -1452,7 +1453,7 @@ html[data-platform="darwin"] .sidebar-collapsed .sb-drag-strip { height: 62px; p
 .sb-drawer.ptr-left .sb-drawer-arrow { left: 12%; }
 .sb-drawer.ptr-mid .sb-drawer-arrow { left: 46%; }
 .sb-drawer.ptr-right .sb-drawer-arrow { left: 80%; }
-.sb-drawer-body { height: 510px; overflow: hidden; }
+.sb-drawer-body { height: min(510px, calc(100dvh - var(--sb-drawer-bottom) - var(--shell-title-height))); overflow: hidden; }
 
 /* 运行面板标题 hover 滚动：文本溢出时鼠标悬停滚动到末尾完整显示（滚动距离由 JS 注入 --scroll-dist） */
 .run-title-scroll { animation: run-title-scroll 5s linear infinite; } /* motion-allow: continuous loop */
@@ -1462,7 +1463,7 @@ html[data-platform="darwin"] .sidebar-collapsed .sb-drag-strip { height: 62px; p
 }
 
 /* ── Footer ───────────────────────────────────── */
-.sb-foot { padding: var(--s2) var(--s4); display: flex; flex-direction: column; gap: var(--s1); -webkit-app-region: no-drag; }
+.sb-foot { position: relative; flex: none; padding: var(--s2) var(--s4); display: flex; flex-direction: column; gap: var(--s1); -webkit-app-region: no-drag; }
 .sidebar-collapsed .sb-foot { margin-top: auto; align-items: center; padding-inline: 0; }
 .sb-foot-row { display: flex; gap: var(--s1); }
 .sb-foot-row[hidden] { display: none; }
@@ -3605,12 +3606,12 @@ select.input {
 :root {
   --hover-1: rgba(0, 0, 0, 0.045);   /* 弱档:不可点展示行/静态块 */
   --hover-2: rgba(0, 0, 0, 0.085);   /* 强档:可点控件 */
-  --field-idle: #e6e5e1;             /* 输入默认底:比弹窗面(#fafaf8)深 20 级 */
-  --field-focus: #e0e0de;            /* 输入聚焦底:比 idle 再深一档(亮色与 --color-canvas 同值;独立 token 供暗色单独下移) */
-  --modal-fill: #fafaf8;             /* 弹窗内容面(全弹窗统一):比纯白沉一点,仍与 idle/focus 拉开 20 级 */
-  /* 抽屉内卡片底:比侧栏抽屉的玻璃底(亮色约 #e5e5e1)亮一档——凹槽(field-idle→field-focus)
+  --field-idle: #ebebeb;             /* 输入默认底:比弹窗面(#fafafa)深一档 */
+  --field-focus: #e6e6e6;            /* 输入聚焦底:比 idle 再深一档(亮色与 --color-canvas 同值;独立 token 供暗色单独下移) */
+  --modal-fill: #fafafa;             /* 弹窗内容面(全弹窗统一):比纯白沉一点,仍与 idle/focus 拉开 20 级 */
+  /* 抽屉内卡片底:比侧栏抽屉的玻璃底(亮色约 #e9e9e9)亮一档——凹槽(field-idle→field-focus)
      要求卡面比其更亮，surface-alt 等灰块与玻璃底色差不足 */
-  --color-drawer-card: #f6f6f3;
+  --color-drawer-card: #f6f6f6;
 
   --preset-active: var(--color-accent-soft);  /* 光效预设卡:选中 */
   --preset-idle: var(--color-surface);        /* 光效预设卡:未选中 */
@@ -3763,7 +3764,7 @@ body:has(:is([class*="z-dialog"], [class*="z-modal"]):not([class*="pointer-event
   .environment-component { grid-column: 1 / -1; }
 }
 .environment-notice {
-  position: absolute; left: 0; bottom: calc(100% + 8px); z-index: var(--z-index-float);
+  position: absolute; left: var(--s4); bottom: calc(100% + 8px); z-index: var(--z-index-float);
   display: grid; gap: 6px; width: min(316px, calc(100vw - 32px)); max-width: calc(300px - 2 * var(--s4));
   padding: 12px; border-radius: var(--radius-lg); background: var(--color-drawer-card);
   box-shadow: var(--shadow-menu); -webkit-app-region: no-drag;

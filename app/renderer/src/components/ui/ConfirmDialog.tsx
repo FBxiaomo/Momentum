@@ -10,10 +10,11 @@ import { Modal } from "./Modal";
  * 样式复用项目弹窗 token（对齐 CompactionDialog / PermissionPrompt 的遮罩与卡片）。
  * 并发调用（如权限确认卡还开着时点编辑发送）**排队**，前一个关掉后依次弹出——曾经的「直接
  * resolve(false)」在调用方看来与「用户取消」完全一样，表现为「点了没反应」（编辑那条链路就踩过）。
- * 确认按钮三种观感（按钮一律不描边——本项目弹窗基调是无边框，层级靠底色与文字色）：
+ * 确认按钮观感（按钮一律不描边——本项目弹窗基调是无边框，层级靠底色与文字色）：
  *  - 危险操作（删除/关闭应用等）→ `danger`，danger-soft 淡红实底 + 红字（低强调，避免误点）
  *  - 放开权限（进入「完全访问」）→ `permissionConfirm`，权限色实心（与输入卡权限盾形图标同色，
  *    颜色/图标都在表达「危险」，故用实心强调；刻意不用危险红——那是删除类语义）
+ *  - 保留文件的移除操作 → `warning`，橙色强调
  *  - 其余 → `btn-accent`
  */
 
@@ -24,6 +25,7 @@ interface ConfirmOptions {
   cancelText?: string;
   /** 危险操作（删除/关闭应用等）→ 确认按钮显示危险色 */
   danger?: boolean;
+  warning?: boolean;
   /** 放开权限类确认（进入完全访问）→ 确认按钮用实心权限色（--color-permission-on），与输入卡权限图标一致 */
   permissionConfirm?: boolean;
 }
@@ -83,7 +85,7 @@ export function ConfirmHost(): JSX.Element | null {
       <div role="alertdialog" aria-modal="true" aria-labelledby={`${id}-title`} aria-describedby={`${id}-body`}
         className="bg-[var(--modal-fill)] rounded-[var(--radius-lg)] p-5 max-w-md w-full shadow-2xl mx-4">
         <h2 id={`${id}-title`} className="text-sm font-medium text-text-primary mb-1.5">{appText(pending.title)}</h2>
-        <p id={`${id}-body`} className="text-xs text-text-secondary mb-4 leading-relaxed whitespace-pre-line">{appText(pending.message)}</p>
+        <p id={`${id}-body`} className="text-xs text-text-secondary mb-4 leading-relaxed whitespace-pre-line break-words">{appText(pending.message)}</p>
         <div className="flex gap-2 justify-end">
           <button
             type="button"
@@ -102,7 +104,9 @@ export function ConfirmHost(): JSX.Element | null {
                   "bg-[var(--color-permission-on)] text-[#3f1017] font-medium hover:opacity-90 transition-opacity"
                 : pending.danger
                   ? "bg-danger-soft text-danger hover:bg-danger hover:text-text-inverse transition-colors"
-                  : "btn-accent transition-colors"
+                  : pending.warning
+                    ? "bg-warning text-[#231500] hover:opacity-90 transition-opacity"
+                    : "btn-accent transition-colors"
             }`}
             onClick={() => close(true)}
           >

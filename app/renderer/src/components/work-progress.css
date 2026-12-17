@@ -70,6 +70,14 @@
 .work-chat-progress[data-work-phase="error"] { color: var(--color-danger); }
 .work-step-state { font-size: var(--text-xs); }
 .work-chat-progress:not([data-work-phase="error"]) .work-step-state { color: var(--color-text-muted); }
+/* 多步过程组：一步失手不是整组失败——整行回到已完成的中性小字，只有失败计数标红。 */
+.work-chat-progress[data-group-verdict="partial"] {
+  color: var(--color-text-secondary);
+  min-height: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+.work-chat-progress[data-group-verdict="partial"] .work-step-failed { color: var(--color-fail); }
 .work-code-toggle {
   display: inline-flex;
   align-items: center;

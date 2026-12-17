@@ -1,5 +1,7 @@
 import { create } from "zustand";
+import type { StreamEntry } from "../components/StreamPanel";
 import type { ErrorTone } from "../../../shared/api-errors";
+import { isHiddenMessage } from "../../../shared/continuation";
 
 export type StoredMessage = Record<string, any> & { id: number; role: "user" | "ai" };
 
@@ -46,7 +48,7 @@ interface ChatState {
   /** 关闭单张错误卡片(重试成功/用户手动关闭) */
   dismissFlowError: (sessionId: string, id: number) => void;
 
-  loadSession: (sessionId: string, messages: StoredMessage[]) => void;
+  loadSession: (sessionId: string, messages: StoredMessage[], restoring?: boolean) => void;
   evictSession: (sessionId: string) => void;
   /** 追加用户消息,返回新消息 id(发送失败时错误卡片按它锚定重试) */
   appendUserMsg: (sessionId: string, msg: Record<string, any> & { role: "user" | "ai" }) => number;
@@ -67,8 +69,9 @@ interface ChatState {
   replaceAiEntries: (sessionId: string, entries: Record<string, any>[]) => number;
   /** 按消息 id 全量替换 entries（Pi 帧是累计全文快照，替换而非拼接——见 Proma uuid 方案） */
   replaceAiEntriesById: (sessionId: string, msgId: number, entries: Record<string, any>[]) => number;
+  appendAiStep: (sessionId: string, msgId: number, entry: StreamEntry) => void;
   /** 回合完成后挂 usage（message_end 事件携带的 token/缓存统计） */
-  setMessageUsage: (sessionId: string, msgId: number, usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number } | undefined, metadata?: { durationMs?: number; turnDurationMs?: number; provider?: string; model?: string; stopReason?: string; turnOutcome?: "completed" | "cancelled" | "failed" }) => void;
+  setMessageUsage: (sessionId: string, msgId: number, usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number } | undefined, metadata?: { silentContinuation?: boolean; durationMs?: number; turnDurationMs?: number; provider?: string; model?: string; stopReason?: string; turnOutcome?: "completed" | "cancelled" | "failed" }) => void;
   /** 回填气泡的会话条目 id（entry_appended 事件——编辑/重新生成按它定位节点）。
    *  传 `undefined` = 清除：气泡被重发复用（编辑重发/错误重试）时，旧 id 指向的条目已失效
    *  （被撤回或不在分支上），必须清掉等新条目重新认领（见 ChatPanel.sendText / claimEntryBubble） */
@@ -106,7 +109,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }));
   },
 
-  loadSession: (sessionId, messages) =>
+  loadSession: (sessionId, messages, restoring) =>
     set((s) => {
       const existing = s.messagesBySession[sessionId] || [];
       if (existing.length === 0) {
@@ -118,7 +121,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // Merge: prepend store-only messages (e.g. init prompt pre-written by handleCreate)
       // 排除 streaming 标记的流式临时消息——磁盘数据是最终真相，加载后流式消息被替代（否则重复显示）
       const existingIds = new Set(messages.map((m: { id: number }) => m.id));
-      const storeOnly = existing.filter((m: { id: number; streaming?: boolean }) => !existingIds.has(m.id) && !m.streaming);
+      const restoredEntries = restoring ? new Map(messages.filter(m => m.entryId).map(m => [m.entryId, m])) : undefined;
+      const storeOnly = existing.filter((m: StoredMessage) => {
+        if (m.streaming || existingIds.has(m.id)) return false;
+        if (!restoredEntries) return true;
+        if (isHiddenMessage(m)) return false;
+        // Restore allocates new row numbers. Reconcile old bubbles by their journal identity.
+        const restored = restoredEntries.get(m.entryId);
+        return !restored || restored.role !== m.role || (m.role === "user" && restored.text !== m.text);
+      });
       const merged = [...storeOnly, ...messages].sort((a: { id: number }, b: { id: number }) => a.id - b.id);
       return {
         messagesBySession: { ...s.messagesBySession, [sessionId]: merged },
@@ -295,6 +306,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
     // 消息不存在（会话重载等竞态）→ 回退：替换最后一条 AI 或新建
     return get().replaceAiEntries(sessionId, entries);
+  },
+
+  appendAiStep: (sessionId, msgId, entry) => {
+    set(s => ({
+      messagesBySession: {
+        ...s.messagesBySession,
+        [sessionId]: (s.messagesBySession[sessionId] || []).map(m =>
+          m.id === msgId && m.role === "ai" ? { ...m, entries: [...(m.entries ?? []), entry] } : m),
+      },
+    }));
   },
 
   setMessageUsage: (sessionId, msgId, usage, metadata) => {

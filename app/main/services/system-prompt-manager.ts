@@ -165,7 +165,11 @@ function upgradedTemplateOverrides(config: PromptStore,intent?:LegacyIntent): Pr
   const defaults = getPromptDefaults();
   return config.templates.map(template=>{
     if(intent?.templateIds.includes(template.id))return template;
-    const previous=template.id==="default-builder"?[defaults.legacyHashes.BUILDER_BEFORE_RULE_SPLIT,defaults.legacyHashes.BUILDER_BEFORE_PROMPT_FOCUS]:template.id==="default-evaluator"?[defaults.legacyHashes.EVALUATOR_BEFORE_PROMPT_FOCUS]:[];
+    const hashes = defaults.legacyHashes;
+    const previous = template.id === "default-builder"
+      ? [hashes.BUILDER_BEFORE_RULE_SPLIT, hashes.BUILDER_BEFORE_PROMPT_FOCUS, hashes.BUILDER_BEFORE_ASSEMBLY]
+      : template.id === "default-evaluator"
+        ? [hashes.EVALUATOR_BEFORE_PROMPT_FOCUS, hashes.EVALUATOR_BEFORE_ASSEMBLY] : [];
     if(template.prompt!==undefined&&previous.includes(hash(template.prompt))){const {prompt:_prompt,...rest}=template;return rest;}
     return template;
   });
@@ -221,7 +225,8 @@ function resolvedMain(config:PromptStore,document?:string|null,intent?:LegacyInt
   }
   if(config.defaultUpgrade!==1){
     if(main.rules!==intent?.rules&&hash(main.rules)===defaults.legacyHashes.MAIN_RULES_BEFORE_CORE)main.rules="";
-    if(hash(main.personality)===defaults.legacyHashes.MAIN_PERSONALITY_BEFORE_FOCUS)main.personality=defaults.main.personality;
+    if ([defaults.legacyHashes.MAIN_PERSONALITY_BEFORE_FOCUS, defaults.legacyHashes.MAIN_PERSONALITY_BEFORE_ASSEMBLY]
+      .includes(hash(main.personality))) main.personality = defaults.main.personality;
   }
   return main;
 }

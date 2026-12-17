@@ -1,7 +1,9 @@
-import { batchStream } from "../stream-pipeline";
+import { continuation, type ContinuationPayload } from "../../../shared/continuation";
 import { requestScope } from "../request-scheduler";
+import { createTurnMetrics, modelError, writeMetric } from "../performance-metrics";
+import { randomUUID } from "node:crypto";
 import { broadcast, broadcastDesktop, broadcastEvent } from "../ipc-broadcast";
-import { bridgeSessionEvents, createMessageEntryTracker, type PiChatEvent } from "../event-bridge";
+import { createMessageEntryTracker, createSessionEventStream, observeToolMetrics, type PiChatEvent } from "../event-bridge";
 import type { AgentSession, AgentSessionEvent } from "../pi-sdk";
 import type { MemoryService, MemorySessionContext } from "../memory/service";
 import { classifyApiError, normalizeApiError } from "../../../shared/api-errors";
@@ -31,7 +33,13 @@ export interface AgentPromptBridgeHost {
 }
 
 export class PromptBridgeController {
+  private readonly activeStreams = new WeakMap<AgentSession, () => void>();
+
   constructor(private host: AgentPromptBridgeHost) {}
+
+  flushBeforeExternalEvent(session: AgentSession): void {
+    this.activeStreams.get(session)?.();
+  }
 
   /** 处理 prompt → 广播流事件到前端，含压缩追踪。 */
   async promptAndBridge(
@@ -41,10 +49,14 @@ export class PromptBridgeController {
     text: string,
     chat?: ActiveChat,
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
-    systemPayload?: SystemMessagePayload,
+    systemPayload?: SystemMessagePayload | ContinuationPayload,
+    onAccepted?: () => void,
+    workerSignal?: AbortSignal,
   ): Promise<boolean> {
     let pendingResult: PiChatEvent | null = null;
-    const promptAbortSignal = chat?.abortController.signal;
+    let handled = false;
+    const promptAbortSignal = chat?.abortController.signal ?? workerSignal;
+    const metrics = createTurnMetrics(sessionId);
     this.host.activePromptSessions.add(sessionId);
     // 新一轮开始：只清「连续审查拒绝」计数，跨轮窗口统计保留（与 Codex 的口径一致）。
     resetReviewStreak(sessionId);
@@ -64,8 +76,18 @@ export class PromptBridgeController {
       }
     };
 
-    const { push: emitEvent, flush: flushStream } = batchStream((snapshot: PiChatEvent) => {
-      const ev = { ...snapshot, sessionId, chatId };
+    const isContinuation = systemPayload?.customType === continuation.customType;
+    let continuationOfTurnId = isContinuation ? systemPayload.details.continuationOfTurnId : undefined;
+    let continuationModelChange = isContinuation ? systemPayload.details.modelChange : undefined;
+    const withTurn = (snapshot: PiChatEvent): PiChatEvent => ({
+      ...snapshot, sessionId, chatId,
+      ...(continuationOfTurnId || continuationModelChange ? { details: {
+        ...snapshot.details, continuationOfTurnId,
+        ...(continuationModelChange ? { continuationModelChange } : {}),
+      } } : {}),
+    });
+    const sendSnapshot = (snapshot: PiChatEvent) => {
+      const ev = withTurn(snapshot);
       if (ev.type === "error" && classifyApiError(ev.message ?? "").kind === "request_too_large") {
         const retained = contextImageEntries(session.sessionManager.buildSessionProjection().entries);
         console.warn("[agent] 413 image payload:", {
@@ -75,17 +97,25 @@ export class PromptBridgeController {
           modelMaxRequestBytes: session.model?.inputLimits?.maxRequestBytes ?? null,
         });
       }
-      const sent = broadcastEvent("agent:stream", ev);
+      const sent = broadcastEvent("agent:stream", ev, {
+        ...ev, metricIds: { sessionId: metrics.sessionId, turnId: metrics.turnId, requestId: metrics.requestId },
+      });
       this.host.bufferEvent(sessionId, ev, sent.sequence);
       try { reportCtxThrottled(); } catch (error) { console.warn("[agent] context snapshot unavailable", error); }
-    });
+    };
+    const { emit: emitEvent, observe, flush: flushStream, close: closeStream } = createSessionEventStream({
+      getSession: () => session,
+      setPendingResult: (event) => { pendingResult = event; },
+      onEvent: sendSnapshot,
+      onError: (error) => console.error("[agent] stream flush error:", error),
+    }, promptAbortSignal);
     const projectPath = chat?.projectPath;
     const nameFirstMessage = () => {
       if (!chat?.firstUserMessage || systemPayload || promptAbortSignal?.aborted || this.host.isShuttingDown()) return;
       const firstMessage = chat.firstUserMessage;
       chat.firstUserMessage = "";
-      void autoNameSession(sessionId, chat.projectPath, () => this.host.getSessionBackend(sessionId),
-        { firstMessage, signal: chat.abortController.signal });
+      void requestScope.exit(() => autoNameSession(sessionId, chat.projectPath, () => this.host.getSessionBackend(sessionId),
+        { firstMessage, signal: chat.abortController.signal }));
     };
     const startFileChanges = () => {
       if (!projectPath) return;
@@ -115,7 +145,13 @@ export class PromptBridgeController {
       emit: emitEvent,
       onPersistedMessage: chat ? entry => {
         flushStream();
-        if (entry.message.role === "user") nameFirstMessage();
+        if (entry.message.role === "user") {
+          // Pi can consume a real steering message within this same prompt.
+          // The resumed reply ends at that boundary, after flushing its deltas.
+          continuationOfTurnId = undefined;
+          continuationModelChange = undefined;
+          nameFirstMessage();
+        }
         if (entry.message.role === "user" && changeAnchor) {
           // 提前发送的消息可能在同一个 SDK 运行中进入会话，文件记录仍按实际对话回合归属。
           finishFileChanges();
@@ -128,14 +164,13 @@ export class PromptBridgeController {
       } : undefined,
     });
 
-    const unsub = session.subscribe((event: AgentSessionEvent) => {
+    let streamClosed = false;
+    const onSessionEvent = (event: AgentSessionEvent) => {
+      if (streamClosed) return;
       try {
         entryTracker.observe(event);
-        bridgeSessionEvents(event, {
-          onEvent: emitEvent,
-          getSession: () => session,
-          setPendingResult: (ev: PiChatEvent) => { pendingResult = ev; },
-        });
+        observeToolMetrics(event, metrics);
+        observe(event);
 
         if (chat && !chat.firstUsageLogged && event.type === "message_end"
           && event.message.role === "assistant" && event.message.usage) {
@@ -178,10 +213,14 @@ export class PromptBridgeController {
       } catch (e) {
         console.error("[agent] bridge error:", e);
       }
-    });
+    };
 
+    let unsub: (() => void) | undefined;
     try {
+      unsub = session.subscribe(onSessionEvent);
+      this.activeStreams.set(session, flushStream);
       const scope = {
+        metrics,
         priority: systemPayload ? 1 : 0,
         signal: promptAbortSignal,
         update: (state: import("../request-scheduler").RecoveryUpdate) => emitEvent({
@@ -190,12 +229,15 @@ export class PromptBridgeController {
         }),
       };
       const send = requestScope.run(scope, () => systemPayload
-        ? session.sendCustomMessage({ ...systemPayload, details: { ...systemPayload.details, startsExecution: true } }, { triggerTurn: true })
+        ? session.sendCustomMessage({ ...systemPayload, details: { ...systemPayload.details, startsExecution: !isContinuation } }, { triggerTurn: true })
         : session.prompt(text, {
           ...(images ? { images } : {}),
           preflightResult: (accepted) => {
             if (accepted && (this.host.isShuttingDown() || promptAbortSignal?.aborted)) {
               queueMicrotask(() => { void session.abort().catch((e) => console.warn("[agent] 预处理后补打断失败:", e)); });
+            } else if (accepted === "started" || accepted === "handled") {
+              handled = accepted === "handled";
+              onAccepted?.();
             }
           },
         }));
@@ -208,10 +250,9 @@ export class PromptBridgeController {
 
       const pr = pendingResult as PiChatEvent | null;
       if (pr) {
-        pr.sessionId = sessionId;
-        pr.chatId = chatId;
-        const sent = broadcastEvent("agent:stream", pr);
-        this.host.bufferEvent(sessionId, pr, sent.sequence);
+        const completed = withTurn(pr);
+        const sent = broadcastEvent("agent:stream", completed);
+        this.host.bufferEvent(sessionId, completed, sent.sequence);
         broadcast("agent:exit", { runId: chatId, sessionId, code: 0 });
 
         setTimeout(() => {
@@ -228,7 +269,7 @@ export class PromptBridgeController {
 
         // Some providers settle without an observable user message_end.
         if (!systemPayload && pr.outcome === "completed") nameFirstMessage();
-        if (systemPayload && chat?.firstUserMessage) {
+        if (systemPayload?.customType === "system_message" && chat?.firstUserMessage) {
           const firstMsg = chat.firstUserMessage;
           chat.firstUserMessage = "";
           void hasCustomTitle(sessionId, chat.projectPath).then(isNamed => {
@@ -239,11 +280,14 @@ export class PromptBridgeController {
       } else {
         broadcast("agent:exit", { runId: chatId, sessionId, code: 0 });
       }
-      return pr?.outcome === "completed" && !promptAbortSignal?.aborted;
+      return (handled || pr?.outcome === "completed") && !promptAbortSignal?.aborted;
     } catch (err: unknown) {
+      const code = modelError(err, promptAbortSignal?.aborted);
+      if (!metrics.requestId) writeMetric("model_request_metrics", { sessionId: metrics.sessionId,
+        turnId: metrics.turnId, requestId: randomUUID(), errorCode: code, memoryLoadMs: metrics.memoryLoadMs });
       const msg = normalizeApiError(err);
       const raw = err instanceof Error ? err.message : String(err);
-      console.error(`[agent] prompt error: chatId=${chatId}`, raw);
+      console.error("[agent] prompt error:", code);
       if (classifyApiError(raw).kind === "request_too_large") {
         const retained = contextImageEntries(session.sessionManager.buildSessionProjection().entries);
         console.warn("[agent] 413 image payload:", {
@@ -275,9 +319,15 @@ export class PromptBridgeController {
       }, 500);
       return false;
     } finally {
-      unsub();
-      flushStream();
-      entryTracker.flush();
+      streamClosed = true;
+      try {
+        unsub?.();
+        flushStream();
+        entryTracker.flush();
+      } finally {
+        if (this.activeStreams.get(session) === flushStream) this.activeStreams.delete(session);
+        closeStream();
+      }
       finishFileChanges();
       if (changeWrites.length > 0) await Promise.all(changeWrites);
       if (chat) chat.waitingForUser = false;
@@ -297,14 +347,15 @@ export class PromptBridgeController {
     text: string,
     chat?: ActiveChat,
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
-    systemPayload?: SystemMessagePayload,
+    systemPayload?: SystemMessagePayload | ContinuationPayload,
+    onAccepted?: () => void,
   ): void {
     this.host.assertAcceptingWork();
     if (chat) {
       chat.leafBeforePrompt = session.sessionManager?.getLeafId?.() ?? null;
       chat.abortController = new AbortController();
     }
-    const execution = this.promptAndBridge(session, sessionId, chatId, text, chat, images, systemPayload).catch((err: unknown) => {
+    const execution = this.promptAndBridge(session, sessionId, chatId, text, chat, images, systemPayload, onAccepted).catch((err: unknown) => {
       const raw = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       console.error(`[agent] 回合启动失败(未预期) chatId=${chatId} sessionId=${sessionId}:`, raw);
       this.host.activePromptSessions.delete(sessionId);

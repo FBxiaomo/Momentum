@@ -4,10 +4,14 @@
  * 应用点：bash 工具输出（前台返回 + 后台落盘）——用户自己跑的进程日志（RunPanel）不打码。
  */
 
-const KEY_VALUE_RE =
-  /(\b(?:password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|session[_-]?token|bearer)\b\s*[:=]\s*)(["']?)([^\s"',;{}]{4,})/gi;
+const KEY_NAME = /\b(?:password|passwd|secret|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|session[_-]?token|bearer)\b/i;
+const KEY_VALUE_RE = new RegExp("(" + KEY_NAME.source + "\\s*[:=]\\s*)" + /(["']?)([^\s"',;{}]{4,})/.source, "gi");
 
 const URL_CRED_RE = /([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]+):([^/\s@]+)@/gi;
+
+export function hasCredentialMarker(text: string): boolean {
+  return KEY_NAME.test(text) || text.includes("://");
+}
 
 /** 对文本做凭据脱敏（幂等：打码结果不会再命中规则）。按行处理保持结构。 */
 export function maskSecrets(text: string): string {
