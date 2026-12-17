@@ -55,6 +55,10 @@ jobs:
   build-macos:
     needs: prepare-notes
     runs-on: macos-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    outputs:
+      artifact-id: ${{ steps.artifacts.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v6
 
@@ -83,6 +87,7 @@ jobs:
         run: npm run build:ci -- -c.mac.identity=-
 
       - name: Upload artifacts
+        id: artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-macos
@@ -174,13 +179,17 @@ jobs:
             dist-electron/latest-linux.yml
 
   publish:
-    needs: [prepare-notes, build-macos, build-windows, build-linux]
+    needs: [prepare-notes, build-windows, build-linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: release-*
-          merge-multiple: true
+          name: release-windows
+          path: dist-electron
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux
           path: dist-electron
 
       - name: Verify installers and update manifests
@@ -189,14 +198,14 @@ jobs:
           set -euo pipefail
           cd dist-electron
           shopt -s nullglob
-          for pattern in '*.dmg' '*-macOS-*.zip' '*.exe' '*-windows-*.zip' '*.AppImage' '*.deb' '*.tar.gz' '*.dmg.blockmap' '*.zip.blockmap' '*.exe.blockmap'; do
+          for pattern in '*.exe' '*-windows-*.zip' '*.AppImage' '*.deb' '*.tar.gz' '*.exe.blockmap'; do
             files=( $pattern )
             if [ "${#files[@]}" -eq 0 ]; then
               echo "::error::Missing release file matching $pattern"
               exit 1
             fi
           done
-          for manifest in latest-mac.yml latest.yml latest-linux.yml; do
+          for manifest in latest.yml latest-linux.yml; do
             version=$(awk '$1 == "version:" { print $2; exit }' "$manifest")
             if [ "$version" != "${GITHUB_REF_NAME#v}" ]; then
               echo "::error::$manifest version '$version' does not match $GITHUB_REF_NAME"
@@ -222,4 +231,40 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+  publish-macos:
+    needs: [build-macos, publish]
+    if: needs.build-macos.outputs.artifact-id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-macos
+          path: dist-electron
+
+      - name: Verify and attach macOS installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist-electron
+          shopt -s nullglob
+          for pattern in '*.dmg' '*-macOS-*.zip' '*.dmg.blockmap' '*.zip.blockmap'; do
+            files=( $pattern )
+            if [ "${#files[@]}" -eq 0 ]; then
+              echo "::error::Missing macOS release file matching $pattern"
+              exit 1
+            fi
+          done
+          version=$(awk '$1 == "version:" { print $2; exit }' latest-mac.yml)
+          asset=$(awk '$1 == "path:" { print $2; exit }' latest-mac.yml)
+          if [ "$version" != "${GITHUB_REF_NAME#v}" ] || [ -z "$asset" ] || [ "$asset" != "${asset##*/}" ] || [ ! -s "$asset" ]; then
+            echo "::error::Invalid macOS update manifest for $GITHUB_REF_NAME"
+            exit 1
+          fi
+          gh release upload "$GITHUB_REF_NAME" ./*.dmg ./*-macOS-*.zip ./*.blockmap --repo "$GITHUB_REPOSITORY"
+          gh release upload "$GITHUB_REF_NAME" latest-mac.yml --repo "$GITHUB_REPOSITORY"
 
