@@ -48,7 +48,10 @@
 .send-btn.is-stop .send-morph {
   d: path("M10.75 18.15 Q10.75 17.5 10.75 17 L10.75 14 Q10.75 13.75 10.75 13.5 L10.75 13.5 Q10.75 10.75 13.5 10.75 L14 10.75 Q15 10.75 16 10.75 L18.5 10.75 Q21.25 10.75 21.25 13.5 L21.25 18.5 Q21.25 21.25 18.5 21.25 L18 21.25 Q17.5 21.25 17 21.25 L16 21.25 Q15.5 21.25 15 21.25 L13.5 21.25 Q10.75 21.25 10.75 18.5 L10.75 18.5 Q10.75 18.35 10.75 18.15 Z");
 }
-.send-btn.is-stop { border-radius: 50%; }
+.send-btn.is-continue .send-morph {
+  d: path("M11 18.5 Q11 18 11 17.5 L11 13.5 Q11 13 11 12.5 L11 11.6 Q11 8.4 13.75 10 L15.45 11 Q16.3 11.5 17.15 12 L19.7 13.5 Q20.55 14 21.75 14.7 L21.75 14.7 Q24 16 21.75 17.3 L17.15 20 Q16.3 20.5 15.45 21 L14.6 21.5 Q14.175 21.75 13.75 22 L13.75 22 Q11 23.6 11 20.4 L11 19.5 Q11 19 11 18.5 Z");
+}
+.send-btn:is(.is-stop, .is-continue) { border-radius: 50%; }
 .send-btn.is-stop::before { background-color: var(--md-hover); }
 .send-btn.is-stop stop { stop-color: var(--color-text-primary); }
 .send-activity {
@@ -67,7 +70,8 @@
     animation: send-activity-turn 2.4s linear infinite paused; /* motion-allow: indeterminate activity */
   }
   .send-btn[data-running="true"]:not([data-stop-hover="true"]:hover, :focus-visible) .send-activity { animation-play-state: running; }
-  .send-btn:not(.is-stop):enabled:hover .send-morph { transform: translate(1px, -1px); }
+  .send-btn:not(.is-stop, .is-continue):enabled:hover .send-morph { transform: translate(1px, -1px); }
+  .send-btn.is-continue:enabled:hover .send-morph { transform: translateX(1px) scale(1.06); }
   .send-btn.is-stop[data-stop-hover="true"]:enabled:hover .send-morph { transform: scale(1.12); }
   .send-btn:enabled:active::before { transform: scale(.89); }
   .send-btn:enabled:active .send-btn-icon .send-morph { transform: scale(.86); }

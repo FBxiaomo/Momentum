@@ -19,6 +19,8 @@ import { createWriteStream, mkdirSync, readdirSync, rmSync, statSync, type Write
 import path from "node:path";
 import { broadcast } from "../ipc-broadcast";
 import { decodeSeg, finalDecode } from "./encoding";
+import { createPowerShellStderr } from "./powershell-stderr";
+import { activeToolMetrics, elapsed, toolError, writeMetric } from "../performance-metrics";
 import { readManagedEnvironment } from "../tools/environment-tool";
 import { preparedWindowsRuntime, windowsRuntimeEnvironment } from "../windows-runtime";
 import { annotateSandboxFailures } from "../sandbox/manager";
@@ -56,6 +58,7 @@ export interface BackgroundShell {
   logPath: string;
   /** 退出码(null = 尚未退出) */
   exitCode: number | null;
+  powerShellError?: boolean;
   /** 被 stop() 主动停止(true 时格式化结果标记「中止」,与自然失败区分) */
   stopped: boolean;
   /** 主动停止来源(stop() 记录;退出通知按真实来源生成文案) */
@@ -226,6 +229,19 @@ class BackgroundShellRegistry {
         : "command" in command ? resolveSpawn(command.command, cwd, command.env)
           : { file: "", args: [], opts: undefined, error: managedProcess ? undefined : "Windows 沙箱进程尚未启动。" };
     const { file, args, opts, error } = spawnPlan;
+    const metrics = activeToolMetrics.getStore();
+    const spawnAt = performance.now();
+    let runningAt = spawnAt;
+    const finishMetrics = (code: number | null, options: { stopped?: boolean; powerShellError?: boolean; spawnError?: boolean; output?: string } = {}) => {
+      if (!metrics) return;
+      metrics.background = true;
+      const errorCode = options.spawnError ? "PROCESS_SPAWN_FAILED" : options.stopped ? "PROCESS_ABORTED"
+        : (code !== 0 || options.powerShellError) && toolError(options.output) === "SHELL_SYNTAX_ERROR" ? "SHELL_SYNTAX_ERROR"
+          : options.powerShellError && code === 0 ? "POWERSHELL_ERROR" : code !== 0 ? "PROCESS_EXIT_NONZERO" : undefined;
+      writeMetric("tool_execution_metrics", { ...metrics, ...metrics.ids, errorCode,
+        exitCode: code, timedOut: false, truncated: logBytes > MAX_LOG_BYTES,
+        executionMs: options.spawnError ? null : elapsed(runningAt), totalMs: elapsed(metrics.startedAt) });
+    };
     if (error) {
       // 构造已失败 shell:输出=错误信息,立即走退出注销路径(结果注入主会话,Mint 读到后自行调整)
       logStream?.write(error);
@@ -241,15 +257,23 @@ class BackgroundShellRegistry {
       setTimeout(() => {
         if (this.shells.has(id)) {
           shell.exitCode = -1;
+          finishMetrics(-1, { spawnError: true });
           this.shells.delete(id);
           logStream?.end();
           void shell.releaseSandboxLease?.().catch(error => { console.warn(`[bg-shell] lease release failed ${id}:`, error); });
           this.notifyExit(shell);
         }
       }, 0);
+      if (metrics) metrics.background = true;
       return { id, logPath };
     }
     const child: CommandChild = managedProcess ?? spawn(file, args, opts ?? {});
+    runningAt = performance.now();
+    if (metrics) {
+      metrics.background = true;
+      metrics.stdoutBytes = metrics.stderrBytes = 0;
+      if (!managedProcess) metrics.spawnMs = runningAt - spawnAt;
+    }
     ownWindowsCommand(typeof command === "string" ? sessionId : command.ownerId ?? sessionId, child);
     // shell 父进程退出后可能仍有组内子进程；登记表按进程组存活期保留它，退出清场才能找到。
     if ((opts as { detached?: boolean } | undefined)?.detached) trackChild(child, { detached: true });
@@ -268,9 +292,15 @@ class BackgroundShellRegistry {
     // (decodeSeg/finalDecode 见 encoding.ts 共享模块,前台 bash 同用)
     const outBuf = { bytes: Buffer.alloc(0) };
     const errBuf = { bytes: Buffer.alloc(0) };
+    const ps = command.powerShell ? createPowerShellStderr() : undefined;
     let finished = false;
     const collect = (chunk: Buffer, holder: { bytes: Buffer }): void => {
       if (finished) return;
+      if (metrics) {
+        metrics.firstOutputMs ??= elapsed(runningAt);
+        if (holder === errBuf) metrics.stderrBytes! += chunk.length;
+        else metrics.stdoutBytes! += chunk.length;
+      }
       // 原始字节入日志(日志保持原始字节,查看时用文本)
       if (logStream && logBytes < MAX_LOG_BYTES) {
         logBytes += chunk.length;
@@ -285,8 +315,9 @@ class BackgroundShellRegistry {
       // 统一解码:字节全部喂入 decodeSeg,由它判定编码(UTF-8 完整/未完成前缀/GBK)并返回输出 + 待续 rest;
       // ANSI 保留原文(前端 ansiToHtml 渲染彩色;日志文件保持原始字节,见上方 logStream)
       holder.bytes = Buffer.concat([holder.bytes, chunk]);
-      const { text, rest } = decodeSeg(holder.bytes);
+      const { text: decoded, rest } = decodeSeg(holder.bytes);
       holder.bytes = rest;
+      const text = ps && holder === errBuf ? ps.feed(decoded) : decoded;
       if (text) {
         shell.output = (shell.output + text).slice(-MAX_OUTPUT_BYTES);
         shell.streamBuf += text;
@@ -309,6 +340,10 @@ class BackgroundShellRegistry {
       // 冲掉残留缓冲(终局解码:不再等待未完成序列,UTF-8 尝试失败则 GBK)
       const outTail = finalDecode(outBuf.bytes);
       let errTail = finalDecode(errBuf.bytes);
+      if (ps) {
+        errTail = ps.feed(errTail) + ps.finish();
+        if (ps.hasError) shell.powerShellError = true;
+      }
       // 沙盒违规注解（与前台路径同源）：后台命令被沙盒拦下时同样必须可见，
       // 否则用户只看到"命令失败了"，无从判断是边界还是故障（清单腐化正是这样发生的）。
       const violationKey = typeof command === "string" ? undefined : command.violationKey;
@@ -325,6 +360,7 @@ class BackgroundShellRegistry {
       // 强制刷出剩余缓冲(防尾部丢失)
       this.flushStream(shell);
       shell.exitCode = code;
+      finishMetrics(code, shell);
       this.shells.delete(id);
       logStream?.end();
       void shell.releaseSandboxLease?.().catch(error => { console.warn(`[bg-shell] lease release failed ${id}:`, error); });
@@ -340,6 +376,7 @@ class BackgroundShellRegistry {
         shell.streamBuf += `\n${err.message}`;
         this.flushStream(shell);
         shell.exitCode = -1;
+        finishMetrics(-1, { spawnError: true });
         this.shells.delete(id);
         logStream?.end();
         void shell.releaseSandboxLease?.().catch(error => { console.warn(`[bg-shell] lease release failed ${id}:`, error); });

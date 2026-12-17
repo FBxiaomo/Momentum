@@ -5,7 +5,7 @@
  * 用户/旧版本可能在同一个文件里放自定义字段，保存时整份覆盖就会静默丢配置；
  * 而文件损坏时若抛错，运行面板会整块不可用。两件事都属于「出错了没人发现」。
  *
- * 只覆盖文件读写与字段合并，不起进程、不碰真实 home。
+ * 文件读写和命令启动均使用临时项目。
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ BrowserWindow: { getAllWindows: () => [] } }));
 
-import { detectRunnable, saveRunJson } from "./process-service";
+import { detectRunnable, getStatus, saveRunJson, startProcess, stopProcess } from "./process-service";
 
 let project: string;
 let runJson: string;
@@ -95,4 +95,19 @@ describe("detectRunnable", () => {
   it("缺少 run.json 时返回空列表", () => {
     expect(detectRunnable(project)).toEqual([]);
   });
+});
+
+it.skipIf(process.platform !== "win32")("启动带引号的 Windows 命令时保留带空格的参数", async () => {
+  const command = `"${process.execPath}" -e "require('node:fs').writeFileSync('fixture-result.txt', process.argv[1])" "two words"`;
+  saveRunJson(project, [{ id: command, platform: "nodejs", label: "Fixture", run_command: command }]);
+
+  startProcess(project, command);
+  try {
+    await vi.waitFor(() => {
+      expect(getStatus(command).running).toBe(false);
+      expect(readFileSync(join(project, "fixture-result.txt"), "utf8")).toBe("two words");
+    }, { timeout: 4000 });
+  } finally {
+    stopProcess(command);
+  }
 });

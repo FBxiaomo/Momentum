@@ -19,7 +19,7 @@ import { createSkillTool, createManageSkillTool } from "../tools/skill-tool";
 import { createEnvironmentTool } from "../tools/environment-tool";
 import { createDependencyTool } from "../tools/dependency-tool";
 import { createImageGenerationTool } from "../tools/image-generation-tool";
-import { buildProjectEnvSection, PERMISSION_RULES_PROMPT } from "../prompt-sections";
+import { buildProjectEnvSection, MLIN_PERMISSION_RULES_PROMPT, PERMISSION_RULES_PROMPT } from "../prompt-sections";
 import { buildMlinSystemPromptSection, isMlinWorkspace } from "../mlin-service";
 import type { SystemMessageKind } from "../../../shared/prompts";
 import type { ActiveChat } from "./session-types";
@@ -421,13 +421,12 @@ export class AgentToolFactory {
   }
 }
 
-export function buildSystemPrompt(projectPath: string, _isDesigner?: boolean, _opts?: { worker?: boolean; memoryInstalled?: boolean; collaborationModeIds?: string[] }): string {
+export function buildSystemPrompt(projectPath: string): string {
   const parts: string[] = [];
   if (isMlinWorkspace(projectPath)) {
-    parts.push(buildMlinSystemPromptSection());
-  } else {
-    parts.push("你运行在 Momentum 桌面应用中。当前身份由主对话配置或任务调度提供；实际工具、权限与宿主事件以运行时为准。");
+    return [buildMlinSystemPromptSection(), "工作目录：" + projectPath, MLIN_PERMISSION_RULES_PROMPT].join("\n\n");
   }
+  parts.push("你运行在 Momentum 桌面应用中。当前身份由主对话配置或任务调度提供；实际工具、权限与宿主事件以运行时为准。");
   const env = buildProjectEnvSection(projectPath);
   if (env) parts.push(env);
   parts.push(PERMISSION_RULES_PROMPT);

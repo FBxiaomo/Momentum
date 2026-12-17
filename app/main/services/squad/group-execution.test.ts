@@ -646,7 +646,7 @@ it("uses the current group goal for auto-review and enforces its decision", asyn
   replies.push(write("../no.txt", "must not write"), "Rejected");
   expect((await send("auto-review", "Review this specific request")).status).toBe("done");
   expect(review).toHaveBeenCalledWith(expect.objectContaining({ rule: "standard.write_scope", mode: "auto-review" }),
-    { userGoal: "Review this specific request" });
+    { userGoal: "Review this specific request" }, "call_1");
   expect(existsSync(path.join(root, "no.txt"))).toBe(false);
 });
 it("runs an approved native command and leaves a rejected command unexecuted", async () => {

@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 import { buildExecutionPolicy, type PermissionMode } from "../permission/access-policy";
 import { createExecutionContext, usesNativeExecution, type ExecutionContext } from "../permission/execution-context";
 import { checkWindowsMxc, resetWindowsMxc, startWindowsMxc } from "./windows-mxc";
+import { activeToolMetrics, measureSandbox } from "../performance-metrics";
 import { launchOwnedWindowsSandbox, powerShellArgs, stopOwnedWindowsCommands, systemPowerShell, type WindowsSandboxChild } from "./windows-command";
 import { prepareWindowsWorker, revokeWindowsExecutionOwners, waitWindowsOwnerCleanup, WindowsSandboxInitializationTimeout, wrapWithWindowsWorker } from "./windows-execution-manager";
 import { linuxSandboxConfig } from "./srt-linux";
@@ -345,8 +346,8 @@ export async function wrapForSandbox(
         kind: "managed", env: context.environment, ownerId: context.ownerId, violationKey,
         start: (env, cwd, signal, guard) => {
           opts.onPreparation?.("正在准备 Windows 系统隔离…");
-          return launchOwnedWindowsSandbox(context.ownerId, signal,
-            combined => startWindowsMxc(context, target, env, cwd, violationKey, combined, guard));
+          return measureSandbox(activeToolMetrics.getStore(), () => launchOwnedWindowsSandbox(context.ownerId, signal,
+            combined => startWindowsMxc(context, target, env, cwd, violationKey, combined, guard)), true);
         },
       };
     }

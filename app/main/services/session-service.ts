@@ -1,3 +1,4 @@
+import { continuation, isHiddenMessage, isLegacyTaskResumePrompt, readContinuationModelChange } from "../../shared/continuation";
 import { toolMessageForUi } from "../../shared/tool-presentation";
 /**
  * Session Service — 基于 Pi SessionManager 的会话管理
@@ -61,7 +62,7 @@ interface SessionListItem {
 }
 
 interface SessionMessage {
-  type: "user" | "assistant" | "toolResult";
+  type: "user" | "assistant" | "toolResult" | "modelChange";
   uuid: string;
   session_id: string;
   message: unknown;
@@ -363,10 +364,16 @@ async function parseEntriesToMessages(mgr: { getEntries(): unknown[]; getLeafId(
   const dropped = droppedContextIds(entries);
   const imageStripped = imageStrippedContextIds(entries);
   const messages: SessionMessage[] = [];
+  let continuationPending: string | boolean = false;
   for (const entry of entries) {
     if (entry.type === "message") {
       const msg = entry.message as unknown as Record<string, unknown>;
       const role = msg.role as string;
+      if (isHiddenMessage(entry) || isHiddenMessage(msg)) continue;
+      if (role === "user" && isLegacyTaskResumePrompt(msg.content)) {
+        continuationPending = true;
+        continue;
+      }
       if (role !== "user" && role !== "assistant") {
         if (!(includeToolResult && role === "toolResult")) continue;
       }
@@ -379,12 +386,18 @@ async function parseEntriesToMessages(mgr: { getEntries(): unknown[]; getLeafId(
         type: role,
         uuid: entry.id,
         session_id: sessionId,
-        message: outMsg,
+        message: continuationPending && role === "assistant" ? {
+          ...outMsg, continuesInterruptedTurn: true,
+          ...(typeof continuationPending === "string" ? { continuationOfTurnId: continuationPending } : {}),
+        } : outMsg,
         parent_tool_use_id: null,
         created_at: (msg.created_at as number) ?? new Date(entry.timestamp).getTime(),
         ...(dropped.has(entry.id) ? { out_of_context: true } : {}),
         ...(imageStripped.has(entry.id) ? { image_stripped: true } : {}),
       });
+      if (role === "assistant" || role === "user") {
+        continuationPending = false;
+      }
     } else if (entry.type === "custom_message") {
       // 系统消息(customType: system_message):以 user 形态返回,
       // 前端按 customType/details 渲染;customType/details 透传供识别
@@ -396,6 +409,20 @@ async function parseEntriesToMessages(mgr: { getEntries(): unknown[]; getLeafId(
       };
       // 历史注入的摘要卡（details.kind=summary）不再渲染：摘要卡统一从 compaction 条目生成
       // （同一份摘要只显示一张；旧会话里已注入过的那种仍旧留在文件里，但不再重复显示）
+      if (custom.customType === continuation.customType) {
+        const id = custom.details?.continuationOfTurnId;
+        const change = readContinuationModelChange(custom.details?.modelChange);
+        if (change) {
+          const timestamp = new Date(entry.timestamp).getTime();
+          messages.push({
+            type: "modelChange", uuid: entry.id, session_id: sessionId,
+            message: { change, timestamp }, parent_tool_use_id: null, created_at: timestamp,
+          });
+        }
+        continuationPending = typeof id === "string" && id ? id : true;
+        continue;
+      }
+      if (isHiddenMessage(custom)) continue;
       if (custom.details?.kind === "summary" || custom.customType === "momentum_memory" || custom.customType === CONVERSATION_SETTINGS_MESSAGE_TYPE) continue;
       messages.push({
         type: "user",

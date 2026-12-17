@@ -9,6 +9,8 @@ import { bundledWindowsToolchain, windowsToolchainEnvironment } from "../windows
 import {
   isCredentialEnvName,
   isUnsafeExecutionEnvName,
+  mergeWindowsPath,
+  normalizeWindowsPath,
   sanitizeInheritedEnvironment,
   stripUnsafeExecutionEnv,
 } from "./env-sanitizer";
@@ -110,7 +112,11 @@ export function createExecutionContext(
     ? ensureDevelopmentRuntime(workspaceRealPath, runtimeBaseRoot)
     : developmentRuntimeFor(workspaceRealPath, runtimeBaseRoot);
   if (mode === "full") {
-    const fullEnvironment = { ...sanitizeInheritedEnvironment(process.env, { scope: "provider" }), ...managed, ...additions };
+    const fullEnvironment = {
+      ...sanitizeInheritedEnvironment(process.env, { scope: "provider" }),
+      ...(process.platform === "win32" ? normalizeWindowsPath(managed) : managed),
+      ...(process.platform === "win32" ? normalizeWindowsPath(additions) : additions),
+    };
     // 完全访问保留用户真实 CLI 环境（如 GH_TOKEN / AWS_* / HOME），但依然清洗宿主隐式继承的
     // AI 供应商密钥与 Momentum/Pi 引擎内部变量；显式传入的 managed / additions（如单个 MCP 的 config.env）照常保留。
     return {
@@ -124,11 +130,10 @@ export function createExecutionContext(
 
   // 标准、只读与自动审查档：对隐式继承的宿主 process.env 做严格凭据清洗 + 危险加载变量剥离；
   // 显式传入的 managed 与 additions（如单个 MCP server 显式配置的 env）保留业务凭据，仅剥离代码注入变量。
-  const base: NodeJS.ProcessEnv = {
-    ...sanitizeInheritedEnvironment(process.env, { scope: "strict", stripUnsafeExecution: true }),
-    ...stripUnsafeExecutionEnv(managed),
-    ...stripUnsafeExecutionEnv(additions),
-  };
+  const inherited = sanitizeInheritedEnvironment(process.env, { scope: "strict", stripUnsafeExecution: true });
+  const managedEnvironment = stripUnsafeExecutionEnv(managed);
+  const explicit = stripUnsafeExecutionEnv(additions);
+  const base = { ...inherited, ...managedEnvironment, ...explicit };
   // 自动审查沿用严格的继承变量清洗，同时保留真实 HOME、临时目录和包缓存。
   if (mode === "auto-review") {
     return {
@@ -136,7 +141,10 @@ export function createExecutionContext(
       environment: windowsTools ? windowsToolchainEnvironment(base, windowsTools) : base,
     };
   }
-  const pathValue = [...toolPathEntries(runtime), base.PATH ?? ""].filter(Boolean).join(path.delimiter);
+  const runtimePaths = toolPathEntries(runtime);
+  const pathValue = process.platform === "win32"
+    ? mergeWindowsPath(...runtimePaths, explicit.PATH, managedEnvironment.PATH, inherited.PATH)
+    : [...runtimePaths, base.PATH ?? ""].filter(Boolean).join(path.delimiter);
   const environment: NodeJS.ProcessEnv = {
     ...base,
     HOME: runtime.home,

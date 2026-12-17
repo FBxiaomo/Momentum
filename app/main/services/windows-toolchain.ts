@@ -2,6 +2,7 @@ import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { getResourcesDir } from "../utils/paths";
+import { mergeWindowsPath, normalizeWindowsPath } from "./permission/env-sanitizer";
 
 export function windowsToolchainAt(root: string) {
   const nodeDir = path.join(root, "node");
@@ -26,18 +27,12 @@ export function bundledWindowsToolchain(): ReturnType<typeof windowsToolchainAt>
 }
 
 export function windowsToolchainEnvironment(env: NodeJS.ProcessEnv, tools = bundledWindowsToolchain()): NodeJS.ProcessEnv {
-  const result = { ...env };
-  const previous = env.PATH ?? Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1];
-  for (const name of Object.keys(result)) {
-    if (name.toUpperCase() === "PATH" || (tools && name.toUpperCase() === "GIT_EXEC_PATH")) delete result[name];
+  const result = normalizeWindowsPath(env);
+  if (tools) {
+    for (const name of Object.keys(result)) {
+      if (name.toUpperCase() === "GIT_EXEC_PATH") delete result[name];
+    }
   }
-  const seen = new Set<string>();
-  result.PATH = [...(tools?.pathEntries ?? []), ...(previous?.split(";") ?? [])]
-    .filter(dir => {
-      const key = dir.toLowerCase();
-      if (!dir || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    }).join(";");
+  result.PATH = mergeWindowsPath(...(tools?.pathEntries ?? []), result.PATH);
   return result;
 }

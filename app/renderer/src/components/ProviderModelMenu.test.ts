@@ -53,7 +53,7 @@ it("only commits a provider when choosing a model, including a shared model id",
   expect(host.querySelector(".provider-hint")).toBeTruthy();
   expect(host.querySelector('[role="option"]')?.textContent).toBe("B alias");
   await click('[role="option"]');
-  expect(choose).toHaveBeenCalledWith("shared", "B");
+  expect(choose).toHaveBeenCalledWith("shared", "B", "B alias");
   expect(close).not.toHaveBeenCalled();
 });
 
@@ -78,6 +78,6 @@ it("shows the session's own model names and selection without changing global se
   expect(host.querySelector('[aria-current="true"]')?.textContent).toContain("B");
   await click(".provider-row:first-child");
   await click('[role="option"]');
-  expect(choose).toHaveBeenCalledWith("shared", "A");
+  expect(choose).toHaveBeenCalledWith("shared", "A", "A alias");
   expect(useSettingsStore.getState().apiProviders?.current).toBe("A");
 });

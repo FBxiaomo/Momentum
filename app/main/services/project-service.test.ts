@@ -5,18 +5,33 @@
  * 不碰用户真实的 ~/.momentum。electron 只用到 shell（delete 路径），本文件用不到但需存在。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import fs from "node:fs";
+import fs, { watch as watchDirectory } from "node:fs";
 import {EventEmitter} from "node:events";
 import type {BrowserWindow} from "electron";
-import {shell} from "electron";
-import {watchProjectWindow} from "./window-manager";
+import {app, shell} from "electron";
+import {setWindowActiveChat, watchProjectWindow} from "./window-manager";
+import {closeRunJsonWatchers, ensureRunJsonWatch} from "./process-service";
+import {t} from "./ui-language";
+// 静态导入：与 ProjectService 拿到的是同一个 pi-session-dir 模块实例（动态 import 在 resetModules 之后
+// 会拿到新实例，预热状态不共享），删除用例需要它已就绪才能拿到真实的会话目录。
+import {getPiSessionDir, primeSessionManagerClass} from "./pi-session-dir";
 import os from "node:os";
 import path from "node:path";
 
-vi.mock("electron", () => ({ BrowserWindow:{},shell: { trashItem: vi.fn() } }));
+vi.mock("electron", () => ({
+  app: { getAppPath: vi.fn(() => process.cwd()) },
+  BrowserWindow: {},
+  shell: { trashItem: vi.fn() },
+}));
+vi.mock("node:fs", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, watch: vi.fn(actual.watch) };
+});
 
 import { Store } from "./store";
 import { ProjectService } from "./project-service";
+
+const SDK_IMPORT_TIMEOUT_MS = 120_000;
 
 let tmpDir: string;
 let store: Store;
@@ -84,7 +99,6 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
    * 本组有两个用例会真实导入 SDK（拿它算目录做真值/预热），冷导入实测约 10.5 秒
    * （几乎全是文件 IO），全量套件并行抢 IO 时会明显更久 —— 故给足超时，别按小文件估。
    */
-  const SDK_IMPORT_TIMEOUT_MS = 120_000;
   let agentDir: string;
   let prevAgentDir: string | undefined;
 
@@ -223,6 +237,36 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
     expect(store.getProjects().some((p) => p.id === "p-del")).toBe(false);
   });
 
+  it("删除项目只注销登记并清空对话，磁盘上的项目目录与文件原样保留", async () => {
+    await primeSessionManagerClass();
+    const projectPath = path.join(tmpDir, "keep-me");
+    fs.mkdirSync(path.join(projectPath, ".momentum"), { recursive: true });
+    fs.writeFileSync(path.join(projectPath, "AGENTS.md"), "用户规则\n");
+    fs.writeFileSync(path.join(projectPath, ".momentum", "run.json"), "{\"keep\":true}");
+    const sessionDir = getPiSessionDir(projectPath);
+    fs.writeFileSync(path.join(sessionDir, "s.jsonl"), "{}\n");
+    store.saveProjects([{ ...rec("keep-me"), path: projectPath }] as never);
+
+    const priorHome = process.env.MOMENTUM_HOME;
+    // 旧 SDK 遗留目录的兜底清理按 emHome() 算路径：指到临时目录，避免碰到真实的 ~/.momentum
+    process.env.MOMENTUM_HOME = path.join(tmpDir, "home");
+    const priorCalls = vi.mocked(shell.trashItem).mock.calls.length;
+    try {
+      await svc.delete("keep-me");
+    } finally {
+      if (priorHome === undefined) delete process.env.MOMENTUM_HOME;
+      else process.env.MOMENTUM_HOME = priorHome;
+    }
+
+    // 被清走的只有该项目的对话记录目录：项目目录从未进入任何清理/回收路径
+    expect(vi.mocked(shell.trashItem).mock.calls.slice(priorCalls).map(([target]) => path.resolve(String(target))))
+      .toEqual([path.resolve(sessionDir)]);
+    expect(store.getProjects().some((p) => p.id === "keep-me")).toBe(false);
+    expect(fs.existsSync(projectPath)).toBe(true);
+    expect(fs.readFileSync(path.join(projectPath, "AGENTS.md"), "utf8")).toBe("用户规则\n");
+    expect(fs.readFileSync(path.join(projectPath, ".momentum", "run.json"), "utf8")).toBe("{\"keep\":true}");
+  }, SDK_IMPORT_TIMEOUT_MS);
+
   it("改项目路径：未就绪时记录照改、不抛错（搬迁挂到预热完成后补做）", async () => {
     vi.resetModules();
     const { ProjectService: FreshSvc } = await import("./project-service");
@@ -346,11 +390,12 @@ describe("project display names and directory names", () => {
 
 it("refuses stale-list deletion of a project still open in a hidden workspace before touching files",async()=>{
  store.saveProjects([rec("open")] as never);const project=path.join(tmpDir,"open");fs.mkdirSync(project);fs.writeFileSync(path.join(project,"keep.txt"),"用户文件");
- const contents=Object.assign(new EventEmitter(),{getURL:()=>"file:///index.html#/project/open"});
- const window=Object.assign(new EventEmitter(),{id:901,webContents:contents,isVisible:()=>false});watchProjectWindow(window as unknown as BrowserWindow);
+ const contents=Object.assign(new EventEmitter(),{getURL:()=>"file:///index.html#/project/open",isDestroyed:()=>false,isCrashed:()=>false});
+ const window=Object.assign(new EventEmitter(),{id:901,webContents:contents,isVisible:()=>false,isDestroyed:()=>false});watchProjectWindow(window as unknown as BrowserWindow);
  try {
   const prior=vi.mocked(shell.trashItem).mock.calls.length;
   await expect(svc.delete("open")).rejects.toThrow("open in a window");
+  await expect(svc.deleteCompletely("open", project)).rejects.toThrow(t("project.deleteOpen"));
   expect(vi.mocked(shell.trashItem).mock.calls).toHaveLength(prior);expect(fs.readFileSync(path.join(project,"keep.txt"),"utf8")).toBe("用户文件");expect(store.getProjects().map(p=>p.id)).toContain("open");
  } finally {window.emit("closed");}
 });
@@ -396,4 +441,161 @@ describe("ProjectService.import_ — 目录校验与路径去重", () => {
       expect(store.getProjects()).toHaveLength(1);
     }
   });
+});
+
+
+describe("ProjectService.deleteCompletely", () => {
+  let projectPath: string;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv("PI_CODING_AGENT_DIR", path.join(tmpDir, "agent"));
+    vi.stubEnv("MOMENTUM_HOME", path.join(tmpDir, "home"));
+    projectPath = path.join(tmpDir, "project");
+    fs.mkdirSync(projectPath);
+    store.saveProjects([rec("project"), rec("other")] as never);
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("closes A's idle resources before trashing it after B takes the foreground on A's route", async () => {
+    const otherPath = path.join(tmpDir, "other");
+    fs.mkdirSync(otherPath);
+    fs.mkdirSync(path.join(projectPath, ".momentum"));
+    const contents = Object.assign(new EventEmitter(), {
+      getURL: () => "file:///index.html#/project/project",
+      isDestroyed: () => false,
+      isCrashed: () => false,
+    });
+    const window = Object.assign(new EventEmitter(), { id: 902, webContents: contents, isDestroyed: () => false });
+    const workspace = window as unknown as BrowserWindow;
+    watchProjectWindow(workspace);
+    try {
+      ensureRunJsonWatch(projectPath);
+      const watcher = vi.mocked(watchDirectory).mock.results.at(-1)?.value;
+      expect(watcher).toBeDefined();
+      const watcherClosed = vi.fn();
+      watcher.once("close", watcherClosed);
+      const releaseIdle = vi.fn(async (matches: (directory: string) => boolean) => {
+        expect(matches(path.join(projectPath, "nested"))).toBe(true);
+        expect(matches(otherPath)).toBe(false);
+        expect(svc.isTrashingDirectory(projectPath)).toBe(true);
+      });
+      const releaseReservation = vi.fn();
+      const runtime = { assertIdle: vi.fn(), reserve: () => releaseReservation, releaseIdle };
+      setWindowActiveChat(workspace, "project", "project");
+      await expect(svc.deleteCompletely("project", projectPath, runtime)).rejects.toThrow(t("project.deleteOpen"));
+      expect(releaseIdle).not.toHaveBeenCalled();
+      expect(watcherClosed).not.toHaveBeenCalled();
+
+      setWindowActiveChat(workspace, "project", "other");
+      vi.mocked(shell.trashItem).mockImplementationOnce(async target => {
+        expect(releaseIdle).toHaveBeenCalledOnce();
+        expect(watcherClosed).toHaveBeenCalledOnce();
+        fs.renameSync(target, path.join(tmpDir, "mock-trash"));
+      });
+      await svc.deleteCompletely("project", projectPath, runtime);
+      expect(shell.trashItem).toHaveBeenCalledOnce();
+      expect(releaseReservation).toHaveBeenCalledOnce();
+      expect(svc.isTrashingDirectory(projectPath)).toBe(false);
+      expect(fs.existsSync(projectPath)).toBe(false);
+      expect(store.getProjects().map(item => item.id)).toEqual(["other"]);
+    } finally {
+      window.emit("closed");
+      await closeRunJsonWatchers(directory => directory === projectPath);
+    }
+  }, SDK_IMPORT_TIMEOUT_MS);
+
+  it("rechecks all windows after waiting for idle resources to close", async () => {
+    const contents = Object.assign(new EventEmitter(), {
+      getURL: () => "file:///index.html#/project/other",
+      isDestroyed: () => false,
+      isCrashed: () => false,
+    });
+    const window = Object.assign(new EventEmitter(), { id: 903, webContents: contents, isDestroyed: () => false });
+    const workspace = window as unknown as BrowserWindow;
+    watchProjectWindow(workspace);
+    try {
+      setWindowActiveChat(workspace, "other", "other");
+      const release = vi.fn();
+      await expect(svc.deleteCompletely("project", projectPath, {
+        reserve: () => release,
+        assertIdle: () => {},
+        releaseIdle: async () => { setWindowActiveChat(workspace, "other", "project"); },
+      })).rejects.toThrow(t("project.deleteOpen"));
+      expect(shell.trashItem).not.toHaveBeenCalled();
+      expect(fs.existsSync(projectPath)).toBe(true);
+      expect(release).toHaveBeenCalledOnce();
+      expect(svc.isTrashingDirectory(projectPath)).toBe(false);
+    } finally {
+      window.emit("closed");
+    }
+  }, SDK_IMPORT_TIMEOUT_MS);
+
+  it("trashes the complete project folder before cleaning session history and registration", async () => {
+    await primeSessionManagerClass();
+    const sessionDir = getPiSessionDir(projectPath);
+    fs.writeFileSync(path.join(sessionDir, "s.jsonl"), "{}\n");
+    vi.mocked(shell.trashItem).mockImplementationOnce(async target => {
+      expect(store.getProjects().map(p => p.id)).toEqual(["project", "other"]);
+      fs.renameSync(target, path.join(tmpDir, "mock-trash"));
+    });
+
+    await svc.deleteCompletely("project", projectPath);
+
+    expect(vi.mocked(shell.trashItem).mock.calls.map(([target]) => path.resolve(target)))
+      .toEqual([path.join(fs.realpathSync.native(tmpDir), "project"), path.resolve(sessionDir)]);
+    expect(fs.existsSync(projectPath)).toBe(false);
+    expect(store.getProjects().map(p => p.id)).toEqual(["other"]);
+  }, SDK_IMPORT_TIMEOUT_MS);
+
+  it("keeps the registration when the system trash operation fails", async () => {
+    vi.mocked(shell.trashItem).mockRejectedValueOnce(new Error("System trash unavailable"));
+
+    await expect(svc.deleteCompletely("project", projectPath)).rejects.toThrow("System trash unavailable");
+
+    expect(shell.trashItem).toHaveBeenCalledTimes(1);
+    expect(store.getProjects().map(p => p.id)).toEqual(["project", "other"]);
+    expect(fs.existsSync(projectPath)).toBe(true);
+  }, SDK_IMPORT_TIMEOUT_MS);
+
+  it("rejects stale confirmations before requesting a trash operation", async () => {
+    await expect(svc.deleteCompletely("project", path.join(tmpDir, "old-project"))).rejects.toThrow();
+
+    expect(shell.trashItem).not.toHaveBeenCalled();
+    expect(store.getProjects()).toHaveLength(2);
+  });
+
+  it("protects roots, the home directory, app data and the runtime directory", async () => {
+    const runtime = path.join(tmpDir, "runtime");
+    fs.mkdirSync(runtime);
+    vi.mocked(app.getAppPath).mockReturnValue(runtime);
+    try {
+      for (const target of [path.parse(tmpDir).root, os.homedir(), path.join(os.homedir(), ".momentum"), runtime]) {
+        store.saveProjects([{ ...rec("project"), path: target }] as never);
+        await expect(svc.deleteCompletely("project", target)).rejects.toThrow();
+      }
+      const protectedFolder = path.join(runtime, "child");
+      fs.mkdirSync(protectedFolder);
+      const alias = path.join(tmpDir, "alias");
+      fs.symlinkSync(runtime, alias, "junction");
+      const aliasedTarget = path.join(alias, "child");
+      store.saveProjects([{ ...rec("project"), path: aliasedTarget }] as never);
+      await expect(svc.deleteCompletely("project", aliasedTarget)).rejects.toThrow();
+    } finally {
+      vi.mocked(app.getAppPath).mockImplementation(() => process.cwd());
+    }
+
+    expect(shell.trashItem).not.toHaveBeenCalled();
+    expect(store.getProjects()).toHaveLength(1);
+  });
+
+  it("rejects concurrent removal of the same project", async () => {
+    const removal = svc.deleteCompletely("project", projectPath);
+    await expect(svc.delete("project")).rejects.toThrow();
+    await removal;
+
+    expect(shell.trashItem).toHaveBeenCalledTimes(1);
+    expect(store.getProjects().map(p => p.id)).toEqual(["other"]);
+  }, SDK_IMPORT_TIMEOUT_MS);
 });

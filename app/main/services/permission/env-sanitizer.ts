@@ -118,13 +118,39 @@ export function isCredentialEnvName(name: string, scope: CredentialIsolationScop
   return STRICT_CREDENTIAL_ENV_PATTERNS.some((pattern) => pattern.test(upper));
 }
 
+/** Keep lookup order and collapse Windows PATH entries that differ only in case. */
+export function mergeWindowsPath(...paths: (string | undefined)[]): string {
+  const seen = new Set<string>();
+  return paths.flatMap(value => value?.split(";") ?? []).filter(directory => {
+    const key = directory.toLowerCase();
+    if (!directory || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).join(";");
+}
+
+/** Windows treats these keys as aliases, even when the copied JS object does not. */
+export function normalizeWindowsPath(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const result = { ...environment };
+  const aliases: string[] = [];
+  for (const [name, value] of Object.entries(result)) {
+    if (name === "PATH" || name.toUpperCase() !== "PATH") continue;
+    if (value !== undefined) aliases.push(value);
+    delete result[name];
+  }
+  if (result.PATH !== undefined || aliases.length > 0) {
+    result.PATH = mergeWindowsPath(result.PATH, ...aliases);
+  }
+  return result;
+}
+
 /** 仅剔除会改变程序加载/执行路径的危险环境变量（保留显式配置的业务/MCP 凭据） */
 export function stripUnsafeExecutionEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(source)) {
     if (value !== undefined && !isUnsafeExecutionEnvName(key)) result[key] = value;
   }
-  return result;
+  return process.platform === "win32" ? normalizeWindowsPath(result) : result;
 }
 
 export interface SanitizeEnvironmentOptions {
@@ -153,7 +179,7 @@ export function sanitizeInheritedEnvironment(
     if (isCredentialEnvName(upper, scope)) continue;
     result[key] = value;
   }
-  return result;
+  return process.platform === "win32" ? normalizeWindowsPath(result) : result;
 }
 
 /** 诊断辅助：返回会被清洗掉的凭据变量名（只返回键名，绝不暴露值） */

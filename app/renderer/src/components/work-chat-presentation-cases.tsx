@@ -2,6 +2,7 @@ import { describe,it,expect } from "vitest";
 import {workHumanActionFixture} from "./work-human-action.test.fixture";
 import { renderToStaticMarkup } from "react-dom/server";
 import { WorkProgress, WorkQuestions, WorkHumanAction } from "./WorkProgress";
+import { uiText } from "../lib/i18n";
 import { workSteps, workContentParts, legacyWorkFinals, workAskResults, workFinal, workLivePhase, workPhase, workSettled } from "./work-chat-presentation";
 import { hasStreamingText } from "./chat-message-presentation";
 import type { ChatMessage } from "./chat-utils";
@@ -18,6 +19,29 @@ describe("Work chat projection",()=>{
     expect(html).toContain('data-step-state="failed"');
     expect(html).toContain("<summary");
     expect(html).not.toMatch(/<details[^>]* open|PRIVATE_/);
+    // 单步失败才是整行失败态，不能走多步的计数口径
+    expect(html).not.toContain("data-group-verdict");
+  });
+  it("counts a partial failure instead of declaring the whole process failed", () => {
+    const call = (id:string, name:string, input:Record<string,unknown>):StreamEntry => ({kind:"tool_use", id, name, input, timestamp:1, collapsed:false});
+    const done = (toolUseId:string, isError = false):StreamEntry => ({kind:"tool_result", toolUseId, content:"PRIVATE_OUTPUT", isError, timestamp:2});
+    const entries:StreamEntry[] = [
+      call("a", "bash", {command:"PRIVATE_COMMAND"}), done("a"),
+      call("b", "read", {path:"PRIVATE_PATH/notes.md"}), done("b"),
+      call("c", "bash", {command:"PRIVATE_COMMAND"}), done("c", true),
+      call("d", "bash", {command:"PRIVATE_COMMAND"}),
+    ];
+    const activities = workSteps(entries);
+    const html = renderToStaticMarkup(<WorkProgress phase="error" activities={activities}/>);
+    const summary = /<summary[^>]*>([\s\S]*?)<\/summary>/.exec(html)?.[1] ?? "";
+    expect(activities).toHaveLength(4);
+    expect(html).toContain('data-group-verdict="partial"');
+    expect(summary).toContain("work-step-failed");
+    expect(summary).toContain(uiText("workChat.stepFailed", { count: 1 }));
+    expect(summary).toContain(uiText("workChat.stepUnfinished", { count: 1 }));
+    // 组标题不再替整组下失败判语（整行失败态的写法是 work-step-state 里直接写「失败」）
+    expect(summary).not.toContain(`work-step-state">${uiText("ui.ChatBlocks.failed")}<`);
+    expect(html).not.toMatch(/PRIVATE/);
   });
   it("lets only answer entries enter the final Markdown renderer",()=>{
     expect(workFinal([tool,note,answer],[tool,note])).toEqual([answer]);

@@ -80,16 +80,19 @@ export function loadVisualAssets(resources = getResourcesDir()): VisualAssets {
 }
 export function readProjectDesign(root: string): VisualSpec | null {
     recoverProjectDesign(root);
-    const readProfile = () => {
+    let profile: { visualSpec?: unknown } | null | undefined;
+    let profileError: unknown;
+    try {
         const profileText = read(target(root, '.momentum/project-profile.json'));
-        return profileText === null ? undefined : JSON.parse(profileText);
-    };
+        profile = profileText === null ? undefined : JSON.parse(profileText);
+    }
+    catch (error) { profileError = error; }
     // Only an explicit opt-out overrides an existing, independently usable spec.
-    try { if (readProfile()?.visualSpec === null) return null; }
-    catch { /* An unreadable auxiliary profile cannot invalidate the spec. */ }
+    if (profile?.visualSpec === null) return null;
     const text = read(target(root, `${DIR}/visual-spec.json`));
     if (text === null) {
-        if (readProfile()?.visualSpec)
+        if (profileError !== undefined) throw profileError;
+        if (profile?.visualSpec)
             throw new Error('Project visual specification is missing');
         return null;
     }
@@ -98,7 +101,7 @@ export function readProjectDesign(root: string): VisualSpec | null {
 export function projectDesignSection(root: string): string {
     const spec = readProjectDesign(root);
     if (spec)
-        ensureProjectDesign(root);
+        validateProjectDesignAssets(root);
     return spec ? `\n<momentum_project_visual>\n## Project visual system\n${visualSpecPrompt(spec)}\nThe code and files in this project are authoritative. Preserve user-edited files. Never switch to the legacy blue seed templates when this contract exists.\n</momentum_project_visual>\n` : '';
 }
 /** 视觉资源不可用时保留对话，并向模型明确说明约束缺失；不把文件内容或异常原文注入提示词。 */
@@ -229,9 +232,11 @@ export function saveCreationProjectAssets(root: string, platformSpec: string, se
     };
 }
 export function ensureProjectDesign(root: string): boolean {
-    const spec = readProjectDesign(root);
-    if (!spec)
-        return false;
+    if (!readProjectDesign(root)) return false;
+    validateProjectDesignAssets(root);
+    return true;
+}
+function validateProjectDesignAssets(root: string): void {
     for (const name of ['theme.css', 'components.css', 'runtime.js', 'native-tokens.json', ...VISUAL_LAYOUTS.map(l => `templates/template-${l}.html`)])
         if (!fs.existsSync(target(root, `${DIR}/${name}`)))
             throw new Error(`Project visual asset missing: ${name}. Restore the project design before generation.`);
@@ -243,5 +248,4 @@ export function ensureProjectDesign(root: string): boolean {
             if (!fs.existsSync(target(root, `${DIR}/${name}`)))
                 throw new Error(`Project visual asset missing: ${name}. Restore the project design before generation.`);
     }
-    return true;
 }

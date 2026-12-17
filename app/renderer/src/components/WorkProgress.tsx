@@ -1,4 +1,5 @@
 import { useContext } from "react";
+import { modelChangeLabel } from "./execution-process-model";
 import { ToolIcon } from "./ChatBlocks";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { WorkAnswers, WorkView } from "./chat-work-context";
@@ -17,6 +18,7 @@ const stepStatus = {
 } as const;
 
 function stepLabel(step: WorkStep): string {
+  if (step.kind === "model_change") return modelChangeLabel(step.change);
   if (step.kind !== "tool") return uiText(step.kind === "thinking" ? "ui.ToolActivity.thinking" : step.kind === "error" ? "workChat.error" : "ui.ToolActivity.notice");
   return [toolActivity(step.name, {}, step.state).label, step.target].filter(Boolean).join(" ");
 }
@@ -43,16 +45,29 @@ export function WorkProgress({ phase, live = false, activities }: { phase: WorkP
     : showStep ? stepLabel(current) : uiText("workChat." + phase);
   const label = <>
     {showStep && current.kind === "tool" && <ToolIcon name={toolActivity(current.name, {}, current.state).icon} />}
+    {showStep && current.kind === "model_change" && <ToolIcon name="read" />}
     {showStep && current.kind === "thinking" && <ThinkingIcon className="shrink-0" />}
     <span className={sweep ? "status-text-sweep" : "truncate"} role={live ? "status" : undefined}>{description}</span>
   </>;
-  const state = showStep && !live && <span className="shrink-0 work-step-state">{uiText(stepStatus[phase === "error" ? "failed" : current.state])}</span>;
+  // 多步过程里一步失手不等于整组失败：整行保持中性，失败/未完成只在右侧按计数标出。
+  // 只有单步（或整组全部失败）时，这一行才按失败态呈现。
+  const total = activities?.length ?? 0;
+  const failedCount = activities?.filter(step => step.state === "failed").length ?? 0;
+  const unfinishedCount = activities?.filter(step => step.state === "unfinished").length ?? 0;
+  const wholeFailed = failedCount > 0 && failedCount === total;
+  const partial = !live && total > 1 && !wholeFailed && (failedCount > 0 || unfinishedCount > 0);
+  const state = showStep && !live && (partial
+    ? <>
+      {failedCount > 0 && <span className="shrink-0 work-step-state work-step-failed">{uiText("workChat.stepFailed", { count: failedCount })}</span>}
+      {unfinishedCount > 0 && <span className="shrink-0 work-step-state">{uiText("workChat.stepUnfinished", { count: unfinishedCount })}</span>}
+    </>
+    : <span className="shrink-0 work-step-state">{uiText(stepStatus[phase === "error" ? "failed" : current?.state ?? "done"])}</span>);
   // 单一动作的摘要已经给出全部信息，不再提供只会重复这一行的展开入口。
   if (!activities?.length || (activities.length === 1 && current?.state !== "failed")) {
     return <div className="work-chat-progress" data-work-phase={phase} data-step-state={current?.state}>{label}{state}</div>;
   }
   return <details className="work-chat-disclosure">
-    <summary className="work-chat-progress" data-work-phase={phase} onClick={presentation?.onInspect}>
+    <summary className="work-chat-progress" data-work-phase={phase} data-group-verdict={partial ? "partial" : undefined} onClick={presentation?.onInspect}>
       {label}
       {activities.length > 1 && <span className="shrink-0 tabular-nums">{uiText("workChat.stepCount", { count: activities.length })}</span>}
       {state}
@@ -60,7 +75,9 @@ export function WorkProgress({ phase, live = false, activities }: { phase: WorkP
     </summary>
     <ol className="work-chat-steps">
       {activities.map(step => <li key={step.key} data-step-state={step.state}>
-        {activities.length === 1 && step.state === "failed" ? uiText("workChat.inspectFailure")
+        {step.kind === "model_change" ? <span className="flex min-w-0 items-center gap-2" title={stepLabel(step)}>
+          <ToolIcon name="read" /><span className="truncate">{stepLabel(step)}</span>
+        </span> : activities.length === 1 && step.state === "failed" ? uiText("workChat.inspectFailure")
           : stepLabel(step) + " · " + uiText(stepStatus[step.state])}
       </li>)}
     </ol>

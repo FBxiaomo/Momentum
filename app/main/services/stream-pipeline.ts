@@ -6,37 +6,64 @@ function samePartial(a: PiChatEvent, b: PiChatEvent) {
     && a.chatId === b.chatId && a.sessionId === b.sessionId && a.timestamp === b.timestamp && a.activity === b.activity;
 }
 
-// Preserve the first paint and all boundaries. Only adjacent, cumulative snapshots
-// of the same block can replace each other, never tool output or control events.
-export function batchStream(send: (e: PiChatEvent) => void) {
-  let pending: PiChatEvent | undefined;
-  let previous: PiChatEvent | undefined;
+type SnapshotKey = PiChatEvent | symbol;
+type Snapshot = { key: SnapshotKey; materialize: () => PiChatEvent | undefined };
+
+function sameSnapshot(a: SnapshotKey, b: SnapshotKey): boolean {
+  if (typeof a === "symbol" || typeof b === "symbol") return a === b;
+  return !!samePartial(a, b);
+}
+
+// Preserve the first paint and all boundaries. A tool argument delta gets an
+// internal key so it can be coalesced before allocating its IPC blocks.
+export function batchStream(send: (e: PiChatEvent) => void, onError?: (error: unknown) => void) {
+  let pending: Snapshot | undefined;
+  let previous: SnapshotKey | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let last = 0;
+  let closed = false;
   const flush = () => {
     clearTimeout(timer);
     timer = undefined;
     if (!pending) return;
     const item = pending;
     pending = undefined;
-    previous = item;
+    previous = item.key;
     last = Date.now();
-    send(item);
+    try {
+      const event = item.materialize();
+      if (event) send(event);
+    } catch (error) {
+      if (!onError) throw error;
+      onError(error);
+    }
+  };
+  const enqueue = (snapshot: Snapshot) => {
+    if (closed) return;
+    if (pending && !sameSnapshot(pending.key, snapshot.key)) flush();
+    pending = snapshot;
+    const wait = 24 - (Date.now() - last);
+    if (!previous || !sameSnapshot(previous, snapshot.key) || wait <= 0) flush();
+    else timer ??= setTimeout(flush, wait);
   };
   const push = (event: PiChatEvent) => {
+    if (closed) return;
+    // Materialized tool snapshots are lifecycle boundaries. Only the raw
+    // toolcall_delta path below is eligible for deferred conversion.
     if (!event.partial || event.type !== "message" || event.activity === "tool") {
       flush();
       previous = undefined;
       send(event);
       return;
     }
-    if (pending && !samePartial(pending, event)) flush();
-    pending = event;
-    const wait = 24 - (Date.now() - last);
-    if (!previous || !samePartial(previous, event) || wait <= 0) flush();
-    else timer ??= setTimeout(flush, wait);
+    enqueue({ key: event, materialize: () => event });
   };
-  return { push, flush };
+  const close = () => {
+    closed = true;
+    try { flush(); } finally { previous = undefined; }
+  };
+  const pushToolDelta = (key: symbol, materialize: Snapshot["materialize"]) => enqueue({ key, materialize });
+  return { push, flush, close, pushToolDelta };
 }
 
 type Replay = PiChatEvent & { eventSequence: number };

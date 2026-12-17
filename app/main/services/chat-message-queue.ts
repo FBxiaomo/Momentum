@@ -11,9 +11,11 @@ export class ChatMessageQueue {
   private readonly entries = new Map<string, QueuedChatMessage[]>();
   private readonly reserved = new Map<string, QueuedChatMessage>();
 
-  add(sessionId: string, projectPath: string, message: ChatQueueSubmission): QueuedChatMessage {
-    const entry = { ...message, projectPath, id: randomUUID() };
+  add(sessionId: string, projectPath: string, message: ChatQueueSubmission, id: string = randomUUID()): QueuedChatMessage {
     const items = this.entries.get(sessionId);
+    const existing = items?.find(item => item.id === id);
+    if (existing) return existing;
+    const entry = { ...message, projectPath, id };
     if (items) items.push(entry);
     else this.entries.set(sessionId, [entry]);
     return entry;
@@ -21,7 +23,6 @@ export class ChatMessageQueue {
 
   list(sessionId: string): ChatQueueItem[] {
     return (this.entries.get(sessionId) ?? [])
-      .filter(item => !this.owns(sessionId, item))
       .map(({ id, text, attaches }) => ({ id, text: text.trim(), filenames: attaches.map(file => file.name) }));
   }
 

@@ -120,6 +120,14 @@
   padding-right: max(0px, calc(var(--chat-content-inset-right) - var(--s8)));
   padding-block: var(--s8) 0;
 }
+.chat-queued-live-row {
+  position: absolute;
+  top: 0;
+  /* Live controls already include the full transcript inset. */
+  left: min(0px, calc(var(--s8) - var(--chat-content-inset)));
+  right: min(0px, calc(var(--s8) - var(--chat-content-inset-right)));
+  padding-bottom: var(--chat-block-gap);
+}
 .chat-flow-row { display: flex; flex-direction: column; gap: var(--chat-block-gap); padding-bottom: var(--chat-block-gap); }
 .assistant-flow, .assistant-content-flow, .completed-execution, .execution-transcript { display: flex; flex-direction: column; gap: var(--chat-block-gap); min-width: 0; }
 .assistant-flow:empty, .assistant-content-flow:empty { display: none; }
@@ -181,12 +189,13 @@
 .execution-process-viewport[data-faded="true"] {
   mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 28px), transparent 100%);
 }
-.execution-process-record > summary {
+.execution-process-record > :is(summary, .execution-process-record-line) {
   display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px;
-  padding: 3px 0; cursor: pointer; list-style: none;
+  padding: 3px 0;
 }
+.execution-process-record > summary { cursor: pointer; list-style: none; }
 .execution-process-record > summary::-webkit-details-marker { display: none; }
-.execution-process-record > summary > svg { width: 14px; height: 14px; flex-shrink: 0; }
+.execution-process-record > :is(summary, .execution-process-record-line) > svg { width: 14px; height: 14px; flex-shrink: 0; }
 .execution-process-record > summary:hover { color: var(--color-text-primary); }
 .execution-process-record[data-depth="1"] { margin-left: 0; }
 .execution-process-record[data-state="failed"] > summary { color: var(--color-danger); }

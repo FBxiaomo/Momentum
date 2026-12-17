@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createEnhancedBashTool, executeForeground } from "./tool";
 import { EXECUTION_START_CHECK } from "../permission/wrap-tool";
@@ -57,6 +60,9 @@ it("does not spawn an already cancelled foreground command", async () => {
 });
 
 it("preserves the failed status and exit code when truncating foreground output", async () => {
+  const logHome = mkdtempSync(path.join(tmpdir(), "momentum-launch-guard-"));
+  vi.stubEnv("MOMENTUM_HOME", logHome);
+  try {
   const child = new EventEmitter() as EventEmitter & {stdout:EventEmitter;stderr:EventEmitter};
   child.stdout=new EventEmitter();child.stderr=new EventEmitter();
   mocks.spawn.mockReturnValueOnce(child);
@@ -67,4 +73,8 @@ it("preserves the failed status and exit code when truncating foreground output"
   expect(output.content[0].text).toContain("输出过长");
   expect(output.content[0].text).toContain("退出码: 9");
   expect(output).toHaveProperty("isError",true);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(logHome, { recursive: true, force: true });
+  }
 });

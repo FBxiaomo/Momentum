@@ -94,6 +94,7 @@ const DECLARED = [
   { entry: "electron", klass: "none", why: "Electron userData（Chromium 缓存）" },
   { entry: "electron/composer-drafts", klass: "none", why: "聊天输入框的本机草稿，用户主动发送后才进入会话" },
   { entry: "projects", klass: "none", why: "pi SDK 的项目会话目录" },
+  { entry: "metrics", klass: "none", why: "本机性能诊断记录，不进入模型上下文或影响执行权限" },
   { entry: "usage-snapshots.json", klass: "none", why: "仅用于额度界面的历史快照与不可逆凭据指纹，不含密钥，不参与模型上下文或执行权限" },
   { entry: "projects.json", klass: "none", why: "项目清单（路径与最近打开时间）" },
   { entry: ".cleanup-pending.json", klass: "none", why: "退出清理的待处理标记" },

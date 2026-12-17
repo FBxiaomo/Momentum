@@ -16,6 +16,7 @@ import { MobileConnectionGuide, useMobileConnectionGuide } from "./device/Mobile
 import { ProjectCreationGuide, useProjectCreationGuide } from "./new-project/ProjectCreationGuide";
 import { useThemeStore } from "../stores/theme-store";
 import { readVersion, markRead } from "../lib/update-notice";
+import { useAppUpdate } from "../lib/use-app-update";
 import { ProjectMenuIcon } from "./ui/ProjectMenuIcon";
 import { MlinLauncher } from "./MlinLauncher";
 import { useSquadPending } from "./squad/state";
@@ -38,7 +39,6 @@ interface SidebarProps {
   onResetMlinPrimary?: () => void;
   activeSessionId?: string;
   sessionRefreshKey?: number;
-  onSessionDelete?: (sessionId: string) => void;
   /** 侧栏「新聊天」：新建一个空会话标签页 */
   onNewSession?: () => void;
   /** Mlin 未读消息数（0 不显示徽标） */
@@ -61,7 +61,7 @@ export function Sidebar({
   projectPath, projectId, squadActive, onOpenSquad,
   mlinStatus, mlinActive = false, onOpenMlin, onOpenMlinSettings, onResetMlinPrimary,
   activeSessionId, sessionRefreshKey,
-  onSessionDelete, onNewSession, mlinUnread = 0,
+  onNewSession, mlinUnread = 0,
   onSelectProject, onSelectProjectSession, onNewSessionInProject,
   onShowFiles, onNewProject, onOpenProject, onImportProject, onRenameProject,
   onSettings, settingsOpen, onEnvironmentRepair,
@@ -133,23 +133,8 @@ export function Sidebar({
     else setSearchQuery("");
   }, [searchOpen]);
 
-  // 检测是否有可用更新(挂载查询 + 广播实时订阅)
-  const [updateInfo, setUpdateInfo] = useState<{ version?: string; downloaded: boolean } | null>(null);
-  useEffect(() => {
-    window.electronAPI?.app?.hasUpdate?.().then(({ hasUpdate: h, version }) => {
-      if (h && version) setUpdateInfo({ version, downloaded: true });
-    }).catch(() => {});
-    const off = window.electronAPI?.app?.onUpdateStatus?.((data: { status: string; version?: string }) => {
-      if (data.status === "available" || data.status === "downloading") {
-        setUpdateInfo({ version: data.version, downloaded: false });
-      } else if (data.status === "downloaded") {
-        setUpdateInfo({ version: data.version, downloaded: true });
-      } else if (data.status === "no-update" || data.status === "error") {
-        setUpdateInfo(null);
-      }
-    });
-    return () => { off?.(); };
-  }, []);
+  const { offer } = useAppUpdate();
+  const updateInfo = offer && { version: offer.release.version, downloaded: offer.status === "downloaded" };
 
   const dotUnread = updateInfo?.version != null && updateInfo.version !== readVersion("dot");
   const bubbleUnread = updateInfo?.downloaded && updateInfo.version != null && updateInfo.version !== readVersion("bubble");
@@ -414,7 +399,6 @@ export function Sidebar({
                   onSettings?.("project");
                 }}
                 onRenameProject={onRenameProject}
-                onSessionDelete={onSessionDelete}
                 onNewProject={() => onNewProject?.()}
                 onImportProject={() => (onImportProject ?? onOpenProject)?.()}
               />
@@ -425,9 +409,9 @@ export function Sidebar({
           <div ref={drawerRef} inert={!drawerOpen} className={`sb-drawer ${drawerOpen ? "open" : ""} ${drawerTab === "tasks" ? "ptr-left" : drawerTab === "runs" ? "ptr-mid" : "ptr-right"}`}>
             <div className="sb-drawer-body-wrap em-glass">
               <div className="sb-drawer-body">
-                {drawerTab === "tasks" && <TaskPanel onCollapse={() => setDrawerOpen(false)} />}
+                {drawerOpen && drawerTab === "tasks" && <TaskPanel key={projectPath} projectPath={projectPath} />}
                 {drawerTab === "issues" && <IssuePanel projectPath={projectPath} onCollapse={() => setDrawerOpen(false)} />}
-                {drawerTab === "runs" && <RunPanel projectPath={projectPath} onCollapse={() => setDrawerOpen(false)} />}
+                {drawerTab === "runs" && <RunPanel projectPath={projectPath} open={drawerOpen} />}
               </div>
             </div>
             <div className="sb-drawer-arrow em-glass" />
@@ -436,6 +420,10 @@ export function Sidebar({
 
         {/* Footer（保持 Momentum 原生底部栏） */}
         <div className="sb-foot">
+          {!collapsed && mobileGuide.visible && <MobileConnectionGuide onClose={mobileGuide.dismiss} onOpen={() => { mobileGuide.dismiss(); setDevicePanelOpen(false); setMobilePanelOpen(true); }} />}
+          {!collapsed && environment.visible && !settingsOpen && !mobileGuide.visible && !creationGuide.active && onEnvironmentRepair && (
+            <EnvironmentNotice runtime={environment.id === "windowsRuntime"} onLater={() => { environment.dismiss(); settingsButtonRef.current?.focus(); }} onRepair={openEnvironment} />
+          )}
           <div className="sb-foot-row" hidden={collapsed}>
             <div className="sb-seg-control" ref={segRef}>
               <SelectionIndicator value={drawerOpen ? drawerTab : ""} selector='button[aria-expanded="true"]' />
@@ -455,9 +443,6 @@ export function Sidebar({
           </div>
           <div className="sb-foot-bottom">
             <div className="relative inline-flex gap-1">
-              {!collapsed && environment.visible && !settingsOpen && !mobileGuide.visible && !creationGuide.active && onEnvironmentRepair && (
-                <EnvironmentNotice runtime={environment.id === "windowsRuntime"} onLater={() => { environment.dismiss(); settingsButtonRef.current?.focus(); }} onRepair={openEnvironment} />
-              )}
               <button ref={settingsButtonRef} type="button" aria-label={t("environment.settings")} title={t("environment.settings")} aria-haspopup="dialog"
                 aria-expanded={settingsOpen} className={`sb-foot-btn ${showDot ? "has-dot" : ""}`} onClick={handleSettings}>
                 <RoundedIcon name="settings" size={17} />
@@ -466,9 +451,9 @@ export function Sidebar({
                 <button
                   type="button"
                   className="update-install-btn"
-                  onClick={() => { window.electronAPI?.app?.installUpdate?.(); }}
+                  onClick={() => { void window.electronAPI?.app?.checkUpdate?.().catch(() => {}); }}
                 >
-                  {t("nav.restartUpdate")}
+                  {t("about.viewUpdate")}
                 </button>
               )}
             </div>
@@ -499,7 +484,6 @@ export function Sidebar({
           </div>
         </div>
 
-        {!collapsed && mobileGuide.visible && <MobileConnectionGuide onClose={mobileGuide.dismiss} onOpen={() => { mobileGuide.dismiss(); setDevicePanelOpen(false); setMobilePanelOpen(true); }} />}
         <ToolboxPanel
           open={toolboxOpen}
           onClose={() => setToolboxOpen(false)}

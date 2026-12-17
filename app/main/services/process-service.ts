@@ -6,7 +6,7 @@
 
 import { spawn, execSync, type ChildProcess } from "child_process";
 import { existsSync, readFileSync, writeFileSync, watch } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import http from "node:http";
 import { BrowserWindow } from "electron";
 import { resolveHome } from "../utils/paths";
@@ -43,6 +43,8 @@ export interface ProcessStatus {
 interface ProcessInfo {
   proc: ChildProcess;
   projectPath: string;
+  cwd: string;
+  closed?: boolean;
   pid: number;
   run_command: string;
   output: string[];
@@ -56,6 +58,7 @@ interface ProcessInfo {
 }
 
 const processes = new Map<string, ProcessInfo>(); // key = run_command
+const stoppingProcesses = new Set<ProcessInfo>();
 const MAX_LOG = 500;
 
 /** 补全 PATH 并清洗 AI 供应商/引擎内部凭据，避免运行面板子进程继承主进程密钥 */
@@ -168,45 +171,59 @@ export function detectRunnable(projectPath: string): Runnable[] {
 }
 
 /** run.json 监听器(按 resolved 路径防重注册) */
-const runJsonWatchers = new Set<string>();
+const runJsonWatchers = new Map<string, { close: () => void; closed: Promise<void> }>();
 
 /**
  * 监听 .momentum/run.json 变化 → 广播 → 前端运行面板自动重新检测。
  * Mint 直接写文件即可(无需 MCP 工具/手动刷新),链路自动闭环。
  */
 export function ensureRunJsonWatch(projectPath: string): void {
-  const resolved = resolveHome(projectPath);
+  const resolved = resolve(resolveHome(projectPath));
   if (runJsonWatchers.has(resolved)) return;
   const dir = join(resolved, ".momentum");
   if (!existsSync(dir)) return;
-  runJsonWatchers.add(resolved);
   try {
-    watch(dir, (_event, filename) => {
+    const watcher = watch(dir, (_event, filename) => {
       if (filename !== "run.json") return;
       for (const win of BrowserWindow.getAllWindows()) {
         if (!win.isDestroyed()) win.webContents.send("process:run-json-changed", { projectPath });
       }
-    }).on("error", () => {
-      // 目录被删/不可读:放弃监听,下次 detect 时重试注册
-      runJsonWatchers.delete(resolved);
     });
-  } catch {
-    runJsonWatchers.delete(resolved);
+    const closed = new Promise<void>(done => {
+      watcher.once("close", () => {
+        runJsonWatchers.delete(resolved);
+        done();
+      });
+    });
+    watcher.on("error", () => watcher.close());
+    runJsonWatchers.set(resolved, { close: () => watcher.close(), closed });
+  } catch { /* 目录被删或不可读，下次 detect 时重试 */ }
+}
+
+export async function closeRunJsonWatchers(matches: (directory: string) => boolean): Promise<void> {
+  const closing: Promise<void>[] = [];
+  for (const [directory, watcher] of runJsonWatchers) {
+    if (!matches(directory)) continue;
+    closing.push(watcher.closed);
+    watcher.close();
   }
+  await Promise.all(closing);
 }
 
 /** 启动进程 */
-export function startProcess(projectPath: string, commandId: string, port?: number): void {
+export function startProcess(projectPath: string, commandId: string, port?: number, beforeStart?: (directory: string) => void): void {
   const resolved = resolveHome(projectPath);
   if (processes.has(commandId)) return;
 
   const config = getCommandConfig(projectPath, commandId);
   const run_command = commandId;
   const cwd = config?.cwd ? join(resolved, config.cwd) : resolved;
+  beforeStart?.(cwd);
 
   const isWin = process.platform === "win32";
   const shell = isWin ? "cmd.exe" : "bash";
-  const shellArgs = isWin ? ["/c", run_command] : ["-c", run_command];
+  // cmd.exe 解析命令字符串。用 /s 去掉外层引号，保留命令内部的引号和空格。
+  const shellArgs = isWin ? ["/d", "/s", "/c", `"${run_command}"`] : ["-c", run_command];
 
   const env = buildEnv();
   if (port) env.PORT = String(port);
@@ -216,9 +233,10 @@ export function startProcess(projectPath: string, commandId: string, port?: numb
     env,
     detached: !isWin,
     shell: false,
+    windowsVerbatimArguments: isWin,
   });
 
-  const info: ProcessInfo = { proc, projectPath: resolved, pid: proc.pid ?? -1, run_command, output: [] };
+  const info: ProcessInfo = { proc, projectPath: resolved, cwd, pid: proc.pid ?? -1, run_command, output: [] };
   processes.set(commandId, info);
   // 启动成功即广播真实状态（此前只广播 false，前端 true 全靠自行 set + 拉取，事件错序时无自愈）
   broadcastStatus(commandId, true);
@@ -270,6 +288,7 @@ export function startProcess(projectPath: string, commandId: string, port?: numb
     errDec.feed(chunk).split("\n").filter(Boolean).forEach((l) => pushLog(l, "stderr"));
   });
   proc.on("close", (_code, _signal) => {
+    info.closed = true;
     if (processes.get(commandId) !== info) return;
     // bash 退出 ≠ 进程组死亡：detached 组内子进程（如 vite）可能仍在运行——
     // 探测组存活，存活则保留状态（停止按钮仍可 kill 整组），挂轮询直到真正死亡
@@ -310,13 +329,26 @@ export function stopProcess(commandId: string): void {
   if (!info) return;
   if (info.monitorTimer) clearInterval(info.monitorTimer);
   if (info.readyTimer) clearInterval(info.readyTimer);
-  try {
-    if (process.platform === "win32") {
-      spawn("taskkill", ["/pid", String(info.pid), "/T", "/F"]);
-    } else {
-      process.kill(-info.pid, "SIGTERM");
+  // The UI can show "stopped" immediately, but deletion must wait for the process to release its cwd.
+  stoppingProcesses.add(info);
+  const settled = () => {
+    if (info.closed && !isGroupAlive(info.pid)) {
+      stoppingProcesses.delete(info);
+      return;
     }
-  } catch { /* ignore */ }
+    setTimeout(settled, 200).unref();
+  };
+  try {
+    if (process.platform === "win32" && info.pid > 0) {
+      spawn("taskkill", ["/pid", String(info.pid), "/T", "/F"])
+        .on("error", () => {}).once("close", settled);
+    } else if (info.pid > 0) {
+      process.kill(-info.pid, "SIGTERM");
+      settled();
+    } else {
+      settled();
+    }
+  } catch { settled(); }
   processes.delete(commandId);
   // 停止即广播真实状态（前端 stop 自身 set false 与之幂等）
   broadcastStatus(commandId, false);
@@ -352,7 +384,7 @@ export function stopAllProcesses(signal: NodeJS.Signals = "SIGTERM", pids: reado
 /** 重启：停旧进程 → 等旧进程组退出（防端口未释放，最多 5s）→ 启新进程。
  *  async 保证 IPC resolve 时新进程已就位——此前 setTimeout 500ms 窗口内
  *  前端 loadStatus 拉到空 Map 返回 false，覆盖 true 导致重启后状态丢失 */
-export async function restartProcess(projectPath: string, commandId: string): Promise<void> {
+export async function restartProcess(projectPath: string, commandId: string, beforeStart?: (directory: string) => void): Promise<void> {
   const old = processes.get(commandId);
   stopProcess(commandId);
   if (old && process.platform !== "win32") {
@@ -361,7 +393,8 @@ export async function restartProcess(projectPath: string, commandId: string): Pr
       await new Promise((r) => setTimeout(r, 200));
     }
   }
-  startProcess(projectPath, commandId);
+  beforeStart?.(projectPath);
+  startProcess(projectPath, commandId, undefined, beforeStart);
 }
 
 /** 获取单条命令状态 */
@@ -377,7 +410,7 @@ export function getRunningIds(): string[] {
 }
 
 export function hasRunningProjectProcess(matches: (directory: string) => boolean): boolean {
-  return [...processes.values()].some(process => matches(process.projectPath));
+  return [...processes.values(), ...stoppingProcesses].some(process => matches(process.projectPath) || matches(process.cwd));
 }
 
 /** 检测端口占用状态 */

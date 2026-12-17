@@ -65,7 +65,9 @@ export function buildRunningProcessSlices(messages: readonly ChatMessage[], turn
           if (last && !last.key) last.entries.push(entry);
           else slices.push({ entries: [entry] });
         } else {
-          processKey ??= `${turn.key}:process:${message.id}:${entryIndex}`;
+          processKey ??= entry.kind === "model_change"
+            ? `${turn.key}:process:${entry.change.id}`
+            : `${turn.key}:process:${message.id}:${entryIndex}`;
           if (header) {
             processSlice = { entries: [], key: processKey, header: true, active: !!turn.active, chunks: [] };
             slices.push(processSlice);

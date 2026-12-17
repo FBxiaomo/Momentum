@@ -2,6 +2,7 @@
 import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ChatQueueDraft } from "@shared/chat-message-queue";
 import { ChatInput } from "./ChatInput";
 import { uiText } from "../lib/i18n";
 import { useDelegationStore } from "../stores/delegation-store";
@@ -29,7 +30,7 @@ const storage = {
 
 function render(draftKey: string, newConversationDraftKey = "project:one", props: Partial<ComponentProps<typeof ChatInput>> = {}) {
   return act(async () => root.render(createElement(ChatInput, {
-    draftKey, newConversationDraftKey, projectPath: "", busy: false,
+    draftKey, newConversationDraftKey, projectPath: "", phase: "idle",
     attaches: [], setAttaches: noop, onSend, onStop: noop, onPaste: noop,
     imgInputRef: { current: null }, docInputRef: { current: null },
     onImgChange: noop, onDocChange: noop, permissionMode: "standard",
@@ -80,9 +81,9 @@ it("shows the composer accent only for a foreground reply, independently of back
     const glow = host.querySelector<HTMLElement>(".composer-glow")!;
     expect(host.querySelector(".subagent-trigger")).not.toBeNull();
     expect(glow.dataset.active).toBe("false");
-    await render("session:one", undefined, { busy: true });
+    await render("session:one", undefined, { phase: "running" });
     expect(glow.dataset.active).toBe("true");
-    await render("session:one", undefined, { busy: true, active: false });
+    await render("session:one", undefined, { phase: "running", active: false });
     expect(glow.dataset.active).toBe("false");
   } finally {
     await act(async () => state.reset());
@@ -160,7 +161,7 @@ it("ignores a late restore after the user starts typing", async () => {
 
 it("keeps one button for sending, stopping and interrupting, and rests while awaiting an answer", async () => {
   const onStop = vi.fn();
-  const update = (busy: boolean, waiting = false) => render("session:one", "project:one", { busy, waiting, onStop });
+  const update = (busy: boolean, waiting = false) => render("session:one", "project:one", { phase: busy ? "running" : "idle", waiting, onStop });
   await update(false);
   const button = host.querySelector<HTMLButtonElement>(".send-btn")!;
   const glyph = button.querySelector(".send-morph");
@@ -177,7 +178,7 @@ it("keeps one button for sending, stopping and interrupting, and rests while awa
   expect(button.dataset.stopHover).toBe("true");
   await type("补充");
   expect(button.dataset.stopHover).toBe("false");
-  expect(button.title).toBe(uiText("ui.ChatInput.sendNow"));
+  expect(button.title).toBe(uiText("ui.ChatInput.queueSend"));
   expect(button.dataset.running).toBe("false");
   await type("");
   await update(true, true);
@@ -191,56 +192,42 @@ it("keeps one button for sending, stopping and interrupting, and rests while awa
   expect(host.querySelector(".send-morph")).toBe(glyph);
 });
 
-it("queues on Enter by default when busy and sends immediately only on manual send button click", async () => {
-  const onQueue = vi.fn(async (_text: string, accept: () => void) => { accept(); });
-  await render("session:one", "project:one", { busy: true, hasMessages: true, onQueue });
+it("uses the same submission handler for Enter and the send button while busy", async () => {
+  await render("session:one", "project:one", { phase: "running", hasMessages: true });
   expect(input().placeholder).toBe(uiText("ui.ChatInput.placeholderBusy"));
-  expect(host.querySelector(".chat-queue-submit")).toBeNull();
 
   await type("留到下一轮");
-  onQueue.mockImplementationOnce(async () => {});
+  onSend.mockImplementationOnce(async () => {});
   await enter();
-  expect(onQueue).toHaveBeenCalledExactlyOnceWith("留到下一轮", expect.any(Function));
+  expect(onSend).toHaveBeenCalledExactlyOnceWith("留到下一轮", expect.any(Function));
   expect(input().value).toBe("留到下一轮");
 
   await enter();
-  expect(onQueue).toHaveBeenCalledTimes(2);
+  expect(onSend).toHaveBeenCalledTimes(2);
   expect(input().value).toBe("");
-  expect(onSend).not.toHaveBeenCalled();
 
-  await type("现在发送");
+  await type("点击加入队列");
   await act(async () => host.querySelector<HTMLButtonElement>(".send-btn")!.click());
-  expect(onSend).toHaveBeenCalledExactlyOnceWith("现在发送", expect.any(Function));
-  expect(onQueue).toHaveBeenCalledTimes(2);
+  expect(onSend).toHaveBeenLastCalledWith("点击加入队列", expect.any(Function));
+  expect(onSend).toHaveBeenCalledTimes(3);
 });
 
 it("switches placeholder text by session state (new vs follow-up vs busy)", async () => {
-  await render("session:empty", "project:one", { busy: false, hasMessages: false });
+  await render("session:empty", "project:one", { phase: "idle", hasMessages: false });
   expect(input().placeholder).toBe(uiText("ui.ChatInput.instructionPlaceholder"));
 
-  await render("session:followup", "project:one", { busy: false, hasMessages: true });
+  await render("session:followup", "project:one", { phase: "idle", hasMessages: true });
   expect(input().placeholder).toBe(uiText("ui.ChatInput.placeholderFollowup"));
 });
 
 it("restores an edited queue entry and its attachments without overwriting the current draft", async () => {
   const attachment = { name: "notes.txt", path: "/files/notes.txt", kind: "doc" as const };
-  const onQueueAction = vi.fn(async (_id, action) => action === "edit" ? { text: "撤回的文字", attaches: [attachment] } : true);
   const setAttaches = vi.fn();
-  await render("session:one", "project:one", {
-    queueItems: [{ id: "item-id", text: "撤回的文字", filenames: [attachment.name] }],
-    onQueueAction, setAttaches,
-  });
+  const restoreQueuedDraft: { current: ((draft: ChatQueueDraft) => void) | null } = { current: null };
+  await render("session:one", "project:one", { restoreQueuedDraft, setAttaches });
   await type("保留当前草稿");
-  const action = (key: string) => act(async () => {
-    Array.from(host.querySelectorAll<HTMLButtonElement>(".chat-queued-actions button"))
-      .find(button => button.getAttribute("aria-label") === uiText(key))!.click();
-  });
-  await action("ui.ChatInput.queueEdit");
-  expect(onQueueAction).toHaveBeenCalledWith("item-id", "edit");
+  await act(async () => restoreQueuedDraft.current?.({ text: "撤回的文字", attaches: [attachment] }));
   expect(input().value).toBe("保留当前草稿\n\n撤回的文字");
   expect(drafts.get("session:one")).toBe(input().value);
   expect(setAttaches.mock.calls[0]![0]([])).toEqual([attachment]);
-  await action("ui.ChatInput.queueGuide");
-  await action("ui.ChatInput.queueDelete");
-  expect(onQueueAction.mock.calls).toEqual([["item-id", "edit"], ["item-id", "guide"], ["item-id", "delete"]]);
 });

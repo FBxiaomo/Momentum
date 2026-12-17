@@ -1,7 +1,7 @@
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => "/tmp" } }));
 const THINKING_LANGUAGE_PROMPT = "<thinking_language>USER_CUSTOM_LANGUAGE_HINT</thinking_language>";
 import { describe, expect, it, vi } from "vitest";
-import { getAgentDeliveryRules, withAgentDeliveryRules } from "./agent-context-rules";
+import { completeForcedPrompt, ruleLoadingDiagnostic, getAgentDeliveryRules, withAgentDeliveryRules } from "./agent-context-rules";
 
 
 const AGENT_DELIVERY_RULES = getAgentDeliveryRules();
@@ -13,12 +13,40 @@ describe("public delivery responsibility", () => {
     expect(after.split(AGENT_DELIVERY_RULES)).toHaveLength(2);
   });
   it("provides the task contract without adding a fixed main-role identity or expression style", () => {
-    const after = withAgentDeliveryRules("TASK_ONLY", ["LOAD_DIAGNOSTIC"], "task");
+    const after = withAgentDeliveryRules("TASK_ONLY", "task");
     expect(after).toContain("TASK_ONLY");
     expect(after).toContain(getAgentDeliveryRules("task"));
-    expect(after).toContain("LOAD_DIAGNOSTIC");
+    expect(after).not.toContain("momentum_rule_loading");
     expect(after).not.toContain("**对话职责**");
     expect(after).not.toContain("项目经理");
     expect(after).not.toContain("不追加未请求的帮助邀请");
+  });
+});
+
+describe("forced prompt host sections", () => {
+  const files = [{ path: "AGENTS.md", content: "short" }];
+  const diagnostic = ruleLoadingDiagnostic(["skipped"]);
+  const complete = (base: string) => completeForcedPrompt(base, "task", files, diagnostic, "scene");
+  it("compares full blocks independently across line endings, indentation and blank lines", () => {
+    const first = complete("BASE");
+    const formatted = first.replaceAll("\n", "  \r\n\t\r\n  ");
+    expect(complete(formatted)).toBe(formatted);
+    for (const tag of ["momentum_delivery_rules", "project_context", "momentum_rule_loading", "momentum_project_visual"]) {
+      expect(first.split("<" + tag + ">")).toHaveLength(2);
+    }
+    const partial = first.slice(0, first.indexOf("<momentum_project_visual>")).trimEnd();
+    expect(complete(partial)).toBe(first);
+    expect(completeForcedPrompt("BASE", undefined, [], ruleLoadingDiagnostic([]), "")).toBe(withAgentDeliveryRules("BASE"));
+  });
+  it("preserves literals, rejects substring matches and understands legacy project blocks", () => {
+    const literal = "quoted <momentum_project_visual>\nscene\n</momentum_project_visual> suffix\n<momentum_delivery_rules>USER_TEXT</momentum_delivery_rules>";
+    const legacy = "<project_context>\n## AGENTS.md\nshort\n</project_context>";
+    const base = literal + "\n" + legacy;
+    const result = complete(base);
+    expect(result.startsWith(base)).toBe(true);
+    expect(result).toContain(getAgentDeliveryRules("task"));
+    expect(result.split("<project_context>")).toHaveLength(2);
+    expect(result.endsWith("\n<momentum_project_visual>\nscene\n</momentum_project_visual>")).toBe(true);
+    expect(complete(result)).toBe(result);
   });
 });

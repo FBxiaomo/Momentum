@@ -94,7 +94,7 @@
 | TS/TSX 逻辑改动 | `npm run lint`，必要时运行相关测试 |
 | 修改 `app/shared/prompts.ts` | 额外运行 `npm run build:main`，覆盖模板字符串语法 |
 | 有测试覆盖的行为改动 | 运行相关 Vitest 用例 |
-| 发布前 | 完整执行 `npm run build`，覆盖 renderer、main、preload 和打包流程 |
+| 发布前 | 执行下文的 `release` SOP，完整验证 renderer、main、preload 和本机打包流程 |
 
 ## 2.3 排查与修复
 
@@ -109,6 +109,36 @@
 - 模块不应依赖外部系统的临时内部状态存活，外部故障不应无边界地级联。
 - 内部状态只通过明确接口或事件契约发布；多个同类实例的事件、数据和生命周期按实例标识隔离。
 - 修改桌面与手机远程协议时，同时核对发送端、桌面转发条件、接收端和会话 ID 隔离。
+
+---
+
+## release 发版 SOP
+
+在 Momentum 仓库中，“执行 release”“发布 Momentum”或 `/release [版本号]` 表示运行本流程，并授权提交、创建版本标签和推送到项目的 `origin`。用户限定为审查、预演或编写规范时，以该限定为准。默认发布分支为 `main`，用户明确指定时使用指定分支。执行前核对当前分支及 `origin` 是否指向 `FBxiaomo/Momentum`。分支不符或存在无法确定归属的待推送提交时，查清范围后再发版。
+
+### 1. 工作区整理与隐私审查
+
+- 运行 `git status --short --branch --untracked-files=all`，分别核对已暂存、未暂存和未跟踪文件。检查上一次正式标签后的产品变更和本次待推送提交，保留用户已有的无关修改和暂存内容。
+- 用明确的文件清单或逐块暂存选定发版差异。自动排除 `temp/`、`*.patch`、本地调试日志、调试副本和私有数据。禁止使用 `git add -A`、`git add .` 或 `git commit -a`。已跟踪或暂存的文件也须逐项核对。若无关的暂存内容无法安全隔离，或待推送历史已经包含应排除的文件，暂停该分支的发布，保留现场。
+- 扫描待提交完整差异和即将推送的提交，覆盖新增文件、二进制附件和生成物。检查 API Key、访问令牌、私钥、授权头、连接串、账号资料及含用户目录名的绝对路径（如 `C:\Users\<用户名>\`、`/Users/<用户名>/`、`/home/<用户名>/`）。用环境变量、相对路径或占位符修复属于发布范围的问题。检查报告只记录文件、位置和问题类型。若未发布的提交已包含真实凭据或隐私内容，暂停推送，报告暴露范围；清理历史和凭据轮换须走相应授权。
+
+### 2. 质量门禁
+
+- 对发版候选代码执行 `npm run typecheck` 和 `npm test`。前者覆盖主进程、预加载、渲染层，后者与分支 CI 使用同一 Vitest 测试集。执行 `npm run lint` 对齐 CI 的项目检查，并执行 `npm run build:ci` 在当前平台完成生产构建和打包验证。该构建命令禁用自动发布，其他平台由 GitHub Actions 构建。
+- 发现错误时定位根因，在授权范围内修复并重跑失败项，然后复跑完整门禁。保留测试断言、检查范围和失败退出码。环境阻塞、范围外故障或剩余失败均阻止提交、打标签和推送。
+- 验证范围须和最终提交一致。工作区含无关变更时，在隔离检出或等效的干净环境验证准备发布的差异，避免依赖未提交内容。发版元数据更新后复核最终候选。若代码或依赖另有变动，重跑门禁。
+
+### 3. 版本号与公开更新日志
+
+- 读取 `package.json` 当前版本和当前分支可达的最近正式 `vX.Y.Z` 标签，结合标签以来的提交与实际待发布差异生成摘要。以用户能感知的最终变化判断升级幅度。不兼容变更升主版本，向后兼容的新功能升次版本，兼容修复升补丁。用户指定版本时采用该版本，仍须校验它符合正式 SemVer、比当前已发布版本更高且本地和远端均未占用对应标签。
+- 只在此步同步更新 `package.json` 和 `package-lock.json`。可使用 `npm version <版本号> --no-git-tag-version --ignore-scripts`。核对 `package-lock.json` 的顶层版本及 `packages[""].version` 均与 `package.json` 一致，以及差异中有无意外的依赖变化。若包版本已提前提升，核实它与本次目标一致后直接沿用。
+- 将 `CHANGELOG.md` 的 `[Unreleased]` 中属于本次发版的内容整理到顶部最新正式版本段，保留未发布事项。版本标题使用 `## vX.Y.Z - YYYY-MM-DD`，以本次发布日期填写。正文按已有 Added、Changed、Fixed 体例写用户可见的结果，合并开发中的反复调整。对照 `.github/workflows/release.yml` 的提取逻辑，确认该段正文非空且只包含本版要发布的内容。
+
+### 4. 提交、推送与确认
+
+- 提交前以 `git diff --cached --name-status`、`git diff --cached --check` 和实际暂存差异复核文件范围、隐私及版本号。完整门禁通过后，用 `git commit -m "release: prepare Momentum X.Y.Z"` 提交，再用 `git tag -a vX.Y.Z -m "Momentum vX.Y.Z" HEAD` 将附注标签指向该提交。
+- 推送前核对远端分支可以快进、远端标签仍未占用、标签确实指向发布提交。用 `git push --atomic origin HEAD:refs/heads/<目标分支> refs/tags/vX.Y.Z:refs/tags/vX.Y.Z` 一次推送指定分支与标签。遇到冲突、权限失败或网络中断时先查远端引用实际状态，保留本地提交。禁止强推、移动或删除已发布标签，也不要推送其他标签。远端同名标签已指向同一提交时，可核对并报告已触发的流水线；如需补跑，使用现有发版工作流的手动入口。
+- 推送后按标签和发布提交 SHA 查询 `release.yml` 的推送运行。用 `gh run list --workflow release.yml --commit <SHA> --event push --json databaseId,headBranch,headSha,status,conclusion,url` 找到与本次标签匹配的运行。用 `gh run watch <运行 ID> --exit-status` 跟踪，再用 `gh release view vX.Y.Z --json tagName,isDraft,publishedAt,url` 确认已公开发布。报告版本号、用户可见的更新摘要、提交 SHA、Actions 运行链接及实际状态。流水线失败、未触发或无法查证时报告实际阻塞，已推送标签仅代表发布请求已提交。
 
 ---
 

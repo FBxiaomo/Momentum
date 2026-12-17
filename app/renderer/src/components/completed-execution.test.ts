@@ -5,11 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CompletedExecution } from "./CompletedExecution";
 import { RunningAssistantContent } from "./RunningAssistantContent";
 import { buildRunningProcessSlices } from "./chat-running-process";
+import { mergeContinuationText } from "./chat-message-presentation";
 import { buildTurnPresentations } from "./chat-turn-presentation";
-import * as processModel from "./execution-process-model";
+import { uiText } from "../lib/i18n";
 import * as processSlices from "./chat-running-process";
 import { useProcessDisclosure } from "./chat-process-disclosure";
-import type { ChatMessage } from "./chat-utils";
+import { mapSessionMessages, type ChatMessage } from "./chat-utils";
 import type { StreamEntry } from "./StreamPanel";
 vi.mock("../lib/diff-highlight", () => ({ inferLang: () => "TEXT", tokenizeLines: () => [] }));
 let container: HTMLDivElement, root: Root;
@@ -55,6 +56,81 @@ it("keeps an interrupted run in its interleaved shape and preserves an already-o
   expect(container.querySelector('[data-state="cancelled"]')).not.toBeNull();
   expect(container.querySelector(".process-record-running")).toBeNull();
 });
+
+it.each(["aborted", "toolUse", "pending"])("folds a reopened execution ending in %s", async (stopReason) => {
+  const messages = mapSessionMessages([
+    { type: "user", message: { content: "Check the project", timestamp: 1 } },
+    { type: "assistant", message: { stopReason, timestamp: 2, content: [
+      { type: "text", text: "Checking project files" },
+      { type: "thinking", thinking: "Saved reasoning" },
+      { type: "tool_use", id: "read-file", name: "read", input: { path: "/src/app.ts" } },
+    ] } },
+  ]);
+  const turn = buildTurnPresentations(messages, false).get(1)!;
+  expect(turn).toMatchObject({ interrupted: true, preserveSegments: false });
+  expect(turn.finalEntries.size).toBe(0);
+  await act(async () => root.render(createElement(CompletedExecution, {
+    id: `reopened:${turn.key}`, sessionId: "reopened", messages, turn, interrupted: turn.interrupted,
+    durationMs: turn.durationMs, renderSystemMessage: () => null,
+  })));
+  const heading = container.querySelector<HTMLButtonElement>(".execution-turn-time")!;
+  expect(heading.getAttribute("aria-expanded")).toBe("false");
+  expect(container.querySelector(".execution-transcript")).toBeNull();
+  await act(async () => heading.click());
+  expect(container.querySelector(".execution-transcript")?.textContent).toContain("Checking project files");
+  const process = container.querySelector<HTMLButtonElement>(".execution-process-toggle")!;
+  expect(process.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => process.click());
+  expect(container.querySelector('[data-state="cancelled"]')).not.toBeNull();
+  expect(container.querySelector(".process-record-running")).toBeNull();
+});
+
+it.each(["changed", "unchanged", "reloaded", "text only", "unknown previous"])(
+  "renders a model change only in the expanded transcript (%s)", async scenario => {
+    const change = {
+      id: "model-change",
+      from: scenario === "unknown previous" ? {} : { model: "a", name: "Model A", thinkingLevel: "low" },
+      to: { model: "b", name: "Model B", thinkingLevel: "high" },
+    };
+    const messages = scenario === "reloaded" || scenario === "text only"
+      ? mergeContinuationText(mapSessionMessages([
+        { type: "assistant", uuid: "first", message: { stopReason: "aborted", content: scenario === "text only"
+          ? [{ type: "text", text: "First half" }]
+          : [{ type: "thinking", thinking: "First thought" }, { type: "text", text: "Before switch" }] } },
+        { type: "modelChange", message: { change } },
+        { type: "assistant", message: { continuationOfTurnId: "first", stopReason: "stop", content: scenario === "text only"
+          ? [{ type: "text", text: "Second half" }]
+          : [{ type: "thinking", thinking: "Second thought" }, { type: "text", text: "Final" }] } },
+      ]))
+      : [
+        { ...fixture(false)[0]!, entryId: "first", turnOutcome: "cancelled" as const,
+          entries: [...fixture(false)[0]!.entries!, ...(scenario === "unchanged" ? [] : [
+            { kind: "model_change" as const, change, timestamp: 1 },
+          ])] },
+        { ...fixture(false)[1]!, continuationOfTurnId: "first" },
+      ];
+    const turn = buildTurnPresentations(messages, false).get(0)!;
+    await act(async () => root.render(createElement(CompletedExecution, {
+      id: "model-switch", sessionId: "s", messages, turn, durationMs: turn.durationMs, renderSystemMessage: () => null,
+    })));
+    const disclosure = container.querySelector<HTMLButtonElement>(".execution-turn-time")!;
+    expect(container.textContent).not.toContain("Model B");
+    await act(async () => disclosure.click());
+    const steps = container.querySelectorAll(".execution-model-change");
+    expect(steps).toHaveLength(scenario === "unchanged" ? 0 : 1);
+    if (scenario === "unchanged") return;
+    expect(steps[0]?.textContent).toBe(scenario === "unknown previous"
+      ? "已切换模型为 Model B (高)" : "切换模型：Model A (低) → Model B (高)");
+    expect(steps[0]?.querySelector("button,details")).toBeNull();
+    expect(disclosure.textContent).not.toContain("Model B");
+    const records = [...steps[0]!.parentElement!.children];
+    expect(records.every(record => record.classList.contains("execution-process-record"))).toBe(true);
+    if (scenario === "reloaded") {
+      expect(records.slice(records.indexOf(steps[0]!) + 1).map(row => row.textContent)).toContain(uiText("ui.ToolActivity.thinking"));
+    }
+  },
+);
+
 it("retains internal scroll position through streamed updates and removes the fade at the bottom",async()=>{
   const messages=fixture(true),turns=buildTurnPresentations(messages,false),rows=buildRunningProcessSlices(messages,turns);
   const props={sessionId:"scroll",messageId:"1",slices:rows.get(0)!,toolInputs:new Map<string,Record<string,unknown>>(),streaming:false,active:false,interrupted:true};
@@ -75,19 +151,18 @@ it("retains internal scroll position through streamed updates and removes the fa
 
 it("does not construct or mount replay for closed history, including when other messages change",async()=>{
   const messages=fixture(false),turn=buildTurnPresentations(messages,false).get(0)!;
-  const chunks=vi.spyOn(processModel,"completedProcessChunks");
   const slices=vi.spyOn(processSlices,"buildRunningProcessSlices");
   const renderSystemMessage=vi.fn(()=>null);
   const props={id:"lazy:1",sessionId:"lazy",messages,turn,durationMs:62000,renderSystemMessage};
   await act(async()=>root.render(createElement(CompletedExecution,props)));
-  expect(chunks).not.toHaveBeenCalled();expect(slices).not.toHaveBeenCalled();
+  expect(slices).not.toHaveBeenCalled();
   expect(container.querySelector(".execution-transcript")).toBeNull();
   expect(container.querySelector(".execution-process-viewport")).toBeNull();
   await act(async()=>container.querySelector<HTMLButtonElement>(".execution-turn-time")!.click());
-  expect(chunks).toHaveBeenCalledTimes(1);expect(slices).toHaveBeenCalledTimes(1);
+  expect(slices).toHaveBeenCalledTimes(1);
   await act(async()=>container.querySelector<HTMLButtonElement>(".execution-turn-time")!.click());
   await act(async()=>root.render(createElement(CompletedExecution,{...props,messages:[...messages]})));
-  expect(chunks).toHaveBeenCalledTimes(1);expect(slices).toHaveBeenCalledTimes(1);
+  expect(slices).toHaveBeenCalledTimes(1);
   expect(container.querySelector(".execution-transcript")).toBeNull();
 });
 it("retains opened record details after unloading and reopening the completed transcript",async()=>{

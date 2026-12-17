@@ -1,3 +1,5 @@
+import { thinkingLevelLabel } from "../lib/thinking-options";
+import type { ContinuationModel, ContinuationModelChange } from "@shared/continuation";
 import type { NestedToolCalls } from "@shared/nested-calls";
 import type { ChatMessage } from "./chat-utils";
 import type { StreamEntry } from "./StreamPanel";
@@ -19,6 +21,15 @@ export interface ProcessRecord {
   label?: string;
   depth?: number;
   nested?: NestedToolCalls["calls"][number];
+}
+
+export function modelChangeLabel({ from, to }: ContinuationModelChange): string {
+  const format = (model: ContinuationModel) => {
+    const name = model.name || model.model || "";
+    return model.thinkingLevel ? name + " (" + thinkingLevelLabel(model.thinkingLevel) + ")" : name;
+  };
+  return from.model ? uiText("ui.ChatPanel.continuationModelChanged", { v0: format(from), v1: format(to) })
+    : uiText("ui.ChatPanel.continuationModelChangedTo", { v0: format(to) });
 }
 
 export function hasVisibleProcessFailure(entry: StreamEntry): boolean {
@@ -80,6 +91,7 @@ export function buildProcessRecords(chunks: readonly ProcessChunk[], active: boo
       } else if (entry.kind === "thinking") add(key, [entry], uiText("ui.ToolActivity.thinking"), "thinking", active && chunk.message.streaming && chunk.message.entries?.at(-1) === entry ? "running" : "done");
       else if (entry.kind === "text" || entry.kind === "user_message") add(key, [entry], `${uiText("ui.ToolActivity.progress")}: ${entry.text.replace(/\s+/g, " ")}`, "read", "done");
       else if (entry.kind === "error") add(key, [entry], entry.data, "read", "failed");
+      else if (entry.kind === "model_change") add(entry.change.id, [entry], modelChangeLabel(entry.change), "read", "done");
       else if (entry.kind === "system") add(key, [entry], entry.message, "read", "done");
     }
   }

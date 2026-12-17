@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { buildExecutionPolicy, canonicalPolicyPath, isWithin } from "../permission/access-policy";
 import { ensureDevelopmentRuntime } from "../permission/development-runtime";
+import { normalizeWindowsPath } from "../permission/env-sanitizer";
 import type { ExecutionContext } from "../permission/execution-context";
 
 import { powerShellArgs, structuredWindowsCommand, systemPowerShell, windowsCommandLine } from "./windows-command";
@@ -34,7 +35,7 @@ const REQUIRED_WINDOWS_ENV = new Set([
 
 function environmentFor(context: ExecutionContext, source: NodeJS.ProcessEnv): Record<string, string> {
   const environment: Record<string, string> = {};
-  for (const [key, value] of Object.entries(source)) {
+  for (const [key, value] of Object.entries(normalizeWindowsPath(source))) {
     if (value === undefined) continue;
     if (REQUIRED_WINDOWS_ENV.has(key.toUpperCase())
       || (path.win32.isAbsolute(value) && isWithin(context.runtimeRoot, value))

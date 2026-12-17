@@ -1,3 +1,4 @@
+import { continuation, type ContinuationModel, type ContinuationPayload } from "../../shared/continuation";
 import os from "node:os";
 import { StreamReplay } from "./stream-pipeline";
 import path from "node:path";
@@ -27,6 +28,7 @@ import { getNativeConfig } from "./native-config";
 import { createPiSession, resumePiSession, listPiSessions, disposePiSession, steerWithReceipt } from "./pi-session";
 import { createWithPermissionGate, withSessionCreationLock } from "./session-permission-gate";
 import { waitForSessionPermissionTransition } from "./session-permission-transition";
+import { syncPermissionTools, toolAvailable } from "./permission/tool-availability";
 import { ensureDesignerTemplates } from "./designer-seed";
 import { isSessionOpenElsewhere } from "./session-visibility";
 import { discoverSessionsOnSend } from "./memory/tool-sessions";
@@ -42,6 +44,8 @@ import {
   resolveParentSessionId,
   hasRunningProjectDelegations,
 } from "./task/registry";
+import { checkpointDir, loadCheckpoint } from "./task/checkpoint";
+import { getPiSessionDir } from "./pi-session-dir";
 import type { TaskStatus } from "./task/types";
 import { formatShellResult, formatHumanAction } from "./background-shell/tool";
 import type { HumanAction } from "./background-shell/human-action";
@@ -62,6 +66,7 @@ import { ContextEditingController, type ImageMutationResult } from "./agent/cont
 import { UsageStats } from "./agent/usage-stats";
 import { PromptBridgeController } from "./agent/prompt-bridge";
 import { isMlinWorkspace } from "./mlin-service";
+import { t } from "./ui-language";
 
 export { getDesignSessionIds, removeSessionTypes } from "./agent/session-types";
 export { createAskUserTool } from "./agent/tools";
@@ -183,9 +188,10 @@ export class AgentService {
   private _deferredRefreshNeeded = false;
   private activeRuns: Map<string, ActiveRun> = new Map();
   private activeChats: Map<string, ActiveChat> = new Map();
-  private closingChats = new Map<string, Promise<void>>();
+  private closingChats = new Map<string, { projectPath: string; promise: Promise<void> }>();
   /** 同一历史会话同时打开时只创建一个最小 SDK 实例，避免两个 SessionManager 同写一个文件。 */
-  private activationPromises: Map<string, Promise<string | null>> = new Map();
+  private activationPromises = new Map<string, { projectPath: string; promise: Promise<string | null> }>();
+  private readonly removingProjects = new Set<(directory: string) => boolean>();
   /** 会话树修改与新回合启动互斥；并发操作保守拒绝，避免两窗口同时改写同一 JSONL 分支。 */
   private mutatingSessions = new Set<string>();
   private startingSessions = new Set<string>();
@@ -197,6 +203,7 @@ export class AgentService {
   /** EM 侧正在进行的回合（promptAndBridge 进行中）——steer 区分真运行 vs isStreaming 残留 */
   private activePromptSessions: Set<string> = new Set();
   private readonly chatQueue = new ChatMessageQueue();
+  private readonly queuedPrompts = new WeakMap<ActiveChat, QueuedChatMessage>();
   private readonly pendingQueueGuidance = new WeakMap<ActiveChat, ReturnType<AgentSession["steer"]>>();
   private readonly guidedDrafts = new WeakMap<ActiveChat, { item: QueuedChatMessage; message?: UserMessage }>();
   private runCounter = 0;
@@ -245,8 +252,8 @@ export class AgentService {
     return this.toolFactory.buildExtraTools(projectPath, sessionId, chatId, opts);
   }
 
-  private buildSystemPrompt(projectPath: string, isDesigner?: boolean, opts?: { worker?: boolean; memoryInstalled?: boolean; collaborationModeIds?: string[] }): string {
-    return buildSystemPrompt(projectPath, isDesigner, opts);
+  private buildSystemPrompt(projectPath: string): string {
+    return buildSystemPrompt(projectPath);
   }
 
   private async promptAndBridge(
@@ -256,9 +263,10 @@ export class AgentService {
     text: string,
     chat?: ActiveChat,
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
-    systemPayload?: SystemMessagePayload,
+    systemPayload?: SystemMessagePayload | ContinuationPayload,
+    workerSignal?: AbortSignal,
   ): ReturnType<PromptBridgeController["promptAndBridge"]> {
-    return this.promptBridge.promptAndBridge(session, sessionId, chatId, text, chat, images, systemPayload);
+    return this.promptBridge.promptAndBridge(session, sessionId, chatId, text, chat, images, systemPayload, undefined, workerSignal);
   }
 
   private launchPrompt(
@@ -268,9 +276,43 @@ export class AgentService {
     text: string,
     chat?: ActiveChat,
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
-    systemPayload?: SystemMessagePayload,
+    systemPayload?: SystemMessagePayload | ContinuationPayload,
+    queuedDelivery?: QueuedChatMessage,
   ): void {
-    this.promptBridge.launchPrompt(session, sessionId, chatId, text, chat, images, systemPayload);
+    if (systemPayload?.customType === continuation.customType && session.model) {
+      const branch = session.sessionManager.getBranch().slice().reverse();
+      // Ignore model/effort settings written after the last message of the interrupted run.
+      const boundary = branch.findIndex(entry => entry.type === "message" &&
+        (entry.message.role === "assistant" || entry.message.role === "user"));
+      if (boundary >= 0) {
+        const previous = branch[boundary]!;
+        const preceding = branch.slice(boundary);
+        const recordedModel = preceding.find(entry => entry.type === "model_change");
+        const recordedThinking = preceding.find(entry => entry.type === "thinking_level_change");
+        const assistant = previous.type === "message" && previous.message.role === "assistant" ? previous.message : undefined;
+        const from: ContinuationModel = {
+          model: assistant?.model ?? recordedModel?.modelId,
+          provider: assistant?.provider ?? recordedModel?.provider,
+          thinkingLevel: recordedThinking?.thinkingLevel ?? "off",
+        };
+        const to = { model: session.model.id, provider: session.model.provider, name: session.model.name,
+          thinkingLevel: session.thinkingLevel };
+        if ((from.model && from.model !== to.model) || (from.provider && from.provider !== to.provider) ||
+          from.thinkingLevel !== to.thinkingLevel) {
+          const aliases = from.provider ? this.store.getSettings().apiProviders?.configs[from.provider]?.extraModels : undefined;
+          const alias = aliases?.find(entry => typeof entry !== "string" && entry.id === from.model);
+          const previousModel = from.model && from.provider ? session.modelRuntime?.getModel(from.provider, from.model) : undefined;
+          from.name = (typeof alias === "object" ? alias.name : undefined) ?? previousModel?.name ?? from.model;
+          systemPayload = { ...systemPayload, details: { ...systemPayload.details, modelChange: { id: randomUUID(), from, to } } };
+        }
+      }
+    }
+    if (queuedDelivery && chat) this.queuedPrompts.set(chat, queuedDelivery);
+    this.promptBridge.launchPrompt(session, sessionId, chatId, text, chat, images, systemPayload,
+      queuedDelivery && chat ? () => {
+        this.queuedPrompts.delete(chat);
+        this.publishQueuedDelivery(chat, queuedDelivery);
+      } : undefined);
   }
 
   private ensureSessionModel(chat: ActiveChat, choice?: { model: string; provider: string }): Promise<void> {
@@ -292,7 +334,8 @@ export class AgentService {
 
   private onExtensionPrompt(sessionId: string, waiting: boolean, manager: object): void {
     const chat = this.findActiveChat(resolveParentSessionId(sessionId));
-    if (!chat || chat.session?.sessionManager !== manager) return;
+    if (!chat?.session || chat.session.sessionManager !== manager) return;
+    this.promptBridge.flushBeforeExternalEvent(chat.session);
     chat.waitingForUser = waiting;
     const event: PiChatEvent = { type: "waiting_user", sessionId: chat.sessionId, chatId: chat.chatId, waiting };
     const sent = broadcastEvent("agent:stream", event);
@@ -307,7 +350,7 @@ export class AgentService {
     prompt: string,
     _mainWindow?: BrowserWindow,
   ): Promise<{ runId: string }> {
-    this.assertAcceptingWork();
+    this.assertAcceptingWork(projectPath);
     const runId = `run-${++this.runCounter}`;
     const abortController = new AbortController();
     const resolvedPath = path.resolve(resolveHome(projectPath));
@@ -333,7 +376,7 @@ export class AgentService {
           model,
           thinkingLevel: "medium",
           store: this.store,
-          systemPrompt: this.buildSystemPrompt(resolvedPath, false, { worker: true }),
+          systemPrompt: this.buildSystemPrompt(resolvedPath),
           deliveryMode: "task",
           extraTools,
           canUseTool,
@@ -344,7 +387,7 @@ export class AgentService {
         run.session = session;
         if(this.shuttingDown || abortController.signal.aborted){await session.abort();return;}
 
-        await this.promptAndBridge(session, "", runId, prompt); // worker 无 chat
+        await this.promptAndBridge(session, "", runId, prompt, undefined, undefined, undefined, abortController.signal);
 
         broadcast("agent:exit", { runId, code: 0 });
         if (this.onWorkerComplete) this.onWorkerComplete(projectPath);
@@ -368,7 +411,7 @@ export class AgentService {
    *  （丢弃、不回填输入框；丢弃内容随 queue_dropped 事件给渲染层出可见提示）；
    *  opts.rewind 且本轮无产出时把分支退回本轮起点（消息退出上下文）。
    *  内部中止（切模型、压缩、超时）不传 opts——不该丢用户刚插的话，也不该撤回历史。 */
-  async abort(runId: string, opts?: { clearQueue?: boolean; rewind?: boolean }): Promise<{ rewound: boolean; stopTimedOut?: boolean }> {
+  async abort(runId: string, opts?: { clearQueue?: boolean; rewind?: boolean; allowContinue?: boolean }): Promise<{ rewound: boolean; stopTimedOut?: boolean; resumable?: boolean }> {
     const run = this.activeRuns.get(runId);
     if (run) {
       run.abortController.abort();
@@ -417,11 +460,14 @@ export class AgentService {
     const settled = await waitForAbortSettlement(
       chat.session?.abort() ?? Promise.resolve(), pending, ABORT_SETTLEMENT_TIMEOUT_MS,
     );
-    if (!settled || this.activePromptSessions.has(chat.sessionId)) {
+    if (!settled || this.activePromptSessions.has(chat.sessionId) || (opts?.allowContinue && chat.session?.isStreaming)) {
       console.warn(`[agent] 停止未在 ${ABORT_SETTLEMENT_TIMEOUT_MS}ms 内确认完成，跳过撤回：session=${chat.sessionId}`);
       return { rewound: false, stopTimedOut: true };
     }
-    if (opts?.rewind && hadCurrentPrompt) return { rewound: await this.contextEditing.rewindIfNoOutput(chat) };
+    if (hadCurrentPrompt && (opts?.rewind || opts?.allowContinue)) {
+      const rewound = !!opts.rewind && await this.contextEditing.rewindIfNoOutput(chat, opts.allowContinue);
+      return !rewound && opts.allowContinue ? { rewound, resumable: true } : { rewound };
+    }
     if (opts?.rewind) return { rewound: false }; // 界面残留忙碌态不能撤掉上一轮已结束的提问
     if (!hadCurrentPrompt) return { rewound: false };
     console.log(`[agent] 打断未请求撤回（runId=${runId}）：编辑重发/关闭等路径，消息保留在上下文`);
@@ -549,7 +595,7 @@ export class AgentService {
     isDesigner?: boolean,
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
     thinkingLevel?: string,
-    systemPayload?: SystemMessagePayload,
+    systemPayload?: SystemMessagePayload | ContinuationPayload,
     /** 前端发起发送的 tab id(透传回 chat-session 广播,前端精确绑定 tab,防多新 tab 错配) */
     tabId?: string,
     collaborationModeIds?: string[],
@@ -565,9 +611,34 @@ export class AgentService {
       await waitForSessionPermissionTransition(resumeSessionId);
       if (!queuedDelivery) await this.waitForSessionStart(resumeSessionId);
     }
-    this.assertAcceptingWork();
+    this.assertAcceptingWork(projectPath);
     if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
     const resolvedPath = path.resolve(resolveHome(projectPath));
+    if (systemPayload?.customType === continuation.customType) {
+      if (!resumeSessionId) throw new Error("接续需要已有会话");
+      const checkpoint = systemPayload.details?.taskCheckpointId;
+      const id = systemPayload.details?.continuationOfTurnId;
+      const details = { ...continuation.details, ...(typeof id === "string" && id.trim() ? { continuationOfTurnId: id } : {}) };
+      systemPayload = { ...continuation, details };
+      if (checkpoint !== undefined) {
+        const saved = loadCheckpoint(checkpointDir(getPiSessionDir(resolvedPath), resumeSessionId), checkpoint);
+        const cachedMode = readCache(resumeSessionId)?.permissionMode;
+        const mode = normalizePermissionMode(process.platform === "win32" ? cachedMode ?? permissionMode : permissionMode ?? cachedMode);
+        if (!toolAvailable("task", mode)) throw new Error("当前会话无法使用 task 恢复子代理");
+        systemPayload = {
+          ...continuation,
+          content: `请调用 task，参数 resumeId 为 ${saved.id}，先核对已完成内容，继续未完成的阶段。`,
+          details: { ...details, taskCheckpointId: saved.id },
+        };
+      }
+    }
+    const syncContinuationTools = (session: AgentSession) => {
+      if (systemPayload?.customType !== continuation.customType) return;
+      syncPermissionTools(session);
+      if (systemPayload.details.taskCheckpointId && !session.getActiveToolNames().includes("task")) {
+        throw new Error("当前会话无法使用 task 恢复子代理");
+      }
+    };
     if (resumeSessionId) {
       if (this.startingSessions.has(resumeSessionId) || this.mutatingSessions.has(resumeSessionId)) {
         if (queuedDelivery) return { chatId: this.findActiveChat(resumeSessionId)?.chatId ?? "", sessionId: resumeSessionId };
@@ -595,9 +666,9 @@ export class AgentService {
 
       // 已有活跃会话 → 直接用
       if (resumeSessionId) {
-        await this.activationPromises.get(resumeSessionId)?.catch(() => null);
+        await this.activationPromises.get(resumeSessionId)?.promise.catch(() => null);
         this.assertAcceptingWork();
-        if (requireIdle && this.isSessionRunning(resumeSessionId)) {
+        if ((requireIdle || systemPayload?.customType === continuation.customType) && this.isSessionRunning(resumeSessionId)) {
           throw new Error("目标会话正在回复，请稍后重新执行");
         }
         const inFlight = this.findActiveChat(resumeSessionId);
@@ -609,7 +680,7 @@ export class AgentService {
         if (!queuedDelivery && inFlight?.session && !inFlight.minimal && !this.closingChats.has(inFlight.chatId)
           && !inFlight.abortController?.signal.aborted && inFlight.session.isStreaming && this.activePromptSessions.has(resumeSessionId)) {
           // 手动发送在途遇到队列刚启动的回合 → 转为插话，避免拒发或挤掉消息
-          await inFlight.session.steer(message, images as any);
+          await this.steerDuringPrompt(inFlight.session, message, images);
           return { chatId: inFlight.chatId, sessionId: inFlight.sessionId };
         }
         if (inFlight?.promptDone && this.activePromptSessions.has(resumeSessionId)) {
@@ -630,6 +701,7 @@ export class AgentService {
           const after = normalizePermissionMode(permissionMode);
           if (before !== after) {
             writeCache(resumeSessionId, { permissionMode });
+            this.refreshPermissionTools(resumeSessionId);
             if (isPermissionModeTightening(previous, permissionMode)) await this.revokeElevatedExecution(resumeSessionId);
             if (before === "full" || after === "full") {
               const active = this.findActiveChat(resumeSessionId);
@@ -655,6 +727,7 @@ export class AgentService {
         } else if (existing && existing.session) {
           const choice = typeof model === "object" ? model : undefined;
           await this.ensureSessionModel(existing, choice);
+          syncContinuationTools(existing.session);
           this.assertAcceptingWork();
           // 应用思考等级(prompt 前同步设置,与新建分支一致)——前端切等级不再立即 IPC,
           // 等级统一随发送应用,消除"切等级 IPC 与发送 IPC 并发"的 SDK 竞态窗口
@@ -673,8 +746,7 @@ export class AgentService {
           if (fixedModes?.includes(UI_DESIGN_MODE_ID) && normalizePermissionMode(readCache(resumeSessionId)?.permissionMode ?? permissionMode) !== "readonly") ensureDesignerTemplates(resolvedPath);
           if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
           handoff();
-          if (queuedDelivery) this.publishQueuedDelivery(existing, queuedDelivery);
-          this.launchPrompt(existing.session, resumeSessionId, existing.chatId, message, existing, images, systemPayload);
+          this.launchPrompt(existing.session, resumeSessionId, existing.chatId, message, existing, images, systemPayload, queuedDelivery);
           return { chatId: existing.chatId, sessionId: existing.sessionId };
         }
       }
@@ -693,7 +765,6 @@ export class AgentService {
       }
 
       // 恢复会话时补全 isDesigner：tab 恢复不会带此标记，从持久化的 session 类型中读取
-      const designer = resumeSessionId ? sessionAgentTypes.get(resumeSessionId) === "designer" : Boolean(isDesigner);
       const modeIds = requestedModes ?? (resumeSessionId
         ? fixedModes!
         : [...new Set([...availableModes.filter(mode => mode.defaultEnabled).map(mode => mode.id), ...(isDesigner ? [UI_DESIGN_MODE_ID] : [])])]);
@@ -731,7 +802,7 @@ export class AgentService {
       };
 
       // 新建与恢复会话统一注入工具（历史实现恢复分支留空 → 恢复会话无 task/产品工具、无权限控制）
-      const { tools: extraTools, canUseTool, memoryInstalled } = await this.buildExtraTools(
+      const { tools: extraTools, canUseTool } = await this.buildExtraTools(
         resolvedPath,
         resumeSessionId ?? newSessionId,
         chatId,
@@ -778,7 +849,7 @@ export class AgentService {
                 thinkingLevel: thinkingLevel as Parameters<typeof resumePiSession>[0]["thinkingLevel"],
                 store: this.store,
                 resumeSessionFile: info.path,
-                systemPrompt: this.buildSystemPrompt(resolvedPath, designer, { memoryInstalled, collaborationModeIds: modeIds }),
+                systemPrompt: this.buildSystemPrompt(resolvedPath),
                 getConversationSettings,
                 getMemoryReference: prompt => this.memory.reference(this.memoryContext(resumeSessionId, resolvedPath), prompt),
                 deliveryMode: "conversation",
@@ -799,6 +870,7 @@ export class AgentService {
                 onShellHumanAction: shellHumanActionInject,
               });
             }
+            if (systemPayload?.customType === continuation.customType) throw new Error("找不到要接续的会话");
             console.warn(`[agent] resume NOT found: ${resumeSessionId} (共 ${sessions.length} 个会话)——将新建会话`);
           }
           return createPiSession({
@@ -806,7 +878,7 @@ export class AgentService {
             agentDir: this.getAgentDir(),
             model: piModel ?? undefined,
             store: this.store,
-            systemPrompt: this.buildSystemPrompt(resolvedPath, designer, { memoryInstalled, collaborationModeIds: modeIds }),
+            systemPrompt: this.buildSystemPrompt(resolvedPath),
             getConversationSettings,
             getMemoryReference: prompt => this.memory.reference(this.memoryContext(newSessionId, resolvedPath), prompt),
             deliveryMode: "conversation",
@@ -886,6 +958,10 @@ export class AgentService {
       const session = chat.session as AgentSession; // 锁内刚创建并登记，必不为空
 
       try{
+        if (systemPayload?.customType === continuation.customType) {
+          await this.ensureSessionModel(chat, typeof model === "object" ? model : undefined);
+          syncContinuationTools(session);
+        }
         this.assertAcceptingWork();
         if (queuedDelivery) this.checkQueuedDelivery(chat.sessionId, queuedDelivery);
         handoff();
@@ -926,8 +1002,7 @@ export class AgentService {
       }
 
       // 发起第一轮对话
-      if (queuedDelivery) this.publishQueuedDelivery(chat, queuedDelivery);
-      this.launchPrompt(session, chat.sessionId, chatId, message, chat, images, systemPayload);
+      this.launchPrompt(session, chat.sessionId, chatId, message, chat, images, systemPayload, queuedDelivery);
 
       return { chatId, sessionId: chat.sessionId };
     } finally {
@@ -1036,7 +1111,7 @@ export class AgentService {
 
   async killChat(chatId: string): Promise<void> {
     const closing = this.closingChats.get(chatId);
-    if (closing) return closing;
+    if (closing) return closing.promise;
     const chat = this.activeChats.get(chatId);
     if (!chat) return;
     if (this.mutatingSessions.has(chat.sessionId)) throw new Error("会话正在处理另一项操作，请稍后重试");
@@ -1059,7 +1134,7 @@ export class AgentService {
       this.closingChats.delete(chatId);
       this.mutatingSessions.delete(chat.sessionId);
     });
-    this.closingChats.set(chatId, work);
+    this.closingChats.set(chatId, { projectPath: chat.projectPath, promise: work });
     return work;
   }
 
@@ -1218,7 +1293,16 @@ export class AgentService {
       this.launchPrompt(chat.session, chat.sessionId, chat.chatId, text, chat, images);
       return;
     }
-    await chat.session.steer(text, images as any);
+    await this.steerDuringPrompt(chat.session, text, images);
+  }
+
+  private async steerDuringPrompt(session: AgentSession, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>): Promise<void> {
+    try {
+      await session.steer(text, images as any);
+    } finally {
+      // Desktop and remote callers publish their steer receipt after this returns.
+      this.promptBridge.flushBeforeExternalEvent(session);
+    }
   }
 
   /**
@@ -1301,12 +1385,14 @@ export class AgentService {
     broadcastDesktop("agent:chat-queue", { sessionId, items: this.getChatQueue(sessionId), failed });
   }
 
-  enqueueChatMessage(sessionId: string, message: ChatQueueSubmission): boolean {
+  enqueueChatMessage(sessionId: string, message: ChatQueueSubmission, id?: string): boolean {
     const chat = this.findActiveChat(sessionId);
     if (!chat?.session || this.shuttingDown || this.closingChats.has(chat.chatId)
-      || chat.abortController.signal.aborted || !this.activePromptSessions.has(chat.sessionId)) return false;
-    this.chatQueue.add(chat.sessionId, chat.projectPath, message);
+      || chat.abortController.signal.aborted || this.isRemovingProject(chat.projectPath)) return false;
+    this.chatQueue.add(chat.sessionId, chat.projectPath, message, id);
     this.publishChatQueue(chat.sessionId);
+    // The renderer may have submitted just as the old run settled.
+    if (!chat.promptDone && !this.activePromptSessions.has(chat.sessionId)) this.advanceChatQueue(chat.sessionId);
     return true;
   }
 
@@ -1328,6 +1414,14 @@ export class AgentService {
   }
 
   private settleChatQueueAfterPrompt(chat: ActiveChat, completed: boolean): void {
+    const undelivered = this.queuedPrompts.get(chat);
+    if (undelivered) {
+      this.queuedPrompts.delete(chat);
+      if (this.chatQueue.settle(chat.sessionId, undelivered, false)) {
+        this.publishChatQueue(chat.sessionId, true);
+        return;
+      }
+    }
     const submitting = this.pendingQueueGuidance.get(chat);
     if (submitting) {
       // 扩展仍在处理输入时，等 SDK 确认是否接纳插话，再检查队列归属。
@@ -1427,7 +1521,8 @@ export class AgentService {
         item.projectPath, item.prompt, sessionId, undefined, undefined, undefined, undefined, item.images,
         undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, item,
       );
-      if (this.chatQueue.owns(sessionId, item)) {
+      const nextChat = this.findActiveChat(sessionId);
+      if (this.chatQueue.owns(sessionId, item) && (!nextChat || this.queuedPrompts.get(nextChat) !== item)) {
         // 手动发送抢先占用了新回合 → 退回队列，等待本轮结束后再自动发送
         if (this.chatQueue.settle(sessionId, item, false)) this.publishChatQueue(sessionId, false);
         return false;
@@ -1445,18 +1540,19 @@ export class AgentService {
   /** 按需恢复会话为活跃 chat（重启后未发过消息的会话不在 activeChats——压缩/撤回等操作需要）。
    *  最小恢复：只加载历史 + 模型，不注入工具/系统提示、不发起对话；返回 chatId。 */
   async activateSession(sessionId: string, projectPath: string): Promise<string | null> {
-    this.assertAcceptingWork();
+    this.assertAcceptingWork(projectPath);
     const existing = this.findActiveChat(sessionId);
     if (existing?.session) return existing.chatId;
     if (this.startingSessions.has(sessionId)) return null; // 完整会话正在启动，不能并行创建最小实例
     const pending = this.activationPromises.get(sessionId);
-    if (pending) return pending;
+    if (pending) return pending.promise;
     const activation = this.activateSessionInner(sessionId, projectPath);
-    this.activationPromises.set(sessionId, activation);
+    const operation = { projectPath, promise: activation };
+    this.activationPromises.set(sessionId, operation);
     try {
       return await activation;
     } finally {
-      if (this.activationPromises.get(sessionId) === activation) this.activationPromises.delete(sessionId);
+      if (this.activationPromises.get(sessionId) === operation) this.activationPromises.delete(sessionId);
     }
   }
 
@@ -1522,6 +1618,17 @@ export class AgentService {
     return this.modelControl.cycleModel(sessionId, direction);
   }
 
+  refreshPermissionTools(sessionId: string): void {
+    const session = this.findActiveChat(sessionId)?.session;
+    if (!session) return;
+    // A failed SDK prompt rebuild must not prevent revocation of old execution contexts.
+    try { syncPermissionTools(session); }
+    catch (error) {
+      this.schedulePermissionToolRebuild(sessionId);
+      console.error("[agent] 权限切换后刷新工具失败，将重建会话", error);
+    }
+  }
+
   /** 运行时切换活跃工具集 */
   setActiveTools(sessionId: string, toolNames: string[]): void {
     const chat = this.findActiveChat(sessionId);
@@ -1552,17 +1659,49 @@ export class AgentService {
     }
   }
 
-  private assertAcceptingWork(): void {
+  private isRemovingProject(directory: string): boolean {
+    return [...this.removingProjects].some(matches => matches(directory));
+  }
+
+  private assertAcceptingWork(projectPath?: string): void {
     if (this.shuttingDown) throw new Error("应用正在退出，无法启动新任务");
+    if (projectPath && this.isRemovingProject(projectPath)) throw new Error(t("messages.projectRemovalInProgress"));
   }
 
   hasProjectWork(matches: (directory: string) => boolean): boolean {
+    return [...this.activeChats.values()].some(chat => matches(chat.projectPath))
+      || this.hasRunningProjectWork(matches);
+  }
+
+  hasRunningProjectWork(matches: (directory: string) => boolean): boolean {
     return this.shuttingDown
-      || [...this.activeChats.values()].some(chat => matches(chat.projectPath))
       || [...this.activeRuns.values()].some(run => matches(run.projectPath))
       || [...this.pendingSends.values()].some(matches)
       || hasRunningProjectDelegations(matches)
-      || backgroundShellRegistry.list().some(shell => matches(path.dirname(path.dirname(path.dirname(shell.logPath)))));
+      || backgroundShellRegistry.list().some(shell => matches(path.dirname(path.dirname(path.dirname(shell.logPath)))))
+      || [...this.activeChats.values()].some(chat => matches(chat.projectPath) && (
+        this.activePromptSessions.has(chat.sessionId) || !!chat.promptDone || !!chat.session?.isCompacting
+        || (this.mutatingSessions.has(chat.sessionId) && !this.closingChats.has(chat.chatId))
+        || this.dispatchingQueueSessions.has(chat.sessionId) || this.pendingQueueGuidance.has(chat)
+      ));
+  }
+
+  reserveProjectRemoval(matches: (directory: string) => boolean): () => void {
+    this.removingProjects.add(matches);
+    return () => { this.removingProjects.delete(matches); };
+  }
+
+  async releaseIdleProjectChats(matches: (directory: string) => boolean): Promise<void> {
+    const activations = [...this.activationPromises.values()].filter(item => matches(item.projectPath));
+    await Promise.allSettled(activations.map(item => item.promise));
+    if (this.hasRunningProjectWork(matches)) throw new Error(t("messages.projectTrashBusy"));
+
+    const closes = [...this.closingChats.values()].filter(item => matches(item.projectPath)).map(item => item.promise);
+    for (const chat of this.activeChats.values()) {
+      if (matches(chat.projectPath) && !this.closingChats.has(chat.chatId)) closes.push(this.killChat(chat.chatId));
+    }
+    const results = await Promise.allSettled(closes);
+    for (const result of results) if (result.status === "rejected") throw result.reason;
   }
 
   shutdown(): Promise<void> {
@@ -1586,10 +1725,14 @@ export class AgentService {
       for (const record of records) closing.push(record.completion.then(() => undefined));
     }
     for (const [id, chat] of this.activeChats) {
+      this.chatQueue.clear(chat.sessionId);
+      this.guidedDrafts.delete(chat);
+      chat.session?.clearQueue?.();
       chat.abortController.abort();
       if (chat.session) {
         const session = chat.session, aborted = session.abort();
-        closing.push(Promise.all([aborted, chat.promptDone]).then(() => disposePiSession(session)));
+        const guidance = this.pendingQueueGuidance.get(chat);
+        closing.push(Promise.all([aborted, chat.promptDone, guidance?.catch(() => undefined)]).then(() => disposePiSession(session)));
       }
       clearPendingAsks(chat.sessionId);
       broadcast("agent:exit", { runId: id, sessionId: chat.sessionId, code: -1 });
@@ -1613,7 +1756,7 @@ export class AgentService {
     backgroundShellRegistry.stopAll();
     closing.push(...this.pendingSends.keys());
     // 激活请求自行向调用方报告失败；退出只等待其停止创建和释放迟到实例。
-    closing.push(Promise.allSettled(this.activationPromises.values()).then(() => undefined));
+    closing.push(Promise.allSettled([...this.activationPromises.values()].map(item => item.promise)).then(() => undefined));
     if (this.memory) closing.push(this.memory.close());
     await Promise.all(closing);
   }

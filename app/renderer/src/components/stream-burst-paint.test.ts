@@ -91,6 +91,73 @@ it("does not insert phantom paragraphs around a frozen fence or lose text at set
   }finally{f.close()}
 });
 
+it("coalesces a long open code fence and catches up to the latest snapshot", () => {
+  const f = fixture();
+  const opening = "固定前言。\n\n```ts\n";
+  let code = "const value = 42;\n".repeat(10000);
+  try {
+    f.render(opening + code);
+    const prefix = f.host.querySelector("p");
+    const pre = f.host.querySelector("pre");
+    expect(pre?.textContent).toBe(code);
+    let paints = 0;
+    let previous = code;
+    for (let i = 0; i < 80; i++) {
+      code += "// update " + i + "\n";
+      f.render(opening + code);
+      expect(f.frames.size).toBe(1);
+      f.paint();
+      const displayed = pre?.textContent ?? "";
+      expect(code.startsWith(displayed)).toBe(true);
+      if (displayed !== previous) paints++;
+      previous = displayed;
+    }
+    expect(paints).toBe(20);
+    for (let i = 0; i < 4; i++) f.paint();
+    expect(pre?.textContent).toBe(code);
+    expect(f.frames.size).toBe(0);
+    expect(f.host.querySelector("p")).toBe(prefix);
+
+    f.render(opening + code + "// waiting\n");
+    f.paint();
+    expect(f.frames.size).toBe(1);
+    f.render(opening + code + "```\n\n修订后文。", false, false);
+    expect(pre?.textContent).toBe(code.trimEnd());
+    expect(f.host.textContent).toContain("修订后文。");
+    expect(f.frames.size).toBe(0);
+  } finally {
+    f.close();
+  }
+});
+
+it("paints a long fence closure and corrections before the next coalescing window", () => {
+  const f = fixture();
+  const opening = "```ts\n";
+  const code = "x".repeat(12000);
+  try {
+    f.render(opening + code);
+    f.render(opening + code + " first");
+    f.paint();
+    const closed = opening + code + " closed\n```\n\nNext";
+    f.render(closed);
+    f.paint();
+    expect(f.host.querySelector("pre")?.textContent).toBe(code + " closed");
+    expect(f.host.textContent).toContain("Next");
+    expect(f.frames.size).toBe(0);
+
+    f.render(closed + "!");
+    f.paint();
+    expect(f.host.textContent).toContain("Next!");
+    expect(f.frames.size).toBe(0);
+
+    f.render("Corrected");
+    expect(f.host.textContent).toBe("Corrected");
+    expect(f.frames.size).toBe(0);
+  } finally {
+    f.close();
+  }
+});
+
 it("does not split a grapheme, interpolate a rewrite, an open fence, or a large pasted snapshot",()=>{
   const tail="👩🏽‍💻".repeat(9);const prefix="前言";const staged=burstFrame(planProseBurst(prefix,prefix+tail,0,80)!,0);
   expect(staged.length).toBeLessThan((prefix+tail).length);expect([...new Intl.Segmenter(undefined,{granularity:"grapheme"}).segment(staged.slice(prefix.length))].every(x=>x.segment==="👩🏽‍💻")).toBe(true);

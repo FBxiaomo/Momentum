@@ -6,6 +6,7 @@ import {AgentService} from "./services/agent-service";
 import {MemoryService} from "./services/memory/service";
 import {MemoryClient} from "./services/memory/client";
 import {backgroundShellRegistry} from "./services/background-shell/registry";
+import {ChatMessageQueue} from "./services/chat-message-queue";
 import * as piSession from "./services/pi-session";
 import {createDelegation,finishDelegation,resetRegistry} from "./services/task/registry";
 vi.mock("electron",()=>({app:{isPackaged:false,getPath:()=>"/tmp"},BrowserWindow:{getAllWindows:()=>[]}}));
@@ -38,6 +39,7 @@ it("sends every cancellation and frozen-PID TERM/KILL before a slow memory close
  delegation.taskAbortControllers[0]!.signal.addEventListener("abort",()=>{note("delegated-task-abort");finishDelegation(delegation,"aborted");});
  chatController.signal.addEventListener("abort",()=>note("chat-controller-abort"));workerController.signal.addEventListener("abort",()=>note("worker-controller-abort"));
  const service=Object.create(AgentService.prototype) as any;
+ Object.assign(service,{chatQueue:new ChatMessageQueue(),guidedDrafts:new WeakMap(),pendingQueueGuidance:new WeakMap()});
  Object.assign(service,{memory,pendingSends:new Set(),activationPromises:new Map(),activeChats:new Map([["chat",{sessionId:"fixture-main",abortController:chatController,session:{abort:vi.fn(async()=>{note("chat-sdk-abort");liveProcesses=[];liveTracked=[];})}}]]),activeRuns:new Map([["worker",{abortController:workerController,session:{abort:vi.fn(async()=>note("worker-sdk-abort"))}}]]),streamBuffer:new Map()});
  vi.spyOn(piSession,"disposePiSession").mockImplementation(async()=>note("session-dispose"));
  let liveShells=[{child:{pid:101}}];
@@ -52,7 +54,8 @@ it("sends every cancellation and frozen-PID TERM/KILL before a slow memory close
  const cleanup=ts.transpileModule(source.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
  const stopProcesses=vi.fn((signal:string)=>note("process-"+signal)),stopTracked=vi.fn((signal:string)=>note("tracked-"+signal));
  const bindings={app,composerDrafts:{flush:async()=>note("draft-flush")}, desktopTray:undefined,backgroundShellRegistry,snapshotProcessPids:()=>[...liveProcesses],snapshotTrackedChildren:()=>[...liveTracked],closeAllMcpClients:async()=>note("mcp-close"),shutdownWindowsExecutionWorkers:async()=>note("windows-worker-shutdown"),sharedServices:{agentService:service,remoteTerminalService:{close:()=>note("remote-close")}},closeAssetPreviews:async()=>note("asset-close"),stopMobileWebService:async()=>note("mobile-close"),mlinController:{dispose:()=>note("mlin-dispose")},wechatController:{dispose:async()=>note("wechat-dispose")},stopAllProcesses:stopProcesses,signalTrackedChildren:stopTracked,releaseSandbox:async()=>note("sandbox-release")};
- new Function(...Object.keys(bindings),cleanup)(...Object.values(bindings));
+ const cancelAllWindowsDrafts=vi.fn(async()=>undefined);
+ new Function(...Object.keys(bindings),"cancelAllWindowsDrafts",cleanup)(...Object.values(bindings),cancelAllWindowsDrafts);
  app.quit();const shutdown=service.shutdown();expect(service.shutdown()).toBe(shutdown);
  expect(chatController.signal.aborted).toBe(true);expect(workerController.signal.aborted).toBe(true);expect(delegation.taskAbortControllers[0]!.signal.aborted).toBe(true);expect(stopShells).toHaveBeenCalledOnce();
  let settled=false;void shutdown.then(()=>{settled=true;});

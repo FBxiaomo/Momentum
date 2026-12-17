@@ -4,7 +4,7 @@ export type { PermissionMode } from "./ComposerControls";
 import { VoiceInputButton } from "./VoiceInputButton";
 import { appendVoiceTranscript } from "../lib/voice-capture";
 import { uiText, useUiLocale } from "../lib/i18n";
-import { memo, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, useId } from "react";
+import { memo, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, useId, useImperativeHandle, type Ref } from "react";
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import { navigateMenu } from "./ui/menu";
@@ -21,11 +21,11 @@ import { ThinkingIcon } from "./ThinkingIcon";
 import { ProviderModelMenu, useProviderLabels, type ChooseModel } from "./ProviderModelMenu";
 import { formatTokenWindow } from "../lib/token-format";
 import { useComposerDraft } from "../lib/use-composer-draft";
-import { QueuedChatMessages } from "./QueuedChatMessages";
-import { toast } from "./ui/Toast";
 import { BlurMorphText } from "./ui/BlurMorphText";
 import { ThinkingEffortSlider } from "./ui/ThinkingEffortSlider";
-import type { ChatQueueAction, ChatQueueDraft, ChatQueueItem } from "@shared/chat-message-queue";
+import type { ChatQueueDraft } from "@shared/chat-message-queue";
+import { providerDisplayName } from "../lib/provider-brands";
+import { useSettingsStore } from "../stores/settings-store";
 
 interface AttachItem { name: string; path: string; dataUrl?: string; kind: "image" | "doc"; }
 
@@ -35,16 +35,15 @@ interface ChatInputProps {
   newConversationDraftKey: string;
   active?: boolean;
   showUserTodo?: boolean;
-  busy: boolean;
+  phase: "idle" | "running" | "interrupted" | "resuming";
   waiting?: boolean;
   hasMessages?: boolean;
   attaches: AttachItem[];
   setAttaches: (a: AttachItem[] | ((prev: AttachItem[]) => AttachItem[])) => void;
   onSend: (text: string, onAccepted: () => void) => Promise<void>;
-  onQueue?: ChatInputProps["onSend"];
-  queueItems?: ChatQueueItem[];
-  onQueueAction?: (id: string, action: ChatQueueAction) => Promise<ChatQueueDraft | boolean>;
+  restoreQueuedDraft?: Ref<(draft: ChatQueueDraft) => void>;
   onStop: () => void;
+  onContinue?: () => void;
   onPaste: (e: React.ClipboardEvent) => void;
   imgInputRef: React.RefObject<HTMLInputElement | null>;
   docInputRef: React.RefObject<HTMLInputElement | null>;
@@ -139,10 +138,14 @@ function ModelThinkingPicker({
             if (reason === "escape") triggerRef.current?.focus();
           }}
         >
-          <ProviderModelMenu providerId={providerId} modelLabels={modelLabels} chatModel={chatModel} onModelChange={onModelChange} onReselect={() => {
-            setExpanded(false);
-            triggerRef.current?.focus();
-          }}>
+          <ProviderModelMenu providerId={providerId} modelLabels={modelLabels} chatModel={chatModel}
+            onModelChange={(model, provider, label) => onModelChange(
+              model,
+              provider,
+              providerModelLabel(provider, modelLabels, label ?? model),
+              chatModel ? providerModelLabel(providerId, modelLabels, chatModel) : undefined,
+            )}
+            onReselect={() => { setExpanded(false); triggerRef.current?.focus(); }}>
             <div className="model-thinking-section model-thinking-section--thinking">
               <div className="model-thinking-section-head">
                 <ThinkingIcon className="w-3 h-3 shrink-0 opacity-75" />
@@ -223,16 +226,28 @@ function ctxTip(pct: number | null, windowTokens: number | null): string {
     : uiText("ui.ChatInput.contextWindowUsed", { v0: formatTokenWindow(windowTokens), v1: Math.round(pct) });
 }
 
+function providerModelLabel(providerId: string | undefined, labels: Record<string, string>, model: string): string {
+  const name = labels[model] ?? model;
+  const provider = providerId && useSettingsStore.getState().apiProviders?.configs[providerId];
+  return provider ? `${name} (${providerDisplayName(provider)})` : name;
+}
+
 export const ChatInput = memo(function ChatInput({
-  projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, busy, waiting = false, hasMessages = false, attaches, setAttaches, onSend, onQueue, queueItems, onQueueAction, onStop, onPaste,
+  projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, phase, waiting = false, hasMessages = false, attaches, setAttaches, onSend, restoreQueuedDraft, onStop, onContinue, onPaste,
   imgInputRef, docInputRef, onImgChange, onDocChange, onPreviewImage,
   permissionMode, onPermissionModeChange, chatModel, providerId, onModelChange,
   thinkingLevel, thinkingCapped, thinkingLevels, onThinkingLevelChange,
   sessionId, onStatsClick,
 }: ChatInputProps & { sessionId: string; onStatsClick: () => void }): JSX.Element {
   useUiLocale();
+  const busy = phase === "running" || phase === "resuming";
   const [input, setInput, captureForSend] = useComposerDraft(draftKey, newConversationDraftKey);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useImperativeHandle(restoreQueuedDraft, () => (draft: ChatQueueDraft) => {
+    setInput(current => [current, draft.text].filter(Boolean).join("\n\n"));
+    setAttaches(current => [...current, ...draft.attaches.filter(file => !current.some(item => item.path === file.path))]);
+    textareaRef.current?.focus({ preventScroll: true });
+  }, [setInput, setAttaches]);
   const optimization = useRef<string | undefined>(undefined);
   const [optimizing, setOptimizing] = useState(false);
   const [optimizationError, setOptimizationError] = useState(false);
@@ -299,8 +314,9 @@ export const ChatInput = memo(function ChatInput({
   const compacting = useStatusStore((s) => s.bySession[sessionId]?.compacting ?? false);
   const inputDisabled = compacting;
   const running = active && busy && !waiting && !compacting;
-  // 忙碌且无输入 → 同一按钮形变为停止态（点击中止）；有输入 → 保持发送态（插话发送，Enter 默认排队）
+  // 忙碌且无输入时显示停止按钮。有消息待发时，点击与回车共用发送入口。
   const showStopState = !inputDisabled && busy && !input.trim() && attaches.length === 0;
+  const showContinue = !inputDisabled && phase === "interrupted" && !!onContinue && !input.trim() && attaches.length === 0;
   const instructionPlaceholder = busy
     ? uiText("ui.ChatInput.placeholderBusy")
     : hasMessages
@@ -314,14 +330,13 @@ export const ChatInput = memo(function ChatInput({
   const historyPosRef = useRef(-1);
   const savedInputRef = useRef("");
   const pendingSubmit = useRef(false);
-  const pendingQueueActions = useRef(new Set<string>());
 
   useIsomorphicLayoutEffect(() => {
     historyPosRef.current = -1;
     savedInputRef.current = "";
   }, [draftKey]);
 
-  const submit = useCallback((recordHistory: boolean, queue = false) => {
+  const submit = useCallback(() => {
     if (inputDisabled || pendingSubmit.current) return;
     const { text, clear } = captureForSend();
     const msg = text.trim();
@@ -329,12 +344,11 @@ export const ChatInput = memo(function ChatInput({
 
     pendingSubmit.current = true;
     let accepted = false;
-    const send = queue && onQueue ? onQueue : onSend;
-    void send(text, () => {
+    void onSend(text, () => {
       accepted = true;
       pendingSubmit.current = false;
       clear();
-      if (recordHistory && msg) {
+      if (msg) {
         const hist = inputHistoryRef.current;
         if (msg !== hist[0]) { hist.unshift(msg); if (hist.length > 100) hist.pop(); }
         try { localStorage.setItem(HISTORY_KEY, JSON.stringify(hist)); } catch { /* 输入历史不可用 */ }
@@ -344,24 +358,7 @@ export const ChatInput = memo(function ChatInput({
       if (!accepted) pendingSubmit.current = false;
     });
     textareaRef.current?.focus();
-  }, [inputDisabled, captureForSend, attaches.length, onSend, onQueue]);
-
-  const actOnQueue = useCallback(async (id: string, action: ChatQueueAction) => {
-    if (!onQueueAction || pendingQueueActions.current.has(id)) return;
-    pendingQueueActions.current.add(id);
-    try {
-      const result = await onQueueAction(id, action);
-      if (action === "edit" && typeof result === "object") {
-        setInput(current => [current, result.text].filter(Boolean).join("\n\n"));
-        setAttaches(current => [...current, ...result.attaches.filter(file => !current.some(item => item.path === file.path))]);
-        textareaRef.current?.focus({ preventScroll: true });
-      }
-    } catch {
-      toast(uiText("ui.ChatInput.queueActionFailed"));
-    } finally {
-      pendingQueueActions.current.delete(id);
-    }
-  }, [onQueueAction, setInput, setAttaches]);
+  }, [inputDisabled, captureForSend, attaches.length, onSend]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // ↑↓ 历史导航
@@ -387,14 +384,12 @@ export const ChatInput = memo(function ChatInput({
       }
     } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      // 忙碌时按 Enter 默认加入待发队列；需要立即插话发送时手动点击发送按钮
-      submit(true, busy && Boolean(onQueue));
+      submit();
     }
-  }, [input, setInput, submit, busy, onQueue]);
+  }, [input, setInput, submit]);
 
   return (
-    <div className="input-card">
-      {queueItems && queueItems.length > 0 && <QueuedChatMessages items={queueItems} onAction={actOnQueue} />}
+    <div className="input-card" data-turn-phase={phase}>
       <ComposerGlow active={running} />
       {/* Compact 蒙版 */}
       {compacting && (
@@ -526,10 +521,10 @@ export const ChatInput = memo(function ChatInput({
               </svg>
             </button>
           </Tooltip>
-          <ComposerSendButton stop={showStopState} waiting={!running}
-            label={showStopState ? uiText("ui.AgentBar.stop") : busy ? uiText("ui.ChatInput.sendNow") : uiText("ui.AskUserCard.send")}
-            disabled={inputDisabled || (!showStopState && !input.trim() && attaches.length === 0)}
-            onClick={() => (showStopState ? onStop() : submit(true, false))} />
+          <ComposerSendButton resume={showContinue} stop={showStopState} waiting={!running}
+            label={showContinue ? uiText("environment.continue") : showStopState ? uiText("ui.AgentBar.stop") : busy ? uiText("ui.ChatInput.queueSend") : uiText("ui.AskUserCard.send")}
+            disabled={inputDisabled || (!showContinue && !showStopState && !input.trim() && attaches.length === 0)}
+            onClick={() => (showStopState ? onStop() : showContinue ? onContinue?.() : submit())} />
         </div>
       </div>
     </div>

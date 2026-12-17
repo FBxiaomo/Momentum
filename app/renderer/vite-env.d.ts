@@ -241,6 +241,10 @@ interface WechatStatus {
 }
 
 interface ElectronAPI {
+  performanceMetrics?: {
+    takeStream(): { streamEventsPerSecond: number };
+    reportRenderer(summary: Record<string, unknown>): void;
+  };
   squad: import("../shared/squad").SquadApi;
   optimizePrompt(request: import("../shared/prompt-optimization").PromptOptimizationRequest): Promise<string>;
   cancelPromptOptimization(id: string): Promise<void>;
@@ -278,14 +282,16 @@ interface ElectronAPI {
     hasGit(id: string): Promise<boolean>;
     desk(request: import("../shared/workbench").DeskAction): Promise<import("../shared/workbench").DeskState>;
     worktree(id: string): Promise<string | null>;
-    interrupted(project: string, sessionId: string): Promise<Array<{ id: string; title: string; phase: string }>>;
+    interrupted(project: string, sessionId: string): Promise<Array<{ id: string; title: string; phase: string; updated: number }>>;
     list: () => Promise<Project[]>;
     create: (opts: { name: string; path: string; directoryName?: string; kind?: "blank" }) => Promise<Project>;
     checkDir: (dir: string, name: string, projectName?: string) => Promise<{
       conflict: boolean; resumeProject?: { id: string; path: string; directoryName: string };
     }>;
     openedInWindows: () => Promise<string[]>;
+    reportActiveChat: (route: string | undefined, projectId: string | null) => void;
     delete: (id: string) => Promise<void>;
+    deleteCompletely: (id: string, expectedPath: string) => Promise<void>;
     get: (id: string) => Promise<Project | undefined>;
     update: (id: string, patch: { name?: string; path?: string }) => Promise<Project | undefined>;
     relocate: (id: string) => Promise<Project | null>;
@@ -296,6 +302,8 @@ interface ElectronAPI {
   };
   file: {
     readTree: (dirPath: string) => Promise<{ nodes: FileNode[]; truncated: boolean }>;
+    chatDelivery: (project: string, path: string, action: import("../shared/project-deliveries").ChatDeliveryAction) =>
+      Promise<import("../shared/project-deliveries").ChatDeliveryFile | null>;
     previewDocument: (filePath: string) => Promise<import("../shared/attachment-preview").AttachmentPreview>;
     readContent: (filePath: string, textOnly?: boolean) => Promise<import("../shared/file-read").FileReadResult>;
     writeContent: (filePath: string, content: string, expectedHash: string) => Promise<import("../shared/file-read").FileWriteResult>;
@@ -335,7 +343,7 @@ interface ElectronAPI {
     }>;
     stopShell: (shellId: string) => Promise<void>;
     followUp: (sessionId: string, text: string) => Promise<void>;
-    queueMessage: (sessionId: string, draft: import("@shared/chat-message-queue").ChatQueueSubmission) => Promise<boolean>;
+    queueMessage: (sessionId: string, draft: import("@shared/chat-message-queue").ChatQueueSubmission, id?: string) => Promise<boolean>;
     readChatQueue: (sessionId: string) => Promise<import("@shared/chat-message-queue").ChatQueueItem[]>;
     actOnChatQueue: (sessionId: string, id: string, action: import("@shared/chat-message-queue").ChatQueueAction) => Promise<import("@shared/chat-message-queue").ChatQueueDraft | boolean>;
     onChatQueue: (callback: (snapshot: import("@shared/chat-message-queue").ChatQueueSnapshot) => void) => () => void;
@@ -348,7 +356,7 @@ interface ElectronAPI {
     onAskRequest: (callback: (data: any) => void) => () => void;
     onAskClosed: (callback: (data: { requestId: string }) => void) => () => void;
     onTodos: (callback: (data: { sessionId: string; todos: Array<{ content: string; status: "pending" | "in_progress" | "completed"; startedAt?: number; waiting?: boolean }> }) => void) => () => void;
-    abort: (runId: string, opts?: { clearQueue?: boolean; rewind?: boolean }) => Promise<{ rewound: boolean; stopTimedOut?: boolean }>;
+    abort: (runId: string, opts?: { clearQueue?: boolean; rewind?: boolean; allowContinue?: boolean }) => Promise<{ rewound: boolean; stopTimedOut?: boolean; resumable?: boolean }>;
     /** 按节点撤回（编辑消息/重新生成用）：不依赖运行中的回合；失败返回可读 error（目标非法/回合中/压缩中）
      *  target="prompt"：把 entryId 当「某条回答」，主进程沿 parentId 定位所属提问并撤回它，
      *  返回 promptEntryId（提问条目 id）供渲染层找到那条提问气泡复用重发 */
@@ -714,6 +722,10 @@ interface ElectronAPI {
       uiFontScale?: number;
       chatWidth?: "compact" | "wide";
       glowEffect?: import("../shared/glow-effect").GlowEffect;
+      notificationTurnComplete?: import("../shared/notifications").NotificationTurnMode;
+      notificationPermission?: boolean;
+      notificationQuestion?: boolean;
+      notificationSound?: import("../shared/notifications").NotificationSound;
       glowColorMode?: "solid" | "multi";
       glowColorLight?: string;
       glowColorDark?: string;
@@ -778,18 +790,23 @@ interface ElectronAPI {
   };
   app: {
     getVersion: () => Promise<string>;
-    checkUpdate: () => Promise<boolean>;
-    installUpdate: () => Promise<boolean>;
-    hasUpdate: () => Promise<{ hasUpdate: boolean; version: string | null }>;
+    checkUpdate: () => Promise<import("../shared/app-update").UpdateCheckResult>;
+    getUpdateState: () => Promise<import("../shared/app-update").UpdateSnapshot>;
+    updateAction: (version: string, action: import("../shared/app-update").UpdateAction) => Promise<boolean>;
     clearUpdateCache: () => Promise<{ cleaned: string[]; errors: string[] }>;
     updateCacheSize: () => Promise<number>;
     openUpdateCache: () => Promise<void>;
     /** 更新状态广播。errorMessage / errorPhase 仅在 status === "error" 时有值（errorPhase 区分检测/下载阶段） */
-    onUpdateStatus: (callback: (data: { status: string; version?: string; percent?: number; transferred?: number; totalSize?: number; errorMessage?: string; errorPhase?: "check" | "download" }) => void) => () => void;
+    onUpdateStatus: (callback: (data: import("../shared/app-update").UpdateSnapshot) => void) => () => void;
   };
   /** 主题上报：macOS 下主进程据此切换 Dock 图标（其它平台忽略） */
   appearance: {
     setEffective: (theme: "light" | "dark") => Promise<{ ok: boolean }>;
+  };
+  /** 桌面通知：主进程裁决开关/聚焦/去重并弹系统通知，返回本次归本窗口播放的提示音 */
+  notify: {
+    dispatch: (request: { key: string; kind: "turn" | "permission" | "question"; title: string; body?: string }) =>
+      Promise<{ notified: boolean; sound: import("../shared/notifications").NotificationSound }>;
   };
 }
 

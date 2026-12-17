@@ -15,7 +15,7 @@ function create(session?: object) {
   const service = new AgentService({ getSettings: () => ({ memory: { enabled: false } }) } as unknown as Store);
   const internals = service as unknown as {
     activeChats: Map<string, unknown>;
-    buildSystemPrompt(path: string, designer?: boolean, opts?: { worker?: boolean; memoryInstalled?: boolean }): string;
+    buildSystemPrompt(path: string): string;
   };
   if (session) internals.activeChats.set("chat-health", { chatId: "chat-health", sessionId: "session-health", session, abortController: new AbortController() });
   return { service, internals };
@@ -42,7 +42,7 @@ describe("final prompt assembly", () => {
   });
   it("keeps the runtime base separate from editable role and thinking language preferences", () => {
     const { internals } = create();
-    const prompt = internals.buildSystemPrompt("/tmp/health-project", true);
+    const prompt = internals.buildSystemPrompt("/tmp/health-project");
     expect(prompt).not.toContain("项目经理 + 架构师");
     expect(prompt).toContain("/tmp/health-project");
     expect(prompt.split(PERMISSION_RULES_PROMPT)).toHaveLength(2);

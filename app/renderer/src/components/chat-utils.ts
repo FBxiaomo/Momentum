@@ -1,3 +1,4 @@
+import { isHiddenMessage, isLegacyTaskResumePrompt, readContinuationModelChange } from "@shared/continuation";
 import { toolActivity } from "./tool-activity";
 import { responsePhase, type ResponsePhase } from "@shared/response-phase";
 import { compactionSummaryBody } from "@shared/prompts";
@@ -65,8 +66,15 @@ export interface ChatMessage {
    * 两者都没有时留空:入口置灰并说明原因,不做猜测性撤回。
    */
   entryId?: string;
+  /** Assistant record loaded from the session transcript. */
+  fromHistory?: boolean;
   stopReason?: string;
   turnOutcome?: "completed" | "cancelled" | "failed";
+  silentContinuation?: boolean;
+  continuationOfTurnId?: string;
+  /** View-only fields, never written to the session. */
+  continuationPrefix?: string;
+  continuationDisplayId?: number;
   durationMs?: number;
   /** Whole-execution elapsed time captured at turn_end; unlike per-message durationMs. */
   turnDurationMs?: number;
@@ -168,23 +176,48 @@ function parseAttachMarkers(text: string): { attaches: AttachItem[]; cleanText: 
   return { attaches, cleanText: clean.trim() };
 }
 
+/** Find the assistant output within the current execution, across inline notices. */
+export function modelChangeTarget(messages: readonly ChatMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.role === "user" && (!message.customType || message.details?.startsExecution === true)) break;
+    if (message.role === "ai" && !message.forwarded) return i;
+  }
+  return -1;
+}
+
 /** 历史会话消息（conv.messages）→ ChatMessage[] */
 function responseMetadata(value: unknown): { durationMs?: number; provider?: string; model?: string; stopReason?: string } {
   const m = value as { durationMs?: number; provider?: string; model?: string; stopReason?: string };
   return { durationMs: m.durationMs, provider: m.provider, model: m.model, stopReason: m.stopReason };
 }
 
-export function mapSessionMessages(msgs: Array<{ type: string; uuid?: string; message: unknown; out_of_context?: boolean; image_stripped?: boolean }>): ChatMessage[] {
+type SessionHistoryRow = { type: string; uuid?: string; message: unknown; out_of_context?: boolean; image_stripped?: boolean };
+
+export function mapSessionMessages(msgs: SessionHistoryRow[], restoring = false): ChatMessage[] {
   let nextId = 0;
   const mapped: ChatMessage[] = [];
+  let firstUser: SessionHistoryRow | undefined;
+  let previousUser: SessionHistoryRow | undefined;
+  const repeated = restoring ? new Set<ChatMessage>() : undefined;
   for (const m of msgs) {
+    if (isHiddenMessage(m) || isHiddenMessage(m.message)) continue;
     // 磁盘消息对象时间字段是 timestamp(毫秒),无 created_at(磁盘实证)
     const ts = (m.message as { timestamp?: number })?.timestamp ?? Date.now();
     // Pi entry id 是 uuidv7 后 8 位(仅实例内查重,跨实例可能碰撞)→ keyId 在 push 时用 ++nextId 序号,
     // 与 id 完全同步,保证 keyId 唯一(即使 uuid 碰撞,序号也区分)
     const uuid = m.uuid;
-    if (m.type === "user") {
+    if (m.type === "modelChange") {
+      const change = readContinuationModelChange((m.message as { change?: unknown })?.change);
+      if (!change) continue;
+      const step = { kind: "model_change" as const, change, timestamp: ts };
+      const target = mapped[modelChangeTarget(mapped)];
+      if (target) (target.entries ??= []).push(step);
+      else mapped.push({ id: ++nextId, role: "ai", entries: [step], timestamp: ts, fromHistory: true, stopReason: "aborted" });
+    } else if (m.type === "user") {
+      const { customType } = (m.message ?? {}) as { customType?: string };
       const content = (m.message as { content?: string | unknown[] })?.content;
+      if (!customType && isLegacyTaskResumePrompt(content)) continue;
       const text = typeof content === "string" ? content : Array.isArray(content)
         ? content.map((b: unknown) => (b as { text?: string })?.text ?? "").join("")
         : "";
@@ -204,8 +237,28 @@ export function mapSessionMessages(msgs: Array<{ type: string; uuid?: string; me
           ...(m.image_stripped ? { imageStripped: true } : {}),
           ...(imagesPathOnly ? { imagesPathOnly: true } : {}),
         });
+        if (repeated && !customType) {
+          // A replay must have the same source timestamp and complete payload (including images).
+          // Separate journal entries with their own IDs are user sends.
+          const timestamp = (m.message as { timestamp?: number }).timestamp;
+          const sameSource = (other: SessionHistoryRow | undefined) => {
+            if (!other || typeof timestamp !== "number" || (m.uuid && other.uuid && m.uuid !== other.uuid)) return false;
+            const original = other.message as { timestamp?: number; content?: unknown };
+            return original.timestamp === timestamp && JSON.stringify(original.content) === JSON.stringify(content);
+          };
+          if (sameSource(firstUser) || sameSource(previousUser)) repeated.add(mapped[mapped.length - 1]!);
+          firstUser ??= m;
+          previousUser = m;
+        }
       }
     } else if (m.type === "assistant") {
+      const signal = m.message as { continuesInterruptedTurn?: boolean; continuationOfTurnId?: string };
+      const continued = signal?.continuationOfTurnId || signal?.continuesInterruptedTurn;
+      const previous = mapped.at(-1);
+      // A temporary renderer id may have been replaced by the Pi entry id on reload.
+      const continuationOfTurnId = continued && previous?.role === "ai"
+        ? previous.continuationOfTurnId ?? previous.entryId ?? String(previous.id)
+        : signal?.continuationOfTurnId;
       const content = (m.message as { content?: unknown[] })?.content;
       if (Array.isArray(content)) {
         const entries: StreamEntry[] = [];
@@ -225,7 +278,12 @@ export function mapSessionMessages(msgs: Array<{ type: string; uuid?: string; me
         if (entries.length === 0) {
           const stopReason = (m.message as { stopReason?: string }).stopReason;
           const previous = mapped.at(-1);
-          if (previous?.role === "ai" && stopReason && stopReason !== "stop") previous.stopReason = stopReason;
+          if (continued && previous?.role === "ai" && stopReason === "stop") previous.silentContinuation = true;
+          if (previous?.role === "ai" && !previous.turnOutcome && stopReason) {
+            if (stopReason !== "stop") previous.stopReason = stopReason;
+            // An empty final message after a tool is a settled turn, not an interrupted tool call.
+            else if (previous.stopReason === "toolUse") previous.turnOutcome = "completed";
+          }
           continue;
         }
         // 每条 assistant 消息独立成气泡——对齐 SDK 落盘粒度(相邻消息不合并,与实时渲染一致)
@@ -233,8 +291,9 @@ export function mapSessionMessages(msgs: Array<{ type: string; uuid?: string; me
         // 磁盘消息携带 Pi 归一化 usage（input 未缓存输入/cacheRead 缓存读）——历史会话也显示 token 行（显示层持久化）
         const u = (m.message as { usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number } }).usage;
         mapped.push({
-          id, role: "ai", entries, timestamp: ts, keyId: uuid ? `d-${uuid}-${id}` : undefined, entryId: uuid,
+          id, role: "ai", entries, timestamp: ts, keyId: uuid ? `d-${uuid}-${id}` : undefined, entryId: uuid, fromHistory: true,
           ...responseMetadata(m.message),
+          ...(continuationOfTurnId ? { continuationOfTurnId } : {}),
           usage: u ? { inputTokens: u.input ?? 0, outputTokens: u.output ?? 0, cacheReadTokens: u.cacheRead ?? 0, cacheWriteTokens: u.cacheWrite ?? 0 } : undefined,
           // 被「单条移出上下文」摘掉的历史回答：标记 + 恢复入口（同 user 分支）
           ...(m.out_of_context ? { outOfContext: true, contextDropped: true } : {}),
@@ -282,6 +341,7 @@ export function mapSessionMessages(msgs: Array<{ type: string; uuid?: string; me
       }
     }
   }
+  while (repeated?.has(mapped[mapped.length - 1]!)) mapped.pop();
   return mapped;
 }
 

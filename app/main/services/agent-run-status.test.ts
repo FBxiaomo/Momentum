@@ -3,9 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AgentSessionEvent } from "./pi-sdk";
+import type { PiChatEvent } from "./event-bridge";
 import type { UserMessage } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { setLiveSessionLookup } from "./session-service";
 import { AgentService } from "./agent-service";
 import type { Store } from "./store";
@@ -48,7 +49,11 @@ function setup(run: (emit: (event: AgentSessionEvent) => void) => Promise<void>)
       followUp: [],
     }),
     subscribe: (listener: (event: AgentSessionEvent) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
-    sendCustomMessage: vi.fn(() => run(emit)), prompt: vi.fn((_text: string) => run(emit)),
+    sendCustomMessage: vi.fn(() => run(emit)),
+    prompt: vi.fn((_text: string, options?: { preflightResult?: (result: "started") => void }) => {
+      options?.preflightResult?.("started");
+      return run(emit);
+    }),
     agent,
     steer: vi.fn(async (text: string, _images?: unknown): Promise<"queued" | "handled"> => {
       agent.steer({ role: "user", content: text, timestamp: Date.now() });
@@ -63,6 +68,73 @@ function setup(run: (emit: (event: AgentSessionEvent) => void) => Promise<void>)
   return { service, chat, session, listeners, emit, steering };
 }
 const stream = () => sent.events.filter(event => event.channel === "agent:stream").map(event => event.data as { type: string; outcome?: string });
+
+it("blocks project removal during real work and disposes only the target's idle chats", async () => {
+  const { service, chat, session } = setup(async () => {});
+  const matches = (directory: string) => directory === chat.projectPath;
+  const other = { ...chat, chatId: "other-chat", sessionId: "other-session",
+    projectPath: path.join(cacheHome, "other"), session: { ...session } };
+  (service as unknown as { activeChats: Map<string, object> }).activeChats.set(other.chatId, other);
+  const release = service.reserveProjectRemoval(matches);
+  try {
+    chat.promptDone = Promise.resolve();
+    expect(service.hasRunningProjectWork(matches)).toBe(true);
+    await expect(service.releaseIdleProjectChats(matches)).rejects.toThrow();
+    expect(sent.dispose).not.toHaveBeenCalled();
+    chat.promptDone = undefined;
+    // A stale SDK streaming flag does not by itself indicate a running turn.
+    session.isStreaming = true;
+    expect(service.hasRunningProjectWork(matches)).toBe(false);
+    expect(service.hasProjectWork(matches)).toBe(true);
+    await expect(service.runWorker(chat.projectPath, "test")).rejects.toThrow();
+
+    let finishDisposal!: () => void;
+    const disposing = new Promise<void>(done => { finishDisposal = done; });
+    sent.dispose.mockImplementationOnce(() => disposing);
+    const closing = service.releaseIdleProjectChats(matches);
+    try {
+      await vi.waitFor(() => expect(sent.dispose).toHaveBeenCalledExactlyOnceWith(session));
+      expect(service.findActiveChat(other.sessionId)).toBe(other);
+      await expect(service.activateSession(chat.sessionId, chat.projectPath)).rejects.toThrow();
+    } finally {
+      finishDisposal();
+      await closing;
+    }
+    expect(service.findActiveChat(chat.sessionId)).toBeUndefined();
+  } finally {
+    release();
+    await service.memory.close();
+  }
+});
+
+it.each(["steer", "send"] as const)("flushes pending tool arguments before the %s receipt", async action => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const { service, chat, session, emit } = setup(async () => { await gate; });
+  try {
+    await service.steer(chat.sessionId, "initial");
+    session.isStreaming = true;
+    const message = fauxAssistantMessage(fauxToolCall("write", { content: "first" }, { id: "call" }));
+    const block = message.content[0]!;
+    if (block.type !== "toolCall") throw Error("expected a tool call fixture");
+    const delta: AgentSessionEvent = { type: "message_update", message,
+      assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, delta: "", partial: message } };
+    vi.useFakeTimers();
+    emit(delta);
+    block.arguments = { content: "before steer receipt" };
+    emit(delta);
+    expect(stream().filter(event => event.type === "message")).toHaveLength(1);
+    if (action === "steer") await service.steer(chat.sessionId, "correction");
+    else await service.sendMessage(chat.projectPath, "correction", chat.sessionId, undefined, undefined);
+    const frames = stream().filter(event => event.type === "message") as PiChatEvent[];
+    expect(frames.at(-1)?.blocks?.[0]).toMatchObject({ id: "call", input: { content: "before steer receipt" } });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    release();
+    await chat.promptDone;
+    await service.memory.close();
+  }
+});
 
 it("starts naming on the first persisted message before the reply finishes and skips follow-ups", async () => {
   const { service, chat, session, emit } = setup(async () => {});
@@ -111,6 +183,13 @@ describe("desktop message queue", () => {
       await new Promise<void>(resolve => gates.push(resolve));
       emit({ type: "agent_settled", aborted: false });
     });
+    let releasePreflight!: () => void;
+    const preflight = new Promise<void>(resolve => { releasePreflight = resolve; });
+    const prompt = session.prompt.getMockImplementation()!;
+    session.prompt.mockImplementationOnce(async (text, options) => {
+      await preflight;
+      return prompt(text, options);
+    });
     vi.spyOn(service as unknown as { ensureSessionModel(): Promise<void> }, "ensureSessionModel").mockResolvedValue();
     try {
       service.injectSystemMessage("session", "starting", "delegation", { triggerTurn: true });
@@ -121,6 +200,10 @@ describe("desktop message queue", () => {
       gates.shift()!();
       await vi.waitFor(() => expect(session.prompt).toHaveBeenCalledTimes(1));
       expect(session.prompt.mock.calls[0]?.[0]).toBe("first");
+      expect(service.getChatQueue("session").map(item => item.text)).toEqual(["first", "second"]);
+      expect(stream().filter(event => event.type === "user_message")).toEqual([]);
+      releasePreflight();
+      await vi.waitFor(() => expect(stream().filter(event => event.type === "user_message")).toHaveLength(1));
       expect(service.getChatQueue("session").map(item => item.text)).toEqual(["second"]);
       gates.shift()!();
       await vi.waitFor(() => expect(session.prompt).toHaveBeenCalledTimes(2));
@@ -133,6 +216,7 @@ describe("desktop message queue", () => {
       gates.shift()!();
       await chat.promptDone;
     } finally {
+      releasePreflight();
       gates.splice(0).forEach(release => release());
       await chat.promptDone;
       vi.unstubAllEnvs();
@@ -247,6 +331,20 @@ describe("desktop message queue", () => {
     expect(dispatch).toHaveBeenCalledOnce();
     expect(service.getChatQueue("session")).toEqual([{ id, text: "recover me", filenames: [] }]);
     expect(stream().some(event => event.type === "user_message")).toBe(false);
+  });
+
+  it("dispatches a message that arrives just after the previous turn settles", async () => {
+    const { service, chat, session } = setup(async emit => {
+      emit({ type: "agent_settled", aborted: false });
+    });
+    vi.spyOn(service as unknown as { ensureSessionModel(): Promise<void> }, "ensureSessionModel").mockResolvedValue();
+    expect(service.enqueueChatMessage("session", { text: "late", prompt: "late", attaches: [] })).toBe(true);
+    await vi.waitFor(() => expect(stream().filter(event => event.type === "user_message")).toEqual([
+      expect.objectContaining({ sessionId: "session", text: "late" }),
+    ]));
+    expect(session.prompt).toHaveBeenCalledOnce();
+    expect(service.getChatQueue("session")).toEqual([]);
+    await chat.promptDone;
   });
 
   it("preserves both messages when manual steer races with queued auto-dispatch", async () => {

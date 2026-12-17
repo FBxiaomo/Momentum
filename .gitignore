@@ -25,6 +25,12 @@ task-*.png
 !assets/screenshots/*.png
 !docs/**/*.png
 .momentum/
+# 跟踪项目发版提示词，其他 Momentum 本地状态继续忽略。
+!/.momentum/
+/.momentum/*
+!/.momentum/prompts/
+/.momentum/prompts/*
+!/.momentum/prompts/release.md
 .workbuddy/
 prototype/
 

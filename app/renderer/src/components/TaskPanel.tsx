@@ -1,11 +1,16 @@
 import { uiText, useUiLocale } from "../lib/i18n";
 import { useState, useRef, useEffect, useCallback, useId } from "react";
-import { useTaskStore } from "../stores/task-store";
-import { useProjectStatusStore } from "../stores/project-status-store";
 import { useDelegationStore } from "../stores/delegation-store";
 
 interface TaskPanelProps {
-  onCollapse: () => void;
+  projectPath: string;
+}
+
+interface ProjectTask {
+  id: string;
+  title: string;
+  description?: string;
+  status: string;
 }
 
 const STATUS_ICON: Record<string, JSX.Element> = {
@@ -18,7 +23,7 @@ const STATUS_ICON: Record<string, JSX.Element> = {
 
 // ── Task Row (hover to expand) ──────────────────────
 
-function TaskRow({ task, runningExec }: { task: { id: string; title: string; description?: string; status: string; completedAt?: number }; runningExec?: { status: string; durationMs: number } }): JSX.Element {
+function TaskRow({ task, runningExec }: { task: ProjectTask; runningExec?: { status: string; durationMs: number } }): JSX.Element {
   useUiLocale();
   const [expanded, setExpanded] = useState(false);
   const descriptionId = useId();
@@ -69,14 +74,43 @@ function TaskRow({ task, runningExec }: { task: { id: string; title: string; des
 
 // ── Main Panel ──────────────────────────────────────
 
-export function TaskPanel(_props: TaskPanelProps): JSX.Element {
+export function TaskPanel({ projectPath }: TaskPanelProps): JSX.Element {
   useUiLocale();
-  const { tasks } = useTaskStore();
-  const { doneCount, taskCount } = useProjectStatusStore();
+  const [tasks, setTasks] = useState<ProjectTask[]>([]);
+  const [loadError, setLoadError] = useState(false);
   const taskExecutions = useDelegationStore((s) => s.taskExecutions);
   const listRef = useRef<HTMLDivElement>(null);
   const scrollTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [userScrolled, setUserScrolled] = useState(false);
+
+  useEffect(() => {
+    if (!projectPath) return;
+    let request = 0;
+    const refresh = async () => {
+      const current = ++request;
+      try {
+        const { tasks } = await window.electronAPI.task.read(projectPath);
+        if (current !== request) return;
+        setTasks(tasks.filter((task) => !task.title.includes("{{")));
+        setLoadError(false);
+      } catch (error) {
+        if (current !== request) return;
+        console.error("[TaskPanel] Could not read task.json:", error);
+        setLoadError(true);
+      }
+    };
+    const off = window.electronAPI.agent.onTaskStatus(({ projectPath: eventPath }) => {
+      if (!eventPath || eventPath === projectPath) void refresh();
+    });
+    void refresh();
+    return () => { request++; off(); };
+  }, [projectPath]);
+
+  useEffect(() => () => {
+    if (scrollTimeout.current) clearTimeout(scrollTimeout.current);
+  }, []);
+
+  const doneCount = tasks.filter((task) => task.status === "done").length;
 
   // 倒序渲染:最新的任务在最前(原 task.json 顺序为任务 1 在顶)
   const reversedTasks = [...tasks].reverse();
@@ -109,19 +143,20 @@ export function TaskPanel(_props: TaskPanelProps): JSX.Element {
       {/* Header:标题 + 进度条 */}
       <div className="flex items-center gap-2 h-9 px-3 shrink-0">
         <span className="text-[length:var(--text-11)] font-semibold tracking-[0.04em] uppercase text-text-secondary">{uiText("nav.tasks")}</span>
-        {taskCount > 0 && (
-          <span className="ml-auto text-[length:var(--text-2xs)] text-text-secondary tabular-nums">{doneCount}/{taskCount} {uiText("ui.TaskPanel.completed")}</span>
+        {tasks.length > 0 && (
+          <span className="ml-auto text-[length:var(--text-2xs)] text-text-secondary tabular-nums">{doneCount}/{tasks.length} {uiText("ui.TaskPanel.completed")}</span>
         )}
       </div>
 
       {/* Task list — mint container always visible, fixed area */}
       <div className="flex-1 min-h-0 flex flex-col px-2.5 pt-[3px] pb-2">
+        {loadError && <p role="alert" className="px-2.5 py-2 text-xs text-danger">{uiText("ui.TaskPanel.couldNotReadTasks")}</p>}
         <div ref={listRef} onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto space-y-1.5">
           {reversedTasks.length > 0 ? (
             reversedTasks.map((task) => (
               <TaskRow key={task.id} task={task} runningExec={taskExecutions[task.id]} />
             ))
-          ) : (
+          ) : !loadError && (
             <div className="flex items-center justify-center flex-1 py-8 text-[length:var(--text-2xs)] text-text-secondary">{uiText("ui.TaskPanel.noTasks")}</div>
           )}
         </div>

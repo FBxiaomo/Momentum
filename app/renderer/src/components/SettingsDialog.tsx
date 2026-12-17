@@ -4,6 +4,7 @@ import "../lib/i18n";
 import "./settings/settings-layout.css";
 import { useSettingsStore } from "../stores/settings-store";
 import { readVersion, markRead } from "../lib/update-notice";
+import { useAppUpdate } from "../lib/use-app-update";
 import { DialogCloseButton } from "./ui/DialogCloseButton";
 import { Modal } from "./ui/Modal";
 import { SelectionIndicator } from "./ui/SelectionIndicator";
@@ -11,6 +12,7 @@ import { Workbench } from "./settings/Workbench";
 import { DataTab, GeneralTab, MaintenanceTab } from "./settings/GeneralTab";
 import { ProjectSettingsPage } from "./settings/ProjectSettingsPage";
 import { AppearanceTab } from "./settings/AppearanceTab";
+import { NotificationsTab } from "./settings/NotificationsTab";
 import { PluginsTab } from "./settings/PluginsTab";
 import { AgentTab } from "./settings/AgentTab";
 import { MemoryTab } from "./settings/MemoryTab";
@@ -19,7 +21,7 @@ import { AboutTab } from "./settings/AboutTab";
 import { useDiscardChanges } from "./settings/useDiscardChanges";
 
 const GROUPS = [
-  { label: "settings.navigation.preferences", pages: ["general", "appearance"] },
+  { label: "settings.navigation.preferences", pages: ["general", "appearance", "notifications"] },
   { label: "settings.navigation.workspace", pages: ["project", "runs", "files"] },
   { label: "settings.navigation.ai", pages: ["providers", "conversation", "agent", "memory", "capabilities", "plugins"] },
   { label: "settings.navigation.system", pages: ["maintenance", "data", "about"] },
@@ -43,25 +45,8 @@ interface SettingsDialogProps {
 }
 
 export function SettingsDialog({ open, ...props }: SettingsDialogProps): JSX.Element | null {
-  const [updateVersion, setUpdateVersion] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    let receivedStatus = false;
-    const app = window.electronAPI?.app;
-    const off = app?.onUpdateStatus?.((data) => {
-      if (["available", "downloading", "downloaded"].includes(data.status)) {
-        receivedStatus = true;
-        setUpdateVersion(data.version ?? null);
-      } else if (data.status === "no-update" || data.status === "error") {
-        receivedStatus = true;
-        setUpdateVersion(null);
-      }
-    });
-    app?.hasUpdate?.().then(({ hasUpdate, version }) => {
-      if (active && !receivedStatus && hasUpdate && version) setUpdateVersion(version);
-    }).catch(() => {});
-    return () => { active = false; off?.(); };
-  }, []);
+  const { offer } = useAppUpdate();
+  const updateVersion = offer?.release.version ?? null;
 
   return open ? <SettingsPanel {...props} updateVersion={updateVersion} /> : null;
 }
@@ -133,6 +118,7 @@ function SettingsPanel({
     capabilities: () => <CapabilitiesTab />,
     general: () => <GeneralTab />,
     appearance: () => <AppearanceTab />,
+    notifications: () => <NotificationsTab />,
     providers: () => <ProvidersTab onSavingChange={setSaving} onDirtyChange={setDirty} />,
     conversation: () => <ConversationTab />,
     agent: () => <AgentTab onSavingChange={setSaving} onDirtyChange={setDirty} roleFooter={roleFooter} confirmDiscard={confirmDiscard} />,

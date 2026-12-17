@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { RequestPolicy } from "../../shared/request-policy";
+import type { TurnMetrics } from "./performance-metrics";
 
 export interface RecoveryUpdate {
   attempt: number;
@@ -10,6 +11,7 @@ export interface RecoveryUpdate {
 }
 export const requestScope = new AsyncLocalStorage<{
   priority: number;
+  metrics?: TurnMetrics;
   signal?: AbortSignal;
   onRetry?: () => void;
   // 已预留预算的请求按单次派发计量。排队后需在真正外发前重验授权。

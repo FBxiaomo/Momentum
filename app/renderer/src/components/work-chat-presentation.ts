@@ -1,3 +1,4 @@
+import type { ContinuationModelChange } from "@shared/continuation";
 import type { ChatMessage } from "./chat-utils";
 import type { StreamEntry } from "./StreamPanel";
 import { toolAction, toolArguments, type ActivityState } from "./tool-activity";
@@ -6,6 +7,7 @@ export type WorkPhase = "thinking" | "acting" | "replying" | "waiting" | "done" 
 
 export type WorkStep =
   | { key: string; kind: "tool"; name: string; target?: string; state: ActivityState }
+  | { key: string; kind: "model_change"; change: ContinuationModelChange; state: "done" }
   | { key: string; kind: "thinking" | "progress" | "error"; state: ActivityState };
 
 /** 仅文件类动作提供文件名。命令、输出、搜索词和完整路径不进入 Work 概览。 */
@@ -35,6 +37,8 @@ export function workSteps(entries: readonly StreamEntry[], active = false, inter
       steps.push({ key, kind: "tool", name: entry.name ?? "tool", state: entry.isError ? "failed" : "done" });
     } else if (entry.kind === "error") {
       steps.push({ key, kind: "error", state: "failed" });
+    } else if (entry.kind === "model_change") {
+      steps.push({ key: entry.change.id, kind: entry.kind, change: entry.change, state: "done" });
     } else if (entry.kind === "thinking" || entry.kind === "system") {
       const kind = entry.kind === "thinking" ? "thinking" : "progress";
       if (steps.at(-1)?.kind !== kind) steps.push({ key, kind, state: active && index === entries.length - 1 ? "running" : "done" });

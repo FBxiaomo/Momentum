@@ -6,6 +6,7 @@ import { applyUiLanguage, mainUiI18n, t } from "./services/ui-language";
 import fs from "fs";
 import { app, BrowserWindow, shell, ipcMain, Menu, nativeTheme, dialog, protocol, autoUpdater as electronAutoUpdater } from "electron";
 import path from "path";
+import { pathToFileURL } from "node:url";
 import { loadUserEnv } from "./utils/user-path";
 import { installSystemProxyFetch, redactProxyUrl } from "./services/system-proxy";
 import { getResourcesDir, emHome } from "./utils/paths";
@@ -13,16 +14,7 @@ import { prototypeBaseUrl } from "./utils/prototype-html";
 import { closeAssetPreviews } from "./services/asset-preview-service";
 import { CHAT_PREVIEW_SCHEME, ownsChatHtmlPreview, releaseChatHtmlPreview, serveChatHtmlPreview } from "./services/chat-html-preview";
 import { EditorFileAccess } from "./services/editor-file-access";
-import {
-  startAutoUpdater,
-  checkForUpdatesManually,
-  installUpdate,
-  hasDownloadedUpdate,
-  getDownloadedVersion,
-  clearUpdateCache,
-  getUpdateCacheSize,
-  openUpdateCacheDir,
-} from "./services/auto-updater";
+import { registerUpdateWindow, startAutoUpdater } from "./services/auto-updater";
 import { readWindowState, trackWindowState, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH } from "./services/window-state";
 
 // 统一配置目录：所有 Pi SDK 和 EM 数据都在 ~/.momentum/ 下
@@ -66,6 +58,7 @@ app.commandLine.appendSwitch("disk-cache-size", "0"); // HTTP 磁盘缓存(net/d
 
 import { listSessions as listMlinTargetSessions } from "./services/session-service";
 import { registerVoiceInput } from "./services/voice-input-ipc";
+import { registerDesktopNotify } from "./services/desktop-notify";
 import { registerWebAccessSettings } from "./services/web-access-ipc";
 import { composerDrafts } from "./services/composer-drafts";
 import { registerIpcHandlers } from "./ipc-handlers";
@@ -158,8 +151,12 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
 electronAutoUpdater.on("before-quit-for-update",()=>desktopTray?.beginQuit());
 app.on("will-quit",()=>desktopTray?.dispose());
 
+function builtRendererEntry(): string {
+  return pathToFileURL(path.join(__dirname, "..", "..", "renderer", "dist", "index.html")).href;
+}
+
 function rendererEntry(): string {
-  return isDev ? "http://localhost:5173" : `file://${path.join(__dirname, "..", "..", "renderer", "dist", "index.html")}`;
+  return isDev ? "http://localhost:5173" : builtRendererEntry();
 }
 
 function loadApp(window: BrowserWindow, hash = "", opts: { openDevTools?: boolean } = {}): void {
@@ -316,6 +313,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
 
     registerIpcHandlers(sharedServices);
     registerVoiceInput(store, window.webContents.session, rendererEntry());
+    registerDesktopNotify(store, rendererEntry());
     registerWebAccessSettings(store, rendererEntry(), () => agentService.scheduleWebToolRebuild());
     // 手机浏览器访问：装配静态服务控制器并按磁盘开关启停（默认关闭）。
     // 放在 registerIpcHandlers 之后，确保 firewall-hint 等事件监听已就位再启动服务。
@@ -416,24 +414,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
     registerWechatIpc();
     void wechatController.bootstrap();
 
-    // 自动更新检测（4 小时一次）+ IPC
-    startAutoUpdater();
-    ipcMain.handle("app:get-version", () => app.getVersion());
-    ipcMain.handle("app:check-update", () => {
-      checkForUpdatesManually();
-      return true;
-    });
-    ipcMain.handle("app:install-update", () => {
-      installUpdate();
-      return true;
-    });
-    ipcMain.handle("app:has-update", () => ({
-      hasUpdate: hasDownloadedUpdate(),
-      version: getDownloadedVersion(),
-    }));
-    ipcMain.handle("app:clear-update-cache", () => clearUpdateCache());
-    ipcMain.handle("app:update-cache-size", () => getUpdateCacheSize());
-    ipcMain.handle("app:open-update-cache", () => { openUpdateCacheDir(); });
+    startAutoUpdater(window);
 
     // tab 状态主进程备份（macOS 合盖 GPU 恢复时渲染进程 localStorage 不可靠）
     ipcMain.handle("tab:save", (event, data) => {
@@ -488,6 +469,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
     projectNames:()=>new Map(sharedServices!.store.getProjects().map(project=>[project.id,project.name])),
   });
   desktopTray.attach(window);
+  registerUpdateWindow(window, [rendererEntry(), builtRendererEntry()]);
   loadApp(window, hash);
 
   watchRendererGone(window);
@@ -522,6 +504,10 @@ export async function createWindow(hash?: string, isMain = false, background = f
 }
 
 app.whenReady().then(async () => {
+  // Windows 的桌面通知需要进程带 Application User Model ID，且要与开始菜单快捷方式的 AUMID
+  // 一致（electron-builder 的 appId 写的就是 com.momentum.app）。开发态没有安装快捷方式，
+  // 用可执行文件路径兜底，否则系统 toast 不会显示。
+  if (process.platform === "win32") app.setAppUserModelId(isDev ? process.execPath : "com.momentum.app");
   // Local diagnostics only. Collect process totals, never chat, file or window titles.
   if (process.env.MOMENTUM_PERF === "1") {
     const lag = monitorEventLoopDelay({ resolution: 20 });
@@ -709,9 +695,6 @@ app.on("window-all-closed", () => { app.quit(); });
 //    exited-with-subordinates，macOS 26+ 据此在 Dock 上持续提示「仍在后台运行」（2026-09-24 实测）。
 // 不收尾的后果：进程成孤儿——占着端口/内存而 EM 再也管不到（下次启动面板显示「未运行」、
 // 端口却仍被占），macOS 26+ 还会把「App 退出后仍活跃的后台任务」显性提示给用户。
-//
-// **唯一例外**：macOS 更新替换脚本是**刻意**留在退出后跑完的（见 auto-updater.installUpdate），
-// 它不在任何登记表里，清场不会碰它——所以这套收尾不会打断更新。
 //
 // 时序：before-quit 先 preventDefault 拦住退出 → 异步清场 → 置位后再 app.quit() 放行。
 /** 清场总预算：收尾而已，绝不能让用户卡在「点了退出却迟迟不退」 */
@@ -958,10 +941,6 @@ ipcMain.handle("editor:open", async (_e, filePath?: string) => {
     console.error("[html-editor] 打开失败", error);
     dialog.showErrorBox("EM HTML Editor", `${t("editor.couldNotOpen")}: ${(error as Error).message}`);
   }
-});
-
-ipcMain.handle("editor:open-in-browser", (_e, filePath?: string) => {
-  if (filePath && fs.existsSync(filePath)) shell.openPath(filePath);
 });
 
 ipcMain.handle("settings:set-last-project", (_e, { projectId }) => {

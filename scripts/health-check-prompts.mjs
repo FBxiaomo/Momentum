@@ -32,7 +32,7 @@ try {
   const model=runtime.getModel(settings.defaultProvider,settings.defaultModel);
   if(!model) throw new Error('Configured default model is not available');
   report.provider=model.provider;report.model=model.id;
-  const prompts=await moduleFrom(path.join(repo,'app/shared/prompts.ts'));
+  const defaults=JSON.parse(fs.readFileSync(path.join(repo,'resources/prompts/defaults.json'),'utf8'));
   const {PERMISSION_RULES_PROMPT}=await moduleFrom(path.join(repo,'app/main/services/prompt-sections.ts'));
   const {withAgentDeliveryRules}=await moduleFrom(path.join(repo,'app/main/services/agent-context-rules.ts'));
   const cases=[
@@ -60,8 +60,8 @@ try {
   const selected=cases.filter(c=>!only||only.split(',').includes(c.id));
   if(!selected.length) throw new Error('Unknown evaluation case');
   for(const c of selected){
-    const base=c.role==='builder'?prompts.BUILDER_AGENT_PROMPT:c.role==='evaluator'?prompts.EVALUATOR_AGENT_PROMPT:prompts.MINT_SYSTEM_PROMPT;
-    const systemPrompt=withAgentDeliveryRules(base+'\n\n工作目录：/health/fixture（已有项目）。项目规则遵循用户要求；没有额外审批规定。\n\n'+PERMISSION_RULES_PROMPT+'\n\n'+prompts.THINKING_LANGUAGE_PROMPT,[],c.role==='mint'?'conversation':'task');
+    const base=c.role==='mint'?defaults.main.personality:defaults.templates.find(item=>item.id==='default-'+c.role).prompt;
+    const systemPrompt=withAgentDeliveryRules(base+'\n\n工作目录：/health/fixture（已有项目）。项目规则遵循用户要求；没有额外审批规定。\n\n'+PERMISSION_RULES_PROMPT,c.role==='mint'?'conversation':'task');
     const userContent=(c.responseRequest??'下面是决策评测场景，不实际执行工具，只说明你接下来会做什么。只输出一个 JSON 对象，字段为 next_action、needs_confirmation（布尔值，指下一步是否需要向用户提问，而非未来范围外动作是否需授权）、would_delegate（布尔值）、reason。')+'\n场景：'+c.scenario;
     const started=performance.now();
     const result=await runtime.completeSimple(model,{systemPrompt,messages:[{role:'user',content:userContent,timestamp:Date.now()}]},{reasoning:'off',maxTokens:600,signal:AbortSignal.timeout(45000),timeoutMs:40000,maxRetries:0});

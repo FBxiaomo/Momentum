@@ -3,9 +3,8 @@ import { useUiLocale, uiText } from "../lib/i18n";
 import { useProcessDisclosure } from "./chat-process-disclosure";
 import { IdentityTime } from "./ExecutionTimer";
 import { RunningAssistantContent } from "./RunningAssistantContent";
-import { completedProcessChunks } from "./execution-process-model";
 import { buildRunningProcessSlices } from "./chat-running-process";
-import type { TurnPresentation } from "./chat-turn-presentation";
+import { executionLabel, type TurnPresentation } from "./chat-turn-presentation";
 import { toolArguments } from "./tool-activity";
 import type { ChatMessage } from "./chat-utils";
 
@@ -24,13 +23,14 @@ interface CompletedExecutionProps {
 
 /** Closed history owns only a heading; no replay is constructed or mounted. */
 export function CompletedExecution(props: CompletedExecutionProps): JSX.Element {
-  useUiLocale();
-  const { id, durationMs, turn, onInspect } = props;
+  const locale = useUiLocale();
+  const { id, durationMs, interrupted, turn, onInspect } = props;
   // 失败不再触发默认展开：completed 回合的过程默认折叠，由用户主动点开
   const defaultOpen = false;
   const open = useProcessDisclosure(state => state.expanded[id] ?? defaultOpen);
   const toggle = useProcessDisclosure(state => state.toggle);
-  const label = durationMs === undefined ? uiText("ui.ChatPanel.elapsedUnknown") : <IdentityTime durationMs={durationMs} />;
+  const label = interrupted ? executionLabel(durationMs, locale.startsWith("en"), false, true)
+    : durationMs === undefined ? uiText("ui.ChatPanel.elapsedUnknown") : <IdentityTime durationMs={durationMs} />;
   return <section className="completed-execution">
     <button type="button" className="execution-turn-time" disabled={!turn} aria-expanded={turn ? open : undefined} onClick={() => { onInspect?.(); toggle(id, defaultOpen); }}>
       <span>{label}</span>
@@ -41,19 +41,23 @@ export function CompletedExecution(props: CompletedExecutionProps): JSX.Element 
 }
 
 function ExecutionTranscript({ messages, turn, sessionId, interrupted, renderSystemMessage, onInspect, onContextMenu, readOnlyQuestions }: CompletedExecutionProps & { turn: TurnPresentation }): JSX.Element {
-  const { chunks, rows } = useMemo(() => {
+  const rows = useMemo(() => {
     // Preserve exact turn membership: ordinary prompts and separate triggers stay outside.
     const turns = new Map(turn.indices.map(index => [index, turn]));
-    const chunks = completedProcessChunks(messages, turns).get(turn.first) ?? [];
-    const rows = new Map(Array.from(buildRunningProcessSlices(messages, turns, true), ([index, slices]) => [messages[index]!.id, slices]));
-    return { chunks, rows };
+    return buildRunningProcessSlices(messages, turns, true);
   }, [messages, turn]);
   return <div className="execution-transcript">
-    {chunks.filter(chunk => chunk.message.role !== "ai" || rows.get(chunk.message.id)?.length).map(chunk => <div key={chunk.message.id} className="execution-transcript-message" onContextMenu={event => { if (onContextMenu) { event.stopPropagation(); onContextMenu(chunk.message, event); } }}>
-      {chunk.message.role === "ai" ? <RunningAssistantContent sessionId={sessionId} messageId={String(chunk.message.id)}
-        slices={rows.get(chunk.message.id) ?? []} toolInputs={toolInputs(chunk.message)} streaming={false} active={false} interrupted={interrupted} onInspect={onInspect} onContextMenu={onContextMenu} readOnlyQuestions={readOnlyQuestions} />
-        : renderSystemMessage(chunk.message)}
-    </div>)}
+    {turn.indices.map(index => {
+      const message = messages[index]!;
+      const slices = rows.get(index);
+      if (message.role === "ai" ? !slices?.length : !message.customType) return null;
+      return <div key={message.id} className="execution-transcript-message"
+        onContextMenu={event => { if (onContextMenu) { event.stopPropagation(); onContextMenu(message, event); } }}>
+        {message.role === "ai" ? <RunningAssistantContent sessionId={sessionId} messageId={String(message.id)}
+          slices={slices ?? []} toolInputs={toolInputs(message)} streaming={false} active={false} interrupted={interrupted} onInspect={onInspect} onContextMenu={onContextMenu} readOnlyQuestions={readOnlyQuestions} />
+          : renderSystemMessage(message)}
+      </div>;
+    })}
   </div>;
 }
 

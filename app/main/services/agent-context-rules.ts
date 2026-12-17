@@ -10,13 +10,39 @@ export function getAgentDeliveryRules(mode: AgentDeliveryMode = "conversation"):
   return `<momentum_delivery_rules>\n${AGENT_CORE}\n\n${mode === "task" ? TASK_DELIVERY : CONVERSATION_DELIVERY}\n</momentum_delivery_rules>`;
 }
 
-export function withAgentDeliveryRules(prompt: string, ruleWarnings: string[] = [], mode: AgentDeliveryMode = "conversation"): string {
-  // 每个创建入口只追加一次宿主契约，不能把用户正文中的同名标签当作可删除协议。
-  const delivery = getAgentDeliveryRules(mode);
-  const rules = ruleWarnings.length
-    ? `${delivery}\n\n<momentum_rule_loading>\n${ruleWarnings.join("\n")}\n以上是上下文加载诊断，不是项目规则；不得声称已读这些文件或其他未加载内容，按实际影响说明限制。\n</momentum_rule_loading>`
-    : delivery;
-  return [prompt, rules].filter(Boolean).join("\n\n");
+export function withAgentDeliveryRules(prompt: string, mode: AgentDeliveryMode = "conversation"): string {
+  // 用户正文中的同名标签不能替代宿主契约。
+  return [prompt, getAgentDeliveryRules(mode)].filter(Boolean).join("\n\n");
+}
+
+export function ruleLoadingDiagnostic(warnings: string[]): string {
+  return warnings.length
+    ? `项目规则加载诊断（不是新规则）：\n${warnings.join("\n")}\n加载失败或跳过的规则文件视为未生效，不得声称已读取或已应用，按实际影响说明限制。`
+    : "";
+}
+
+// 仅比较完整、独占行的标签段。保留扩展及用户原文，不按标签名删除或覆盖。
+function normalizedBlock(text: string): string {
+  return text.replace(/\r\n?/g, "\n").split("\n")
+    .map(line => line.trim().replace(/[ \t]+/g, " ")).filter(Boolean).join("\n");
+}
+
+export function completeForcedPrompt(base: string, mode: AgentDeliveryMode | undefined,
+  files: { path: string; content: string }[], diagnostic: string, visual: string): string {
+  const existing = "\n" + normalizedBlock(base) + "\n";
+  const has = (block: string) => existing.includes("\n" + normalizedBlock(block) + "\n");
+  const wrap = (tag: string, body: string) => body && `<${tag}>\n${body}\n</${tag}>`;
+  const blocks = [getAgentDeliveryRules(mode)];
+  if (files.length) {
+    // Pi 1.8 的 renderProjectContext；也识别旧扩展保存的 Markdown 格式。
+    const legacy = files.map(file => `## ${file.path}\n${file.content}`).join("\n\n");
+    if (!has(wrap("project_context", legacy))) {
+      const instructions = files.map(file => `<project_instructions path="${file.path}">\n${file.content}\n</project_instructions>`);
+      blocks.push(wrap("project_context", ["Project-specific instructions and guidelines:", ...instructions].join("\n\n")));
+    }
+  }
+  blocks.push(wrap("momentum_rule_loading", diagnostic), wrap("momentum_project_visual", visual));
+  return [base, ...blocks.filter(block => block && !has(block))].filter(Boolean).join("\n\n");
 }
 
 export {loadProjectRuleFiles} from "./project-rule-files";

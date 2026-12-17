@@ -36,19 +36,61 @@ function shellLiteral(value: string): string {
 }
 
 /** 只解析本工具生成的固定 export 格式，不执行 shell 内容。 */
-function parseManagedEnvironment(content: string): Record<string, string> {
+function parseManagedEnvironment(content: string, onMalformed?: (count: number) => void): Record<string, string> {
   const result: Record<string, string> = {};
-  for (const line of content.split("\n")) {
+  let malformed = 0;
+  for (const line of content.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    if (!line.trim() || /^\s*#/.test(line)) continue;
     const match = /^export ([A-Za-z_][A-Za-z0-9_]*)=('(?:[^']|'"'"')*')$/.exec(line);
-    if (!match) continue;
+    if (!match || line.includes("\0")) {
+      malformed++;
+      continue;
+    }
     result[match[1]!] = match[2]!.slice(1, -1).replace(/'"'"'/g, "'");
   }
+  if (malformed) onMalformed?.(malformed);
   return result;
 }
 
+let cachedEnvironment: { revision: string; values: Record<string, string> } | undefined;
+let lastReadFailure: string | undefined;
+
+function managedReadFailure(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  if (code === "EACCES" || code === "EPERM") return `权限不足（${code}）`;
+  if (code === "EISDIR" || code === "ENOTDIR") return `路径类型异常（${code}）`;
+  return "文件读取失败";
+}
+
 export function readManagedEnvironment(): Record<string, string> {
-  try { return parseManagedEnvironment(fs.readFileSync(MANAGED_ENV, "utf8")); }
-  catch { return {}; }
+  try {
+    // Reopen to verify access and compare the exact file we will read.
+    const fd = fs.openSync(MANAGED_ENV, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    try {
+      const stat = fs.fstatSync(fd, { bigint: true });
+      if (!stat.isFile()) throw Object.assign(new Error("Invalid file type"), { code: "EISDIR" });
+      const revision = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+      if (cachedEnvironment?.revision !== revision) {
+        const values = parseManagedEnvironment(fs.readFileSync(fd, "utf8"), count => {
+          console.warn(`[environment] environment.sh 解析异常：已跳过 ${count} 行。请检查 export NAME='value' 格式。`);
+        });
+        cachedEnvironment = { revision, values };
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    lastReadFailure = undefined;
+    return { ...cachedEnvironment.values };
+  } catch (error) {
+    cachedEnvironment = undefined;
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") lastReadFailure = undefined;
+    else {
+      const reason = managedReadFailure(error);
+      if (reason !== lastReadFailure) console.warn(`[environment] 无法读取 environment.sh：${reason}。`);
+      lastReadFailure = reason;
+    }
+    return {};
+  }
 }
 
 function updateKeyValue(content: string, name: string, value: string | undefined, render: (name: string, value: string) => string): string {
@@ -136,8 +178,15 @@ export async function createEnvironmentTool(projectPath: string): Promise<ToolDe
           throw new Error(`用户环境变量 ${name} 会改变程序加载或命令执行路径，已拒绝持久化`);
         }
         if (value && /[\r\n]/.test(value)) throw new Error("用户级持久环境变量暂不支持换行；项目 .env 可保存换行值");
-        const current = fs.existsSync(MANAGED_ENV) ? fs.readFileSync(MANAGED_ENV, "utf8") : "";
+        let current = "";
+        try { current = fs.readFileSync(MANAGED_ENV, "utf8"); }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+            throw new Error(`无法读取 environment.sh：${managedReadFailure(error)}。已保留原有配置。`);
+          }
+        }
         atomicWrite(MANAGED_ENV, updateKeyValue(current, name, value, (key, val) => `export ${key}=${shellLiteral(val)}`), true);
+        cachedEnvironment = undefined;
         return { content: [{ type: "text" as const, text: `已${action === "set" ? "设置" : "移除"} Momentum 用户环境变量 ${name}；新启动的 Momentum 终端和任务将生效。` }], details: {} };
       }
 

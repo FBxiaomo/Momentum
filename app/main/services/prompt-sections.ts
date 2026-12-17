@@ -1,11 +1,5 @@
-/**
- * 系统提示词动态 section 构建 — 借鉴 cc 的 section 组装思想。
- *
- * 稳定核心(MINT_SYSTEM_PROMPT)保持静态;此模块按项目运行时信息构建动态段,
- * 在 buildSystemPrompt 拼装时附加(会话创建时一次)。
- */
-
-import { existsSync, readFileSync } from "node:fs";
+/** 会话创建时注入稳定的工作区信息和权限边界。 */
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 /** 是否 git 仓库(检测 .git 目录) */
@@ -38,43 +32,31 @@ export function buildProjectEnvSection(projectPath: string): string {
   ].join("\n");
 }
 
-/**
- * # 项目类型规范 段 — 按项目产品形态注入开发规范基线(web/桌面/CLI 等)。
- * @param platformSpec detectProfile/composeProfile 产物的 platformSpec 文本
- */
-export function buildProjectProfileSection(platformSpec?: string): string {
-  if (!platformSpec) return "";
-  return `\n## 项目类型规范\n${platformSpec.trim()}`;
-}
-
-/** 读取项目持久化的 platformSpec(NewProjectDialog 创建时写入 .momentum/project-profile.json);失败返回 undefined */
-export function readProjectProfile(projectPath: string): string | undefined {
-  try {
-    const f = path.join(projectPath, ".momentum", "project-profile.json");
-    if (!existsSync(f)) return undefined;
-    const data = JSON.parse(readFileSync(f, "utf-8")) as { platformSpec?: unknown };
-    return typeof data.platformSpec === "string" && data.platformSpec.length > 0 ? data.platformSpec : undefined;
-  } catch {
-    return undefined;
-  }
-}
+// project-profile.json 由项目创建与设计服务维护，不作为常驻系统指令读取。
 
 /**
  * 权限边界提示词段（主会话与子 Agent 共用）。
- * 只写基本概念：绝对禁区（三档共同、不可变）+ 三档的定义（只读 / 标准 / 完全访问）。
- * 不写「当前处于哪个模式」——模式会随用户切换变化，写死会过时误导；
- * 当前模式以系统反馈为准：操作被拒时错误信息会说明原因（模式限制 / 禁区），据此应对。
+ * 共用绝对禁区、只读白名单和自动审查边界；Mlin 仅简化开发环境示例。
+ * 当前档位由每次出站请求的 momentum_permission_state 提供，工具结果记录的是操作当时的权限。
  * 权限摘要与 access-policy.ts 的资源语义保持一致，不在提示词复制完整路径清单。
  * 沙盒相关的措辞（域名白名单、精确豁免、违规注解）必须与 sandbox/compat-policy 同步——
  * 否则模型会把"边界"当"故障"，反复换写法重试。
  */
-export const PERMISSION_RULES_PROMPT = `<permission_rules>
-系统权限由后台强制执行，日常操作不另询问权限；业务授权、删除确认及高风险操作仍遵循用户要求和项目规则。系统许可不等于用户授权。
-- 绝对禁止（任何模式）：修改系统核心与系统安全控制面（系统目录、磁盘设备、内核扩展，以及关闭 Gatekeeper/防火墙/FileVault 这类安全机制的开关）；提权；改写会自动执行代码的持久化配置（MCP 配置、开机自启目录、Momentum 的模型与供应商设置）。这些限制在完全访问中也不会关闭。
-- 只读模式：**普通项目内容读自由（敏感凭据除外），其余一律拒绝**——不执行任何命令（含 bash / powershell / 安装依赖）、不写入文件或应用状态、不启用 MCP、不联网（web_fetch / web_search 也停用）；SSH 私钥、云凭据、浏览器登录数据等高度敏感内容不可读。所以构建、测试、装依赖、git 操作**全都做不了**，连 git log / git diff 也不行。这不是故障，是这一档的定义：不要反复重试、不要试图绕过；需要动手时请用户切到标准或完全访问。
-- 标准模式：完整读写当前工作空间和该项目专属开发运行区；依赖缓存、用户级工具安装、运行配置和临时目录会自动放在运行区；可读取并执行宿主工具链与 SDK，也可读取项目外普通文件。命令在**系统级沙盒（运行时安全边界）**内执行（内核强制，脚本与变量绕不过去）：越界写入（工作区、项目运行区与系统临时目录之外）、读取高度敏感凭据、提权与系统核心改动都会被直接拒绝。**出网按域名白名单放行**——主流包管理器、代码托管与常见开发端点已在列；未知域名会被拦下，这是边界不是故障：不要换个写法反复重试，改用已放行的官方渠道，或请用户在设置里追加域名。浏览器与容器类的**单一命令**可走沙盒外兼容豁免，复合命令与重定向不会豁免。SSH agent 已有身份时 git push 可用；gh、gcloud 等依赖宿主登录目录的工具可能仍需完全访问。
-- 命令被沙盒拦下时，stderr 里会出现 sandbox_violations 注解（被拒资源与操作的说明）——那是边界说明、不是故障：按注解调整做法，不要绕过、也不要反复重试。
-- 完全访问：用宿主真实环境执行——系统命令、进程管理、打开浏览器与浏览器自动化（Playwright）、gh / git push 都能用；不受工作区和普通开发路径限制，不询问日常文件或命令权限，可读写系统核心与高度敏感资源之外的普通位置，包括桌面、文档、下载和外部项目。此档不套 OS 沙盒，系统核心保护是执行前的尽力检查，不是动态脚本绕不过的强安全边界。
-- 上面第一条的禁区在标准与只读模式下有系统边界兜底；完全访问下由执行前判定尽力拦截。不要尝试绕过，也不要反复重试。
-- 命令中的消息、正则、提交说明和普通文本不会被当成路径；越界 I/O 会在执行前被判定拦下。
-</permission_rules>`;
+const COMMON_BOUNDARIES = `<permission_rules>
+系统许可不等于用户授权。日常操作不另问权限，业务授权、删除确认和高风险操作遵循用户要求与项目规则。
+- 绝对禁止（任何模式）：修改系统核心与系统安全控制面（系统目录、磁盘设备、内核扩展，以及关闭 Gatekeeper/防火墙/FileVault 这类安全机制的开关）；提权；改写会自动执行代码的持久化配置（MCP 配置、开机自启目录、Momentum 的模型与供应商设置）。
+- 只读模式：普通内容读自由，仅限运行时提供的 read、ls、other_sessions、list_issues、list_agents、read_agent_log、ask_user、yield；memory / experience 仅限 search、read、read_summary。其余默认拒绝，包括 grep / find / glob、命令（含构建、测试、安装、git diff / log）、写文件或应用状态、启动子代理、控制进程、MCP 和联网或上传工具（含 web_fetch / web_search / describe_image）。SSH 私钥、云凭据、浏览器登录数据等高度敏感凭据不可读。确需执行时请用户切换权限。
+- 自动审查模式：宿主环境执行，高风险操作须经独立审查，拒绝或审查失败时不得执行；仍受核心禁区、凭据隔离和用户授权约束。`;
+
+const STANDARD = "- 标准模式：可读普通文件，仅写工作区、项目运行区和系统临时目录。命令受系统级沙盒（运行时安全边界）约束，禁止越界写入、读取高度敏感凭据、提权或修改系统核心。出网限域名白名单，受阻时用已放行的官方渠道或请用户添加域名。仅浏览器、容器单一命令可获兼容豁免，复合命令和重定向不豁免。按 sandbox_violations 调整。";
+const FULL = "- 完全访问：用宿主真实环境执行，无系统沙盒，可读写桌面、文档、下载及外部项目等普通位置。核心禁区和高度敏感凭据保护仍适用，执行前判定不能保证拦截动态脚本。";
+const LIMITS = "权限以当前系统状态和运行时判定为准。遇限制不要尝试绕过或在同一权限下反复重试。若系统提示权限已升级（如切换为「完全访问」），用户要求继续时，可直接重试仅因旧模式限制被拦截、且由当前规则允许的工具调用，无需再要求用户切换权限。绝对禁区和用户授权要求继续适用。\n</permission_rules>";
+
+export const PERMISSION_RULES_PROMPT = [
+  COMMON_BOUNDARIES,
+  STANDARD + "依赖缓存、用户工具安装、运行配置和临时目录放在项目运行区，可用宿主工具链与 SDK。SSH agent 已有身份时可用 git push，依赖宿主登录目录的工具可能需完全访问。",
+  FULL + "可用系统命令、进程管理、浏览器自动化（Playwright）、gh 和 git push。",
+  LIMITS,
+].join("\n");
+
+export const MLIN_PERMISSION_RULES_PROMPT = [COMMON_BOUNDARIES, STANDARD, FULL, LIMITS].join("\n");

@@ -185,8 +185,8 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
   );
 }
 
-export function ComposerSendButton({ stop, waiting = false, disabled, label, onClick }: {
-  stop: boolean; waiting?: boolean; disabled: boolean; label: string; onClick: () => void;
+export function ComposerSendButton({ stop, resume, waiting = false, disabled, label, onClick }: {
+  stop: boolean; resume?: boolean; waiting?: boolean; disabled: boolean; label: string; onClick: () => void;
 }) {
   const sendArrowGradientId = useId();
   // 发送后指针可能仍停在按钮上。只有重新移入停止键时才强调中止操作。
@@ -195,7 +195,7 @@ export function ComposerSendButton({ stop, waiting = false, disabled, label, onC
   return (
     <button
       type="button"
-      className={`send-btn${stop ? " is-stop" : ""}`}
+      className={`send-btn${stop ? " is-stop" : resume ? " is-continue" : ""}`}
       data-running={stop && !waiting}
       data-stop-hover={stop && stopHovered}
       onPointerEnter={event => { if (stop && event.pointerType !== "touch") setStopHovered(true); }}
@@ -203,7 +203,11 @@ export function ComposerSendButton({ stop, waiting = false, disabled, label, onC
       aria-label={label}
       title={label}
       disabled={disabled}
-      onClick={onClick}
+      onClick={event => {
+        // The same DOM button can change from Continue to Stop between mouse clicks.
+        if (event.detail > 1 && (stop || resume)) return;
+        onClick();
+      }}
     >
       <svg className="send-btn-icon" width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
         <defs>
@@ -214,7 +218,7 @@ export function ComposerSendButton({ stop, waiting = false, disabled, label, onC
         </defs>
         <circle className="send-activity" cx="16" cy="16" r="14" strokeWidth="1.5"
           strokeLinecap="round" strokeDasharray="25 63" />
-        <path className="send-morph" fill={`url(#${sendArrowGradientId})`} />
+        <path className={resume ? "send-morph send-continue-icon" : "send-morph"} fill={`url(#${sendArrowGradientId})`} />
       </svg>
     </button>
   );
