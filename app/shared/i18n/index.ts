@@ -13,7 +13,11 @@ export function createUiI18n(plugins: Module[] = []) {
   // All resources are bundled: initAsync=false initializes before the first render.
   // https://www.i18next.com/overview/configuration-options
   void instance.init({
-    resources: structuredClone(uiResources),
+    // 仅浅拷贝顶层命名空间容器，避免对近 500KB 双语字典执行同步 structuredClone。
+    resources: {
+      "zh-CN": { translation: { ...uiResources["zh-CN"].translation } },
+      en: { translation: { ...uiResources.en.translation } },
+    },
     lng: "zh-CN",
     supportedLngs: ["zh-CN", "en"],
     fallbackLng: "zh-CN",

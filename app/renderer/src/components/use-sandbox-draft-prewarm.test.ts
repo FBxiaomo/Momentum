@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useSandboxDraftPrewarm } from "./use-sandbox-draft-prewarm";
 import { useStatusStore } from "../stores/status-store";
+import { useSettingsStore } from "../stores/settings-store";
 vi.mock("../lib/i18n", () => ({ uiText: (key: string) => key }));
 
 let root: Root, element: HTMLDivElement;
@@ -17,6 +18,7 @@ function View(props: { active?: boolean; mode?: "standard" | "full" }): null {
 }
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  useSettingsStore.getState().setPerformanceMode("full");
   prepare = vi.fn(); cancel = vi.fn().mockResolvedValue(undefined); settings = vi.fn().mockResolvedValue({ chatPermissionMode: "standard" });
   progress = undefined;
   (window as unknown as { electronAPI: unknown }).electronAPI = { platform: "win32", agent: { prepareSandboxDraft: prepare, cancelSandboxDraft: cancel, onSandboxDraftProgress: (listener: typeof progress) => { progress = listener; return () => { progress = undefined; }; } }, settings: { get: settings }, sessionCache: { read: vi.fn() } };
@@ -24,6 +26,20 @@ beforeEach(() => {
   useStatusStore.getState().reset(); element = document.createElement("div"); document.body.append(element); root = createRoot(element);
 });
 afterEach(async () => { await act(async () => root.unmount()); element.remove(); useStatusStore.getState().reset(); vi.unstubAllGlobals(); });
+
+it("轻量档跳过预热，切出完整档取消正在预热的草稿", async () => {
+  useSettingsStore.getState().setPerformanceMode("lite");
+  prepare.mockResolvedValue({ state: "ready" });
+  await act(async () => root.render(createElement(View)));
+  expect(settings).not.toHaveBeenCalled();
+  expect(prepare).not.toHaveBeenCalled();
+  await act(async () => useSettingsStore.getState().setPerformanceMode("full"));
+  expect(prepare).toHaveBeenCalledOnce();
+  const token = refs.sandboxDraftTokenRef.current;
+  await act(async () => useSettingsStore.getState().setPerformanceMode("balanced"));
+  expect(cancel).toHaveBeenCalledWith("tab", token);
+  expect(progress).toBeUndefined();
+});
 
 it("does not prewarm if the saved default is full access", async () => {
   settings.mockResolvedValue({ chatPermissionMode: "full" });

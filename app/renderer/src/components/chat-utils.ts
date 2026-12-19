@@ -1,3 +1,4 @@
+import type { RecoveryReason } from "@shared/request-policy";
 import { isHiddenMessage, isLegacyTaskResumePrompt, readContinuationModelChange } from "@shared/continuation";
 import { toolActivity } from "./tool-activity";
 import { responsePhase, type ResponsePhase } from "@shared/response-phase";
@@ -462,16 +463,36 @@ export function contextEditAction(msg: ChatMessage): "drop" | "restore" | undefi
   return "drop";
 }
 
-/**
- * 自动重试态的状态栏文案（retry_state start / SDK auto_retry_start）。
- *
- * 退避等待期间显示，让用户知道「刚才那段失败不是终点、X 秒后会再试」，而不是看到一张失败卡。
- * 秒数取整（SDK 的 baseDelayMs 默认 2000ms，实际 2/4/8s 递增）；取整后为 0 时只留「正在重试 N/M」——
- * 「约 0 秒后」没有信息量，那点退避等于立刻重试。
- */
-export function retryStatusText(attempt: number, maxAttempts: number, delayMs: number): string {
+const retryReasons: Record<RecoveryReason, string> = {
+  queue: "ui.retry.queue",
+  sendingRequest: "ui.retry.sendingRequest",
+  requestSent: "ui.retry.requestSent",
+  waitingHeaders: "ui.retry.waitingHeaders",
+  waitingOutput: "ui.retry.waitingOutput",
+  offline: "ui.retry.offline",
+  network: "ui.retry.network",
+  rateLimit: "ui.retry.rateLimit",
+  server: "ui.retry.server",
+  connect: "ui.retry.connect",
+  headers: "ui.retry.headers",
+  firstOutput: "ui.retry.firstOutput",
+  timeout: "ui.retry.timeout",
+};
+
+export function retryStatusText(attempt: number, maxAttempts: number, delayMs: number, reason?: RecoveryReason, elapsedSeconds?: number): string {
+  if (reason === "queue") {
+    const queue = uiText(retryReasons.queue);
+    const seconds = Math.ceil(delayMs / 1000);
+    return seconds > 0 ? uiText("ui.chat-utils.inAboutSeconds", { v0: queue, v1: seconds }) : queue;
+  }
+  if (reason === "waitingHeaders" || reason === "waitingOutput" || reason === "sendingRequest" || reason === "requestSent") {
+    const stage = uiText(retryReasons[reason]);
+    return elapsedSeconds ? uiText("ui.retry.elapsed", { v0: stage, v1: elapsedSeconds }) : stage;
+  }
   if (attempt <= 0) return uiText("ui.chat-utils.connecting");
-  const head = uiText("ui.chat-utils.retrying", { v0: attempt, v1: maxAttempts });
+  const count = maxAttempts > 0 ? uiText("ui.chat-utils.retrying", { v0: attempt, v1: maxAttempts })
+    : uiText("ui.retry.reconnect", { v0: attempt });
+  const head = reason && retryReasons[reason] ? uiText(retryReasons[reason]) + " · " + count : count;
   const seconds = Math.ceil(delayMs / 1000);
   return seconds > 0 ? uiText("ui.chat-utils.inAboutSeconds", { v0: head, v1: seconds }) : head;
 }
@@ -605,4 +626,22 @@ export function resolveSendSessionId(existingSid: string | undefined, resolvedSi
 
 export function displayCompactionSummary(notice: string): string {
   return `${uiText("summary.generatedOriginal")}\n\n${compactionSummaryBody(notice)}`;
+}
+
+/**
+ * 回到底部气泡三态：unread（新消息胶囊）优先于 running（思考/执行中的引力波），
+ * 其余为 idle（静止圆）。未读优先是为了保持旧行为：胶囊展示期间新回合开始不抢回圆形态。
+ */
+export type NewMsgBubbleState = "idle" | "running" | "unread";
+export function newMsgBubbleState(showNewMsg: boolean, busy: boolean): NewMsgBubbleState {
+  return showNewMsg ? "unread" : busy ? "running" : "idle";
+}
+
+/**
+ * 气泡出现动画的起点下沉量。气泡静止时底边在卡片上方 12px,再下沉
+ * 12 + 气泡高 + 4 就能整颗落到卡片顶下方 4px(被卡片遮住,才能“从输入框里弹出”)。
+ * cardTopOffset = 卡片顶相对输入容器顶的偏移(容器上方还有提示行时为正值)。
+ */
+export function newMsgBubbleEmergeOffset(bubbleHeight: number, cardTopOffset = 0): number {
+  return 12 + Math.max(0, cardTopOffset) + bubbleHeight + 4;
 }

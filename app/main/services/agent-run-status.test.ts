@@ -10,7 +10,9 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/provid
 import { setLiveSessionLookup } from "./session-service";
 import { AgentService } from "./agent-service";
 import type { Store } from "./store";
-import { removeDesktopSessions, setDesktopSessions } from "./session-visibility";
+import { removeDesktopSessions, removeMobileConnection, setDesktopSessions, setMobileView } from "./session-visibility";
+import type { ChatMessageQueue } from "./chat-message-queue";
+import type { PerformanceTier } from "../../shared/performance-profile";
 import { backgroundShellRegistry, type BackgroundShell } from "./background-shell/registry";
 import { createDelegation, finishDelegation, resetRegistry } from "./task/registry";
 
@@ -63,9 +65,10 @@ function setup(run: (emit: (event: AgentSessionEvent) => void) => Promise<void>)
   };
   const chat = { chatId: "chat", sessionId: "session", session, abortController: new AbortController(),
     projectPath: process.cwd(), firstUserMessage: "", promptDone: undefined as Promise<void> | undefined };
-  const service = new AgentService({ getProjects: () => [] } as unknown as Store);
+  const getPerformanceMode = vi.fn((): PerformanceTier => "full");
+  const service = new AgentService({ getProjects: () => [], getPerformanceMode } as unknown as Store);
   (service as unknown as { activeChats: Map<string, object> }).activeChats.set("chat", chat);
-  return { service, chat, session, listeners, emit, steering };
+  return { service, chat, session, listeners, emit, steering, getPerformanceMode };
 }
 const stream = () => sent.events.filter(event => event.channel === "agent:stream").map(event => event.data as { type: string; outcome?: string });
 
@@ -419,6 +422,114 @@ describe("desktop message queue", () => {
 });
 
 describe("host run status ownership", () => {
+  function idleFixture() {
+    const fixture = setup(async () => {});
+    const registry = fixture.service as unknown as { registerChat(chat: typeof fixture.chat): void };
+    registry.registerChat(fixture.chat);
+    return fixture;
+  }
+
+  it.each([["lite", 60_000], ["balanced", 180_000]] as const)("%s 只在后台闲置满阈值后休眠", async (tier, delay) => {
+    vi.useFakeTimers();
+    vi.spyOn(os, "freemem").mockReturnValue(1024 ** 3);
+    const { service, getPerformanceMode, session } = idleFixture();
+    getPerformanceMode.mockReturnValue(tier);
+    setDesktopSessions(77, ["session", "other"], undefined, undefined, "session");
+    try {
+      await vi.advanceTimersByTimeAsync(delay);
+      expect(sent.dispose).not.toHaveBeenCalled();
+      setDesktopSessions(77, ["session", "other"], undefined, undefined, "other");
+      // 另一窗口关闭同一会话产生的延迟回收不能阻止空闲巡检。
+      service.reclaimChat("session");
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(sent.dispose).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent.dispose).toHaveBeenCalledExactlyOnceWith(session);
+      expect(service.findActiveChat("session")).toBeUndefined();
+    } finally { removeDesktopSessions(77); await service.shutdown(); }
+  });
+
+  it("空闲中止与应用退出相遇时只释放一次，退出会等待中止完成", async () => {
+    vi.useFakeTimers();
+    const { service, getPerformanceMode, session } = idleFixture();
+    getPerformanceMode.mockReturnValue("lite");
+    let release!: () => void;
+    session.abort.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(session.abort).toHaveBeenCalledOnce();
+    const shutdown = service.shutdown();
+    try {
+      expect(session.abort).toHaveBeenCalledOnce();
+      expect(sent.dispose).not.toHaveBeenCalled();
+    } finally { release(); await shutdown; }
+    expect(sent.dispose).toHaveBeenCalledExactlyOnceWith(session);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("全效档仅在低于 400 MiB 时休眠，跨窗口前台和手机租约始终优先", async () => {
+    vi.useFakeTimers();
+    const free = vi.spyOn(os, "freemem").mockReturnValue(400 * 1024 ** 2);
+    const { service, session } = idleFixture();
+    setDesktopSessions(77, ["session"], undefined, undefined, null);
+    try {
+      await vi.advanceTimersByTimeAsync(240_000);
+      expect(sent.dispose).not.toHaveBeenCalled();
+      free.mockReturnValue(400 * 1024 ** 2 - 1);
+      setDesktopSessions(78, ["session"], undefined, undefined, "session");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sent.dispose).not.toHaveBeenCalled();
+      removeDesktopSessions(78);
+      setMobileView("phone", "view", "session", "link", 1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(sent.dispose).not.toHaveBeenCalled();
+      removeMobileConnection("phone", "link");
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(sent.dispose).toHaveBeenCalledExactlyOnceWith(session);
+    } finally {
+      removeDesktopSessions(77); removeDesktopSessions(78); removeMobileConnection("phone", "link");
+      await service.shutdown();
+    }
+  });
+
+  it("逐项保护回合、压缩、队列、委派、后台命令及尚在启动的请求，动态升降档后再释放", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(os, "freemem").mockReturnValue(1024 ** 3);
+    const { service, getPerformanceMode, chat, session, steering } = idleFixture();
+    const host = service as unknown as { activePromptSessions: Set<string>; startingSessions: Set<string>; chatQueue: ChatMessageQueue };
+    const step = async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sent.dispose).not.toHaveBeenCalled();
+    };
+    getPerformanceMode.mockReturnValue("lite");
+    setDesktopSessions(77, ["session"], undefined, undefined, null);
+    try {
+      host.activePromptSessions.add("session");
+      expect(service.getRunningSessionIds()).toEqual(["session"]);
+      await step();
+      host.activePromptSessions.clear();
+      session.isStreaming = true; await step(); session.isStreaming = false;
+      session.isCompacting = true; await step(); session.isCompacting = false;
+      chat.promptDone = Promise.resolve(); await step(); chat.promptDone = undefined;
+      host.startingSessions.add("session"); await step(); host.startingSessions.clear();
+      host.chatQueue.add("session", chat.projectPath, { text: "待发", prompt: "待发", attaches: [] });
+      await step(); host.chatQueue.clear("session");
+      steering.push({ role: "user", content: "追加", timestamp: Date.now() });
+      await step(); steering.length = 0;
+      const task = createDelegation("session", [{ task: "work" }]);
+      await step(); finishDelegation(task, "completed");
+      const shells = vi.spyOn(backgroundShellRegistry, "list").mockReturnValue([{ sessionId: "session" } as BackgroundShell]);
+      await step();
+      Object.assign(chat, { tempSessionId: "temporary" });
+      shells.mockReturnValue([{ sessionId: "temporary" } as BackgroundShell]);
+      await step(); shells.mockReturnValue([]);
+      getPerformanceMode.mockReturnValue("full");
+      await step();
+      getPerformanceMode.mockReturnValue("balanced");
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(sent.dispose).toHaveBeenCalledExactlyOnceWith(session);
+    } finally { removeDesktopSessions(77); await service.shutdown(); }
+  });
+
   it("keeps a closed tab's running session until it finishes", async () => {
     vi.useFakeTimers();
     const { service } = setup(async () => {});

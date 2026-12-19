@@ -31,6 +31,7 @@ it("keeps two SDK sessions on distinct endpoints for the same model id across sw
     });
     const a = provider("local-a", 11111), b = provider("local-b", 22222);
     await config.saveProviders({ ...config.view().apiProviders, current: a.id, configs: { [a.id]: a, [b.id]: b } });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     service = new AgentService(store);
     type Session = import("./pi-sdk").AgentSession;
     const host = service as unknown as {
@@ -59,28 +60,57 @@ it("keeps two SDK sessions on distinct endpoints for the same model id across sw
     await service.sendMessage(cwd, "resume", two.sessionId, "readonly", undefined);
     expect(launch.mock.calls[2]![0].sessionId).toBe(two.sessionId);
     expect(launch.mock.calls[2]![0].model?.baseUrl).toBe(b.baseUrl);
+
+    // 走真实 SDK 的空闲释放与恢复路径，发送和释放重叠时也必须沿用原会话与供应商。
+    const visibility = await import("./session-visibility");
+    store.saveSettings({ ...store.getSettings(), performanceMode: "lite" });
+    visibility.setDesktopSessions(43, [one.sessionId, two.sessionId], undefined, undefined, one.sessionId);
+    try {
+      const previous = service.findActiveChat(two.sessionId)!;
+      vi.advanceTimersByTime(60_000);
+      expect(previous.abortController.signal.aborted).toBe(true);
+      const next = await service.sendMessage(cwd, "after idle", two.sessionId, "readonly", undefined);
+      expect(next.chatId).not.toBe(previous.chatId);
+      expect(next.sessionId).toBe(two.sessionId);
+      expect(service.findActiveChat(one.sessionId)?.chatId).toBe(one.chatId);
+      expect(launch.mock.calls[3]![0].sessionId).toBe(two.sessionId);
+      expect(launch.mock.calls[3]![0].model?.baseUrl).toBe(b.baseUrl);
+      expect(launch.mock.calls[3]![0].sessionManager.getEntries()).toContainEqual(
+        expect.objectContaining({ type: "message", message: expect.objectContaining({ content: "two" }) }));
+    } finally { visibility.removeDesktopSessions(43); }
   } finally {
     await service?.shutdown();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     fs.rmSync(root, { recursive: true, force: true });
   }
 }, 60000);
 
-it("keeps one chat turn through a real 429 and reports a permanent error just once", async () => {
+it("recovers from 429 and a disconnect after a tool without replaying it, and stops on 401", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "momentum-request-chat-"));
   vi.stubEnv("MOMENTUM_HOME", root);
   vi.stubEnv("PI_CODING_AGENT_DIR", path.join(root, "agent"));
   vi.resetModules();
   let service: import("./agent-service").AgentService | undefined;
   let calls = 0;
-  const server = createServer((req, res) => {
-    req.resume();
+  const requests: { messages: { role: string; tool_call_id?: string; content: unknown }[] }[] = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    requests.push(JSON.parse(body));
     calls++;
     if (calls === 1) {
       res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "3" });
       res.end(JSON.stringify({ error: { message: "Rate limited" } }));
-    } else if (calls === 2) {
+    } else if (calls === 4) {
+      const delta = { role: "assistant", tool_calls: [{ index: 0, id: "read_once", type: "function",
+        function: { name: "read", arguments: JSON.stringify({ path: "evidence.txt" }) } }] };
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end("data: " + JSON.stringify({ id: "chat", choices: [{ index: 0, delta, finish_reason: "tool_calls" }] }) + "\n\ndata: [DONE]\n\n");
+    } else if (calls === 5) {
+      res.destroy();
+    } else if (calls === 2 || calls === 6) {
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       res.end('data: {"id":"chat","choices":[{"index":0,"delta":{"role":"assistant","content":"recovered"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
     } else {
@@ -119,7 +149,7 @@ it("keeps one chat turn through a real 429 and reports a permanent error just on
     const recovered = await turn("first");
     expect(recovered.filter(e => e.type === "turn_start")).toHaveLength(1);
     expect(recovered.filter(e => e.type === "error")).toHaveLength(0);
-    expect(recovered).toContainEqual(expect.objectContaining({ type: "retry_state", retryAttempt: 1, retryMaxAttempts: 1, retryPhase: "start" }));
+    expect(recovered).toContainEqual(expect.objectContaining({ type: "retry_state", retryAttempt: 1, retryMaxAttempts: 1, retryPhase: "start", retryReason: "rateLimit" }));
     expect(recovered).toContainEqual(expect.objectContaining({ type: "retry_state", retrySuccess: true, retryPhase: "end" }));
     expect(recovered).toContainEqual(expect.objectContaining({ type: "turn_end", outcome: "completed" }));
     expect(calls).toBe(2);
@@ -127,6 +157,28 @@ it("keeps one chat turn through a real 429 and reports a permanent error just on
     expect(rejected.filter(e => e.type === "error")).toHaveLength(1);
     expect(rejected.filter(e => e.type === "retry_state")).toHaveLength(0);
     expect(calls).toBe(3);
+
+    fs.mkdirSync(cwd, { recursive: true });
+    fs.writeFileSync(path.join(cwd, "evidence.txt"), "retained-result");
+    const afterTool = await turn("Read evidence.txt");
+    expect(afterTool).toContainEqual(expect.objectContaining({ type: "turn_end", outcome: "completed" }));
+    expect(afterTool.filter(event => event.type === "tool_done" && event.toolName === "read")).toHaveLength(1);
+    expect(calls).toBe(6);
+    for (const request of requests.slice(4)) {
+      expect(request.messages.filter(m => m.role === "tool")).toEqual([
+        expect.objectContaining({ tool_call_id: "read_once", content: expect.stringContaining("retained-result") }),
+      ]);
+    }
+    const { flushMetrics } = await import("./performance-metrics");
+    await flushMetrics();
+    const log = path.join(root, "metrics");
+    const attempts = fs.readdirSync(log).flatMap(file => fs.readFileSync(path.join(log, file), "utf8")
+      .trim().split("\n").map(line => JSON.parse(line))).filter(row => row.event === "model_attempt_metrics");
+    expect(attempts.map(a => a.httpStatus)).toEqual([429, 200, 401, 200, null, 200]);
+    expect(attempts[4].requestId).toBe(attempts[5].requestId);
+    expect(attempts[5]).toMatchObject({ attempt: 2, headersMs: expect.any(Number), firstTokenMs: expect.any(Number),
+      totalMs: expect.any(Number), maxIdleMs: expect.any(Number) });
+    expect(JSON.stringify(attempts)).not.toMatch(/retained-result|evidence.txt|fixture/);
   } finally {
     await service?.shutdown();
     server.closeAllConnections();

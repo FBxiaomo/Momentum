@@ -4,6 +4,7 @@ import { isProjectDocument } from "@shared/file-read";
 import { isImagePath } from "@shared/image-files";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { useViewerStore } from "../stores/viewer-store";
+import { useMountedEditors } from "../lib/use-mounted-editors";
 import { confirmDialog } from "./ui/ConfirmDialog";
 import { RoundedIcon } from "./ui/RoundedIcon";
 import { ProjectDeliveries } from "./ProjectDeliveries";
@@ -25,8 +26,9 @@ const pages = [
   ["deliveries", "notes"], ["files", "folderOpen"], ["terminal", "terminal"],
 ] as const;
 type Page = typeof pages[number][0];
-type OpenFile = { path: string; name: string; source?: boolean };
-type Document = OpenFile & { project: string; dirty: boolean; revision: number };
+type OpenFile = { path: string; name: string; source?: boolean; line?: number };
+type Document = Omit<OpenFile, "line"> & { project: string; dirty: boolean; revision: number; revealLine?: { line: number } };
+const documentId = (file: Document) => JSON.stringify([file.project, file.path]);
 export interface ProjectDockHandle {
   preview: (html: string) => void;
   open: (page: Page, file?: OpenFile) => void;
@@ -92,6 +94,10 @@ export const ProjectDock = forwardRef<ProjectDockHandle, Props>(function Project
   const currentTab = useRef<HTMLButtonElement>(null);
   const files = documents.filter(doc => doc.project === project);
   const current = files.find(doc => doc.path === selected) ?? files.at(-1);
+  const mounted = useMountedEditors(
+    documents.map(file => ({ id: documentId(file), dirty: file.dirty })),
+    current && documentId(current),
+  );
   const coversChat = wide || overlay;
   const editing = page === "files" && !browsing && !!current;
 
@@ -112,13 +118,15 @@ export const ProjectDock = forwardRef<ProjectDockHandle, Props>(function Project
   const update = (file: Document, patch: Partial<Document>) => {
     setDocuments(all => all.map(d => d.path === file.path && d.project === file.project ? { ...d, ...patch } : d));
   };
-  const openFile = (path: string, name: string, source = false) => {
+  const openFile = (path: string, name: string, source = false, line?: number) => {
     // Windows tool results and file tree entries may use different separators.
     if (/^[A-Za-z]:/.test(path)) path = project.includes("\\") ? path.replaceAll("/", "\\") : path.replaceAll("\\", "/");
+    const revealLine = line === undefined ? undefined : { line };
     setDocuments(all => {
       const existing = all.find(d => d.project === project && d.path === path);
-      if (!existing) return [...all, { project, path, name, source, dirty: false, revision: 0 }];
-      if (source && !existing.source) return all.map(d => d === existing ? { ...d, source } : d);
+      if (!existing) return [...all, { project, path, name, source, revealLine, dirty: false, revision: 0 }];
+      if (revealLine || source && !existing.source) return all.map(d => d === existing
+        ? { ...d, source: source || d.source, revealLine } : d);
       return all;
     });
     setSelected(path);
@@ -135,7 +143,7 @@ export const ProjectDock = forwardRef<ProjectDockHandle, Props>(function Project
     preview,
     open(next, file) {
       if (next === "deliveries") setSnippet(undefined);
-      if (file) openFile(file.path, file.name, file.source);
+      if (file) openFile(file.path, file.name, file.source, file.line);
       else { if (next === "files") setBrowsing(true); select(next); }
       onVisible(true);
     },
@@ -297,12 +305,13 @@ export const ProjectDock = forwardRef<ProjectDockHandle, Props>(function Project
           <DockFiles project={project} active={visible && page === "files" && !editing} onFile={openFile} />
         </div>}
         {documents.map(file => {
+          if (!mounted.has(documentId(file))) return null;
           const active = current === file && editing && visible;
           return <div key={JSON.stringify([file.project, file.path, file.revision])} className="dock-buffer" hidden={!editing || current !== file}>
             {isProjectDocument(file.path) ? <DocumentPreview path={file.path} /> : isImagePath(file.path) && !file.source
               ? <Picture {...file} onSource={() => update(file, { source: true })} />
               : <Suspense fallback={<p className="dock-empty">{uiText("ui.EditorPanel.loading")}</p>}>
-                <Editor fileName={file.name} filePath={file.path}
+                <Editor fileName={file.name} filePath={file.path} revealLine={file.revealLine}
                   dock={{ active, dirty: file.dirty, source: file.source, onDirty: dirty => update(file, { dirty }) }} />
               </Suspense>}
           </div>;

@@ -1,4 +1,6 @@
 vi.mock("../../../shared/windows-sandbox", () => ({ WINDOWS_SANDBOX_ENABLED: true }));
+const performanceMode = vi.hoisted(() => vi.fn(() => "full"));
+vi.mock("../store", () => ({ readPerformanceModeFast: performanceMode }));
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ prepare: vi.fn(), revoke: vi.fn(), adopt: vi.fn(), create: vi.fn() }));
 vi.mock("./manager", () => ({ prepareWindowsSessionSandbox: mocks.prepare }));
@@ -9,12 +11,20 @@ vi.mock("../permission/execution-context", async importOriginal => {
 });
 import { abandonWindowsDraftPrewarm, adoptWindowsDraftPrewarm, cancelAdoptedWindowsDrafts, cancelWindowsDraftPrewarm, commitWindowsDraftPrewarm, startWindowsDraftPrewarm } from "./windows-draft-prewarm";
 beforeEach(() => {
+  performanceMode.mockReturnValue("full");
   const win = Object.create(process); Object.defineProperty(win, "platform", { value: "win32" }); vi.stubGlobal("process", win);
   mocks.create.mockReset().mockReturnValue({ mode: "standard", workspaceRealPath: "work", runtimeRoot: "runtime", environment: {}, policyVersion: "2" });
   mocks.prepare.mockReset().mockResolvedValue(undefined); mocks.revoke.mockReset().mockResolvedValue(undefined); mocks.adopt.mockReset().mockReturnValue(true);
 });
 afterEach(() => vi.unstubAllGlobals());
 describe("draft session sandbox preparation", () => {
+  it.each(["lite", "balanced"])("%s 不在主进程分配预热实例", async mode => {
+    performanceMode.mockReturnValue(mode);
+    await startWindowsDraftPrewarm("low-memory", "token", "work");
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.prepare).not.toHaveBeenCalled();
+  });
+
   it("adopts a draft and ignores a late UI cleanup", async () => {
     let finish!: () => void; mocks.prepare.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
     const pending = startWindowsDraftPrewarm("tab-a", "token-a", "work");

@@ -77,6 +77,13 @@ async function script(session: AgentSession, code: string, id = "outer", signal 
 const echoCode = 'const r = await tools.mcp__echo__echo({text:"hello"}); text(r.content[0].text);';
 
 describe("Pi MCP host integration", () => {
+  it("allows a cold Playwright launch without changing unrelated or explicit timeouts", () => {
+    const pw = { type: "stdio" as const, command: "npx", args: ["--yes", "@playwright/mcp@0.0.85", "--headless"] };
+    expect(mcpConnectTimeout("browser", pw)).toBe(45_000);
+    expect(mcpConnectTimeout("browser", { ...pw, timeout: 1250 })).toBe(1250);
+    expect(mcpConnectTimeout("playwright", { ...pw, args: ["other"] })).toBe(8000);
+  });
+
   it("gives CodeGraph time to catch up while preserving explicit millisecond timeouts", () => {
     expect(mcpConnectTimeout("codegraph", { type: "stdio", command: "codegraph" })).toBe(30000);
     expect(mcpConnectTimeout("connection-test", { type: "stdio", command: "codegraph" })).toBe(30000);

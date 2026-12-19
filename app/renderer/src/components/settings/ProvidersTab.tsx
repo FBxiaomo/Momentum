@@ -86,28 +86,45 @@ function ContextThresholdSection(): JSX.Element {
   const id = useId();
   const threshold = useSettingsStore(state => state.contextThreshold);
   const setThreshold = useSettingsStore(state => state.setContextThreshold);
+  const automatic = useSettingsStore(state => state.autoCompactAtThreshold);
+  const setAutomatic = useSettingsStore(state => state.setAutoCompactAtThreshold);
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const options = [...new Set([60, 65, 70, 75, 80, threshold])].sort((one, two) => one - two);
+  const [failed, setFailed] = useState<"mode" | "threshold">();
+  const options = [...new Set([20, 25, 30, 40, 50, 60, 65, 70, 75, 80, 90, threshold])].sort((one, two) => one - two);
+  const save = async (field: "mode" | "threshold", apply: () => Promise<void>) => {
+    setSaving(true);
+    setFailed(undefined);
+    try { await apply(); }
+    catch { setFailed(field); }
+    finally { setSaving(false); }
+  };
   return (
-    <div className="settings-row">
-      <div className="settings-row-copy">
-        <label htmlFor={id} className="settings-row-label">{uiText("settings.contextThreshold")}</label>
-        <p id={`${id}-hint`} className="settings-row-description">{uiText("settings.contextThresholdHint")}</p>
+    <>
+      <div className="settings-row">
+        <div className="settings-row-copy">
+          <label htmlFor={id} className="settings-row-label">{uiText("settings.contextThreshold")}</label>
+          <p id={`${id}-hint`} className="settings-row-description">{uiText("settings.contextThresholdHint")}</p>
+        </div>
+        <div className="settings-row-control">
+          <Select id={id} block value={String(threshold)} disabled={saving} aria-describedby={`${id}-hint`}
+            options={options.map(value => ({ value: String(value), label: `${value}%` }))}
+            onChange={value => void save("threshold", () => setThreshold(Number(value)))} />
+          {failed === "threshold" && <p role="alert" className="mt-1 text-xs text-danger">{uiText("settings.saveFailed")}</p>}
+        </div>
       </div>
-      <div className="settings-row-control">
-        <Select id={id} block value={String(threshold)} disabled={saving} aria-describedby={`${id}-hint`}
-          options={options.map(value => ({ value: String(value), label: `${value}%` }))}
-          onChange={async value => {
-            setSaving(true);
-            setFailed(false);
-            try { await setThreshold(Number(value)); }
-            catch { setFailed(true); }
-            finally { setSaving(false); }
-          }} />
-        {failed && <p role="alert" className="mt-1 text-xs text-danger">{uiText("settings.saveFailed")}</p>}
+      <div className="settings-row">
+        <div className="settings-row-copy">
+          <label htmlFor={id + "-mode"} className="settings-row-label">{uiText("settings.compactMode")}</label>
+          <p id={id + "-mode-hint"} className="settings-row-description">{uiText("settings.compactModeHint")}</p>
+        </div>
+        <div className="settings-row-control">
+          <Select id={id + "-mode"} block value={automatic ? "auto" : "ask"} disabled={saving} aria-describedby={id + "-mode-hint"}
+            options={[{ value: "ask", label: uiText("settings.askToCompact") }, { value: "auto", label: uiText("settings.autoCompact") }]}
+            onChange={value => void save("mode", () => setAutomatic(value === "auto"))} />
+          {failed === "mode" && <p role="alert" className="mt-1 text-xs text-danger">{uiText("settings.saveFailed")}</p>}
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 

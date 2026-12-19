@@ -4,9 +4,42 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getSettingsManager } from "./pi-init";
+import { Store } from "./store";
+import { requestScope } from "./request-scheduler";
+import { shouldCompact } from "@earendil-works/pi-coding-agent";
 
 const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+
+it("applies opt-in compaction to the live model, respects native reserves and reverts to asking", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "momentum-compaction-"));
+  roots.push(root);
+  const agentDir = path.join(root, "agent");
+  fs.mkdirSync(agentDir);
+  const file = path.join(agentDir, "settings.json");
+  const contents = JSON.stringify({ compaction: { modelOverrides: { "p/special": { reserveTokens: 30000 } } } });
+  fs.writeFileSync(file, contents);
+  const store = new Store(root);
+  const manager = await getSettingsManager(root, agentDir, store);
+  const model = { id: "model", provider: "p", api: "openai-completions", contextWindow: 1000000 };
+  expect(manager.getCompactionSettings(model).reserveTokens).toBe(4096);
+  store.saveSettings({ ...store.getSettings(), contextThreshold: 25, autoCompactAtThreshold: true });
+  expect(new Store(root).getAutoCompactThreshold()).toBe(25);
+  const policy = manager.getCompactionSettings(model);
+  expect(shouldCompact(249999, model.contextWindow, policy)).toBe(false);
+  expect(shouldCompact(250000, model.contextWindow, policy)).toBe(true);
+  const smaller = { ...model, contextWindow: 32000 };
+  expect(manager.getCompactionSettings(smaller)).toMatchObject({ reserveTokens: 24001, keepRecentTokens: 2666 });
+  expect(manager.getCompactionSettings({ ...smaller, id: "special" } as typeof model).reserveTokens).toBe(30000);
+  const virtual = { ...model, api: "pi-virtual" };
+  expect(manager.getCompactionSettings(virtual).reserveTokens).toBe(4096);
+  requestScope.run({ priority: 0, routedModel: { contextWindow: 32000 } }, () => {
+    expect(manager.getCompactionSettings(virtual).reserveTokens).toBe(24001);
+  });
+  store.saveSettings({ ...store.getSettings(), autoCompactAtThreshold: false });
+  expect(manager.getCompactionSettings(model).reserveTokens).toBe(4096);
+  expect(fs.readFileSync(file, "utf8")).toBe(contents);
+});
 
 describe("Pi cache warming compatibility", () => {
   it.each([undefined, "off", "streaming", "idle"] as const)("limits global choice %s without writing settings", async (mode) => {

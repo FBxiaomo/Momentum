@@ -1,3 +1,5 @@
+export type RecoveryReason = "queue" | "sendingRequest" | "requestSent" | "waitingHeaders" | "waitingOutput" | "offline" | "network" | "rateLimit" | "server" | "connect" | "headers" | "firstOutput" | "timeout";
+
 export interface RequestPolicy {
   smart: boolean;
   rpm: number;

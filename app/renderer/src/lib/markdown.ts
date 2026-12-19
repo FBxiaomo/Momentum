@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
+import { markdownFileLink } from "./markdown-file-link";
 
 /**
  * markdown 渲染管线（聊天消息正文与编辑器预览共用）。
@@ -33,16 +34,73 @@ mdRenderer.link = ({ href, title, tokens }) => {
   return `<a href="${escapeHtmlAttr(safe)}" target="_blank" rel="noopener noreferrer"${titleAttr}>${text}</a>`;
 };
 
+const chatMdRenderer = new marked.Renderer();
+chatMdRenderer.link = function(token) {
+  const file = !safeHref(token.href) && markdownFileLink(token.href);
+  if (!file) return mdRenderer.link(token);
+  const path = escapeHtmlAttr(file.path);
+  const line = file.line === undefined ? "" : ' data-chat-file-line="' + file.line + '"';
+  const title = path + (file.line === undefined ? "" : ":" + file.line);
+  return '<a href="#" class="chat-file-link" data-chat-file-path="' + path + '"' + line
+    + ' title="' + title + '">' + this.parser.parseInline(token.tokens) + '</a>';
+};
+
+const MD_CACHE_MAX_ENTRIES = 200;
+const MD_CACHE_MAX_CHARS = 1_500_000;
+const MD_CACHE_ENTRY_LIMIT = 32_768;
+const mdCache = new Map<string, string>();
+let mdCacheChars = 0;
+
+function readMdCache(key: string): string | undefined {
+  const hit = mdCache.get(key);
+  if (hit === undefined) return undefined;
+  // 命中时刷新 LRU 顺序
+  mdCache.delete(key);
+  mdCache.set(key, hit);
+  return hit;
+}
+
+function writeMdCache(key: string, value: string): void {
+  const entryChars = key.length + value.length;
+  if (entryChars > MD_CACHE_ENTRY_LIMIT * 2) return;
+  const prev = mdCache.get(key);
+  if (prev !== undefined) {
+    mdCacheChars -= key.length + prev.length;
+    mdCache.delete(key);
+  }
+  while (mdCache.size >= MD_CACHE_MAX_ENTRIES || mdCacheChars + entryChars > MD_CACHE_MAX_CHARS) {
+    const oldestKey = mdCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestVal = mdCache.get(oldestKey) ?? "";
+    mdCacheChars -= oldestKey.length + oldestVal.length;
+    mdCache.delete(oldestKey);
+  }
+  mdCache.set(key, value);
+  mdCacheChars += entryChars;
+}
+
 /** markdown → 净化后的 HTML。marked 输出统一经 DOMPurify 净化——AI 输出/被读取的项目文件
  *  可含 <script>/<img onerror> 等载荷,直接进 dangerouslySetInnerHTML 会执行 */
-export function renderMarkdownToHtml(text: string, options?: { textOnly: boolean; links?: boolean }): string {
-  const html = marked.parse(text, { breaks: true, renderer: mdRenderer }) as string;
-  if (options?.textOnly) return DOMPurify.sanitize(html, {
-    ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "pre", "code", "ul", "ol", "li", "blockquote", "hr",
-      "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td", ...(options.links === false ? [] : ["a"])],
-    ALLOWED_ATTR: options.links === false ? [] : ["href", "target", "rel"], ALLOW_DATA_ATTR: false,
-  });
-  return DOMPurify.sanitize(html);
+export function renderMarkdownToHtml(text: string, options?: { textOnly?: boolean; links?: boolean; fileLinks?: boolean }): string {
+  const canCache = text.length <= MD_CACHE_ENTRY_LIMIT;
+  const cacheKey = canCache
+    ? `${options?.textOnly ? 1 : 0}${options?.links === false ? 0 : 1}${options?.fileLinks ? 1 : 0}:${text}`
+    : "";
+  if (canCache) {
+    const cached = readMdCache(cacheKey);
+    if (cached !== undefined) return cached;
+  }
+  const renderer = options?.fileLinks && !options.textOnly ? chatMdRenderer : mdRenderer;
+  const html = marked.parse(text, { breaks: true, renderer }) as string;
+  const sanitized = options?.textOnly
+    ? DOMPurify.sanitize(html, {
+        ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "pre", "code", "ul", "ol", "li", "blockquote", "hr",
+          "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td", ...(options.links === false ? [] : ["a"])],
+        ALLOWED_ATTR: options.links === false ? [] : ["href", "target", "rel"], ALLOW_DATA_ATTR: false,
+      })
+    : DOMPurify.sanitize(html);
+  if (canCache) writeMdCache(cacheKey, sanitized);
+  return sanitized;
 }
 
 /** markdown 正文容器 class（聊天消息正文与编辑器预览共用一套字号/行距/代码块样式）。

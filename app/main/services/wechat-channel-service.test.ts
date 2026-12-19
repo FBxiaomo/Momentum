@@ -5,6 +5,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { WechatChannelService, type WechatChannelDeps } from "./wechat-channel-service";
 import type { AgentService } from "./agent-service";
 import { appEventBus } from "./app-event-bus";
+import { ILinkClient } from "./wechat-ilink/client";
 
 /**
  * 微信通道 ↔ Agent 事件桥的集成测试。
@@ -86,6 +87,44 @@ describe("微信通道 Agent 回合事件桥", () => {
     if (prevHome === undefined) delete process.env.MOMENTUM_HOME;
     else process.env.MOMENTUM_HOME = prevHome;
     fs.rmSync(tempHome, { recursive: true, force: true });
+  });
+
+  it("keeps the polling deadline when the channel also supplies a stop signal", async () => {
+    const deadline = new AbortController();
+    const stop = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    try {
+      const client = new ILinkClient({ baseUrl: "https://x.example.invalid" });
+      const result = client.getUpdates("cursor", 35000, stop.signal);
+      expect(timeout).toHaveBeenCalledWith(35000);
+      deadline.abort(new DOMException("timeout", "TimeoutError"));
+      await expect(result).resolves.toMatchObject({ msgs: [], get_updates_buf: "cursor", localTimeout: true });
+      expect(stop.signal.aborted).toBe(false);
+      timeout.mockReturnValue(new AbortController().signal);
+      const stopped = client.getUpdates("cursor", 35000, stop.signal);
+      stop.abort();
+      await expect(stopped).rejects.toMatchObject({ name: "AbortError" });
+    } finally { timeout.mockRestore(); }
+  });
+
+  it("reports backoff and recovery after TLS resets without logging private error details", async () => {
+    const logError = vi.fn(), log = vi.fn();
+    const service = makeService(fakeAgentService(), { logError, log });
+    const reset = new TypeError("fetch failed", { cause: new Error("before secure TLS connection SECRET") });
+    vi.mocked(fetch).mockRejectedValueOnce(reset).mockRejectedValueOnce(reset).mockRejectedValueOnce(reset)
+      .mockRejectedValueOnce(new DOMException("normal long poll timeout", "TimeoutError"))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ret: 0, msgs: [] })));
+    await service.start({ accountId: "poll-test", token: "fake", baseUrl: "https://x.example.invalid", userId: "", savedAt: "" });
+    try {
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(logError).toHaveBeenCalledTimes(3);
+      expect(logError.mock.calls[2]?.[0]).toMatch(/TLS.*30 秒后自动重试/);
+      expect(logError.mock.calls.flat().join(" ")).not.toContain("SECRET");
+      expect(log).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(log).toHaveBeenCalledWith("微信轮询已恢复");
+      expect(service.getStatus().running).toBe(true);
+    } finally { await service.stop(); }
   });
 
   it("Squad 提醒只发给已确认的账号与私聊，不回退到其他联系人", async () => {

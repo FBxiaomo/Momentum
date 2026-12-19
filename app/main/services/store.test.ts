@@ -30,6 +30,50 @@ describe("Store 构造的按需加锁", () => {
   });
 });
 
+it("空闲巡检直接读取保存的性能档，能识别后续外部切档和无效档位", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-store-profile-")); dirs.push(dir);
+  const store = new Store(dir);
+  const file = path.join(dir, "em-settings.json");
+  store.saveSettings({ ...store.getSettings(), performanceMode: "lite" });
+  expect(store.getPerformanceMode()).toBe("lite");
+  const readSettings = vi.spyOn(store, "getSettings");
+  const saved = fs.readFileSync(file, "utf8");
+  for (const [mode, expected] of [["full", "full"], ["none", "auto"]]) {
+    fs.writeFileSync(file + ".new", saved.replace('"performanceMode": "lite"', '"performanceMode": "' + mode + '"'));
+    fs.renameSync(file + ".new", file);
+    expect(store.getPerformanceMode()).toBe(expected);
+  }
+  expect(readSettings).not.toHaveBeenCalled();
+});
+
+it("缓存命中不重复读取或序列化，返回的项目互相隔离并感知同大小外部替换", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-store-cache-")); dirs.push(dir);
+  const store = new Store(dir);
+  const file = path.join(dir, "projects.json");
+  const original = { id: "1", name: "alpha", path: dir, createdAt: "", lastOpenedAt: "", status: "setup" as const, description: "" };
+  store.saveProjects([original]);
+  const first = store.getProjects();
+  first[0].name = "changed";
+  const read = vi.spyOn(fs, "readFileSync");
+  const stringify = vi.spyOn(JSON, "stringify");
+  const hit = store.getProjects();
+  const serializations = stringify.mock.calls.length;
+  stringify.mockRestore();
+  expect(serializations).toBe(0);
+  expect(read).not.toHaveBeenCalled();
+  expect(hit).toEqual([original]);
+  hit[0].name = "another";
+  expect(store.getProjects()).toEqual([original]);
+  const replacement = path.join(dir, "replacement.json");
+  fs.writeFileSync(replacement, fs.readFileSync(file, "utf8").replace("alpha", "bravo"));
+  const timestamp = fs.statSync(file).mtime;
+  fs.utimesSync(replacement, timestamp, timestamp);
+  fs.renameSync(replacement, file);
+  expect(store.getProjects()[0].name).toBe("bravo");
+  store.saveProjects([]);
+  expect(store.getProjects()).toEqual([]);
+});
+
 describe("已下线功能残留的清理", () => {
   it("保存设置剔除废弃字段，未识别字段仍原样保留", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-store-obsolete-")); dirs.push(dir);

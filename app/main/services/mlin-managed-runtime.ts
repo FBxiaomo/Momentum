@@ -23,7 +23,7 @@ const decisionStatus: Record<MlinManagedDecision, MlinManagedStatus> = {
 
 export class MlinManagedRuntime {
   private db?: DatabaseSync;
-  private timer?: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setTimeout>;
   private generation = 0;
   private active = false;
   private pendingWake = false;
@@ -164,6 +164,7 @@ export class MlinManagedRuntime {
         const row = db.prepare("SELECT * FROM mlin_managed_runs WHERE id=? AND status='running'").get(id);
         if (row) this.move(db,this.entry(row),status,summary);
       });
+      this.wake();
     };
     // No await or user-controlled callback between the final validation and dispatch.
     try {
@@ -192,8 +193,33 @@ export class MlinManagedRuntime {
       });
     }
   }
-  private safePoll(): void {
-    try { this.poll(); } catch (error) { console.error("[mlin-managed] worker poll failed",error); }
+  private clearTimer(): void {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+  }
+  private pollAndSchedule(): void {
+    this.clearTimer();
+    if (!this.active) return;
+    let delay: number;
+    try {
+      this.poll();
+      if (!this.active) return;
+      // 同计划正在执行时由完成回调唤醒，避免就绪项反复触发轮询。
+      const next = this.open().prepare(`SELECT MIN(r.due_at) AS nextDue FROM mlin_managed_runs r
+        WHERE r.status='scheduled' OR (r.status='approved' AND NOT EXISTS (
+          SELECT 1 FROM mlin_managed_runs busy WHERE busy.schedule_id=r.schedule_id AND busy.status='running'
+        ))`).get();
+      if (typeof next?.nextDue !== "number") return;
+      delay = Math.max(0, Math.min(next.nextDue - this.now(), 2_147_000_000));
+    } catch (error) {
+      console.error("[mlin-managed] worker poll failed", error);
+      if (!this.active) return;
+      delay = 1000;
+    }
+    this.timer = setTimeout(() => this.pollAndSchedule(), delay);
+    this.timer.unref?.();
   }
   private wake(): void {
     if (!this.active || this.pendingWake) return;
@@ -202,7 +228,7 @@ export class MlinManagedRuntime {
     queueMicrotask(() => {
       if (!this.active || generation !== this.generation) return;
       this.pendingWake = false;
-      this.safePoll();
+      this.pollAndSchedule();
     });
   }
   start(): void {
@@ -215,16 +241,13 @@ export class MlinManagedRuntime {
     });
     this.active = true;
     this.generation++;
-    this.timer = setInterval(() => this.safePoll(),1000);
-    this.timer.unref?.();
     this.wake();
   }
   stop(): void {
     this.active = false;
     this.generation++;
     this.pendingWake = false;
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
+    this.clearTimer();
     this.db?.close();
     this.db = undefined;
   }

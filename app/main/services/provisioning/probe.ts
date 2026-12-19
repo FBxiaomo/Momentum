@@ -25,6 +25,7 @@ import { linuxSandboxProbeArgs } from "../sandbox/srt-linux";
 import { packagedSrtVersion, srtWinSpawn, windowsSandboxIssue } from "../sandbox/srt-win";
 import type { EnvItem, EnvItemId, EnvItemStatus, EnvReport } from "./types";
 import { sanitizeInheritedEnvironment } from "../permission/env-sanitizer";
+import { waitForUserEnv } from "../../utils/user-path";
 
 /** 探测/安装子进程都用一个干净且不携带宿主凭据的环境（见文件头三条铁律） */
 export function cleanEnv(): NodeJS.ProcessEnv {
@@ -218,6 +219,7 @@ export async function probeEnvironment(
   // 检查某项，别漏了这个分支。
 
   if (platform === "linux") {
+    await waitForUserEnv();
     const installer = resolveInstaller({ id: distro.id, idLike: distro.idLike ?? [] });
     // 一键通道的**唯一前提**：机器上真有能弹系统授权的 pkexec（见 plan.ts 的 resolvePkexec）。
     // 没有它就只给手工命令——否则按钮点了必失败，还把"缺 polkit"误报成"权限不够"。

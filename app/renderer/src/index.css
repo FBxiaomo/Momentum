@@ -210,6 +210,10 @@ html[data-chat-width="wide"] .main-area {
   --color-accent-border-light: color-mix(in oklab, var(--color-accent) 10%, transparent);
   --color-accent-border-strong: color-mix(in oklab, var(--color-accent) 30%, transparent);
 
+  /* 回到底部气泡「运动中」(思考/执行)的引力波渐变:只用于渐变箭头与半圆光弧,不铺面 */
+  --color-wave-from: #c25982;
+  --color-wave-to: #8566db;
+
   /* ── Semantic ────────────────────── */
   --color-success: #17a34a;
   --color-success-bg: #f0fdf4;
@@ -413,6 +417,10 @@ html[data-chat-width="wide"] .main-area {
   --color-accent-subtle: color-mix(in oklab, #a78bfa 7%, transparent);
   --color-accent-high: color-mix(in oklab, #a78bfa 24%, transparent);
   --color-accent-border-strong: #493f66;
+
+  /* 回到底部气泡「运动中」的引力波渐变(暗色降一档亮度) */
+  --color-wave-from: #c8799a;
+  --color-wave-to: #a78bfa;
 
   /* ── Semantic — 仅 success 保留绿 ── */
   --color-success: #22c55e;
@@ -3495,7 +3503,9 @@ select.input {
 }
 
 /* 新消息气泡:悬浮在输入卡片上方居中(anchor 容器 bottom:100% = 卡片顶部上方)。
-   busy 中=圆形箭头图标(常驻);输出结束=「新消息」胶囊带箭头 */
+   三态(data-state):idle 静止=圆形箭头;running 运动中(思考/执行)=圆形箭头+引力波光弧;
+   unread 新消息=胶囊带箭头。三态之间全部渐变过渡(色彩/光弧走 effects,胶囊与微浮走 spatial),
+   循环只在 running 时播放;悬停即收敛。 */
 .new-msg-bubble {
   position: absolute;
   left: 50%;
@@ -3513,21 +3523,106 @@ select.input {
      胶囊浮在输入卡片上方 12px,与宿主不紧贴,暗色下二者虽同为 #1c1c1c 仍可由投影分开 */
   box-shadow: var(--shadow-md);
   cursor: pointer;
-  z-index: var(--z-index-float);
+  /* 低于输入卡片容器(Tailwind z-10):出现时气泡蹲在卡片后面,上行才从卡片上沿冒出来;
+     仍高于消息区与底部遮罩(z-1) */
+  z-index: 9;
+  /* 出现/收起的 scale 从底边生长(从卡片里长出来),不动 translateX(-50%) 居中 */
+  transform-origin: 50% 100%;
+  interpolate-size: allow-keywords; /* 「新消息」文字宽度 0 ⇄ auto 能插值，胶囊舒展才能走弹簧 */
   transition:
     background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
-    transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+    transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    gap var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    padding var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    border-radius var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
 }
-/* 圆圈箭头(回底部/流式中):内边距与胶囊垂直同步,两形态高度一致 */
+/* 圆圈箭头(静止/运动中):内边距与胶囊垂直同步,两形态高度一致 */
 .new-msg-bubble--icon {
   padding: 6px;
+  gap: 0;
   border-radius: 50%;
 }
+/* 「新消息」文字:静止/运动时宽度收为 0,新消息时按文字实际宽度舒展开 */
+.new-msg-bubble-label {
+  flex: none;
+  width: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  transition:
+    width var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default),
+    opacity var(--md-spring-effects-default-dur) var(--md-spring-effects-default);
+}
+.new-msg-bubble--icon .new-msg-bubble-label {
+  width: 0;
+  opacity: 0;
+  transition:
+    width var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default),
+    opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+/* 箭头:底箭头用 currentColor;运动中叠一层同形同位置的红紫渐变箭头。
+   上下微浮由 ChatPanel 用 WAAPI 驱动(离开运动态要从当前偏移缓出回中,不能用 CSS animation 硬撤) */
+.new-msg-bubble-arrow {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.new-msg-bubble-arrow svg { position: absolute; inset: 0; display: block; }
+.new-msg-bubble-arrow-accent {
+  opacity: 0;
+  transition: opacity var(--md-spring-effects-slow-dur) var(--md-spring-effects-slow);
+}
+.new-msg-bubble[data-state="running"] .new-msg-bubble-arrow-accent { opacity: 1; }
+
+/* 引力波:以按钮中心为圆心的半圆弧(只露下半圆),随半径放大淡出;信封 opacity 负责进出渐变 */
+.new-msg-bubble-wave {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--md-spring-effects-slow-dur) var(--md-spring-effects-slow);
+}
+.new-msg-bubble[data-state="running"] .new-msg-bubble-wave { opacity: 1; }
+.new-msg-bubble-wave svg {
+  display: block;
+  width: 56px;
+  height: 56px;
+  opacity: 0;
+  transform-origin: 50% 50%;
+  /* 只在 running 时播放;一停就停在当前帧,由信封 opacity 渐出收尾,不硬切 */
+  /* motion-allow: continuous loop */
+  animation: new-msg-gravity-wave 1.8s var(--md-spring-effects-slow) infinite paused;
+}
+.new-msg-bubble[data-state="running"] .new-msg-bubble-wave svg { animation-play-state: running; }
+/* 悬停即稳:指针落在按钮上准备点击时,光弧收敛不再打扰 */
+.new-msg-bubble:hover .new-msg-bubble-wave { opacity: 0; }
+/* 悬停时滞住光弧相位,移开后从原相位继续 */
+.new-msg-bubble:hover .new-msg-bubble-wave svg { animation-play-state: paused; }
+
 .new-msg-bubble:hover {
   background: var(--color-surface-hover);
 }
 .new-msg-bubble:active {
   transform: translateX(-50%) scale(0.95);
+}
+/* 回底后正在缩回卡片:这 180ms 内不再接指针,避免半途中被点 */
+.new-msg-bubble[data-leaving] {
+  pointer-events: none;
+}
+
+@keyframes new-msg-gravity-wave {
+  0% { opacity: 0; transform: scale(1); }
+  10% { opacity: 0.45; }
+  100% { opacity: 0; transform: scale(1.48); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .new-msg-bubble-wave { display: none; }
+  .new-msg-bubble-arrow-accent { transition: none; }
 }
 
 /* 暗色模式下 prose Markdown 渲染：覆盖 typography 默认深色字体 */
@@ -3777,3 +3872,38 @@ body:has(:is([class*="z-dialog"], [class*="z-modal"]):not([class*="pointer-event
 .voice-input-shortcuts { display: flex; align-items: center; gap: 0.4rem; color: var(--color-text-secondary); }
 .voice-input-shortcuts kbd { padding: 1px 4px; border-radius: var(--radius-sm); background: var(--color-surface-hover); }
 .voice-input-trigger[data-recording="true"] { color: var(--color-danger); }
+
+/* ── 性能档位自适应降级（与 data-perf-tier 联动，严格零字面量时长）── */
+:root[data-perf-tier="balanced"] .momentum-hero-ambient--violet,
+:root[data-perf-tier="balanced"] .momentum-hero-ambient--rose,
+:root[data-perf-tier="balanced"] .momentum-hero-bloom {
+  animation: none;
+  filter: none;
+}
+
+:root[data-perf-tier="lite"] {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+}
+:root[data-perf-tier="lite"] * {
+  backdrop-filter: none;
+  will-change: auto;
+}
+:root[data-perf-tier="lite"] .chat-top-blur-mask::before {
+  backdrop-filter: none;
+  background: var(--color-content);
+}
+:root[data-perf-tier="lite"] .momentum-hero-ambient--violet,
+:root[data-perf-tier="lite"] .momentum-hero-ambient--rose,
+:root[data-perf-tier="lite"] .momentum-hero-bloom,
+:root[data-perf-tier="lite"] .momentum-hero-orbit,
+:root[data-perf-tier="lite"] .splash-glow::before,
+:root[data-perf-tier="lite"] .status-glyph-shimmer,
+:root[data-perf-tier="lite"] .composer-glow::before,
+:root[data-perf-tier="lite"] .effort-slider-max-ring,
+:root[data-perf-tier="lite"] .new-msg-bubble-wave,
+:root[data-perf-tier="lite"] .environment-progress::after,
+:root[data-perf-tier="lite"] .run-title-scroll,
+:root[data-perf-tier="lite"] .sb-project-name:hover .sb-project-name-inner {
+  animation: none;
+  filter: none;
+}

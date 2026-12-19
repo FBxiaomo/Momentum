@@ -45,6 +45,13 @@ interface TabState {
   openSession: (sessionId: string, title?: string, projectId?: string, projectPath?: string) => void;
 }
 
+// 只供自动清理查询，显式关页仍按原有流程处理。面板卸载时移除，不能写入标签备份。
+const retentionChecks = new Map<string, () => boolean>();
+export function registerTabRetention(id: string, check: () => boolean): () => void {
+  retentionChecks.set(id, check);
+  return () => { if (retentionChecks.get(id) === check) retentionChecks.delete(id); };
+}
+
 let nextTabIdx = 0;
 
 function genId(): string {
@@ -135,13 +142,14 @@ export const useTabStore = create<TabState>()(
         for (const tab of tabs) {
           const isRunningChat = tab.type === "chat" && !!tab.sessionId && runningSessions.has(tab.sessionId);
           const belongsToTarget = !!targetProjectId && tab.projectId === targetProjectId;
-          if (tab.isMlin || tab.type === "squad" || isRunningChat || belongsToTarget) {
+          if (tab.isMlin || tab.type === "squad" || isRunningChat || belongsToTarget || tab.dirty || retentionChecks.get(tab.id)?.()) {
             kept.push(tab);
           } else if (tab.sessionId) {
             useChatStore.getState().evictSession(tab.sessionId);
           }
         }
-        const targetTab = kept.find((t) => !!targetProjectId && t.projectId === targetProjectId && !t.isMlin);
+        const targetTab = kept.find(t => t.id === get().activeTabId && t.projectId === targetProjectId && !t.isMlin)
+          ?? kept.find((t) => !!targetProjectId && t.projectId === targetProjectId && !t.isMlin);
         set({
           tabs: kept,
           activeTabId: targetTab?.id ?? null,
@@ -157,6 +165,7 @@ export const useTabStore = create<TabState>()(
       })),
 
       setSessionRunning: (sessionId, running) => set((s) => {
+        if (s.runningSessions.has(sessionId) === running) return s;
         const next = new Set(s.runningSessions);
         if (running) next.add(sessionId);
         else next.delete(sessionId);
@@ -167,7 +176,7 @@ export const useTabStore = create<TabState>()(
 
       closeEmptyTab: (targetProjectId) => {
         const empty = get().tabs.find((t) =>
-          t.type === "chat" && !t.sessionId && !t.isMlin
+          t.type === "chat" && !t.sessionId && !t.isMlin && !retentionChecks.get(t.id)?.()
           && (!targetProjectId || !t.projectId || t.projectId === targetProjectId),
         );
         // suppressDefaultTab:联动清理(切真实会话)时关闭空 tab,不触发默认页补建
@@ -208,17 +217,40 @@ export const useTabStore = create<TabState>()(
   )
 );
 
-// 同步到主进程备份（macOS 合盖 GPU 恢复时可靠恢复）
+/** 本地存储先于订阅恢复，首次也要向主进程登记。仅本地为空时才加载窗口备份。 */
+export async function restoreWorkspaceTabs(): Promise<void> {
+  if (useTabStore.getState().tabs.length) {
+    syncWorkspaceTabs(useTabStore.getState());
+    return;
+  }
+  if (!isFreshWindow()) {
+    try {
+      const backup = await window.electronAPI?.tab?.restore?.();
+      if (backup?.tabs?.length && !useTabStore.getState().tabs.length) {
+        const tabs = backup.tabs as Tab[];
+        const selected = tabs.find(t => t.id === backup.activeTabId) ?? tabs[0];
+        // 一次提交，避免逐个激活后台标签，或用不完整的列表覆盖主进程备份。
+        useTabStore.setState({ tabs, activeTabId: selected?.id ?? null });
+      }
+    } catch (error) { console.warn("[tabs] 恢复标签备份失败", error); }
+  }
+  if (!useTabStore.getState().tabs.length) {
+    useTabStore.getState().openTab({ id: `new-${Date.now()}`, type: "chat", title: uiText("ui.App.newSession"), titleKey: "ui.App.newSession" });
+  }
+}
+
 let synced = false;
-useTabStore.subscribe((state, previous) => {
-  if (state.tabs === previous.tabs && state.activeTabId === previous.activeTabId) return;
+function syncWorkspaceTabs(state: TabState): void {
+  if (typeof window === "undefined" || /^#\/mlin(?:[/?]|$)/.test(window.location?.hash ?? "")) return;
   // 首次渲染空状态不同步（会覆盖主进程的旧备份），等 App 恢复或用户开 tab 后同步
   if (!synced && state.tabs.length === 0) return;
   synced = true;
-  try {
-    window.electronAPI?.tab?.save?.({
-      tabs: state.tabs.map((t) => ({ id: t.id, type: t.type, title: t.title, titleKey: t.titleKey, filePath: t.filePath, sessionId: t.sessionId, isDesigner: t.isDesigner, isMlin: t.isMlin, projectId: t.projectId, projectPath: t.projectPath, mdView: t.mdView })),
-      activeTabId: state.activeTabId,
-    });
-  } catch { /* ignore */ }
+  window.electronAPI?.tab?.save?.({
+    tabs: state.tabs.map((t) => ({ id: t.id, type: t.type, title: t.title, titleKey: t.titleKey, filePath: t.filePath, sessionId: t.sessionId, isDesigner: t.isDesigner, isMlin: t.isMlin, projectId: t.projectId, projectPath: t.projectPath, mdView: t.mdView })),
+    activeTabId: state.activeTabId,
+  })?.catch(error => console.warn("[tabs] 同步标签备份失败", error));
+}
+
+useTabStore.subscribe((state, previous) => {
+  if (state.tabs !== previous.tabs || state.activeTabId !== previous.activeTabId) syncWorkspaceTabs(state);
 });

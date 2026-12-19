@@ -32,6 +32,7 @@ export class UsageStats {
             total: stats.tokens.total + sub.input + sub.output + sub.cacheRead + sub.cacheWrite,
           },
           contextUsage: stats.contextUsage,
+          lastModelRequest: chat.lastModelRequest,
           contextComposition: estimateContextComposition(chat.session.systemPrompt ?? "", chat.session.messages ?? []),
         };
       } catch { /* fall through to disk read */ }

@@ -65,7 +65,7 @@ it("preserves the actual two-turn model prefix when MCP instructions arrive betw
   expect(getCurrentSystemPrompt(requests[1]!)).toContain("mcp__echo");
   expect(getCurrentSystemPrompt(requests[1]!)).not.toContain("Untrusted server instruction");
   expect(getCurrentTools(requests[1]!)).toEqual(getCurrentTools(requests[0]!));
-  expect(requests[1]!.slice(0, -1).filter(message => message.role === "user")).toHaveLength(2);
+  expect(requests[1]!.filter(message => message.role === "user")).toHaveLength(2);
 }, 15000);
 
 it("delivers deferred server instructions as untrusted paged search results without enabling codemode", async () => {

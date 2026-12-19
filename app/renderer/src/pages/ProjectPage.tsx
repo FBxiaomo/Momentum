@@ -9,20 +9,19 @@ import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { Sidebar } from "../components/Sidebar";
 import { TabBar } from "../components/TabBar";
-import { ChatPanel } from "../components/ChatPanel";
+import { WorkspaceChatPanel } from "../components/ChatPanel";
 import { openSquad, useSquad } from "../components/squad/state";
 import { DelegateDialog } from "../components/squad/DelegateDialog";
 import { SquadNotice } from "../components/squad/SquadNotice";
-import { ImageViewer } from "../components/ImageViewer";
 import { shouldRememberProject } from "@shared/project-window";
-import { SettingsDialog, type SettingsTab } from "../components/SettingsDialog";
-import { MlinSettingsModal } from "../components/mlin/MlinSettingsModal";
+import type { SettingsTab } from "../components/SettingsDialog";
 import type { MlinStatus } from "@shared/mlin";
-import { NewProjectDialog } from "../components/NewProjectDialog";
+import { isImagePath } from "@shared/image-files";
 import { confirmDialog } from "../components/ui/ConfirmDialog";
 import { Modal } from "../components/ui/Modal";
 import { toast } from "../components/ui/Toast";
 import { useProcessStore } from "../stores/process-store";
+import { useMountedEditors } from "../lib/use-mounted-editors";
 import { useTabStore } from "../stores/tab-store";
 import { sessionListActions } from "../stores/session-list-actions";
 import { setSessionNaming } from "../components/SessionAutoNameItem";
@@ -40,14 +39,18 @@ const EditorPanel = React.lazy(() =>
   import("../components/EditorPanel").then((mod) => ({ default: mod.EditorPanel })),
 );
 const SquadPage = React.lazy(() => import("../components/squad/SquadPage"));
-
-// Restoring a workspace should not instantiate a Monaco model for every file.
-// Once opened, retain the model, undo stack and unsaved edits until tab close.
-function RestoredEditor({ active, filePath, fileName }: { active: boolean; filePath?: string; fileName: string }) {
-  const [opened, setOpened] = useState(active);
-  useLayoutEffect(() => { if (active) setOpened(true); }, [active]);
-  return active || opened ? <EditorPanel filePath={filePath} fileName={fileName} /> : null;
-}
+const SettingsDialog = React.lazy(() =>
+  import("../components/SettingsDialog").then((mod) => ({ default: mod.SettingsDialog })),
+);
+const NewProjectDialog = React.lazy(() =>
+  import("../components/NewProjectDialog").then((mod) => ({ default: mod.NewProjectDialog })),
+);
+const MlinSettingsModal = React.lazy(() =>
+  import("../components/mlin/MlinSettingsModal").then((mod) => ({ default: mod.MlinSettingsModal })),
+);
+const ImageViewer = React.lazy(() =>
+  import("../components/ImageViewer").then((mod) => ({ default: mod.ImageViewer })),
+);
 
 export function ProjectPage(): JSX.Element {
   const locale = useUiLocale();
@@ -175,6 +178,7 @@ export function ProjectPage(): JSX.Element {
 
   const tabs = useTabStore((s) => s.tabs);
   const activeTabId = useTabStore((s) => s.activeTabId);
+  const mountedEditors = useMountedEditors(tabs.filter(tab => tab.type === "file"), activeTabId);
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   const activeChatProjectId = activeTab?.type === "chat" && !activeTab.isMlin
     ? activeTab.projectId ?? projectId ?? null
@@ -327,7 +331,8 @@ export function ProjectPage(): JSX.Element {
               });
             }
           } else {
-            const existingForProject = tabStore.tabs.find((t) => t.projectId === projectId && !t.isMlin);
+            const existingForProject = tabStore.tabs.find(t => t.id === tabStore.activeTabId && t.projectId === projectId)
+              ?? tabStore.tabs.find((t) => t.projectId === projectId && !t.isMlin);
             if (existingForProject) {
               tabStore.setActiveTab(existingForProject.id);
             } else {
@@ -392,6 +397,10 @@ export function ProjectPage(): JSX.Element {
       ? path : projectPath.replace(/[\\/]$/, "") + "/" + path;
     dock.current.open("files", { path: resolved, name });
   }, [toolsAvailable, projectPath]);
+  const handleInlineFileClick = useCallback((path: string, name: string, line?: number) => {
+    if (isImagePath(path)) void useViewerStore.getState().openImageFile(path);
+    else dock.current?.open("files", { path, name, line });
+  }, []);
 
   useLayoutEffect(() => {
     if (!toolsAvailable) { setDockOpen(false); return; }
@@ -737,7 +746,7 @@ export function ProjectPage(): JSX.Element {
             return (
               <div key={tab.id} className="md-workspace-pane absolute inset-0 flex flex-col" data-workspace-tab={tab.id} inert={!isActive} aria-hidden={!isActive}>
                 {tab.isMlin && isActive && <><MlinApprovalNotice /><SquadNotice /></>}
-                <div className="relative flex-1 min-h-0"><ChatPanel
+                <div className="relative flex-1 min-h-0"><WorkspaceChatPanel
                   historyAction={isActive ? dockTrigger : undefined}
                   active={isActive} isMlinChat={!!tab.isMlin} mlinPopout={!!tab.isMlin} mlinName={mlinStatus?.config.name}
                   projectPath={tab.projectPath ?? projectPath}
@@ -769,6 +778,7 @@ export function ProjectPage(): JSX.Element {
                     sessionListActions.touch(current?.projectId ?? projectId, current?.sessionId);
                   }}
                   onOpenFile={tab.isMlin ? undefined : handleFileClick}
+                  onOpenInlineFile={!tab.isMlin && toolsAvailable ? handleInlineFileClick : undefined}
                   onDropDirectory={(dir) => { void openDroppedDirectory(dir); }}
                 /></div>
               </div>
@@ -781,7 +791,7 @@ export function ProjectPage(): JSX.Element {
                 <div className={isActive && dockTrigger ? "absolute inset-x-0 bottom-0 top-10" : "absolute inset-0"}>
                 {/* 编辑器 chunk 加载期间留白（不是空态提示）：首次打开文件才有一次几十 ms 的空白 */}
                 <React.Suspense fallback={<div className="absolute inset-0" />}>
-                  <RestoredEditor active={isActive} filePath={tab.filePath} fileName={tab.title} />
+                  {mountedEditors.has(tab.id) && <EditorPanel filePath={tab.filePath} fileName={tab.title} />}
                 </React.Suspense>
                 </div>
               </div>
@@ -852,7 +862,7 @@ export function ProjectPage(): JSX.Element {
         <div className="project-split">
         <div className="project-chat-column" data-project-tools={toolsAvailable || undefined}>
 
-        {/* tab 内容全部保持挂载、按 activeTabId 切显隐(不卸载)：卸载会丢会话/编辑器的组件内状态(输入框草稿、滚动位置) */}
+        {/* 标签身份保持稳定，由聊天面板和文件编辑器分别管理空闲回收。 */}
         <div className="workspace-surface md-shared-axis-viewport flex-1 min-h-0" ref={tabViewport}>
           {renderTabContent()}
           {/* 空项目引导：三行文案分三级（见 index.css .creation-welcome），按钮独立成第四行。
@@ -886,63 +896,75 @@ export function ProjectPage(): JSX.Element {
       </main>
 
       {delegation && <DelegateDialog request={delegation} />}
-      <MlinSettingsModal
-        open={mlinSettingsOpen}
-        status={mlinStatus}
-        apiUnavailable={mlinApiUnavailable}
-        onClose={() => setMlinSettingsOpen(false)}
-        onStatusUpdated={setMlinStatus}
-        onResetPrimarySession={() => void handleResetMlinPrimary()}
-      />
+      {mlinSettingsOpen && (
+        <React.Suspense fallback={null}>
+          <MlinSettingsModal
+            open={mlinSettingsOpen}
+            status={mlinStatus}
+            apiUnavailable={mlinApiUnavailable}
+            onClose={() => setMlinSettingsOpen(false)}
+            onStatusUpdated={setMlinStatus}
+            onResetPrimarySession={() => void handleResetMlinPrimary()}
+          />
+        </React.Suspense>
+      )}
 
-      <SettingsDialog
-        open={showSettings}
-        onClose={() => { setShowSettings(false); setEnvironmentTarget(undefined); setSettingsTab(undefined); }}
-        initialTab={settingsTab}
-        environmentTarget={environmentTarget}
-        projectId={projectId}
-        projectPath={projectPath}
-        onAddProject={() => { setShowSettings(false); setShowNewProject(true); }}
-        onRelocateProject={(id) => { setShowSettings(false); void handleRelocate(id); }}
-        onProjectNameChanged={(id,name) => {
-          if (id === projectId) {
-            setProjectName(name);
-            if (projectExists) document.title = `${name} — Momentum`;
-          }
-          setSessionRefreshKey((value) => value+1);
-        }}
-        onDeleteProject={(deletedId) => {
-          const tabStore = useTabStore.getState();
-          for (const tab of tabStore.tabs) {
-            if (tab.projectId === deletedId) tabStore.closeTab(tab.id, true);
-          }
-          // 只在自己打开的项目被删时换项目；删列表里的其他项目不打断当前会话
-          if (deletedId !== projectId) return;
-          const { tabs, activeTabId } = useTabStore.getState();
-          const current = tabs.find(tab => tab.id === activeTabId);
-          if (current?.type === "chat" && current.projectId && current.projectId !== deletedId) {
-            const query = current.sessionId ? `?session=${encodeURIComponent(current.sessionId)}` : "";
-            navigate(`/project/${current.projectId}${query}`);
-            return;
-          }
-          void window.electronAPI.project.list().then((list) => {
-            if (list[0]) navigate(`/project/${list[0].id}`);
-            else navigate("/");
-          }).catch(() => navigate("/"));
-        }}
-      />
+      {showSettings && (
+        <React.Suspense fallback={null}>
+          <SettingsDialog
+            open={showSettings}
+            onClose={() => { setShowSettings(false); setEnvironmentTarget(undefined); setSettingsTab(undefined); }}
+            initialTab={settingsTab}
+            environmentTarget={environmentTarget}
+            projectId={projectId}
+            projectPath={projectPath}
+            onAddProject={() => { setShowSettings(false); setShowNewProject(true); }}
+            onRelocateProject={(id) => { setShowSettings(false); void handleRelocate(id); }}
+            onProjectNameChanged={(id,name) => {
+              if (id === projectId) {
+                setProjectName(name);
+                if (projectExists) document.title = `${name} — Momentum`;
+              }
+              setSessionRefreshKey((value) => value+1);
+            }}
+            onDeleteProject={(deletedId) => {
+              const tabStore = useTabStore.getState();
+              for (const tab of tabStore.tabs) {
+                if (tab.projectId === deletedId) tabStore.closeTab(tab.id, true);
+              }
+              // 只在自己打开的项目被删时换项目；删列表里的其他项目不打断当前会话
+              if (deletedId !== projectId) return;
+              const { tabs, activeTabId } = useTabStore.getState();
+              const current = tabs.find(tab => tab.id === activeTabId);
+              if (current?.type === "chat" && current.projectId && current.projectId !== deletedId) {
+                const query = current.sessionId ? `?session=${encodeURIComponent(current.sessionId)}` : "";
+                navigate(`/project/${current.projectId}${query}`);
+                return;
+              }
+              void window.electronAPI.project.list().then((list) => {
+                if (list[0]) navigate(`/project/${list[0].id}`);
+                else navigate("/");
+              }).catch(() => navigate("/"));
+            }}
+          />
+        </React.Suspense>
+      )}
 
       {/* 图片查看器：聊天文件链接 / 文件树图片 / 附件缩略图共用（状态在 viewer-store） */}
-      <ImageViewer
-        view={viewerImage}
-        onClose={closeViewer}
-        // 看源码：关掉查看器，按原路径在编辑器 tab 打开（仅 svg 会给出这个入口）
-        onOpenSource={(path) => {
-          closeViewer();
-          if (showTools) dock.current?.open("files", { path, name: baseName(path), source: true });
-          else openTab({ id: "", type: "file", title: baseName(path), filePath: path });
-        }}
-      />
+      {viewerImage && (
+        <React.Suspense fallback={null}>
+          <ImageViewer
+            view={viewerImage}
+            onClose={closeViewer}
+            // 看源码：关掉查看器，按原路径在编辑器 tab 打开（仅 svg 会给出这个入口）
+            onOpenSource={(path) => {
+              closeViewer();
+              if (showTools) dock.current?.open("files", { path, name: baseName(path), source: true });
+              else openTab({ id: "", type: "file", title: baseName(path), filePath: path });
+            }}
+          />
+        </React.Suspense>
+      )}
 
       {/* Rename Project Dialog */}
       {showRenameDialog && (
@@ -1157,22 +1179,24 @@ export function ProjectPage(): JSX.Element {
       )}
 
       {showNewProject && (
-        <NewProjectDialog
-          onClose={() => setShowNewProject(false)}
-          onCreated={(project, sessionId) => {
-            setShowNewProject(false);
-            if (projectId && projectId !== project.id) {
-              setWindowChoiceTarget({ id: project.id, sid: sessionId, init: !!sessionId });
-            } else {
-              const params = new URLSearchParams();
-              if (sessionId) {
-                params.set("session", sessionId);
-                params.set("init", "1");
+        <React.Suspense fallback={null}>
+          <NewProjectDialog
+            onClose={() => setShowNewProject(false)}
+            onCreated={(project, sessionId) => {
+              setShowNewProject(false);
+              if (projectId && projectId !== project.id) {
+                setWindowChoiceTarget({ id: project.id, sid: sessionId, init: !!sessionId });
+              } else {
+                const params = new URLSearchParams();
+                if (sessionId) {
+                  params.set("session", sessionId);
+                  params.set("init", "1");
+                }
+                navigate(`/project/${project.id}${sessionId ? `?${params.toString()}` : ""}`);
               }
-              navigate(`/project/${project.id}${sessionId ? `?${params.toString()}` : ""}`);
-            }
-          }}
-        />
+            }}
+          />
+        </React.Suspense>
       )}
     </div>
     </ProjectFileContext.Provider>

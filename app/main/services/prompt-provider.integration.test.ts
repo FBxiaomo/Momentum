@@ -123,8 +123,8 @@ it("restores the current run's settings when overflow compaction drops the previ
   await session.prompt("SECOND");
   expect(requests).toHaveLength(3);
   expect(JSON.stringify(requests[2].messages)).toContain("OVERFLOW_FIXTURE_SUMMARY");
-  expect(JSON.stringify(requests[2].messages.at(-2))).toContain("NAME_AT_START");
+  expect(JSON.stringify(requests[2].messages.at(-1))).toContain("NAME_AT_START");
   expect(JSON.stringify(requests[2].messages)).not.toContain("NAME_FOR_NEXT_RUN");
   await session.prompt("THIRD");
-  expect(JSON.stringify(requests[3].messages.at(-2))).toContain("NAME_FOR_NEXT_RUN");
+  expect(JSON.stringify(requests[3].messages.at(-1))).toContain("NAME_FOR_NEXT_RUN");
 }, 20_000);

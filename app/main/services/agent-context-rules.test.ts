@@ -11,6 +11,7 @@ describe("public delivery responsibility", () => {
     const after = withAgentDeliveryRules(before);
     expect(after).toContain(before);
     expect(after.split(AGENT_DELIVERY_RULES)).toHaveLength(2);
+    expect(after).toContain("[独立 GLB 模型](public/models/xingya.glb)");
   });
   it("provides the task contract without adding a fixed main-role identity or expression style", () => {
     const after = withAgentDeliveryRules("TASK_ONLY", "task");

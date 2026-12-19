@@ -4,10 +4,13 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./App";
 import { initTheme } from "./stores/theme-store";
+import { applyPerformanceTier } from "./stores/settings-store";
 import "./index.css";
 
 // Apply stored theme before first paint to avoid flash
 initTheme();
+// Apply resolved performance tier before first paint to avoid visual flash
+applyPerformanceTier(window.electronAPI?.performanceProfile?.tier ?? "full");
 
 // 平台标记：Windows 无红绿灯/系统标题栏，用于压缩拖拽区高度
 document.documentElement.dataset.platform = window.electronAPI?.platform || "darwin";

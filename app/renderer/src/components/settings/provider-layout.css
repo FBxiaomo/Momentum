@@ -119,6 +119,12 @@
 .policy-body { display: grid; gap: 10px; padding: 2px 12px 12px; grid-template-columns: minmax(0, 1fr); }
 .policy-body > button { justify-self: end; }
 .policy-body .catalog-note { margin-top: -5px; }
+.policy-mode-value { display: inline-flex; align-items: center; gap: 10px; }
+.policy-mode-value strong { color: var(--md-primary); font-size: var(--text-11); }
+.policy-advanced-toggle { display: inline-flex; align-items: center; gap: 5px; justify-self: start !important; color: var(--color-text-secondary); font-size: var(--text-11); }
+.policy-advanced-toggle svg { transition: transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast); }
+.policy-advanced-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.policy-advanced { display: grid; gap: 10px; padding-top: 2px; }
 .policy-body .provider-number { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .policy-body .provider-number-controls { width: 148px; max-width: 100%; margin-inline-start: auto; }
 .policy-slider strong { color: var(--md-primary); font-variant-numeric: tabular-nums; }

@@ -12,7 +12,7 @@ const EVALUATOR_AGENT_PROMPT = getPromptDefaults().templates.find(item => item.i
  * ① override 纯替换：Mint 身份在、Pi 默认身份句不在——若有人改回「并存」或拼入 Pi 身份句即红
  * ② [系统消息] 前缀协议：systemMessage() 产物必须带前缀——Pi convertToLlm 按 user 透传 content，
  *    模型侧看不到 customType，识别全靠前缀（prompts.ts 注释自述的脆弱点）
- * ③ PERMISSION_RULES_PROMPT 锚定三档与运行时边界的产品语义。
+ * ③ PERMISSION_RULES_PROMPT 锚定绝对禁区与运行时边界的语义，且不把档位说明写进提示词。
  */
 import { describe, it, expect } from "vitest";
 import { systemMessage,
@@ -21,7 +21,7 @@ import { systemMessage,
   buildDirectCreatePrompt,
   buildFeatureRecommendPrompt } from "../../shared/prompts";
 import { getAgentDeliveryRules } from "./agent-context-rules";
-import { MLIN_PERMISSION_RULES_PROMPT, PERMISSION_RULES_PROMPT } from "./prompt-sections";
+import { PERMISSION_RULES_PROMPT } from "./prompt-sections";
 
 const ALL_KINDS: SystemMessageKind[] = [
   "delegation",
@@ -82,34 +82,18 @@ describe("[系统消息] 前缀协议", () => {
 });
 
 describe("权限段产品语义", () => {
-  it("三档、共同核心底线与运行时执行均有说明", () => {
-    for (const phrase of ["标准模式", "完全访问", "系统核心", "高度敏感凭据", "运行时安全边界", "不要尝试绕过"]) {
+  it("只写绝对禁区与通用边界，不写各档说明", () => {
+    for (const phrase of ["绝对禁止", "系统核心", "高度敏感凭据", "运行时判定", "不要尝试绕过"]) {
       expect(PERMISSION_RULES_PROMPT).toContain(phrase);
     }
-  });
-  it("完全访问明确包含普通用户目录，标准模式明确包含开发资源", () => {
-    for (const phrase of ["桌面", "文档", "下载", "依赖缓存", "工具链", "SDK", "临时目录"]) {
-      expect(PERMISSION_RULES_PROMPT).toContain(phrase);
+    // 档位由运行时拦截和工具结果告知，提示词不再枚举只读/标准/自动审查/完全访问。
+    for (const phrase of ["只读模式", "标准模式", "自动审查模式", "完全访问"]) {
+      expect(PERMISSION_RULES_PROMPT).not.toContain(phrase);
     }
   });
   it("不再把 /tmp 或普通用户目录描述为绝对禁区", () => {
     expect(PERMISSION_RULES_PROMPT).not.toContain("/tmp");
     expect(PERMISSION_RULES_PROMPT).not.toContain("用户目录写入");
-  });
-  // 2026-09-17：三档定案为 **只读 / 标准 / 完全访问**；甲方案把标准档**改回套沙盒**（默认档保留内核边界），
-  // 并补齐网络白名单与精确豁免。提示词必须说清这几条，否则模型会把"边界"当"故障"，反复换写法重试。
-  it("说清三档、边界来自执行前判定与系统沙盒，且只读档的代价已写明", () => {
-    expect(PERMISSION_RULES_PROMPT).toContain("只读模式");
-    expect(PERMISSION_RULES_PROMPT).toContain("执行前判定");
-    expect(PERMISSION_RULES_PROMPT).toContain("用宿主真实环境执行");
-    expect(PERMISSION_RULES_PROMPT).toContain("Playwright");
-    // 只读档的定义要写明"不执行"，且必须点出联网工具一并停用（否则模型会以为 web_fetch 还能用）
-    expect(PERMISSION_RULES_PROMPT).toContain("读自由");
-    expect(PERMISSION_RULES_PROMPT).toContain("web_fetch");
-    // 标准档：内核边界 + 网络白名单 + 沙盒违规注解的解读方式
-    expect(PERMISSION_RULES_PROMPT).toContain("系统级沙盒");
-    expect(PERMISSION_RULES_PROMPT).toContain("域名白名单");
-    expect(PERMISSION_RULES_PROMPT).toContain("sandbox_violations");
   });
 });
 
@@ -131,9 +115,9 @@ describe("shared and role-specific constraints", () => {
     const { getMlinWorkspaceDir } = await import("./mlin-service");
     const prompt = buildSystemPrompt(getMlinWorkspaceDir());
     vi.unstubAllEnvs();
-    expect(prompt).toContain(MLIN_PERMISSION_RULES_PROMPT);
-    for (const phrase of ["桌面端", "微信 ClawBot", "精炼", "高度敏感凭据", "系统核心", "域名白名单", "自动审查"]) expect(prompt).toContain(phrase);
-    for (const phrase of ["是否 Git 仓库", "Playwright", "gcloud", "依赖缓存"]) expect(prompt).not.toContain(phrase);
+    expect(prompt).toContain(PERMISSION_RULES_PROMPT);
+    for (const phrase of ["桌面端", "微信 ClawBot", "精炼", "高度敏感凭据", "系统核心"]) expect(prompt).toContain(phrase);
+    for (const phrase of ["是否 Git 仓库", "Playwright", "gcloud", "依赖缓存", "自动审查"]) expect(prompt).not.toContain(phrase);
   });
 
   it("keeps visual craft and guidance separate from project-specific resource instructions", () => {
@@ -145,27 +129,4 @@ describe("shared and role-specific constraints", () => {
     const guidance = modes.find(m => m.id === "domain-guidance")!.prompt;
     for (const phrase of ["轻量邀请", "渐进", "先评估", "对照交付目标", "止损", "判断处境"]) expect(guidance).toContain(phrase);
   });
-});
-
-it("matches the runtime read-only tool and memory action boundaries", async () => {
-  const { readonlyDenyReason } = await import("./permission/agent-permission-service");
-  for (const prompt of [PERMISSION_RULES_PROMPT, MLIN_PERMISSION_RULES_PROMPT]) {
-    const line = prompt.split("\n").find(value => value.startsWith("- 只读模式"))!;
-    for (const name of ["read", "ls", "other_sessions", "list_issues", "list_agents", "read_agent_log", "ask_user", "yield"]) {
-      expect(readonlyDenyReason(name)).toBeNull();
-      expect(line.split("；")[0].split("提供的 ")[1].split("、")).toContain(name);
-    }
-    for (const name of ["memory", "experience"]) {
-      expect(line).toContain(name);
-      for (const action of ["search", "read", "read_summary"]) {
-        expect(readonlyDenyReason(name, { action })).toBeNull();
-        expect(line).toContain(action);
-      }
-      expect(readonlyDenyReason(name, { action: "save" })).not.toBeNull();
-    }
-    for (const name of ["grep", "find", "glob", "web_fetch", "web_search", "describe_image", "bash", "task", "unknown"]) {
-      expect(readonlyDenyReason(name)).not.toBeNull();
-    }
-    expect(line).toContain("其余默认拒绝");
-  }
 });

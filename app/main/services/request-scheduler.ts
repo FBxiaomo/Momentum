@@ -1,19 +1,25 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { RequestPolicy } from "../../shared/request-policy";
+import type { RecoveryReason, RequestPolicy } from "../../shared/request-policy";
 import type { TurnMetrics } from "./performance-metrics";
+import type { Api, Model } from "@earendil-works/pi-ai";
 
 export interface RecoveryUpdate {
   attempt: number;
   maxAttempts: number;
   delayMs: number;
+  reason?: RecoveryReason;
+  elapsedSeconds?: number;
   finished?: boolean;
   success?: boolean;
 }
 export const requestScope = new AsyncLocalStorage<{
   priority: number;
   metrics?: TurnMetrics;
+  routedModel?: Pick<Model<Api>, "contextWindow" | "inputLimits">;
   signal?: AbortSignal;
   onRetry?: () => void;
+  // Only a foreground chat with a Stop button may outlive the provider retry budget during an outage.
+  reconnectOnDisconnect?: boolean;
   // 已预留预算的请求按单次派发计量。排队后需在真正外发前重验授权。
   singleAttempt?: boolean;
   // 调用方可进一步收紧供应商的重试次数，不能扩大供应商的限制。
@@ -44,32 +50,66 @@ export function pause(ms: number, signal: AbortSignal) {
   });
 }
 
-interface Ticket { priority: number; since: number }
+interface Ticket { priority: number; since: number; modelKey: string }
 export type Outcome = "ok" | "throttle" | "transient" | "neutral";
+export type AdmissionWaitReason = "queue" | "cooldown";
+export type FailureScope = "model" | "account";
 
-/** All sessions using this provider share rolling admission, cooldown and one half-open probe. */
+interface HealthState {
+  failures: number;
+  cooldown: number;
+  probe: boolean;
+  pacing: number;
+  next: number;
+  openUntil: number;
+  capacity: number;
+}
+
+const AUTO_START_CONCURRENCY = 3;
+const AUTO_MAX_CONCURRENCY = 12;
+const newHealth = (): HealthState => ({
+  failures: 0, cooldown: 0, probe: false, pacing: 0, next: 0, openUntil: 0,
+  capacity: AUTO_START_CONCURRENCY,
+});
+
+/** All sessions using this provider share rolling admission and RPM, while model health stays isolated. */
 export class ProviderQueue {
   private active = 0;
+  private activeLow = 0;
   private waiting = new Set<Ticket>();
   private starts: number[] = [];
-  private failures = 0;
-  private cooldown = 0;
-  private probe = false;
-  private pacing = 0;
-  private next = 0;
-  private openUntil = 0;
-  private capacity = Infinity;
+  private accountCooldown = 0;
+  private account = newHealth();
+  private models = new Map<string, HealthState>();
 
-  retryDelay(policy: RequestPolicy) {
+  retryDelay(policy: RequestPolicy, modelKey = "") {
     const now = Date.now();
-    return Math.max(0, this.readyAt(policy, now) - now);
+    return Math.max(0, this.readyAt(policy, now, this.state(modelKey)) - now);
   }
 
-  private readyAt(policy: RequestPolicy, now: number) {
+  private state(modelKey: string): HealthState {
+    if (!modelKey) return this.account;
+    const current = this.models.get(modelKey);
+    if (current) return current;
+    const created = newHealth();
+    this.models.set(modelKey, created);
+    return created;
+  }
+
+  private limit(policy: RequestPolicy, state: HealthState) {
+    if (!policy.smart) return policy.concurrency;
+    // Keep explicit low caps useful for legacy configurations. The default value
+    // of 3 is the auto starting point and can grow toward the scheduler ceiling.
+    const ceiling = policy.concurrency < AUTO_START_CONCURRENCY ? policy.concurrency : AUTO_MAX_CONCURRENCY;
+    return Math.max(1, Math.min(ceiling, this.account.capacity, state.capacity));
+  }
+
+  private readyAt(policy: RequestPolicy, now: number, state: HealthState) {
     while (this.starts.length && this.starts[0]! <= now - 60_000) this.starts.shift();
     const limited = policy.rpm && this.starts.length >= policy.rpm
       ? this.starts[this.starts.length - policy.rpm]! + 60_000 : 0;
-    return Math.max(limited, this.cooldown, policy.smart ? Math.max(this.openUntil, this.next) : 0);
+    return Math.max(limited, this.accountCooldown, state.cooldown,
+      policy.smart ? Math.max(state.openUntil, state.next) : 0);
   }
 
   private first(now: number) {
@@ -83,54 +123,79 @@ export class ProviderQueue {
   }
 
   async enter(policy: RequestPolicy, priority: number, deadline: number, signal: AbortSignal,
-    waiting: (ms: number) => void): Promise<() => void> {
-    const ticket = { since: Date.now(), priority };
+    waiting: (ms: number, reason: AdmissionWaitReason) => void, modelKey = ""): Promise<() => void> {
+    const ticket = { since: Date.now(), priority, modelKey };
+    let yieldedForFairness = false;
     this.waiting.add(ticket);
     try {
       for (;;) {
         signal.throwIfAborted();
         const now = Date.now();
-        const ready = this.readyAt(policy, now);
-        if (ready > deadline) throw new Error("Too many requests");
-        if (now > deadline) throw new Error("Request recovery timeout");
-        const probing = policy.smart && this.failures >= 4;
-        const capacity = policy.smart ? Math.min(policy.concurrency, this.capacity) : policy.concurrency;
-        if (ready <= now && this.active < capacity && !this.probe && this.first(now) === ticket) {
+        const state = this.state(modelKey);
+        const ready = this.readyAt(policy, now, state);
+        if (ready > deadline || now > deadline) throw new Error("本地排队超时，尚未发送请求");
+        const probing = policy.smart && state.failures >= 4;
+        const capacity = this.limit(policy, state);
+        const lowPriority = priority >= 2;
+        // 为主对话保留一个并发名额。没有前台请求时它会空闲，前台请求一到即可立即插队。
+        const lowLimit = capacity > 1 ? capacity - 1 : 1;
+        const canUseSlot = !lowPriority || this.activeLow < lowLimit;
+        // Give a foreground request created in the same turn a chance to join
+        // before the first background ticket is admitted.
+        if (lowPriority && !yieldedForFairness && this.active === 0 && this.waiting.size === 1) {
+          yieldedForFairness = true;
+          // A microtask yields to other requests created in the same call stack
+          // without making an otherwise idle background request depend on timers.
+          await Promise.resolve();
+          continue;
+        }
+        if (ready <= now && this.active < capacity && canUseSlot && !state.probe && this.first(now) === ticket) {
           this.active++;
           this.starts.push(now);
-          if (probing) this.probe = true;
-          if (policy.smart) this.next = now + this.pacing;
+          if (lowPriority) this.activeLow++;
+          if (probing) state.probe = true;
+          if (policy.smart) state.next = now + state.pacing;
           return () => {
             this.active--;
-            if (probing) this.probe = false;
+            if (lowPriority) this.activeLow--;
+            if (probing) state.probe = false;
           };
         }
-        if (now >= deadline) throw new Error("Request recovery timeout");
-        waiting(Math.max(0, ready - now));
+        if (now >= deadline) throw new Error("本地排队超时，尚未发送请求");
+        waiting(Math.max(0, ready - now), ready > now ? "cooldown" : "queue");
         await pause(Math.min(deadline - now, ready > now ? Math.min(ready - now, 500) : 100), signal);
       }
     } finally { this.waiting.delete(ticket); }
   }
 
-  record(policy: RequestPolicy, outcome: Outcome, serverDelay = 0) {
+  record(policy: RequestPolicy, outcome: Outcome, serverDelay = 0, modelKey = "", scope: FailureScope = "account") {
     const now = Date.now();
-    if (serverDelay > 0) this.cooldown = Math.max(this.cooldown, now + serverDelay);
+    const state = scope === "account" ? this.account : this.state(modelKey);
+    if (serverDelay > 0) {
+      if (scope === "account") this.accountCooldown = Math.max(this.accountCooldown, now + serverDelay);
+      else state.cooldown = Math.max(state.cooldown, now + serverDelay);
+    }
     if (!policy.smart || outcome === "neutral") return;
     if (outcome === "ok") {
-      if (this.openUntil > now) return;
-      this.failures = 0;
-      this.capacity = this.capacity + 1 >= policy.concurrency ? Infinity : this.capacity + 1;
-      this.pacing = this.pacing > 250 ? Math.round(this.pacing * .85) : 0;
+      if (state.openUntil > now) return;
+      state.failures = 0;
+      state.capacity = Math.min(AUTO_MAX_CONCURRENCY, state.capacity + 1);
+      state.pacing = state.pacing > 250 ? Math.round(state.pacing * .85) : 0;
+      // A successful model request also confirms the shared account path.
+      if (scope === "model") {
+        this.account.failures = 0;
+        this.account.capacity = Math.min(AUTO_MAX_CONCURRENCY, this.account.capacity + 1);
+      }
       return;
     }
-    this.failures++;
-    if (this.failures >= 2) this.capacity = 1;
-    if (this.failures >= 4) this.openUntil = now + 10_000;
+    state.failures++;
+    state.capacity = Math.max(1, Math.floor(state.capacity / 2));
+    if (state.failures >= 4) state.openUntil = now + 10_000;
     if (outcome === "throttle") {
       // A single rejection gives little information about the sustained request rate.
       const observed = this.starts.length >= 6 ? Math.ceil(60_000 / this.starts.length) : 1000;
-      this.pacing = Math.min(10000, Math.max(1000, observed, this.pacing * 1.5));
-      this.next = now + (serverDelay || Math.min(15000, 1000 * 2 ** (this.failures - 1)));
+      state.pacing = Math.min(10000, Math.max(1000, observed, state.pacing * 1.5));
+      state.next = now + (serverDelay || Math.min(15000, 1000 * 2 ** (state.failures - 1)));
     }
   }
 }

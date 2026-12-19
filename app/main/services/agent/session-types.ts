@@ -3,6 +3,7 @@ import path from "node:path";
 import { emHome } from "../../utils/paths";
 import type { PiChatEvent } from "../event-bridge";
 import type { AgentSession } from "../pi-sdk";
+import type { LastModelRequest } from "../../../shared/context-composition";
 
 export interface ActiveRun {
   runId: string;
@@ -14,6 +15,8 @@ export interface ActiveRun {
 }
 
 export interface ActiveChat {
+  /** 最近一次创建、流事件或回合收尾的时间，随会话实例释放。 */
+  lastActiveAt?: number;
   waitingForUser?: boolean;
   chatId: string;
   /** 对外 sessionId（Pi 真实 ID；前端迁移/权限/统计都用它） */
@@ -44,6 +47,7 @@ export interface ActiveChat {
   compactCount: number;
   /** 本次激活后的首个 API usage 已记录（只记数量，不记录提示词和参数内容）。 */
   firstUsageLogged?: boolean;
+  lastModelRequest?: LastModelRequest;
 }
 
 /** 记录各 session 的 agent 类型 */

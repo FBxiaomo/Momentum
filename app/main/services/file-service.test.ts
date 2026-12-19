@@ -247,6 +247,38 @@ describe("readTree", () => {
     expect(src.children!.map((n) => n.name).sort()).toEqual(["deep", "main.ts"]);
   });
 
+  it("多层目录共享 8 个读取名额，返回顺序和截断位置不受完成先后影响", async () => {
+    for (let i = 0; i < 4; i++) {
+      for (let j = 0; j < 5; j++) touch(`sub/d${i}/child${j}/item.txt`);
+    }
+    const io: { readdir: (dir: string, options: { withFileTypes: true }) => Promise<fs.Dirent[]> } = fs.promises;
+    const read = io.readdir;
+    let peak = 0, active = 0;
+    vi.spyOn(io, "readdir").mockImplementation(async (dir, options) => {
+      peak = Math.max(peak, ++active);
+      try {
+        await new Promise(resolve => setTimeout(resolve, dir.endsWith("0") ? 8 : 1));
+        return (await read(dir, options)).sort((a, b) => a.name.localeCompare(b.name));
+      } finally { active--; }
+    });
+    const tree = await svc.readTree(tmp, sub);
+    expect(peak).toBe(8);
+    expect(tree.truncated).toBe(false);
+    expect(tree.nodes.map(n => n.name)).toEqual(["d0", "d1", "d2", "d3"]);
+    expect(tree.nodes.flatMap(n => n.children?.flatMap(c => c.children))).toHaveLength(20);
+    const limited = await svc.readTree(tmp, sub, 3, 6);
+    expect(limited.truncated).toBe(true);
+    expect(limited.nodes.map(n => n.children?.map(c => c.name))).toEqual([["child0", "child1"], [], [], []]);
+  });
+
+  it("预算正好耗尽时，仍有可遍历的子目录才算截断", async () => {
+    touch("sub/child/leaf.txt");
+    expect((await svc.readTree(tmp, sub, 2, 1)).truncated).toBe(true);
+    expect((await svc.readTree(tmp, sub, 2, 0)).truncated).toBe(true);
+    expect((await svc.readTree(tmp, sub, 1, 1)).truncated).toBe(false);
+    expect((await svc.readTree(tmp, sub, 2, 2)).truncated).toBe(false);
+  });
+
   it("碰到节点上限就停并报 truncated，不返回一棵巨型树", async () => {
     for (let i = 0; i < 10; i += 1) touch(`f${i}.txt`);
     // 上限参数化只为此：真限 5000 要造 5001 个文件，慢且没测到更多东西

@@ -83,10 +83,12 @@ it("cancels a manual addition without inserting a blank model", async () => {
 it("keeps policy controls collapsed by default and saves manual limits independently of retries", async () => {
   expect(host.querySelector(".policy-body")).toBeNull();
   await click(".policy-heading");
+  expect(host.querySelectorAll(".policy-body [role=slider]")).toHaveLength(0);
+  await click(".policy-body [role=switch]");
+  await click(".policy-advanced-toggle");
   expect(host.querySelectorAll(".policy-body [role=slider]")).toHaveLength(3);
   type(".policy-body input", "40");
-  await click(".policy-body [role=switch]");
-  await click(".policy-body .policy-slider + div [role=switch]");
+  await click(".policy-advanced .policy-row [role=switch]");
   expect(host.querySelectorAll(".policy-body [role=slider]")).toHaveLength(1);
   await click(".policy-heading");
   await act(async () => { await form.current!.save(); });
@@ -97,6 +99,7 @@ it("keeps policy controls collapsed by default and saves manual limits independe
 
 it("steps the request limit from automatic, restores automatic at zero and respects the maximum", async () => {
   await click(".policy-heading");
+  await click(".policy-advanced-toggle");
   const input = host.querySelector<HTMLInputElement>(".policy-body input")!;
   const controls = ".policy-body .provider-number-controls";
   const up = controls + " button:first-of-type";

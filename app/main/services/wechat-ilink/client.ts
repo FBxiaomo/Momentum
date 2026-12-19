@@ -100,12 +100,13 @@ function randomWechatUin(): string {
 /** 错误分类，仅用于日志，不参与控制流。 */
 export function classifyFetchError(error: unknown): "dns" | "tcp" | "tls" | "timeout" | "unknown" {
   if (error instanceof Error && error.name === "AbortError") return "timeout";
-  const cause = (error as { cause?: unknown }).cause;
+  const cause = (error as { cause?: unknown } | null)?.cause;
   const code = String((cause as { code?: string })?.code ?? "");
   const text = `${String(cause ?? error ?? "")} ${code}`;
   if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(text)) return "dns";
   if (/ECONNREFUSED|UND_ERR_CONNECT_TIMEOUT|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH/i.test(text)) return "tcp";
-  if (/UND_ERR_SOCKET|SSL|TLS|CERT|UNABLE_TO_VERIFY|DEPTH_ZERO/i.test(text)) return "tls";
+  if (/SSL|TLS|CERT|UNABLE_TO_VERIFY|DEPTH_ZERO/i.test(text)) return "tls";
+  if (/ECONNRESET|UND_ERR_SOCKET|EPIPE/i.test(text)) return "tcp";
   return "unknown";
 }
 
@@ -190,7 +191,7 @@ export class ILinkClient {
       method: "POST",
       headers: this.postHeaders(),
       body,
-      signal: signal ?? AbortSignal.timeout(timeoutMs),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
     return this.readJson<T>(response, endpoint);
   }
@@ -208,19 +209,19 @@ export class ILinkClient {
    * 长轮询收消息。
    *
    * 客户端超时（35s 内无新消息）是**正常控制流**：返回空 batch 并原样带回游标，
-   * 调用方无需区分。外部 abort（停止通道）则抛错，由调用方决定退出。
+   * 本地超时不能证明服务已恢复。外部 abort（停止通道）则抛错，由调用方决定退出。
    */
   async getUpdates<T extends { ret?: number; msgs?: unknown[]; get_updates_buf?: string }>(
     syncBuf: string,
     timeoutMs = LONG_POLL_TIMEOUT_MS,
     signal?: AbortSignal,
-  ): Promise<T> {
+  ): Promise<T & { localTimeout?: boolean }> {
     try {
       return await this.post<T>("ilink/bot/getupdates", { get_updates_buf: syncBuf }, timeoutMs, signal);
     } catch (error) {
       if (signal?.aborted) throw error;
       if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
-        return { ret: 0, msgs: [], get_updates_buf: syncBuf } as unknown as T;
+        return { ret: 0, msgs: [], get_updates_buf: syncBuf, localTimeout: true } as unknown as T & { localTimeout: true };
       }
       throw error;
     }

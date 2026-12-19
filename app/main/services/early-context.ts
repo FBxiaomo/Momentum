@@ -1,6 +1,9 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
-const foldableTools = new Set(["read", "powershell", "bash", "grep", "find", "ls"]);
+export const foldableTools = new Set(["read", "powershell", "bash", "grep", "find", "ls"]);
+
+// A soft working set, independent of the model's actual input and output limits.
+export const workingWindow = (window: number) => Math.min(window, Math.sqrt(window * 128000));
 
 // Pi estimates four UTF-16 code units per token. Account for multi-byte text
 // (especially CJK) without serializing the entire conversation.
@@ -39,18 +42,37 @@ export function foldEarlyContext(
   let projected: AgentMessage[] | undefined;
   let tokens = 0;
   // Scale sublinearly above 128k so a 1M model needn't wait for 450k tokens.
-  const threshold = 0.45 * Math.min(window, Math.sqrt(window * 128000));
+  const threshold = 0.45 * workingWindow(window);
   const tokensOf = (message: AgentMessage) => estimate(message) + textAdjustment(message);
   let lastStop = 0;
   let eligibleEnd = 0;
   let cursor = 0;
+  let batchTokens = 0;
+  let batchResults = 0;
+  let batchEnd = 0;
   for (let i = 0; i < messages.length; i++) {
     const message = messages[i];
-    tokens += tokensOf(message);
+    const cost = tokensOf(message);
+    tokens += cost;
+    if (message.role === "toolResult" && foldableTools.has(message.toolName.toLowerCase())) {
+      batchTokens += cost;
+      batchResults++;
+    }
+    // A single user turn can run for hours without a stop. Only advance at a
+    // subsequent tool invocation, retaining the most recent complete batch.
+    // Derive cut points from the prefix, never from a sliding last-N window.
+    if (message.role === "assistant" && message.stopReason === "toolUse" &&
+        batchResults >= 2 && batchTokens >= threshold / 3) {
+      eligibleEnd = Math.max(eligibleEnd, batchEnd);
+      batchEnd = i;
+      batchTokens = batchResults = 0;
+    }
     if (message.role === "assistant" && message.stopReason === "stop" &&
         !message.content.some(block => block.type === "toolCall")) {
-      eligibleEnd = lastStop;
+      eligibleEnd = Math.max(eligibleEnd, lastStop);
       lastStop = i + 1;
+      batchTokens = batchResults = 0;
+      batchEnd = lastStop;
     }
     if (tokens < threshold || eligibleEnd <= cursor) continue;
 

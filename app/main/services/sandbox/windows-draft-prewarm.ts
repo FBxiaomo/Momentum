@@ -1,5 +1,8 @@
+import os from "node:os";
 import { bindExecutionOwner, createExecutionContext } from "../permission/execution-context";
 import { WINDOWS_SANDBOX_ENABLED } from "../../../shared/windows-sandbox";
+import { resolvePerformanceProfile } from "../../../shared/performance-profile";
+import { readPerformanceModeFast } from "../store";
 import { prepareWindowsSessionSandbox } from "./manager";
 import { adoptWindowsWorker, revokeWindowsExecutionOwners } from "./windows-execution-manager";
 
@@ -21,6 +24,8 @@ export function windowsDraftKey(windowId: number, tabId: string): string { retur
 /** One draft per window/tab. The caller validates the project and current permission mode. */
 export function startWindowsDraftPrewarm(key: string, token: string, cwd: string, onTimeout?: () => void): Promise<void> {
   if (process.platform !== "win32" || !WINDOWS_SANDBOX_ENABLED) return Promise.resolve();
+  // 低/均衡内存档跳过编辑草稿期的投机预热，避免提前 fork 沙盒 worker 占满物理内存。
+  if (!resolvePerformanceProfile(readPerformanceModeFast(), os.totalmem()).prewarmWindowsDraft) return Promise.resolve();
   if (!acceptingDrafts) return Promise.reject(new Error("应用正在退出，不能准备沙盒"));
   const previous = drafts.get(key);
   if (previous?.adopted) return previous.pending;

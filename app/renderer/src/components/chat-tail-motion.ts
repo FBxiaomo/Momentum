@@ -1,3 +1,9 @@
+// Separate thresholds keep small scroll corrections from toggling the button.
+export function showTailButton(el: Pick<HTMLElement, "scrollHeight" | "clientHeight" | "scrollTop">, visible: boolean) {
+  const gap = el.scrollHeight - el.clientHeight - Math.max(0, el.scrollTop);
+  return el.clientHeight > 0 && (visible ? gap > 24 : gap >= 96);
+}
+
 export interface ChatTailDriver {
   frame(next: (time: number) => void): number;
   cancel(frame: number): void;

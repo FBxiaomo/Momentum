@@ -1,6 +1,5 @@
-import { continuationContext } from "./continuation-context";
 import { usesRequestScheduler } from "./request-recovery";
-import { foldEarlyContext } from "./early-context";
+import { projectModelContext } from "./model-context";
 /**
  * Pi 单会话封装 — create/resume/prompt/steer/abort/dispose
  *
@@ -42,7 +41,6 @@ import { mergeIntoPiSkills } from "./skill-service";
 import { discoverAvailableExtensions, recordPiExtensionError, recordPiExtensionStats } from "./pi-extension-service";
 import { createPiExtensionUi } from "./pi-extension-ui";
 import { normalizePermissionMode } from "./permission/execution-context";
-import { withCurrentPermissionMode } from "./permission/prompt-context";
 import { requestScope } from "./request-scheduler";
 import { elapsed } from "./performance-metrics";
 import { bindPermissionTools, syncPermissionTools } from "./permission/tool-availability";
@@ -139,7 +137,7 @@ async function buildSession(
   opts: PiSessionOptions,
   sessionManager: SessionManager,
 ): Promise<AgentSession> {
-  const settingsMgr = await getSettingsManager(opts.cwd, opts.agentDir);
+  const settingsMgr = await getSettingsManager(opts.cwd, opts.agentDir, opts.store);
   const modelRuntime = await getModelRuntime(opts.store);
   // The physical stream owns retries. Never restart the agent loop or replay tools.
   // A settings reload replaces applied overrides. Keep this session-local rule across reloads.
@@ -360,8 +358,11 @@ async function buildSession(
     const started = metrics ? performance.now() : 0;
     try {
       const context = transformContext ? await transformContext(messages, signal) : messages;
-      const projected = foldEarlyContext(continuationContext(context), session.model?.contextWindow, sdk.estimateTokens);
-      return withCurrentPermissionMode(projected, liveMode());
+      const model = session.model;
+      const limits = model?.api === "pi-virtual" ? requestScope.getStore()?.routedModel ?? model : model;
+      const projection = projectModelContext(context, limits, sdk.estimateTokens);
+      if (metrics) metrics.projection = projection.stats;
+      return projection.messages;
     } finally {
       if (metrics) metrics.contextTransformMs = (metrics.contextTransformMs ?? 0) + elapsed(started);
     }

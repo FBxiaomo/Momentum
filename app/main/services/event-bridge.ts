@@ -63,9 +63,11 @@ export interface PiChatEvent {
   title?: string;
   /** 重试态阶段(retry_state 事件):start = 进入退避等待;end = 重试链结束(成功/最终失败/被取消) */
   retryPhase?: "start" | "end";
+  retryReason?: import("../../shared/request-policy").RecoveryReason;
+  retryElapsedSeconds?: number;
   /** 第几次重连，0 表示首次请求正在排队 */
   retryAttempt?: number;
-  /** 当前供应商的重试上限 */
+  /** 当前供应商的重试上限，断网持续重连时为 0 */
   retryMaxAttempts?: number;
   /** 距下一次尝试的剩余毫秒数，0 表示没有倒计时 */
   retryDelayMs?: number;

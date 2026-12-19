@@ -98,7 +98,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
   const [providerInfo, setProviderInfo] = useState<{ name: string; baseUrl?: string; apis: string[] } | null>(null);
   // 连通测试(只探端点,0 token):自定义与内置共用同一入口
   const [testing, setTesting] = useState(false);
-  const [probeResult, setProbe] = useState<{ url: string; ok: boolean; detail: string } | null>(null);
+  const [probeResult, setProbe] = useState<{ url: string; ok: boolean; detail: string; route?: "direct" | "proxy" } | null>(null);
   // 官方目录外的自添加模型。string = 仅 ID 条目(参数未声明,需在模型管理区补填);
   // 对象 = 带显式参数声明(窗口/输出必填)。自定义供应商的模型清单也存这里。
   const [extraModels, setExtraModels] = useState<Array<string | ExtraModelCapability>>(() => {
@@ -224,7 +224,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
     setProbe(null);
     try {
       const r = await window.electronAPI.settings.testProvider({ baseUrl: url });
-      setProbe({ url, ok: r.reachability.ok, detail: r.reachability.detail });
+      setProbe({ url, ok: r.reachability.ok, detail: r.reachability.detail, route: r.reachability.route });
     } catch (e) {
       setProbe({ url, ok: false, detail: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -363,6 +363,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
         {probe?.detail && (
           <p role={probe.ok ? "status" : "alert"} className={`text-xs mt-1.5 break-words ${probe.ok ? "text-success" : "text-danger"}`}>
             {probe.ok ? uiText("ui.ProviderSettings.connected", { v0: appText(probe.detail) }) : uiText("ui.ProviderSettings.connectionFailed", { v0: appText(probe.detail) })}
+            {probe.route && " · " + uiText(probe.route === "proxy" ? "ui.ProviderSettings.routeProxy" : "ui.ProviderSettings.routeDirect")}
           </p>
         )}
       </div>

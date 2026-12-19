@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useTabStore } from "./tab-store";
+import { registerTabRetention, restoreWorkspaceTabs, useTabStore } from "./tab-store";
 
 describe("cross-project concurrent sessions in tab-store", () => {
   beforeEach(() => {
@@ -9,6 +9,44 @@ describe("cross-project concurrent sessions in tab-store", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("一次恢复备份并登记当前项，本地已有标签时也登记且不被备份覆盖", async () => {
+    const tabs = ["background", "current"].map(id => ({ id, type: "chat", title: id, sessionId: id }));
+    const restore = vi.fn(async () => ({ tabs, activeTabId: "current" }));
+    const save = vi.fn(async () => {});
+    vi.stubGlobal("window", { location: { hash: "" }, electronAPI: { tab: { restore, save } } });
+    await restoreWorkspaceTabs();
+    expect(save).toHaveBeenCalledExactlyOnceWith({ tabs, activeTabId: "current" });
+    expect(useTabStore.getState().activeTabId).toBe("current");
+    useTabStore.getState().setActiveTab("background");
+    save.mockClear();
+    await restoreWorkspaceTabs();
+    expect(restore).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledExactlyOnceWith({ tabs, activeTabId: "background" });
+  });
+
+  it("切换项目和自动清空占位页时保留未完成输入，取消登记后可正常清理", () => {
+    const store = useTabStore.getState();
+    store.openTab({ id: "empty", type: "chat", title: "新会话", projectId: "a" });
+    const unregister = registerTabRetention("empty", () => true);
+    try {
+      store.closeEmptyTab("a");
+      store.switchProjectTabs("b");
+      expect(useTabStore.getState().tabs.map(tab => tab.id)).toEqual(["empty"]);
+    } finally { unregister(); }
+    store.closeEmptyTab("a");
+    expect(useTabStore.getState().tabs).toHaveLength(0);
+  });
+
+  it("恢复同一工作区保留原选中项，不会额外激活第一个后台会话", () => {
+    const store = useTabStore.getState();
+    store.openSession("old", "old", "project");
+    store.openSession("current", "current", "project");
+    const selected = useTabStore.getState().activeTabId;
+    store.switchProjectTabs("project");
+    expect(useTabStore.getState().activeTabId).toBe(selected);
+    expect(useTabStore.getState().tabs).toHaveLength(2);
   });
 
   it("keeps running chat tabs from other projects mounted while pruning idle tabs", () => {

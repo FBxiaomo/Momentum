@@ -9,7 +9,11 @@ const templates = entries.filter(([, value]) => value.includes("{{")).map(([key,
   const names: string[] = [];
   const pieces = value.split(/({{\w+}})/g).map((piece) => {
     const name = /^{{(\w+)}}$/.exec(piece)?.[1];
-    if (name) { names.push(name); return "([\\s\\S]*?)"; }
+    if (name) {
+      names.push(name);
+      // The English month/day template must not consume paths or progress labels.
+      return key === "ui.SessionHistory.message" ? "(\\d{1,2})" : "([\\s\\S]*?)";
+    }
     return piece.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   });
   return { key: baseKey(key), names, specificity: value.replace(/{{\w+}}/g, "").length, pattern: new RegExp(`^${pieces.join("")}$`) };

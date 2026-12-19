@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { appendFile, lstat, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { classifyApiError } from "../../shared/api-errors";
+import type { ContextProjectionStats, LastModelRequest } from "../../shared/context-composition";
 import { emHome } from "../utils/paths";
 
 // Never pass an error, tool arguments, model message, or environment to the writer.
@@ -42,6 +43,8 @@ export interface TurnMetrics extends MetricIds {
   started: number;
   memoryLoadMs: number | null;
   contextTransformMs?: number;
+  projection?: ContextProjectionStats;
+  reportRequest?: (stats: LastModelRequest) => void;
   toolRequests: Map<string, string | undefined>;
   toolReviews: Map<string, { reviewMs: number; errorCode?: MetricErrorCode }>;
   wrappedTools: Set<string>;
@@ -93,8 +96,11 @@ export async function measureSandbox<T>(target: ToolMetrics | undefined, run: ()
 }
 
 const fields = {
+  model_attempt_metrics: ["attempt", "connectMs", "sendStartMs", "bodySentMs", "wireHeadersMs", "headersMs", "requestBytes", "uncompressedBytes",
+    "firstTokenMs", "maxIdleMs", "totalMs", "httpStatus"],
   model_request_metrics: ["queueMs", "contextBuildMs", "memoryLoadMs", "firstTokenMs", "generationMs", "tokensPerSecond",
-    "inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "retryCount", "contextWindow"],
+    "inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "retryCount", "contextWindow",
+    "foldedImages", "foldedToolResults", "toolBytesSaved"],
   tool_execution_metrics: ["permissionCheckMs", "reviewMs", "environmentBuildMs", "sandboxPrepareMs", "spawnMs", "firstOutputMs",
     "executionMs", "totalMs", "stdoutBytes", "stderrBytes", "exitCode", "timedOut", "truncated"],
   renderer_metrics: ["streamEventsPerSecond", "ipcBytesPerSecond", "markdownParseMs", "reactCommitMs", "paintLagMs", "longTaskCount"],
@@ -115,6 +121,18 @@ export function metricRecord(event: MetricEvent, input: Record<string, unknown>)
       ? Math.round(value * 1000) / 1000 : typeof value === "boolean" && ["timedOut", "truncated", "shared"].includes(field) ? value : null;
   }
   if (codes.includes(input.errorCode as MetricErrorCode)) out.errorCode = input.errorCode;
+  if (event === "model_attempt_metrics" && ["connect", "headers", "firstOutput", "idle", "budget"].includes(input.timeoutStage as string)) {
+    out.timeoutStage = input.timeoutStage;
+  }
+  if (event === "model_attempt_metrics") {
+    if (["direct", "proxy", "custom"].includes(input.route as string)) out.route = input.route;
+    if (input.requestEncoding === "gzip" || input.requestEncoding === "zstd") out.requestEncoding = input.requestEncoding;
+    if (typeof input.localEndpoint === "boolean") out.localEndpoint = input.localEndpoint;
+    if (typeof input.interrupted === "boolean") out.interrupted = input.interrupted;
+    if (["tlsReset", "reset", "dns", "refused", "tls", "offline"].includes(input.transportFailure as string)) {
+      out.transportFailure = input.transportFailure;
+    }
+  }
   if (event === "review_metrics" && ["allow", "deny", "unparsed", "timeout", "failed"].includes(input.outcome as string)) out.outcome = input.outcome;
   return out;
 }

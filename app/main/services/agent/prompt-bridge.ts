@@ -6,7 +6,8 @@ import { broadcast, broadcastDesktop, broadcastEvent } from "../ipc-broadcast";
 import { createMessageEntryTracker, createSessionEventStream, observeToolMetrics, type PiChatEvent } from "../event-bridge";
 import type { AgentSession, AgentSessionEvent } from "../pi-sdk";
 import type { MemoryService, MemorySessionContext } from "../memory/service";
-import { classifyApiError, normalizeApiError } from "../../../shared/api-errors";
+import { classifyApiError, describeRequestFailure, normalizeApiError } from "../../../shared/api-errors";
+import type { LastModelRequest } from "../../../shared/context-composition";
 import { contextImageEntries } from "../../../shared/image-context";
 import type { SystemMessagePayload } from "../../../shared/prompts";
 import { autoNameSession, hasCustomTitle, renameSession } from "../session-service";
@@ -57,6 +58,11 @@ export class PromptBridgeController {
     let handled = false;
     const promptAbortSignal = chat?.abortController.signal ?? workerSignal;
     const metrics = createTurnMetrics(sessionId);
+    let latest: { id?: string; snapshot: LastModelRequest } | undefined;
+    metrics.reportRequest = snapshot => {
+      latest = { id: metrics.requestId, snapshot };
+      if (chat?.session === session) chat.lastModelRequest = snapshot;
+    };
     this.host.activePromptSessions.add(sessionId);
     // 新一轮开始：只清「连续审查拒绝」计数，跨轮窗口统计保留（与 Codex 的口径一致）。
     resetReviewStreak(sessionId);
@@ -88,6 +94,9 @@ export class PromptBridgeController {
     });
     const sendSnapshot = (snapshot: PiChatEvent) => {
       const ev = withTurn(snapshot);
+      if (ev.type === "error" && ev.operation !== "compaction" && ev.message && latest?.id && latest.id === metrics.requestId) {
+        ev.message = describeRequestFailure(ev.message, latest.snapshot);
+      }
       if (ev.type === "error" && classifyApiError(ev.message ?? "").kind === "request_too_large") {
         const retained = contextImageEntries(session.sessionManager.buildSessionProjection().entries);
         console.warn("[agent] 413 image payload:", {
@@ -204,7 +213,7 @@ export class PromptBridgeController {
         }
 
         if (chat && event.type === "compaction_end") {
-          if (!event.aborted && !event.willRetry) {
+          if (event.result && !event.aborted && !event.willRetry) {
             chat.compactCount++;
             console.log(`[agent] compact #${chat.compactCount}: chatId=${chatId}`);
           }
@@ -222,9 +231,11 @@ export class PromptBridgeController {
       const scope = {
         metrics,
         priority: systemPayload ? 1 : 0,
+        reconnectOnDisconnect: !!chat && (!systemPayload || isContinuation),
         signal: promptAbortSignal,
         update: (state: import("../request-scheduler").RecoveryUpdate) => emitEvent({
           type: "retry_state", sessionId, retryPhase: state.finished ? "end" : "start",
+          retryReason: state.reason, retryElapsedSeconds: state.elapsedSeconds,
           retryAttempt: state.attempt, retryMaxAttempts: state.maxAttempts, retryDelayMs: state.delayMs, retrySuccess: state.success,
         }),
       };

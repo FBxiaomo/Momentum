@@ -18,6 +18,17 @@ import { atomicWrite } from "./native-config-storage";
 import { getSessionManagerClass } from "./pi-sdk";
 
 const CACHE_DIR = path.join(emHome(), "session-cache");
+const SESSION_CACHE_MAX_ENTRIES = 256;
+const sessionMemoryCache = new Map<string, { fingerprint: string; value: SessionCache }>();
+
+function statFingerprint(filePath: string): string | null {
+  try {
+    const st = statSync(filePath, { bigint: true });
+    return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  } catch {
+    return null;
+  }
+}
 
 export interface SessionCache {
   permissionMode: string;
@@ -50,7 +61,13 @@ function validCollaborationModeIds(value: unknown): value is string[] {
 
 export function readCache(sessionId: string): SessionCache | null {
   const p = cachePath(sessionId);
-  if (!existsSync(p)) return null;
+  const fp = statFingerprint(p);
+  if (!fp) {
+    sessionMemoryCache.delete(sessionId);
+    return null;
+  }
+  const hit = sessionMemoryCache.get(sessionId);
+  if (hit && hit.fingerprint === fp) return structuredClone(hit.value);
   const text = readFileSync(p, "utf-8");
   let value: unknown;
   try { value = JSON.parse(text); }
@@ -59,10 +76,12 @@ export function readCache(sessionId: string): SessionCache | null {
     // UI cache is recoverable; malformed contents must not break conversation startup
     // or expose arbitrary cached text in an error message.
     console.warn(`[session-cache] Invalid JSON; ignoring UI cache: ${p}`);
+    sessionMemoryCache.delete(sessionId);
     return null;
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     console.warn(`[session-cache] Invalid cache object: ${p}`);
+    sessionMemoryCache.delete(sessionId);
     return null;
   }
   const cache = value as SessionCache;
@@ -70,6 +89,12 @@ export function readCache(sessionId: string): SessionCache | null {
     console.warn(`[session-cache] Invalid collaborationModeIds; ignoring the field: ${p}`);
     delete cache.collaborationModeIds;
   }
+  sessionMemoryCache.delete(sessionId);
+  if (sessionMemoryCache.size >= SESSION_CACHE_MAX_ENTRIES) {
+    const oldest = sessionMemoryCache.keys().next().value;
+    if (oldest !== undefined) sessionMemoryCache.delete(oldest);
+  }
+  sessionMemoryCache.set(sessionId, { fingerprint: fp, value: structuredClone(cache) });
   return cache;
 }
 
@@ -93,7 +118,10 @@ export function writeCache(sessionId: string, data: Partial<SessionCache>): void
     ...data,
     updatedAt: Date.now(),
   };
-  atomicWrite(cachePath(sessionId), JSON.stringify(merged, null, 2));
+  const target = cachePath(sessionId);
+  atomicWrite(target, JSON.stringify(merged, null, 2));
+  // 只缓存按磁盘格式读回并校验过的内容，避免把写入后被替换的文件配上旧值。
+  sessionMemoryCache.delete(sessionId);
 }
 
 /** 客户端只可编辑待创建会话的模式；真实会话由创建/恢复流程确定，不接受外部覆盖。 */
@@ -104,6 +132,7 @@ export function writeClientCache(sessionId:string,data:Partial<SessionCache>):vo
 
 export function deleteCache(sessionId: string): void {
   const p = cachePath(sessionId);
+  sessionMemoryCache.delete(sessionId);
   if (existsSync(p)) unlinkSync(p);
 }
 
@@ -129,6 +158,7 @@ export function purgeOrphanedCaches(validSessionIds: Set<string>, skipTemp = fal
         if (!original || cacheFingerprint(path.join(CACHE_DIR, file)) !== original) continue;
       }
       unlinkSync(path.join(CACHE_DIR, file));
+      sessionMemoryCache.delete(sid);
       removed++;
     }
   }
@@ -198,6 +228,7 @@ export async function cleanupOrphanCaches(): Promise<number> {
     // No asynchronous gap between the final check and deletion.
     if (existsSync(file) && cacheFingerprint(file) === fingerprint) {
       unlinkSync(file);
+      sessionMemoryCache.delete(name.slice(0, -5));
       removed++;
     }
   }
@@ -222,6 +253,7 @@ export function cleanupTempCaches(maxAgeMs = 24 * 60 * 60 * 1000): number {
     try {
       if (now - statSync(p).mtimeMs > maxAgeMs) {
         unlinkSync(p);
+        sessionMemoryCache.delete(file.slice(0, -5));
         removed++;
       }
     } catch { /* 文件已被删/权限异常 → 跳过 */ }

@@ -29,6 +29,9 @@ export function AppearanceTab(): JSX.Element {
   // 对话区宽度模式
   const chatWidth = useSettingsStore((s) => s.chatWidth);
   const setChatWidth = useSettingsStore((s) => s.setChatWidth);
+  const performanceMode = useSettingsStore((s) => s.performanceMode);
+  const performanceProfile = useSettingsStore((s) => s.performanceProfile);
+  const setPerformanceMode = useSettingsStore((s) => s.setPerformanceMode);
   const uiFontScale = useSettingsStore((s) => s.uiFontScale);
   const setUiFontScale = useSettingsStore((s) => s.setUiFontScale);
   // 输入卡片光效配置
@@ -118,6 +121,27 @@ export function AppearanceTab(): JSX.Element {
               {(["solid", "shimmer"] as const).map(style => (
                 <button key={style} type="button" aria-pressed={statusTextStyle === style} onClick={() => setStatusTextStyle(style)}>
                   {style === "solid" ? uiText("ui.AppearanceTab.staticStatusText") : uiText("ui.AppearanceTab.shimmer")}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <h3 id="settings-performance-mode" className="settings-row-label">{uiText("ui.AppearanceTab.performanceMode")}</h3>
+            <p className="settings-row-description">
+              {uiText("ui.AppearanceTab.performanceModeHint", {
+                v0: (performanceProfile.totalMemoryMiB / 1024).toFixed(1),
+                v1: uiText(`ui.AppearanceTab.perfTier.${performanceProfile.tier}`),
+              })}
+            </p>
+          </div>
+          <div className="settings-row-control">
+            <div className="settings-segments" role="group" aria-labelledby="settings-performance-mode">
+              <SelectionIndicator value={performanceMode} className="settings-segment-indicator" />
+              {(["auto", "lite", "balanced", "full"] as const).map(mode => (
+                <button key={mode} type="button" aria-pressed={performanceMode === mode} onClick={() => setPerformanceMode(mode)}>
+                  {uiText(`ui.AppearanceTab.perfMode.${mode}`)}
                 </button>
               ))}
             </div>

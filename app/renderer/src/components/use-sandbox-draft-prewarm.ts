@@ -1,6 +1,7 @@
 import { useEffect, type MutableRefObject } from "react";
 import { uiText } from "../lib/i18n";
 import { useStatusStore } from "../stores/status-store";
+import { useSettingsStore } from "../stores/settings-store";
 import type { PermissionMode } from "./ChatInput";
 import { WINDOWS_SANDBOX_ENABLED } from "../../../shared/windows-sandbox";
 
@@ -20,9 +21,10 @@ interface DraftOptions {
 
 /** Start only after saved permission mode is known; cleanup cannot cancel an adopted worker. */
 export function useSandboxDraftPrewarm(options: DraftOptions): void {
+  const prewarm = useSettingsStore(state => state.performanceProfile.prewarmWindowsDraft);
   const { active, projectPath, tabId, permissionMode, existingSid, sidRef, permissionModeRef, pendingFirstTurnRef, sessionHydrationRef, sandboxDraftTokenRef, permissionChangePendingRef } = options;
   useEffect(() => {
-    if (window.electronAPI.platform !== "win32" || !WINDOWS_SANDBOX_ENABLED || !active || !projectPath || !tabId || permissionMode !== "standard" || !window.electronAPI.agent.prepareSandboxDraft) return;
+    if (!prewarm || window.electronAPI.platform !== "win32" || !WINDOWS_SANDBOX_ENABLED || !active || !projectPath || !tabId || permissionMode !== "standard" || !window.electronAPI.agent.prepareSandboxDraft) return;
     let cancelled = false;
     const token = globalThis.crypto.randomUUID();
     const statusKey = `sandbox-prewarm:${token}`;
@@ -34,6 +36,7 @@ export function useSandboxDraftPrewarm(options: DraftOptions): void {
     }) ?? (() => {});
     void (async () => {
       await sessionHydrationRef.current;
+      if (cancelled) return;
       const settings = await window.electronAPI.settings.get();
       const cache = existingSid ? await window.electronAPI.sessionCache.read(existingSid) : null;
       const raw = cache?.permissionMode ?? settings.chatPermissionMode ?? "standard";
@@ -61,5 +64,5 @@ export function useSandboxDraftPrewarm(options: DraftOptions): void {
       useStatusStore.getState().popSignal(statusSid, statusKey);
       void window.electronAPI.agent.cancelSandboxDraft(tabId, token).catch(error => console.warn("[sandbox] 停止后台准备失败:", error));
     };
-  }, [active, projectPath, tabId, permissionMode, existingSid, sidRef, permissionModeRef, pendingFirstTurnRef, sessionHydrationRef, sandboxDraftTokenRef, permissionChangePendingRef]);
+  }, [prewarm, active, projectPath, tabId, permissionMode, existingSid, sidRef, permissionModeRef, pendingFirstTurnRef, sessionHydrationRef, sandboxDraftTokenRef, permissionChangePendingRef]);
 }

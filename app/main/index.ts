@@ -1,3 +1,4 @@
+import os from "node:os";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { powerMonitor } from "electron";
 import { translateAppText } from "../shared/i18n/app-messages";
@@ -54,7 +55,27 @@ try {
 // ("Unable to move the cache: 拒绝访问 0x5")——失败自动降级内存缓存,功能无影响,但刷屏
 // 报错。禁用后缓存走内存,消除日志噪音(需在 ready 前设置)
 app.commandLine.appendSwitch("disable-gpu-shader-disk-cache"); // GPU shader 缓存
-app.commandLine.appendSwitch("disk-cache-size", "0"); // HTTP 磁盘缓存(net/disk_cache 报错源)
+// 根据物理内存与用户设置计算启动期性能档位，注入 Chromium / V8 内存约束。
+const bootPerformanceProfile = resolvePerformanceProfile(readPerformanceModeFast(EM_HOME), os.totalmem());
+if (bootPerformanceProfile.tier === "lite") {
+  // 低内存档限制 HTTP/媒体缓存上限，避免把全部缓存堆进内存或磁盘无界膨胀
+  app.commandLine.appendSwitch("disk-cache-size", "16777216");
+  app.commandLine.appendSwitch("media-cache-size", "16777216");
+} else {
+  app.commandLine.appendSwitch("disk-cache-size", "0"); // HTTP 磁盘缓存(net/disk_cache 报错源)
+}
+if (bootPerformanceProfile.v8MaxOldSpaceMiB !== null) {
+  const jsFlags = bootPerformanceProfile.tier === "lite"
+    ? `--max-old-space-size=${bootPerformanceProfile.v8MaxOldSpaceMiB} --optimize-for-size`
+    : `--max-old-space-size=${bootPerformanceProfile.v8MaxOldSpaceMiB}`;
+  app.commandLine.appendSwitch("js-flags", jsFlags);
+}
+if (bootPerformanceProfile.rendererProcessLimit !== null) {
+  app.commandLine.appendSwitch("renderer-process-limit", String(bootPerformanceProfile.rendererProcessLimit));
+}
+if (bootPerformanceProfile.rasterThreads !== null) {
+  app.commandLine.appendSwitch("num-raster-threads", String(bootPerformanceProfile.rasterThreads));
+}
 
 import { listSessions as listMlinTargetSessions } from "./services/session-service";
 import { registerVoiceInput } from "./services/voice-input-ipc";
@@ -65,7 +86,8 @@ import { registerIpcHandlers } from "./ipc-handlers";
 import { ProjectService } from "./services/project-service";
 import { FileService } from "./services/file-service";
 import { AgentService } from "./services/agent-service";
-import { Store } from "./services/store";
+import { readPerformanceModeFast, Store } from "./services/store";
+import { resolvePerformanceProfile } from "../shared/performance-profile";
 import { getNativeConfig } from "./services/native-config";
 import { armSessionDirReady, primeSessionManagerClass } from "./services/pi-session-dir";
 
@@ -74,6 +96,7 @@ import {
   findEmptyWorkspaceWindow,
   focusProjectWindow,
   focusWindow,
+  isWorkspaceWindow,
   listOpenProjectIds,
   waitForProjectWindow,
   watchProjectWindow,
@@ -236,6 +259,11 @@ export async function createWindow(hash?: string, isMain = false, background = f
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      additionalArguments: [
+        `--momentum-perf-tier=${bootPerformanceProfile.tier}`,
+        `--momentum-perf-mode=${bootPerformanceProfile.mode}`,
+        `--momentum-total-mem-mib=${bootPerformanceProfile.totalMemoryMiB}`,
+      ],
     },
   });
   trustMlinHost(window.webContents, hash === "/mlin" || hash === "/mlin?activity=1");
@@ -306,8 +334,11 @@ export async function createWindow(hash?: string, isMain = false, background = f
     seedDefaultMcp();
     // 冷启动预热(后台,首屏之后):预加载 Pi SDK/model runtime,让首条消息发送不现场初始化
     // (仅首次进程执行一次)。**必须晚于首屏**：它要 import 近千个模块，跑在前面会把首帧吃掉。
-    const { prewarm } = require("./services/prewarm");
-    runAfterFirstPaint(window, () => { prewarm(store).catch(() => {}); });
+    // lite 低内存档跳过投机预热，改为首次发送消息时按需加载以压低常驻内存。
+    if (bootPerformanceProfile.prewarmSdk) {
+      const { prewarm } = require("./services/prewarm");
+      runAfterFirstPaint(window, () => { prewarm(store).catch(() => {}); });
+    }
     // NOTE: Orphan session cleanup — Pi SDK manages sessions via its own SessionManager
     // No automatic cleanup needed; old Claude SDK cache cleanup removed
 
@@ -418,14 +449,22 @@ export async function createWindow(hash?: string, isMain = false, background = f
 
     // tab 状态主进程备份（macOS 合盖 GPU 恢复时渲染进程 localStorage 不可靠）
     ipcMain.handle("tab:save", (event, data) => {
-      tabBackup = data;
       const sender = event.sender;
       const win = BrowserWindow.fromWebContents(sender);
+      const standalone = /^#\/mlin(?:[/?]|$)/.test(new URL(sender.getURL()).hash);
+      if (!standalone) tabBackup = data;
       const tabs = Array.isArray(data?.tabs) ? data.tabs : [];
-      const open = tabs.filter((tab: { type?: string; sessionId?: unknown }) => tab.type === "chat" && typeof tab.sessionId === "string").map((tab: { sessionId: string }) => tab.sessionId);
-      const valid = () => !!win && !win.isDestroyed() && !sender.isDestroyed() && !sender.isCrashed() && /#\/project\//.test(sender.getURL());
+      const open: string[] = [];
+      let activeSessionId: string | null = null;
+      for (const tab of tabs) {
+        if (tab?.type !== "chat" || typeof tab.sessionId !== "string") continue;
+        open.push(tab.sessionId);
+        if (tab.id === data.activeTabId) activeSessionId = tab.sessionId;
+      }
+      const valid = () => !!win && !win.isDestroyed() && !sender.isDestroyed() && !sender.isCrashed()
+        && (standalone ? /#\/mlin(?:[/?]|$)/.test(sender.getURL()) : isWorkspaceWindow(win));
       const release = (sid: string) => sharedServices?.agentService.reclaimChat(sid);
-      const first = setDesktopSessions(sender.id, open, valid, release);
+      const first = setDesktopSessions(sender.id, open, valid, release, activeSessionId);
       if (first) sender.once("destroyed", () => removeDesktopSessions(sender.id, release));
     });
     ipcMain.handle("tab:restore", () => tabBackup);
@@ -514,10 +553,20 @@ app.whenReady().then(async () => {
     lag.enable();
     const sample = setInterval(() => {
       const metrics = app.getAppMetrics();
+      const byType: Record<string, { count: number; workingSetMiB: number }> = {};
+      for (const proc of metrics) {
+        const entry = byType[proc.type] ?? { count: 0, workingSetMiB: 0 };
+        entry.count += 1;
+        entry.workingSetMiB += Math.round(proc.memory.workingSetSize / 1024);
+        byType[proc.type] = entry;
+      }
       console.info("[perf]", {
+        tier: bootPerformanceProfile.tier,
         processes: metrics.length,
         workingSetMiB: Math.round(metrics.reduce((total, p) => total + p.memory.workingSetSize, 0) / 1024),
+        byType,
         mainHeapMiB: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
+        freeMemMiB: Math.round(os.freemem() / 1024 / 1024),
         mainLoopP95Ms: Math.round(lag.percentile(95) / 1e6),
       });
       lag.reset();
@@ -535,7 +584,7 @@ app.whenReady().then(async () => {
   loadUserEnv();
   // 让主进程的 HTTP 跟随系统代理：Node 原生 fetch 不读系统代理、也不读 HTTPS_PROXY（运行期设也无效），
   // 于是会出现"浏览器授权页成功、程序内换 token 被地区拦截"的错位——详见 services/system-proxy.ts。
-  // 必须早于任何网络请求；检测不到代理时什么都不做。
+  // 必须早于任何网络请求，Windows 手动代理也会在后续请求时按需更新。
   {
     const r = installSystemProxyFetch();
     // 地址要脱敏：代理 URL 允许带 user:pass（企业代理常见），原样打印等于把凭据写进日志/截图

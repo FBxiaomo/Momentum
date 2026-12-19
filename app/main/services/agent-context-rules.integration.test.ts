@@ -57,6 +57,78 @@ async function setup(files: Record<string, string> = {}) {
   } };
 }
 
+it("compacts at the selected threshold after resume and delivers the next prompt with the summary", async () => {
+  const env = await setup();
+  const { store, model } = env.opts;
+  store.saveSettings({ ...store.getSettings(), contextThreshold: 25, autoCompactAtThreshold: true });
+  const requests: string[] = [];
+  env.faux.setResponses([0, 1, 2, 3].map(() => ctx => {
+    const request = JSON.stringify(ctx.messages);
+    requests.push(request);
+    return fauxAssistantMessage(request.includes("structured context checkpoint") ? "summary-marker" : "reply-marker");
+  }));
+  const initial = await env.create("fixture");
+  await initial.prompt("start");
+  const manager = initial.sessionManager;
+  const used = Math.ceil(model.contextWindow * 0.25);
+  for (let i = 0; i < 8; i++) {
+    manager.appendMessage({ role: "user", content: "step-" + i + " " + "x".repeat(16000), timestamp: Date.now() });
+    const message = fauxAssistantMessage("completed-" + i);
+    manager.appendMessage({ ...message, provider: model.provider, model: model.id, api: model.api,
+      usage: { ...message.usage, input: used, totalTokens: used } });
+  }
+  const resumeSessionFile = initial.sessionFile!;
+  await disposePiSession(initial);
+  const before = fs.readFileSync(resumeSessionFile);
+  const resumed = await resumePiSession({ ...env.opts, resumeSessionFile, systemPrompt: "fixture" });
+  sessions.push(resumed);
+  await resumed.prompt("after-checkpoint");
+  const compactions = resumed.sessionManager.getBranch().filter(entry => entry.type === "compaction");
+  expect(compactions).toHaveLength(1);
+  expect(compactions[0].summary).toContain("summary-marker");
+  expect(requests.at(-1)).toContain("summary-marker");
+  expect(requests.at(-1)).toContain("after-checkpoint");
+  expect(requests.at(-1)).not.toContain("step-0 ");
+  expect(requests.at(-1)).toContain("completed-7");
+  expect(resumed.messages.at(-1)).toMatchObject({ role: "assistant", content: [{ type: "text", text: "reply-marker" }] });
+  expect(fs.readFileSync(resumeSessionFile).subarray(0, before.length).equals(before)).toBe(true);
+}, 30000);
+
+it("reduces a resumed image-heavy conversation on the live SDK path without editing its journal", async () => {
+  const env = await setup();
+  const requests: Message[][] = [];
+  env.faux.setResponses([0, 1].map(() => context => {
+    requests.push(structuredClone(context.messages));
+    return fauxAssistantMessage("ok");
+  }));
+  const initial = await env.create("fixture");
+  await initial.prompt("start");
+  const manager = initial.sessionManager;
+  const image = (length: number) => ({ type: "image" as const, data: "a".repeat(length), mimeType: "image/png" });
+  manager.appendMessage({ role: "user", content: [image(6000)], timestamp: Date.now() });
+  for (let i = 0; i < 16; i++) {
+    const id = "read-" + i;
+    manager.appendMessage(fauxAssistantMessage(fauxToolCall("read", { path: "example-" + i + ".png" }, { id }), { stopReason: "toolUse" }));
+    manager.appendMessage({ role: "toolResult", toolName: "read", toolCallId: id, isError: false, content: [image(310000)], timestamp: Date.now() });
+  }
+  manager.appendMessage(fauxAssistantMessage("decision"));
+  manager.appendMessage({ role: "user", content: "more", timestamp: Date.now() });
+  manager.appendMessage(fauxAssistantMessage("final"));
+  const resumeSessionFile = initial.sessionFile!;
+  await disposePiSession(initial);
+  const before = fs.readFileSync(resumeSessionFile);
+  const resumed = await resumePiSession({ ...env.opts, resumeSessionFile, systemPrompt: "fixture" });
+  sessions.push(resumed);
+  await resumed.prompt("continue");
+  const projected = requests[1];
+  expect(projected.filter(m => m.role === "toolResult")).toHaveLength(16);
+  expect(projected.filter(m => m.role === "toolResult").every(m => m.content[0]?.type === "text")).toBe(true);
+  expect(projected.some(m => m.role === "user" && Array.isArray(m.content) && m.content[0]?.type === "image")).toBe(true);
+  expect(JSON.stringify(projected).length).toBeLessThan(300000);
+  expect(resumed.messages.filter(m => m.role === "toolResult" && m.content[0]?.type === "image")).toHaveLength(16);
+  expect(fs.readFileSync(resumeSessionFile).subarray(0, before.length).equals(before)).toBe(true);
+}, 30000);
+
 // Production create/resume + real SDK transport; scripted provider proves delivery, not model judgment.
 it("folds old results on the wire and rebuilds the same prefix from untouched session history", async () => {
   const env = await setup({ "AGENTS.md": "STABLE_PROJECT_RULE" });
@@ -144,9 +216,8 @@ describe("permission-aware Pi tool declarations", () => {
     const responses: Array<(ctx: { messages: Message[] }) => ReturnType<typeof fauxAssistantMessage>> = [
       () => fauxAssistantMessage(fauxToolCall("write", { path: target, content }), { stopReason: "toolUse" }),
       () => fauxAssistantMessage("请切换到完全访问。"),
-      ctx => JSON.stringify(ctx.messages.at(-1)).includes("用户已将权限切换为「完全访问」")
-        ? fauxAssistantMessage(fauxToolCall("write", { path: target, content }), { stopReason: "toolUse" })
-        : fauxAssistantMessage("请切换到完全访问。"),
+      // 切档后用「继续」重试：不再靠尾部权限提示驱动，模型直接重试之前被拒的调用。
+      () => fauxAssistantMessage(fauxToolCall("write", { path: target, content }), { stopReason: "toolUse" }),
       () => fauxAssistantMessage("文件已写入。"),
       () => fauxAssistantMessage("已核对权限。"),
     ];
@@ -162,10 +233,10 @@ describe("permission-aware Pi tool declarations", () => {
       kind: "permission_denied", rule: "standard.write_scope", mode: "standard",
     });
     expect(fs.existsSync(target)).toBe(false);
-    const permissionTail = (index: number) => JSON.stringify(requests[index].at(-1));
-    expect(permissionTail(0)).toContain("当前会话权限模式：标准模式");
-    expect(permissionTail(1)).toContain("当前会话权限模式：标准模式");
-    expect(permissionTail(1)).not.toContain("用户已将权限切换");
+    const requestTail = (index: number) => JSON.stringify(requests[index].at(-1));
+    expect(requestTail(0)).toContain("请把内容写到桌面");
+    expect(requestTail(0)).not.toContain("当前会话权限模式");
+    expect(requestTail(1)).not.toContain("当前会话权限模式");
 
     const transitionService = {
       sandboxSessionIdentity: () => initial,
@@ -182,10 +253,8 @@ describe("permission-aware Pi tool declarations", () => {
     const resumed = await resumePiSession({ ...opts, resumeSessionFile });
     sessions.push(resumed);
     await resumed.prompt("继续");
-    expect(permissionTail(2)).toContain("当前会话权限模式：完全访问");
-    expect(permissionTail(2)).toContain("用户已将权限切换为「完全访问」");
-    expect(permissionTail(3)).toContain("当前会话权限模式：完全访问");
-    expect(JSON.stringify(requests[2].at(-2))).toContain("继续");
+    expect(requestTail(2)).toContain("继续");
+    expect(requestTail(2)).not.toContain("当前会话权限模式");
     expect(fs.readFileSync(target, "utf8")).toBe(content);
     expect(resumed.messages.filter(message => message.role === "user").map(message => message.content)).toEqual([
       [{ type: "text", text: "请把内容写到桌面。" }], [{ type: "text", text: "继续" }],
@@ -194,13 +263,12 @@ describe("permission-aware Pi tool declarations", () => {
 
     cache = { ...cache, permissionMode: "readonly" };
     await resumed.prompt("检查当前权限。");
-    expect(permissionTail(4)).toContain("当前会话权限模式：只读模式");
-    expect(permissionTail(4)).not.toContain("用户已将权限切换");
+    expect(requestTail(4)).toContain("检查当前权限");
     for (const request of requests) {
       expect(request[0]?.role).toBe("system");
       expect(JSON.stringify(request[0])).toBe(JSON.stringify(requests[0][0]));
       expect(getCurrentSystemPrompt(request)).not.toContain("当前会话权限模式：");
-      expect(JSON.stringify(request.slice(0, -1))).not.toContain("当前会话权限模式：");
+      expect(JSON.stringify(request)).not.toContain("当前会话权限模式：");
     }
   });
 
@@ -254,10 +322,11 @@ describe("permission-aware Pi tool declarations", () => {
     sessions.push(resumed);
     await resumed.prompt("fourth");
     expect(requests[3]!.sort()).toEqual(["ls", "read"]);
-    expect(prompts[0]).toContain("当前会话权限模式：自动审查模式");
-    expect(prompts[1]).toContain("当前会话权限模式：只读模式");
-    expect(prompts[2]).toContain("当前会话权限模式：自动审查模式");
-    expect(prompts[2]).not.toContain("用户已将权限切换");
+    // 权限档位不再注入对话，工具可见性由每一轮的实际请求体体现。
+    for (const prompt of prompts) expect(prompt).not.toContain("当前会话权限模式");
+    expect(prompts[0]).toContain("first");
+    expect(prompts[1]).toContain("second");
+    expect(prompts[2]).toContain("third");
     const readonlyFile = resumed.sessionFile!;
     await disposePiSession(resumed);
     sessions.pop();

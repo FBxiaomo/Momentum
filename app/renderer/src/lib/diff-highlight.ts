@@ -1,54 +1,13 @@
 /**
- * 聊天区 diff 语法高亮
- * 用 monaco 的 Monarch tokenizer 给 diff 变更行做 token 级着色(零新依赖)。
- * 同步 tokenize 前需先异步触发语言加载(warmup),见 warmupLanguage()。
+ * 聊天区 diff 语法高亮（轻量纯 JS 词法分词器，零 Monaco 依赖）。
  *
- * monaco 本体是懒加载的:它是 4.4MB 的编辑器内核,而本模块只用到 tokenizer。
- * 以前这里顶层 `import * as monaco`,让入口 chunk 静态依赖 monaco chunk → index.html 里
- * 多一条 modulepreload,首屏先付一次 4.4MB 解析费,即便用户从不打开代码编辑器。
- * 现在改为首次 warmup 时才 import,调用方本来就是 async 的,行为不变(只是着色晚一步到)。
+ * 原实现为着色一行代码而动态 import 整套 monaco-editor 内核（数 MB JS + 100MB+ 运行内存），
+ * 在低内存设备上会造成显著卡顿。此处按语言关键字/注释/字符串/数字/类型/函数做轻量单行分词，
+ * 输出映射至既有 --color-code-* 语义变量，并保持导出签名与历史版本完全兼容。
  */
 
-import type * as monaco from "monaco-editor";
+export type DiffTokenSegment = { text: string; color?: string };
 
-type MonacoModule = typeof import("monaco-editor");
-
-let monacoModule: MonacoModule | null = null;
-let monacoLoad: Promise<MonacoModule> | null = null;
-
-/** 懒加载 monaco 内核(幂等)。与 warmupLanguage 共用同一 promise,语言注册不会重复触发下载。 */
-function loadMonaco(): Promise<MonacoModule> {
-  if (monacoModule) return Promise.resolve(monacoModule);
-  monacoLoad ??= import("monaco-editor").then((mod) => {
-    monacoModule = mod;
-    return mod;
-  });
-  return monacoLoad;
-}
-
-// 按需注册语言(monaco 懒加载,需手动 import register 模块)
-// 路径走 monaco exports "./*" → "./esm/vs/*.js",故省略 esm/vs 前缀
-const LANGUAGE_MODULES: Record<string, () => Promise<unknown>> = {
-  typescript: () => import("monaco-editor/languages/definitions/typescript/register.js"),
-  javascript: () => import("monaco-editor/languages/definitions/javascript/register.js"),
-  css: () => import("monaco-editor/languages/definitions/css/register.js"),
-  html: () => import("monaco-editor/languages/definitions/html/register.js"),
-  json: () => import("monaco-editor/languages/features/json/register.js"),
-  markdown: () => import("monaco-editor/languages/definitions/markdown/register.js"),
-  python: () => import("monaco-editor/languages/definitions/python/register.js"),
-  go: () => import("monaco-editor/languages/definitions/go/register.js"),
-  rust: () => import("monaco-editor/languages/definitions/rust/register.js"),
-  java: () => import("monaco-editor/languages/definitions/java/register.js"),
-  cpp: () => import("monaco-editor/languages/definitions/cpp/register.js"),
-  csharp: () => import("monaco-editor/languages/definitions/csharp/register.js"),
-  shell: () => import("monaco-editor/languages/definitions/shell/register.js"),
-  xml: () => import("monaco-editor/languages/definitions/xml/register.js"),
-  yaml: () => import("monaco-editor/languages/definitions/yaml/register.js"),
-  ini: () => import("monaco-editor/languages/definitions/ini/register.js"),
-  dockerfile: () => import("monaco-editor/languages/definitions/dockerfile/register.js"),
-};
-
-// 扩展名 → monaco languageId
 const EXT_TO_LANG: Record<string, string> = {
   ts: "typescript", tsx: "typescript", cts: "typescript", mts: "typescript",
   js: "javascript", jsx: "javascript", mjs: "javascript", cjs: "javascript",
@@ -69,121 +28,259 @@ const EXT_TO_LANG: Record<string, string> = {
   dockerfile: "dockerfile",
 };
 
-// token 类型 → CSS 变量(monaco token 为 类型.语言 格式,按前缀匹配)
-const TOKEN_COLOR: Record<string, string> = {
+const TOKEN_COLOR = {
   keyword: "var(--color-code-kw)",
   string: "var(--color-code-str)",
   comment: "var(--color-code-cm)",
   number: "var(--color-code-num)",
   type: "var(--color-code-type)",
   function: "var(--color-code-fn)",
+} as const;
+
+const COMMON_JS_KEYWORDS = [
+  "async", "await", "break", "case", "catch", "class", "const", "continue",
+  "debugger", "default", "delete", "do", "else", "enum", "export", "extends",
+  "false", "finally", "for", "from", "function", "get", "if", "implements",
+  "import", "in", "instanceof", "interface", "let", "new", "null", "of",
+  "package", "private", "protected", "public", "readonly", "return", "set",
+  "static", "super", "switch", "this", "throw", "true", "try", "type",
+  "typeof", "undefined", "var", "void", "while", "with", "yield", "as", "is",
+];
+
+const KEYWORDS: Record<string, Set<string>> = {
+  typescript: new Set(COMMON_JS_KEYWORDS),
+  javascript: new Set(COMMON_JS_KEYWORDS),
+  python: new Set([
+    "and", "as", "assert", "async", "await", "break", "class", "continue",
+    "def", "del", "elif", "else", "except", "False", "finally", "for", "from",
+    "global", "if", "import", "in", "is", "lambda", "None", "nonlocal", "not",
+    "or", "pass", "raise", "return", "True", "try", "while", "with", "yield",
+  ]),
+  go: new Set([
+    "break", "case", "chan", "const", "continue", "default", "defer", "else",
+    "fallthrough", "for", "func", "go", "goto", "if", "import", "interface",
+    "map", "package", "range", "return", "select", "struct", "switch", "type",
+    "var", "true", "false", "nil",
+  ]),
+  rust: new Set([
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn",
+    "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let",
+    "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "Self",
+    "self", "static", "struct", "super", "trait", "true", "type", "unsafe",
+    "use", "where", "while",
+  ]),
+  java: new Set([
+    "abstract", "boolean", "break", "byte", "case", "catch", "char", "class",
+    "const", "continue", "default", "do", "double", "else", "enum", "extends",
+    "false", "final", "finally", "float", "for", "if", "implements", "import",
+    "instanceof", "int", "interface", "long", "new", "null", "package",
+    "private", "protected", "public", "return", "short", "static", "super",
+    "switch", "this", "throw", "throws", "true", "try", "void", "while",
+  ]),
+  cpp: new Set([
+    "auto", "bool", "break", "case", "catch", "char", "class", "const",
+    "constexpr", "continue", "default", "delete", "do", "double", "else",
+    "enum", "explicit", "extern", "false", "float", "for", "friend", "if",
+    "include", "inline", "int", "long", "namespace", "new", "nullptr",
+    "operator", "private", "protected", "public", "return", "short", "signed",
+    "sizeof", "static", "struct", "switch", "template", "this", "throw",
+    "true", "try", "typedef", "typename", "unsigned", "using", "virtual",
+    "void", "volatile", "while",
+  ]),
+  csharp: new Set([
+    "abstract", "as", "async", "await", "bool", "break", "case", "catch",
+    "char", "class", "const", "continue", "default", "do", "double", "else",
+    "enum", "false", "finally", "float", "for", "foreach", "if", "in", "int",
+    "interface", "internal", "is", "long", "namespace", "new", "null", "object",
+    "out", "override", "private", "protected", "public", "readonly", "record",
+    "ref", "return", "sealed", "static", "string", "struct", "switch", "this",
+    "throw", "true", "try", "typeof", "using", "var", "virtual", "void", "while",
+  ]),
+  shell: new Set([
+    "case", "do", "done", "elif", "else", "esac", "export", "fi", "for",
+    "function", "if", "in", "local", "return", "select", "then", "until", "while",
+  ]),
+  dockerfile: new Set([
+    "FROM", "RUN", "CMD", "LABEL", "EXPOSE", "ENV", "ADD", "COPY", "ENTRYPOINT",
+    "VOLUME", "USER", "WORKDIR", "ARG", "ONBUILD", "STOPSIGNAL", "HEALTHCHECK", "SHELL",
+  ]),
+  json: new Set(["true", "false", "null"]),
+  yaml: new Set(["true", "false", "null", "yes", "no", "on", "off"]),
+  css: new Set(["important", "from", "to", "and", "or", "not"]),
 };
 
-function cssVarForTokenType(tokenType: string): string | undefined {
-  if (tokenType.startsWith("comment")) return TOKEN_COLOR.comment;
-  if (tokenType.startsWith("string") || tokenType.startsWith("attribute.value")) return TOKEN_COLOR.string;
-  if (tokenType.startsWith("number") || tokenType.startsWith("constant.numeric") || tokenType.startsWith("attribute.value.number")) return TOKEN_COLOR.number;
-  if (tokenType.startsWith("keyword") || tokenType.startsWith("storage.type")) return TOKEN_COLOR.keyword;
-  if (tokenType.startsWith("type") || tokenType.startsWith("tag")) return TOKEN_COLOR.type;
-  if (tokenType.startsWith("function") || tokenType.startsWith("entity.name.function") || tokenType.startsWith("attribute.name")) return TOKEN_COLOR.function;
-  return undefined;
+const HASH_COMMENT_LANGS = new Set(["python", "shell", "yaml", "ini", "dockerfile"]);
+const SLASH_COMMENT_LANGS = new Set([
+  "typescript", "javascript", "go", "rust", "java", "cpp", "csharp", "css", "json",
+]);
+
+function pushSegment(segments: DiffTokenSegment[], text: string, color?: string): void {
+  if (!text) return;
+  const last = segments[segments.length - 1];
+  if (last && last.color === color) {
+    last.text += text;
+  } else {
+    segments.push(color ? { text, color } : { text });
+  }
 }
 
-// 已加载语言缓存
-const loadedLanguages = new Set<string>();
-// warmup promise 缓存
-const warmupPromises = new Map<string, Promise<void>>();
+function readQuoted(code: string, start: number, quote: string): number {
+  let i = start + 1;
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === "\\" && i + 1 < code.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === quote) return i + 1;
+    i += 1;
+  }
+  return code.length;
+}
+
+function tokenizeLineSync(code: string, lang: string): DiffTokenSegment[] {
+  const segments: DiffTokenSegment[] = [];
+  if (!code) return segments;
+  if (lang === "markdown") {
+    if (/^\s*#{1,6}\s/.test(code)) return [{ text: code, color: TOKEN_COLOR.type }];
+    if (/^\s*(`{3}|~{3})/.test(code)) return [{ text: code, color: TOKEN_COLOR.comment }];
+  }
+
+  const kw = KEYWORDS[lang];
+  const allowHash = HASH_COMMENT_LANGS.has(lang);
+  const allowSlash = SLASH_COMMENT_LANGS.has(lang);
+  const isMarkup = lang === "html" || lang === "xml";
+  let i = 0;
+
+  while (i < code.length) {
+    const ch = code[i]!;
+    const next = code[i + 1];
+
+    // 单行注释或块注释开头
+    if (allowSlash && ch === "/" && (next === "/" || next === "*")) {
+      if (next === "/") {
+        pushSegment(segments, code.slice(i), TOKEN_COLOR.comment);
+        break;
+      }
+      const close = code.indexOf("*/", i + 2);
+      const end = close >= 0 ? close + 2 : code.length;
+      pushSegment(segments, code.slice(i, end), TOKEN_COLOR.comment);
+      i = end;
+      continue;
+    }
+    if (allowHash && ch === "#") {
+      if (lang === "ini" || i === 0 || /\s/.test(code[i - 1]!)) {
+        pushSegment(segments, code.slice(i), TOKEN_COLOR.comment);
+        break;
+      }
+    }
+    if (lang === "ini" && ch === ";" && (i === 0 || /\s/.test(code[i - 1]!))) {
+      pushSegment(segments, code.slice(i), TOKEN_COLOR.comment);
+      break;
+    }
+    if (isMarkup && ch === "<" && code.startsWith("<!--", i)) {
+      const close = code.indexOf("-->", i + 4);
+      const end = close >= 0 ? close + 3 : code.length;
+      pushSegment(segments, code.slice(i, end), TOKEN_COLOR.comment);
+      i = end;
+      continue;
+    }
+
+    // 字符串
+    if (ch === '"' || ch === "'" || (ch === "`" && (lang === "typescript" || lang === "javascript"))) {
+      const end = readQuoted(code, i, ch);
+      pushSegment(segments, code.slice(i, end), TOKEN_COLOR.string);
+      i = end;
+      continue;
+    }
+
+    // 数字
+    if (ch >= "0" && ch <= "9" && (i === 0 || !/[A-Za-z0-9_$]/.test(code[i - 1]!))) {
+      let end = i + 1;
+      while (end < code.length && /[0-9A-Fa-fxob_.]/.test(code[end]!)) end += 1;
+      pushSegment(segments, code.slice(i, end), TOKEN_COLOR.number);
+      i = end;
+      continue;
+    }
+
+    // CSS @规则
+    if (lang === "css" && ch === "@" && /[A-Za-z-]/.test(next ?? "")) {
+      let end = i + 1;
+      while (end < code.length && /[A-Za-z0-9_-]/.test(code[end]!)) end += 1;
+      pushSegment(segments, code.slice(i, end), TOKEN_COLOR.keyword);
+      i = end;
+      continue;
+    }
+
+    // 标记语言标签名
+    if (isMarkup && ch === "<") {
+      const match = /^<\/?[A-Za-z][A-Za-z0-9:._-]*/.exec(code.slice(i));
+      if (match) {
+        const prefixLen = match[0].startsWith("</") ? 2 : 1;
+        pushSegment(segments, match[0].slice(0, prefixLen));
+        pushSegment(segments, match[0].slice(prefixLen), TOKEN_COLOR.type);
+        i += match[0].length;
+        continue;
+      }
+    }
+
+    // 标识符 / 关键字 / 函数调用 / 类型名
+    if (/[A-Za-z_$]/.test(ch)) {
+      let end = i + 1;
+      while (end < code.length && /[A-Za-z0-9_$-]/.test(code[end]!)) {
+        // 仅 CSS/YAML 允许连字符作为标识符一部分
+        if (code[end] === "-" && lang !== "css" && lang !== "yaml") break;
+        end += 1;
+      }
+      const word = code.slice(i, end);
+      const isCall = code[end] === "(";
+      let color: string | undefined;
+      if (kw?.has(word) || (lang === "dockerfile" && kw?.has(word.toUpperCase()))) {
+        color = TOKEN_COLOR.keyword;
+      } else if (lang === "json" && /^\s*:/.test(code.slice(end))) {
+        color = TOKEN_COLOR.function;
+      } else if (lang === "yaml" && code[end] === ":" && (end + 1 === code.length || /\s/.test(code[end + 1]!))) {
+        color = TOKEN_COLOR.function;
+      } else if (isCall) {
+        color = TOKEN_COLOR.function;
+      } else if (/^[A-Z][A-Za-z0-9_]*$/.test(word) && word.length > 1) {
+        color = TOKEN_COLOR.type;
+      }
+      pushSegment(segments, word, color);
+      i = end;
+      continue;
+    }
+
+    pushSegment(segments, ch);
+    i += 1;
+  }
+
+  return segments;
+}
 
 export function inferLang(filePath: string): string | undefined {
-  const ext = filePath.split(".").pop()?.toLowerCase();
+  const base = filePath.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  if (base === "dockerfile") return "dockerfile";
+  const ext = base.includes(".") ? base.split(".").pop() : undefined;
   if (!ext) return undefined;
   return EXT_TO_LANG[ext];
 }
 
-/**
- * 确保语言已注册并加载 tokenizer。monaco 同步 tokenize 前必须异步触发语言加载。
- * 幂等:同语言并发调用只跑一次。
- */
-export function warmupLanguage(lang: string): Promise<void> {
-  const existing = warmupPromises.get(lang);
-  if (existing) return existing;
-  const p = (async () => {
-    const monacoMod = await loadMonaco();
-    if (loadedLanguages.has(lang)) return;
-    const mod = LANGUAGE_MODULES[lang];
-    if (mod) {
-      await mod();
-      // 语言注册后,colorize 内部 await getOrCreate 触发 tokenizer 加载
-      await monacoMod.editor.colorize("", lang, {});
-    }
-    loadedLanguages.add(lang);
-  })();
-  warmupPromises.set(lang, p);
-  return p;
+/** 轻量分词器无需异步预加载语言包，保留导出以兼容既有调用方。 */
+export function warmupLanguage(_lang: string): Promise<void> {
+  return Promise.resolve();
 }
 
-/**
- * 返回 token 分段 [{ text, color }],color 为 CSS var 或 undefined(默认色)。
- * 语言未知/加载失败 → 返回 null(调用方回退纯红绿)。
- */
-export async function tokenizeLine(code: string, lang: string): Promise<Array<{ text: string; color?: string }> | null> {
-  try {
-    const monacoMod = await loadMonaco();
-    await warmupLanguage(lang);
-    const tokens = tokenizeCode(monacoMod, code, lang);
-    return tokensToSegments(code, tokens);
-  } catch {
+export async function tokenizeLine(code: string, lang: string): Promise<DiffTokenSegment[] | null> {
+  if (!lang || !KEYWORDS[lang] && lang !== "html" && lang !== "xml" && lang !== "ini" && lang !== "markdown") {
     return null;
   }
+  return tokenizeLineSync(code.replace(/\n/g, " "), lang);
 }
 
-/**
- * 批量 tokenize 多行代码(同语言):一次 warmup,逐行返回分段。
- * 比逐行调 tokenizeLine 少 N 次 warmup 判断。
- */
-export async function tokenizeLines(
-  codes: string[],
-  lang: string,
-): Promise<Array<Array<{ text: string; color?: string }> | null>> {
-  try {
-    const monacoMod = await loadMonaco();
-    await warmupLanguage(lang);
-    return codes.map((c) => tokensToSegments(c, tokenizeCode(monacoMod, c, lang)));
-  } catch {
+export async function tokenizeLines(codes: string[], lang: string): Promise<Array<DiffTokenSegment[] | null>> {
+  if (!lang || !KEYWORDS[lang] && lang !== "html" && lang !== "xml" && lang !== "ini" && lang !== "markdown") {
     return codes.map(() => null);
   }
-}
-
-/** 单行 tokenize:diff 每行就是一行代码,防止 comment/string token 跨行吞后续内容 */
-function tokenizeCode(monacoMod: MonacoModule, code: string, lang: string): monaco.Token[] {
-  const codeLine = code.replace(/\n/g, " ");
-  const lines = monacoMod.editor.tokenize(codeLine, lang);
-  return lines[0] ?? [];
-}
-
-function tokensToSegments(code: string, tokens: monaco.Token[]): Array<{ text: string; color?: string }> {
-  // monaco Token 只有 offset,长度 = 下一个 token offset - 当前 offset
-  const segments: Array<{ text: string; color?: string }> = [];
-  let prevEnd = 0;
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i]!;
-    const end = i + 1 < tokens.length ? tokens[i + 1]!.offset : code.length;
-    const color = cssVarForTokenType(tok.type);
-    if (tok.offset > prevEnd) {
-      segments.push({ text: code.slice(prevEnd, tok.offset) });
-    }
-    segments.push({ text: code.slice(tok.offset, end), color });
-    prevEnd = end;
-  }
-  if (prevEnd < code.length) {
-    segments.push({ text: code.slice(prevEnd) });
-  }
-  // 相邻同色合并
-  const merged: Array<{ text: string; color?: string }> = [];
-  for (const seg of segments) {
-    const last = merged[merged.length - 1];
-    if (last && last.color === seg.color) last.text += seg.text;
-    else merged.push(seg);
-  }
-  return merged;
+  return codes.map((c) => tokenizeLineSync(c.replace(/\n/g, " "), lang));
 }

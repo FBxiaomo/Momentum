@@ -40,7 +40,7 @@ describe("MCP async transport boundary", () => {
       cwd: "/tmp/project", owner: "session", mode: () => mode,
     });
     await transport.start();
-    if (process.platform !== "win32") expect(mocks.wrap).toHaveBeenCalledWith("'npx' '@playwright/mcp@latest' '--headless' '--isolated'", expect.anything());
+    if (process.platform !== "win32" || mode === "standard") expect(mocks.wrap).toHaveBeenCalledWith("'npx' '@playwright/mcp@latest' '--headless' '--isolated'", expect.anything());
     if (mode === "standard") expect(mocks.wrap.mock.calls[0][1].context.environment.PWTEST_SOCKETS_DIR).toBe("/tmp/em-runtime");
     else {
       expect(mocks.initialize).not.toHaveBeenCalled();
@@ -48,13 +48,13 @@ describe("MCP async transport boundary", () => {
     }
     await transport.close();
   });
-  it("creates a unique explicit Windows profile and removes it on close", async () => {
+  it.each(["full", "auto-review"] as const)("creates a unique Windows profile in %s and removes it on close", async mode => {
     const platform = process.platform;
     Object.defineProperty(process, "platform", { value: "win32" });
     mocks.wrap.mockResolvedValue({ kind: "argv", argv: ["node"], env: {}, release: mocks.release });
     const transports = ["a", "b"].map(owner => new ProtectedMcpTransport({
       entry: { name: "browser", source: "test", config: { command: "npx", args: ["@playwright/mcp"] } },
-      cwd: "/tmp/project", owner, validate: vi.fn(), mode: () => "standard",
+      cwd: "/tmp/project", owner, validate: vi.fn(), mode: () => mode,
     }));
     try {
       for (const transport of transports) await transport.start();

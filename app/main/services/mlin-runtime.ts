@@ -16,7 +16,8 @@ const maxDelayMs = 365 * 24 * 60 * 60 * 1000;
 // Only the local diagnostic is executable. No message, command, tool or model input is accepted.
 export class MlinRuntime {
   private db?: DatabaseSync;
-  private timer?: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setTimeout>;
+  private active = false;
   private readonly now: () => number;
   private readonly stepDelayMs: number;
   private readonly pollMs: number;
@@ -89,7 +90,7 @@ export class MlinRuntime {
   enqueue(id: string, delayMs: number): MlinLocalRun {
     if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(id)) throw new Error("Invalid diagnostic id");
     if (!Number.isSafeInteger(delayMs) || delayMs < 0 || delayMs > maxDelayMs) throw new Error("Invalid diagnostic delay");
-    return this.transact(db => {
+    const saved = this.transact(db => {
       const now = this.now(), due = now + delayMs;
       const { changes } = db.prepare("INSERT INTO mlin_local_runs VALUES (?, 'scheduled', 0, ?, ?) ON CONFLICT(id) DO NOTHING")
         .run(id, due, now);
@@ -98,6 +99,8 @@ export class MlinRuntime {
       if (!row) throw new Error("Diagnostic record missing");
       return this.decode(row);
     });
+    this.scheduleNext();
+    return saved;
   }
 
   list(): MlinLocalRun[] {
@@ -126,20 +129,37 @@ export class MlinRuntime {
     });
   }
 
-  start(): void {
-    if (this.timer) return;
-    this.open();
-    const poll = () => {
-      try { this.tick(); }
-      catch (error) { if (this.options.onError) this.options.onError(error); else console.error("[mlin-runtime] diagnostic tick failed", error); }
-    };
-    poll();
-    this.timer = setInterval(poll, this.pollMs);
+  private scheduleNext(runDue = false): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+    if (!this.active || !this.db) return;
+    let delay: number;
+    try {
+      if (runDue) this.tick();
+      const next = this.db.prepare("SELECT MIN(next_at) AS nextAt FROM mlin_local_inbox").get();
+      if (typeof next?.nextAt !== "number") return;
+      delay = Math.max(0, Math.min(next.nextAt - this.now(), 2_147_000_000));
+    } catch (error) {
+      if (this.options.onError) this.options.onError(error);
+      else console.error("[mlin-runtime] diagnostic tick failed", error);
+      // 到期项写入失败时保留重试间隔，避免零延迟循环。
+      if (!this.active) return;
+      delay = this.pollMs;
+    }
+    this.timer = setTimeout(() => this.scheduleNext(true), delay);
     this.timer.unref?.();
   }
 
+  start(): void {
+    if (this.active) return;
+    this.open();
+    this.active = true;
+    this.scheduleNext(true);
+  }
+
   stop(): void {
-    if (this.timer) clearInterval(this.timer);
+    this.active = false;
+    if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     this.db?.close();
     this.db = undefined;
