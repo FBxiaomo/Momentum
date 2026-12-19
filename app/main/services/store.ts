@@ -1,4 +1,5 @@
 import { readGlowEffect } from "../../shared/glow-effect";
+import { readPerformanceMode, type PerformanceMode } from "../../shared/performance-profile";
 import { parseMemorySettings, type MemorySettings } from "../../shared/memory";
 import type {ProjectRuleOwnership} from "./project-rule-files";
 import { parseNativeAiSettings, type NativeAiSettings } from "../../shared/native-ai";
@@ -71,6 +72,7 @@ export interface Settings {
   lastProjectId?: string;
   setupComplete?: boolean;
   contextThreshold?: number;
+  autoCompactAtThreshold?: boolean;
   /** 全局聊天思考等级(仅作为新聊天会话的初始默认,不控制 agent/task) */
   chatThinkingLevel?: string;
   /** 全局默认权限模式(仅作为新聊天会话的初始默认,可临时切回) */
@@ -82,6 +84,8 @@ export interface Settings {
   sandboxDisabled?: boolean;
   /** 对话区宽度模式:compact=默认缩进(139px)/wide=宽松(32px) */
   chatWidth?: "compact" | "wide";
+  /** 运行期性能模式（auto 自动按物理内存识别 / lite / balanced / full） */
+  performanceMode?: PerformanceMode;
   /** 旧版聊天字号级别(1-6,默认 3;仅兼容读取,新版本用 chatFontScale) */
   chatFontLevel?: number;
   /** 聊天字号缩放系数(0.9-1.3,默认 1):消息内容字号 */
@@ -199,6 +203,10 @@ const EM_DEFAULTS = {
   sandboxDisabled: false,
 };
 
+function contextThreshold(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 20 && value <= 90 ? value : EM_DEFAULTS.contextThreshold;
+}
+
 /**
  * 已下线功能在 em-settings.json 里的落盘残留。
  *
@@ -235,6 +243,58 @@ export function registerNativeSettingsView(dataDir: string, read: () => NativeSe
   nativeViews.set(dataDir, read);
 }
 
+export function readPerformanceModeFast(baseDir?: string): PerformanceMode {
+  try {
+    const filePath = path.join(baseDir ?? DATA_DIR, "em-settings.json");
+    const data = readCachedJson(filePath) as Record<string, unknown> | undefined;
+    if (!data) return "auto";
+    return readPerformanceMode(getPath(data, EM_PATH.appearancePerformanceMode) ?? data.performanceMode);
+  } catch {
+    return "auto";
+  }
+}
+
+interface FileJsonCacheEntry {
+  fingerprint: string;
+  text: string;
+}
+const fileJsonCache = new Map<string, FileJsonCacheEntry>();
+const MAX_JSON_CACHE_FILES = 32;
+
+function fileFingerprint(filePath: string): string | null {
+  try {
+    const st = fs.statSync(filePath, { bigint: true });
+    return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
+function readCachedJson(filePath: string): unknown | undefined {
+  const fp = fileFingerprint(filePath);
+  if (!fp) {
+    fileJsonCache.delete(filePath);
+    return undefined;
+  }
+  const hit = fileJsonCache.get(filePath);
+  // 缓存不可变的原文，每次只解析一次，调用方可独立修改任意嵌套字段。
+  if (hit?.fingerprint === fp) return JSON.parse(hit.text);
+  const text = fs.readFileSync(filePath, "utf-8");
+  const value: unknown = JSON.parse(text);
+  if (!hit && fileJsonCache.size >= MAX_JSON_CACHE_FILES) {
+    const oldest = fileJsonCache.keys().next().value;
+    if (oldest !== undefined) fileJsonCache.delete(oldest);
+  }
+  fileJsonCache.set(filePath, { fingerprint: fp, text });
+  return value;
+}
+
+function writeJson(filePath: string, value: unknown): void {
+  atomicWrite(filePath, JSON.stringify(value, null, 2));
+  // 外部进程可能紧接着替换文件，不能将写入前的内容和写入后的指纹配对。
+  fileJsonCache.delete(filePath);
+}
+
 export class Store {
   private dataDir: string;
   private projectsPath: string;
@@ -248,6 +308,8 @@ export class Store {
   }
 
   getDataDir(): string { return this.dataDir; }
+
+  getPerformanceMode(): PerformanceMode { return readPerformanceModeFast(this.dataDir); }
 
   private ensureFiles(): void {
     // 快路径：文件都在时不加锁——Store 会被多处构造（pi-init 的默认参数、IPC 默认值），
@@ -263,10 +325,8 @@ export class Store {
 
   getProjects(): Project[] {
     try {
-      if (!fs.existsSync(this.projectsPath)) return [];
-      const raw = fs.readFileSync(this.projectsPath, "utf-8");
-      const data = JSON.parse(raw);
-      return Array.isArray(data.projects) ? data.projects : [];
+      const data = readCachedJson(this.projectsPath) as { projects?: unknown } | undefined;
+      return Array.isArray(data?.projects) ? data.projects as Project[] : [];
     } catch (e) {
       console.error("[store] 读取 projects.json 失败:", (e as Error).message);
       return [];
@@ -275,8 +335,9 @@ export class Store {
 
   saveProjects(projects: Project[]): void {
     const release = lockConfigDirectory(this.dataDir);
-    try { atomicWrite(this.projectsPath, JSON.stringify({ projects }, null, 2)); }
-    finally { release(); }
+    try {
+      writeJson(this.projectsPath, { projects });
+    } finally { release(); }
   }
 
   updateProject(id: string, patch: { name?: string; path?: string }): Project | undefined {
@@ -311,7 +372,7 @@ export class Store {
       } else {
         deletePath(data, WEB_ACCESS_KEY_PATHS[change.provider]);
       }
-      atomicWrite(this.emSettingsPath, JSON.stringify(data, null, 2));
+      writeJson(this.emSettingsPath, data);
       const settings = readWebAccessSettings(data);
       const availabilityChanged = previous.provider !== settings.provider || previous.fetchProvider !== settings.fetchProvider
         || Boolean(previous.keys[previous.provider]) !== Boolean(settings.keys[settings.provider])
@@ -332,17 +393,24 @@ export class Store {
       const data: Record<string, unknown> = JSON.parse(fs.readFileSync(this.emSettingsPath, "utf-8"));
       if (key) setPath(data, EM_PATH.capabilityVoiceApiKey, key);
       else deletePath(data, EM_PATH.capabilityVoiceApiKey);
-      atomicWrite(this.emSettingsPath, JSON.stringify(data, null, 2));
+      writeJson(this.emSettingsPath, data);
     } finally { release(); }
   }
 
   private readEmSettings(): Record<string, unknown> {
-    let data: Record<string, unknown> = {};
-    if (fs.existsSync(this.emSettingsPath)) {
-      try { data = JSON.parse(fs.readFileSync(this.emSettingsPath, "utf-8")); }
-      catch (e) { console.error("[store] 解析 em-settings.json 失败:", (e as Error).message); }
-    }
-    return data;
+    try {
+      const data = readCachedJson(this.emSettingsPath);
+      if (data && typeof data === "object" && !Array.isArray(data)) return data as Record<string, unknown>;
+    } catch (e) { console.error("[store] 解析 em-settings.json 失败:", (e as Error).message); }
+    return {};
+  }
+
+  /** Read only the local conversation policy. A model lookup here would also load provider credentials. */
+  getAutoCompactThreshold(): number | undefined {
+    const data = this.readEmSettings();
+    if (getPath(data, EM_PATH.sessionAutoCompact) !== true) return undefined;
+    const pct = getPath(data, EM_PATH.sessionCompactThreshold) ?? data.contextThreshold;
+    return contextThreshold(pct);
   }
 
   getSettings(): Settings {
@@ -366,11 +434,13 @@ export class Store {
       notificationSound: readNotificationSound(emData.notificationSound),
       setupComplete: emData.setupComplete as boolean | undefined,
       lastProjectId: emData.lastProjectId as string | undefined,
-      contextThreshold: (emData.contextThreshold as number) ?? EM_DEFAULTS.contextThreshold,
+      contextThreshold: contextThreshold(emData.contextThreshold),
+      autoCompactAtThreshold: emData.autoCompactAtThreshold === true,
       sandboxDisabled: Boolean(emData.sandboxDisabled),
       chatThinkingLevel: (emData.chatThinkingLevel as string) ?? "medium",
       chatPermissionMode: normalizeStoredPermissionMode(emData.chatPermissionMode),
       chatWidth: emData.chatWidth === "wide" ? "wide" : "compact",
+      performanceMode: readPerformanceMode(emData.performanceMode),
       chatFontLevel: (emData.chatFontLevel as number) ?? 3,
       // chatFontScale 不兜底:老用户磁盘无此字段时须返回 undefined,
       // 前端 loadFromElectron 才能走 LEGACY_CHAT_FONT_SCALE 旧级别迁移(?? 1 会吞掉迁移)
@@ -501,7 +571,7 @@ export class Store {
       const nativeMigrated = nativeViews.has(this.dataDir)
         || (getPath(data, EM_PATH.migrationNativeVersion) ?? data.nativeConfigVersion) === 1;
       if (nativeMigrated) for (const key of PROJECTED_FIELDS) deletePath(data, key);
-      atomicWrite(this.emSettingsPath, JSON.stringify(data, null, 2));
+      writeJson(this.emSettingsPath, data);
     } finally { release(); }
   }
 

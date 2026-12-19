@@ -1,4 +1,16 @@
 import { readGlowEffect } from "../../../shared/glow-effect";
+import { buildPerformanceProfileForMode, readPerformanceMode, type PerformanceMode, type PerformanceProfile, type PerformanceTier } from "../../../shared/performance-profile";
+
+export function applyPerformanceTier(tier: PerformanceTier): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.perfTier = tier;
+}
+
+function getInitialPerformanceProfile(): PerformanceProfile {
+  const fromPreload = typeof window !== "undefined" ? window.electronAPI?.performanceProfile : undefined;
+  if (fromPreload) return fromPreload;
+  return buildPerformanceProfileForMode("auto", 8192);
+}
 import { DEFAULT_NOTIFICATION_SOUND, DEFAULT_NOTIFICATION_TURN_MODE, readNotificationSound, readNotificationTurnMode, type NotificationSound, type NotificationTurnMode } from "@shared/notifications";
 import { appMessage } from "../lib/i18n";
 import { uiText } from "../lib/i18n";
@@ -88,6 +100,7 @@ interface SettingsState {
   modelLabels: Record<string, string>;
   setupComplete: boolean;
   contextThreshold: number;
+  autoCompactAtThreshold: boolean;
   /** 全局聊天思考等级(新聊天会话初始默认,不控制 agent/task) */
   chatThinkingLevel: string;
   /** 全局默认权限模式(新聊天会话初始默认;输入条可临时切换,切换即更新默认) */
@@ -102,6 +115,10 @@ interface SettingsState {
   chatFontScale: number;
   /** 对话区宽度模式(默认紧凑):宽松时收窄水平内边距,消息与输入卡片变宽 */
   chatWidth: "compact" | "wide";
+  /** 运行期性能模式（auto 自动按物理内存识别 / lite / balanced / full） */
+  performanceMode: PerformanceMode;
+  /** 当前生效的性能档位配置 */
+  performanceProfile: PerformanceProfile;
   /** 界面字号缩放系数(0.9~1.3,默认 1):统一控制 UI 骨架(文件列表/侧边栏/状态栏/设置页/会话列表等)文字 */
   uiFontScale: number;
   /** 生成回复时的输入框微光 */
@@ -132,12 +149,14 @@ interface SettingsState {
   setDefaultProjectDir: (dir: string) => Promise<void>;
   setModel: (model: string) => void;
   setContextThreshold: (pct: number) => Promise<void>;
+  setAutoCompactAtThreshold: (enabled: boolean) => Promise<void>;
   setChatThinkingLevel: (level: string) => void;
   setChatPermissionMode: (mode: "readonly" | "standard" | "auto-review" | "full") => void;
   setSandboxDisabled: (disabled: boolean) => void;
   setChatFontScale: (scale: number) => void;
   setUiFontScale: (scale: number) => void;
   setChatWidth: (mode: "compact" | "wide") => void;
+  setPerformanceMode: (mode: PerformanceMode) => void;
   setGlowEffect: (v: import("../../../shared/glow-effect").GlowEffect) => void;
   setNotificationTurnComplete: (v: NotificationTurnMode) => void;
   setNotificationPermission: (v: boolean) => void;
@@ -172,6 +191,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   setupComplete: false,
   contextThreshold: 75,
+  autoCompactAtThreshold: false,
   chatThinkingLevel: "medium",
   chatPermissionMode: "standard",
   sandboxDisabled: false,
@@ -180,6 +200,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   chatFontScale: 1,
   uiFontScale: 1,
   chatWidth: "compact",
+  performanceMode: getInitialPerformanceProfile().mode,
+  performanceProfile: getInitialPerformanceProfile(),
   glowEffect: "subtle",
   notificationTurnComplete: DEFAULT_NOTIFICATION_TURN_MODE,
   notificationPermission: true,
@@ -207,6 +229,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setContextThreshold: async (pct) => {
     await window.electronAPI?.settings?.set?.("contextThreshold", pct);
     set({ contextThreshold: pct });
+  },
+  setAutoCompactAtThreshold: async enabled => {
+    await window.electronAPI.settings.set("autoCompactAtThreshold", enabled);
+    set({ autoCompactAtThreshold: enabled });
   },
   setChatThinkingLevel: (level: string) => {
     set({ chatThinkingLevel: level });
@@ -237,6 +263,21 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ chatWidth: mode });
     window.electronAPI?.settings?.set?.("chatWidth", mode);
     applyChatWidth(mode);
+  },
+  setPerformanceMode: (mode: PerformanceMode) => {
+    const safeMode = readPerformanceMode(mode);
+    const previous = get().performanceProfile;
+    const totalMemMiB = previous.totalMemoryMiB || 8192;
+    const profile = buildPerformanceProfileForMode(safeMode, totalMemMiB);
+    set({ performanceMode: safeMode, performanceProfile: profile });
+    applyPerformanceTier(profile.tier);
+    void window.electronAPI?.settings?.set?.("performanceMode", safeMode)?.catch((error: unknown) => {
+      // 连续切档时，较早请求的错误不能把较新的选择覆盖掉。
+      if (get().performanceProfile !== profile) return;
+      set({ performanceMode: previous.mode, performanceProfile: previous });
+      applyPerformanceTier(previous.tier);
+      toast(uiText("ui.settings-store.couldNotSavePerformanceMode", { v0: appMessage(error instanceof Error ? error.message : String(error)) }));
+    });
   },
   setGlowEffect: (v) => { set({ glowEffect: v }); window.electronAPI?.settings?.set?.("glowEffect", v); },
   setNotificationTurnComplete: (v) => { set({ notificationTurnComplete: v }); window.electronAPI?.settings?.set?.("notificationTurnComplete", v); },
@@ -278,6 +319,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           model: settings.model ?? "",
           availableModels: settings.availableModels ?? [],
           contextThreshold: settings.contextThreshold ?? 75,
+          autoCompactAtThreshold: settings.autoCompactAtThreshold === true,
           chatThinkingLevel: settings.chatThinkingLevel ?? "medium",
           chatPermissionMode: (settings.chatPermissionMode as "readonly" | "standard" | "auto-review" | "full") ?? "standard",
           sandboxDisabled: Boolean(settings.sandboxDisabled),
@@ -286,6 +328,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           chatFontScale: settings.chatFontScale ?? LEGACY_CHAT_FONT_SCALE[settings.chatFontLevel ?? 3] ?? 1,
           uiFontScale: settings.uiFontScale ?? 1,
           chatWidth: settings.chatWidth === "wide" ? "wide" : "compact",
+          ...(() => {
+            const perfMode = readPerformanceMode(settings.performanceMode);
+            const totalMemMiB = get().performanceProfile.totalMemoryMiB || 8192;
+            const profile = buildPerformanceProfileForMode(perfMode, totalMemMiB);
+            applyPerformanceTier(profile.tier);
+            return { performanceMode: perfMode, performanceProfile: profile };
+          })(),
           glowEffect: readGlowEffect(settings.glowEffect),
           notificationTurnComplete: readNotificationTurnMode(settings.notificationTurnComplete),
           notificationPermission: settings.notificationPermission ?? true,

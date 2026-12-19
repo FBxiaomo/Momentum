@@ -6,6 +6,7 @@ import { normalizePermissionMode, type PermissionMode } from "./permission/execu
 import { ProtectedMcpTransport } from "./mcp-transport";
 import { EncryptedMcpAuthBackend } from "./mcp-auth-store";
 import { emAgentDir } from "../utils/paths";
+import { isPlaywrightMcpInvocation } from "../utils/playwright-mcp";
 import { createPiExtensionUi } from "./pi-extension-ui";
 import { mcpSearchGuidance, type McpResourceGuidance } from "./mcp-tool-search";
 
@@ -24,9 +25,12 @@ const redact = (value: string) => value.replace(/(authorization|token|secret|key
 const scopeKey = (project: string | undefined, name: string) => `${project ? path.resolve(project) : "global"}::${name}`;
 type SignInPrompt = Parameters<typeof import("@earendil-works/pi-coding-agent").signInMcpServer>[0]["prompt"];
 const signIns = new Map<string, { abort: AbortController; promise: Promise<{ ok: boolean; error?: string }> }>();
-// CodeGraph may catch up its index before answering initialize. Explicit user timeouts win.
+// npx may need to populate an isolated npm cache before Playwright can answer.
+// Discovery is background work (startupWaitMs: 0) and never holds the model queue.
 export function mcpConnectTimeout(name: string, cfg: McpServerConfig): number {
-  return cfg.timeout ?? (name === "codegraph" || /^(codegraph|codegraph\.cmd)$/i.test(cfg.command ?? "") ? 30000 : 8000);
+  if (cfg.timeout !== undefined) return cfg.timeout;
+  if (cfg.type === "stdio" && isPlaywrightMcpInvocation(cfg.command ?? "", cfg.args)) return 45_000;
+  return name === "codegraph" || /^(codegraph|codegraph\.cmd)$/i.test(cfg.command ?? "") ? 30000 : 8000;
 }
 function accountKey(name: string, projectPath?: string): string {
   const manifest = scanMcpServers(projectPath).find(server => server.name === name);

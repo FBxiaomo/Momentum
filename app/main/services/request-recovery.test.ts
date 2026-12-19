@@ -1,8 +1,9 @@
+import { channel } from "node:diagnostics_channel";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as ai from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { requestPolicy, type RequestPolicy } from "../../shared/request-policy";
-import { RequestRecovery } from "./request-recovery";
+import { RequestRecovery, transportFailure } from "./request-recovery";
 import { ProviderQueue, requestScope, retryAfter } from "./request-scheduler";
 
 vi.mock("electron", () => ({ net: { isOnline: () => true } }));
@@ -23,6 +24,13 @@ const scheduler = (policy: Partial<RequestPolicy> = {}, offline = () => false) =
   new RequestRecovery(ai, () => requestPolicy(policy), offline);
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-01-01T00:00:00Z")); });
 afterEach(() => { vi.useRealTimers(); });
+
+it("distinguishes a TLS reset from a rejected connection or a provider response", () => {
+  expect(transportFailure("ECONNRESET Client network socket disconnected before secure TLS connection was established")).toBe("tlsReset");
+  expect(transportFailure("read ECONNRESET")).toBe("reset");
+  expect(transportFailure("connect ECONNREFUSED")).toBe("refused");
+  expect(transportFailure("429 Too many requests")).toBeUndefined();
+});
 
 it("bounds consecutive retries, counts silent attempts and clears the final notice", async () => {
   const start = clock(), calls: number[] = [];
@@ -54,7 +62,7 @@ it("counts time in a stuck retry and cancels its transport at the recovery deadl
       return ai.createAssistantMessageEventStream();
     }).result());
   await advance(9999);
-  expect(update).toHaveBeenCalledWith({ attempt: 1, delayMs: 0, maxAttempts: 5 });
+  expect(update).toHaveBeenCalledWith({ attempt: 1, delayMs: 0, maxAttempts: 5, reason: "server" });
   expect(signal?.aborted).toBe(false);
   await advance(1);
   expect(signal?.aborted).toBe(true);
@@ -123,14 +131,14 @@ it("releases the recovery deadline on output and watches idle time during genera
   const result = scheduler({ recoverySeconds: 10 }).stream(model, {}, start).result();
   await advance(1100);
   s.push({ type: "text_delta", contentIndex: 0, delta: "kept", partial });
-  await advance(44000);
+  await advance(179000);
   s.push({ type: "text_delta", contentIndex: 0, delta: "more", partial });
-  await advance(45000);
+  await advance(180000);
   expect(await result).toMatchObject({ stopReason: "error", content: partial.content, errorMessage: "Request timeout" });
   expect(start).toHaveBeenCalledTimes(2);
 });
 
-it.each([["headers", 30000], ["output", 60000], ["deep", 120000]] as const)("times out stalled %s", async (mode, limit) => {
+it.each([["headers", 300000], ["output", 300000], ["deep", 480000]] as const)("times out stalled %s", async (mode, limit) => {
   const result = scheduler({ retries: 0 }).stream(model, { reasoning: mode === "deep" ? "high" : undefined }, options => {
     if (mode !== "headers") void options.onResponse?.({ status: 200, headers: {} }, model);
     return ai.createAssistantMessageEventStream();
@@ -141,6 +149,176 @@ it.each([["headers", 30000], ["output", 60000], ["deep", 120000]] as const)("tim
   expect(done).not.toHaveBeenCalled();
   await advance(1);
   expect((await result).errorMessage).toMatch(/timeout/i);
+});
+
+it("accepts a cold 43s response and starts a separate first-output timer at the headers", async () => {
+  const stream = ai.createAssistantMessageEventStream();
+  const partial = fauxAssistantMessage("ok");
+  const start = vi.fn((opts: ai.SimpleStreamOptions) => {
+    setTimeout(() => void opts.onResponse?.({ status: 200, headers: {} }, model), 43_000);
+    return stream;
+  });
+  const update = vi.fn();
+  const result = requestScope.run({ priority: 0, update }, () => scheduler().stream(model, {}, start).result());
+  await advance(30_000);
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ attempt: 0, reason: "waitingHeaders" }));
+  await advance(312_999);
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ attempt: 0, reason: "waitingOutput" }));
+  expect(start.mock.calls[0]![0].signal?.aborted).toBe(false);
+  stream.push({ type: "text_delta", contentIndex: 0, delta: "ok", partial });
+  stream.push({ type: "done", reason: "stop", message: partial });
+  expect((await result).stopReason).toBe("stop");
+  expect(start).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ finished: true, success: true }));
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("reports sending, waiting for headers and waiting for output separately without replaying the request", async () => {
+  const request = { method: "POST" };
+  const update = vi.fn(), controller = new AbortController();
+  const start = vi.fn(() => {
+    channel("undici:request:create").publish({ request });
+    channel("undici:client:sendHeaders").publish({ request });
+    return ai.createAssistantMessageEventStream();
+  });
+  const result = requestScope.run({ priority: 0, update, signal: controller.signal }, () =>
+    scheduler().stream(model, {}, start).result());
+  await advance(30_000);
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "sendingRequest", elapsedSeconds: 30 }));
+  channel("undici:request:bodySent").publish({ request: { method: "CONNECT" } });
+  expect(update).toHaveBeenCalledOnce();
+  channel("undici:request:bodySent").publish({ request });
+  await advance(10_000);
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "requestSent", elapsedSeconds: 40 }));
+  channel("undici:request:headers").publish({ request });
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "waitingOutput", elapsedSeconds: 40 }));
+  controller.abort();
+  expect((await result).stopReason).toBe("aborted");
+  expect(start).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("limits a pending connection to 15s without cutting off an already connected request", async () => {
+  const runtime = scheduler({ retries: 0 });
+  const connected = ai.createAssistantMessageEventStream();
+  const a = runtime.stream(model, {}, () => {
+    channel("undici:client:beforeConnect").publish({});
+    return ai.createAssistantMessageEventStream();
+  }).result();
+  const b = runtime.stream(model, {}, () => {
+    channel("undici:client:beforeConnect").publish({});
+    channel("undici:client:connected").publish({});
+    return connected;
+  }).result();
+  const done = vi.fn();
+  void a.then(done);
+  await advance(14_999);
+  expect(done).not.toHaveBeenCalled();
+  await advance(1);
+  expect((await a).errorMessage).toMatch(/timeout/i);
+  await advance(30_000);
+  connected.push({ type: "done", reason: "stop", message: fauxAssistantMessage("ok") });
+  expect((await b).stopReason).toBe("stop");
+});
+
+it.each([429, 502, 504])("honors a provider veto on an otherwise retryable %s", async status => {
+  const dispatch = vi.fn();
+  const result = scheduler({ retries: 3 }).stream(model, {}, options => {
+    dispatch();
+    void options.onResponse?.({ status, headers: { "X-Should-Retry": "false" } }, model);
+    return failed(status === 429 ? "rate_limit" : "getaddrinfo ENOTFOUND");
+  }).result();
+  await advance(60_000);
+  expect((await result).stopReason).toBe("error");
+  expect(dispatch).toHaveBeenCalledOnce();
+});
+
+it("keeps an eight-minute thinking allowance and never replays partial reasoning", async () => {
+  const stream = ai.createAssistantMessageEventStream();
+  const partial = fauxAssistantMessage([{ type: "thinking", thinking: "working" }]);
+  const start = vi.fn(() => stream);
+  const result = scheduler().stream(model, {}, start).result();
+  stream.push({ type: "thinking_delta", contentIndex: 0, delta: "working", partial });
+  await advance(479_999);
+  expect(vi.getTimerCount()).toBe(1);
+  await advance(1);
+  expect(await result).toMatchObject({ stopReason: "error", content: partial.content });
+  expect(start).toHaveBeenCalledOnce();
+});
+
+it("keeps a stoppable chat alive through an outage and restores the provider budget on reconnect", async () => {
+  let offline = true;
+  const update = vi.fn(), controller = new AbortController(), calls: number[] = [];
+  const began = clock();
+  const result = requestScope.run({ priority: 0, update, signal: controller.signal, reconnectOnDisconnect: true }, () =>
+    scheduler({ retries: 1, recoverySeconds: 10 }, () => offline).stream(model, {}, () => {
+      calls.push(clock() - began);
+      if (offline) return failed("fetch failed");
+      return calls.length === 6 ? failed("503 Service unavailable") : ok();
+    }).result());
+  await advance(80_000);
+  expect(calls).toEqual([0, 5000, 15000, 35000, 75000]);
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "offline", attempt: 5, maxAttempts: 0, delayMs: 55000 }));
+  offline = false;
+  await advance(22_000);
+  expect((await result).stopReason).toBe("stop");
+  expect(calls).toHaveLength(7);
+  expect(update).toHaveBeenCalledWith(expect.objectContaining({ reason: "server", attempt: 1, maxAttempts: 1 }));
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("recovers a dropped 200 stream before the first token without replaying the empty start", async () => {
+  let offline = true;
+  const update = vi.fn(), controller = new AbortController();
+  const start = vi.fn((opts: ai.SimpleStreamOptions) => {
+    if (!offline) return ok();
+    void opts.onResponse?.({ status: 200, headers: {} }, model);
+    const stream = ai.createAssistantMessageEventStream();
+    stream.push({ type: "start", partial: fauxAssistantMessage([]) });
+    stream.push({ type: "error", reason: "error", error: fauxAssistantMessage([], {
+      stopReason: "error", errorMessage: "ECONNRESET",
+    }) });
+    return stream;
+  });
+  const result = requestScope.run({ priority: 0, update, signal: controller.signal, reconnectOnDisconnect: true },
+    () => scheduler({ retries: 1, recoverySeconds: 10 }, () => offline).stream(model, {}, start));
+  await advance(12_000);
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ reason: "offline", attempt: 2 }));
+  offline = false;
+  await advance(250);
+  const events = [];
+  for await (const event of result) events.push(event.type);
+  expect(events).toEqual(["done"]);
+  expect(start).toHaveBeenCalledTimes(3);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("frees the queue during network recovery and cancels immediately even with no retry deadline", async () => {
+  const controller = new AbortController(), update = vi.fn();
+  const runtime = scheduler({ concurrency: 1 }, () => true);
+  const start = vi.fn(() => failed("Network error"));
+  const result = requestScope.run({ priority: 0, signal: controller.signal, update, reconnectOnDisconnect: true },
+    () => runtime.stream(model, {}, start).result());
+  await advance(2100);
+  expect((await runtime.stream(model, {}, ok).result()).stopReason).toBe("stop");
+  controller.abort();
+  expect((await result).stopReason).toBe("aborted");
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ finished: true, success: false }));
+  expect(start).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["disabled", "background", "local", "online reset", "limited", "unauthorized"])("keeps %s out of persistent recovery", async kind => {
+  const start = vi.fn(() => failed(kind === "unauthorized" ? "401 Invalid API key" : "ECONNRESET"));
+  const remote = kind === "local" ? { ...model, baseUrl: "http://127.0.0.1:8080" } : model;
+  const result = requestScope.run({ priority: 0, signal: new AbortController().signal,
+    retryLimit: kind === "limited" ? 1 : undefined, reconnectOnDisconnect: kind !== "background" },
+    () => scheduler({ recoverySeconds: 10, retries: kind === "disabled" ? 0 : 1 }, () => kind !== "online reset")
+      .stream(remote, {}, start).result());
+  await advance(11_000);
+  expect((await result).stopReason).toBe("error");
+  expect(start.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("shares the rolling RPM window across models but isolates providers", async () => {
@@ -197,6 +375,45 @@ it("admits just one probe after four failures and gradually restores concurrency
   await advance(100);
   (await second)();
   expect(admitted).toHaveBeenCalledTimes(2);
+});
+
+it("isolates model cooldowns while keeping the account queue shared", async () => {
+  const queue = new ProviderQueue(), policy = requestPolicy({ concurrency: 3 });
+  queue.record(policy, "throttle", 5000, "model-a", "model");
+  const b = await queue.enter(policy, 0, clock() + 30000, new AbortController().signal, () => {}, "model-b");
+  b();
+  const a = queue.enter(policy, 0, clock() + 30000, new AbortController().signal, () => {}, "model-a");
+  await advance(4999);
+  let admitted = false;
+  void a.then(release => { admitted = true; release(); });
+  expect(admitted).toBe(false);
+  await advance(1);
+  expect(admitted).toBe(true);
+});
+
+it("reserves one slot for a foreground request when background work is active", async () => {
+  const queue = new ProviderQueue(), policy = requestPolicy({ smart: false, concurrency: 3 });
+  const enter = (priority: number) => queue.enter(policy, priority, clock() + 30000, new AbortController().signal, () => {});
+  const background = [await enter(3), await enter(3)];
+  let foreground!: () => void;
+  const pending = enter(3).then(release => { foreground = release; });
+  await Promise.resolve();
+  const main = await enter(0);
+  main();
+  expect(foreground).toBeUndefined();
+  background.forEach(release => release());
+  await advance(200);
+  await pending;
+  foreground();
+});
+
+it("does not retry DNS or refused-address failures", async () => {
+  for (const message of ["ENOTFOUND api.example", "ECONNREFUSED api.example"]) {
+    const start = vi.fn(() => failed(message));
+    const result = await scheduler().stream(model, {}, start).result();
+    expect(result.errorMessage).toBe(message);
+    expect(start).toHaveBeenCalledOnce();
+  }
 });
 
 it("recovers a per-minute quota error without exposing empty starts or a brief retry", async () => {

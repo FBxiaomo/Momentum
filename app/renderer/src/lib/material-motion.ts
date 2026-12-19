@@ -1,7 +1,9 @@
 import { M3_MOTION_GEOMETRY, M3_SPRINGS } from "../motion/tokens";
 
 export function motionAllowed(element: HTMLElement): boolean {
-  return typeof element.animate === "function" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (typeof element.animate !== "function") return false;
+  if (document.documentElement.dataset.perfTier === "lite") return false;
+  return !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 
 export function motionTiming(element: HTMLElement) {

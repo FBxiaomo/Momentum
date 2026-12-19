@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MlinRuntime } from "./mlin-runtime";
 
 function newFixture() {
@@ -18,6 +18,28 @@ function actions(file: string) {
   finally { db.close(); }
 }
 describe("Mlin durable runtime acceptance", () => {
+  it("只在启动后为最近到期的任务保留一个定时器，停止和空队列均无唤醒", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const runtime = new MlinRuntime(":memory:", { stepDelayMs: 10 });
+    try {
+      runtime.enqueue("later", 100);
+      expect(vi.getTimerCount()).toBe(0);
+      runtime.start();
+      runtime.enqueue("first", 20);
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(30);
+      expect(runtime.list().find(run => run.id === "first")?.status).toBe("completed");
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(80);
+      expect(runtime.list().every(run => run.status === "completed")).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      runtime.enqueue("pending", 100);
+      runtime.stop();
+      runtime.enqueue("stopped", 20);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { runtime.stop(); vi.useRealTimers(); }
+  });
+
   it("does not run early, alter an existing due time, or repeat completed work when redelivered", () => {
     const f = newFixture();
     let now = 1000;

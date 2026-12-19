@@ -14,6 +14,18 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); fs.rmSync(isolated.root, { recursive: true, force: true }); });
 
 describe("session cache persistence boundaries", () => {
+  it("原子写后按磁盘内容重建缓存，后续读取隔离嵌套字段并感知外部替换", () => {
+    cache.writeCache("session", { model: undefined, collaborationModeIds: ["original"] });
+    const first = cache.readCache("session")!;
+    expect(Object.hasOwn(first, "model")).toBe(false);
+    first.collaborationModeIds!.push("local");
+    expect(cache.readCache("session")?.collaborationModeIds).toEqual(["original"]);
+    const file = path.join(isolated.root, "session-cache", "session.json");
+    fs.writeFileSync(file + ".new", fs.readFileSync(file, "utf8").replace("original", "external"));
+    fs.renameSync(file + ".new", file);
+    expect(cache.readCache("session")?.collaborationModeIds).toEqual(["external"]);
+  });
+
   it("rejects identifiers that escape the cache directory", () => {
     for (const id of ["../outside", "nested/id", "nested\\id", "", ".."])
       expect(() => cache.writeCache(id, { model: "fixture" })).toThrow();

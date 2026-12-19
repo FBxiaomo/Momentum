@@ -1,6 +1,6 @@
 import fs from "fs";
 import { isUtf8 } from "node:buffer";
-import { isProjectDocument } from "../../shared/file-read";
+import { isProjectDocument, PROJECT_DOCUMENT_MAX_BYTES } from "../../shared/file-read";
 import type { AttachmentPreview } from "../../shared/attachment-preview";
 import { extractDocumentText } from "./doc-extract";
 import {createHash} from "node:crypto";
@@ -31,11 +31,7 @@ const TREE_EXCLUDE = new Set([".git", "node_modules", ".DS_Store", "dist", "temp
 const TREE_NODE_LIMIT = 5000;
 const contentHash = (content: string | Buffer): string => createHash("sha256").update(content).digest("hex");
 
-/** 遍历预算：递归各层共用一个，超限即停并标记截断。 */
-interface TreeBudget {
-  remaining: number;
-  truncated: boolean;
-}
+const TREE_READ_CONCURRENCY = 8;
 
 export class FileService {
   private expand(p: string): string {
@@ -85,42 +81,44 @@ export class FileService {
         return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
       })
       .map(root => path.join(expanded, path.relative(realRoot, root)));
-    const budget: TreeBudget = { remaining: nodeLimit, truncated: false };
-    const nodes = await this.readTreeDir(expanded, maxDepth, budget, protectedPaths);
-    return { nodes, truncated: budget.truncated };
+    const nodes: FileNode[] = [];
+    if (maxDepth <= 0) return { nodes, truncated: false };
+    // 全树共享队列。按入队顺序消费每批结果，避免磁盘响应先后改变截断位置。
+    const pending = [{ dir: expanded, depth: maxDepth, children: nodes }];
+    let remaining = nodeLimit;
+    for (let cursor = 0; cursor < pending.length;) {
+      if (remaining <= 0) return { nodes, truncated: true };
+      const batch = pending.slice(cursor, cursor + TREE_READ_CONCURRENCY);
+      cursor += batch.length;
+      const results = await Promise.all(batch.map(({ dir }) => this.readTreeDir(dir)));
+      for (const [index, entries] of results.entries()) {
+        const parent = batch[index];
+        for (const entry of entries) {
+          if (TREE_EXCLUDE.has(entry.name)) continue;
+          const fullPath = path.join(parent.dir, entry.name);
+          if (protectedPaths.some(root => isWithin(root, fullPath))) continue;
+          if (remaining <= 0) return { nodes, truncated: true };
+          remaining--;
+          if (entry.isDirectory()) {
+            const children: FileNode[] = [];
+            parent.children.push({ name: entry.name, path: fullPath, isDirectory: true, children });
+            if (parent.depth > 1) pending.push({ dir: fullPath, depth: parent.depth - 1, children });
+          } else {
+            parent.children.push({ name: entry.name, path: fullPath, isDirectory: false });
+          }
+        }
+      }
+    }
+    return { nodes, truncated: false };
   }
 
-  private async readTreeDir(expanded: string, depth: number, budget: TreeBudget, protectedPaths: readonly string[]): Promise<FileNode[]> {
-    if (depth <= 0 || budget.remaining <= 0) return [];
-    let entries: fs.Dirent[];
+  private async readTreeDir(dir: string): Promise<fs.Dirent[]> {
     try {
-      entries = await fs.promises.readdir(expanded, { withFileTypes: true });
+      return await fs.promises.readdir(dir, { withFileTypes: true });
     } catch {
-      // 不存在 / 无权限 / 遍历中被删：单目录失败不拖垮整棵树（原 existsSync+readdirSync 同样会返回空）
+      // 无权限或遍历中被删的目录按空目录处理，不拖垮整棵树。
       return [];
     }
-    const nodes: FileNode[] = [];
-    for (const entry of entries) {
-      if (TREE_EXCLUDE.has(entry.name)) continue;
-      const fullPath = path.join(expanded, entry.name);
-      if (protectedPaths.some(root => isWithin(root, fullPath))) continue;
-      if (budget.remaining <= 0) {
-        budget.truncated = true;
-        break;
-      }
-      budget.remaining -= 1;
-      if (entry.isDirectory()) {
-        nodes.push({
-          name: entry.name,
-          path: fullPath,
-          isDirectory: true,
-          children: await this.readTreeDir(fullPath, depth - 1, budget, protectedPaths),
-        });
-      } else {
-        nodes.push({ name: entry.name, path: fullPath, isDirectory: false });
-      }
-    }
-    return nodes;
   }
 
   /**
@@ -152,7 +150,7 @@ export class FileService {
     if (!isProjectDocument(path)) return { kind: "unavailable", reason: "unsupported" };
     const stat = fs.lstatSync(path, { throwIfNoEntry: false });
     if (!stat?.isFile()) return { kind: "unavailable", reason: "missing" };
-    if (stat.size > 20 * 1024 * 1024) return { kind: "unavailable", reason: "too-large" };
+    if (stat.size > PROJECT_DOCUMENT_MAX_BYTES) return { kind: "unavailable", reason: "too-large" };
     const result = await extractDocumentText(path);
     return result?.ok ? { kind: "text", text: result.text, truncated: result.truncated }
       : { kind: "unavailable", reason: "unsupported" };

@@ -10,7 +10,9 @@
  * - **只说用户能感知的事**:发生了什么 + 可以做什么;不写内部机制、不带请求 ID 与堆栈。
  */
 
-export type ApiErrorCode = "stopped" | "request_too_large" | "context_limit" | "authentication" | "quota" | "forbidden" | "model_missing" | "rate_limit" | "service_unavailable" | "timeout" | "connection" | "network" | "certificate" | "invalid_response" | "compacting" | "unknown";
+import type { LastModelRequest } from "./context-composition";
+
+export type ApiErrorCode = "stopped" | "request_too_large" | "context_limit" | "authentication" | "quota" | "forbidden" | "model_missing" | "rate_limit" | "service_unavailable" | "timeout" | "connection" | "network" | "certificate" | "local_queue" | "invalid_response" | "compacting" | "unknown";
 
 export type ErrorTone = "warn" | "error";
 
@@ -36,6 +38,8 @@ interface ErrorRule {
 
 /** 顺序敏感:具体在前、宽泛在后(413 先于其它 4xx,超时先于网络抖动) */
 const RULES: ErrorRule[] = [
+  // Local admission never reached the provider and must not look like a provider rejection.
+  { code: "local_queue", re: /本地排队超时|local queue/i, tone: "warn", message: "等待其他会话释放请求名额超时", hint: "可稍后重试，或先停止后台任务" },
   // 用户主动打断(abort)是正常副作用,不是错误
   { code: "stopped", re: /abort|operation was aborted|cancel+ed|已停止/i, tone: "warn", message: "已停止" },
 
@@ -115,6 +119,27 @@ const RULES: ErrorRule[] = [
   { code: "compacting", re: /正在整理上下文/i, tone: "warn", message: "正在整理上下文，请稍候再试" },
 ];
 
+const localGateway = "已连接本机服务，但它返回了网关错误";
+const remoteGateway = "服务端返回了网关错误";
+const localStream = "已收到本机服务的部分输出，随后回复中断";
+const upstreamStream = "本机中转报告上游回复中断";
+const remoteStream = "已收到模型的部分输出，随后回复中断";
+
+/** Enrich only the current model error. Keep actionable model and account errors intact. */
+export function describeRequestFailure(raw: string, request: LastModelRequest): string {
+  const code = classifyApiError(raw).code;
+  if (code !== "service_unavailable" && code !== "network" && code !== "connection" && code !== "unknown" && code !== "timeout") return raw;
+  if (request.httpStatus === 502 || request.httpStatus === 504) return request.localEndpoint ? localGateway : remoteGateway;
+  // OFM's TRAE adapter emits this marker while reading its upstream SSE body.
+  // Bare "terminated" can also be a client-side disconnect.
+  if (request.localEndpoint && request.httpStatus === 200 && request.interrupted &&
+      /^trae:\s*sse transport error:\s*terminated$/i.test(raw.trim())) return upstreamStream;
+  if (request.interrupted && (code !== "unknown" || /^(?:error:\s*)?(?:unknown(?: error)?|request failed|terminated)$/i.test(raw.trim()))) {
+    return request.localEndpoint ? localStream : remoteStream;
+  }
+  return raw;
+}
+
 /** 未命中规则时:取首行有效内容,去掉 "Error:" 前缀与换行,超长截断 */
 function cleanupRaw(msg: string): string {
   const first = msg.split("\n").map((s) => s.trim()).find((s) => s.length > 0) ?? "";
@@ -126,6 +151,13 @@ function cleanupRaw(msg: string): string {
 export function classifyApiError(err: unknown): ApiErrorInfo {
   const raw = err instanceof Error ? err.message : String(err);
   const code = err && typeof err === "object" ? (err as { code?: unknown }).code : undefined;
+  if (!code && (raw === localGateway || raw === remoteGateway)) {
+    return { code: "service_unavailable", tone: "warn", message: raw,
+      hint: raw === localGateway ? "请检查本机中转的上游连接，或切换服务商" : "稍后再试，或换一个模型/服务商" };
+  }
+  if (!code && (raw === localStream || raw === remoteStream || raw === upstreamStream)) {
+    return { code: "network", tone: "warn", message: raw, hint: "未自动重发，请先确认已执行的操作再继续" };
+  }
   // Some compatible APIs call both rolling rate limits and exhausted balances “quota”.
   const rolling = /quota exceeded/i.test(raw) && /per[ _-]?(minute|second)|\b[rt]pm\b|每分钟|每秒/i.test(raw)
     && !/insufficient_quota|billing|insufficient balance/i.test(raw);

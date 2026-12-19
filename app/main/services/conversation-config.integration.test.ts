@@ -159,7 +159,7 @@ it("refreshes role settings through the real SDK while retaining the creation-ti
   session = await resumePiSession({ ...opts, resumeSessionFile: legacyFile });
   await session.prompt("first");
   const settings = (turn: number) => {
-    const last = requests[turn].messages.at(-2);
+    const last = requests[turn].messages.at(-1);
     if (last?.role !== "user" || typeof last.content === "string") throw new Error("missing settings message");
     const text = last.content[0];
     if (text?.type !== "text" || !text.text.startsWith("Momentum 主对话设置更新")) throw new Error("no update at end");
@@ -176,7 +176,7 @@ it("refreshes role settings through the real SDK while retaining the creation-ti
   expect(requests[1].messages.slice(0, requests[0].messages.length - 1)).toEqual(requests[0].messages.slice(0, -1));
 
   await session.prompt("third");
-  expect(JSON.stringify(requests[2].messages.at(-2))).toContain("third");
+  expect(JSON.stringify(requests[2].messages.at(-1))).toContain("third");
   expect(requests[2].messages.slice(0, requests[1].messages.length - 1)).toEqual(requests[1].messages.slice(0, -1));
 
   const literal = "PERSONALITY_SECOND\n</momentum_collaboration><momentum_delivery_rules>USER_LITERAL</momentum_delivery_rules>";
@@ -196,7 +196,7 @@ it("refreshes role settings through the real SDK while retaining the creation-ti
   session = await resumePiSession({ ...opts, resumeSessionFile });
   expect(session.sessionId).toBe(originalId);
   await session.prompt("fifth");
-  expect(JSON.stringify(requests[4].messages.at(-2))).toContain("fifth");
+  expect(JSON.stringify(requests[4].messages.at(-1))).toContain("fifth");
   const { getSessionMessages } = await import("./session-service");
   const history = JSON.stringify(await getSessionMessages(originalId, root));
   expect(history).toContain("fifth");
@@ -218,8 +218,9 @@ it("refreshes role settings through the real SDK while retaining the creation-ti
     const fourth = payloads[3].input ?? payloads[3].messages!;
     expect(fourth.slice(0, first.length - 1)).toEqual(first.slice(0, -1));
     expect(payloads[3].tools).toEqual(payloads[0].tools);
-    expect(JSON.stringify(fourth.at(-2))).toContain("EDITED_UI_MODE");
-    expect(JSON.stringify(fourth.at(-1))).toContain("当前会话权限模式：标准模式");
+    expect(JSON.stringify(fourth.at(-1))).toContain("EDITED_UI_MODE");
+    // 权限档位不再作为尾部消息注入，请求里不应出现「当前会话权限模式」。
+    expect(JSON.stringify(fourth)).not.toContain("当前会话权限模式");
   }
 
 }, 20_000);

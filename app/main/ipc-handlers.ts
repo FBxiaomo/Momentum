@@ -21,7 +21,7 @@ import { bundledWindowsToolchain } from "./services/windows-toolchain";
 import { checkpointDir, interruptedTasks } from "./services/task/checkpoint";
 import { getPiSessionDir } from "./services/pi-session-dir";
 import { undoRecordedChanges, getTurnFileChangeDetails, listTurnFileChanges } from "./services/turn-file-changes";
-import { chatDelivery } from "./services/chat-delivery";
+import { chatDelivery, openChatFileLink } from "./services/chat-delivery";
 import { isSafeSessionId } from "../shared/session-id";
 import { saveCreationProjectAssets } from "./services/project-design";
 import { parseNativeAiSettings } from "../shared/native-ai";
@@ -44,14 +44,16 @@ import { probeEnvironment } from "./services/provisioning/probe";
 import { createEnvironmentController } from "./services/provisioning/controller";
 import { ensureWindowsRuntime, resetWindowsRuntimeProbe } from "./services/windows-runtime";
 import { windowsDraftKey } from "./services/sandbox/windows-draft-prewarm";
+import { refreshWindowsWorkerIdleTimers } from "./services/sandbox/windows-execution-manager";
 import { WINDOWS_SANDBOX_ENABLED } from "../shared/windows-sandbox";
 import { createWindowsDraftHandlers } from "./services/sandbox/windows-draft-ipc";
 import { applySessionPermissionTransition } from "./services/session-permission-transition";
 import { normalizePermissionMode } from "./services/permission/execution-context";
 import { installDependencies, fixUserns } from "./services/provisioning/run";
 import { IMAGE_MIME, resolveHome, nearestExistingDir, emHome } from "./utils/paths";
+import { waitForUserEnv } from "./utils/user-path";
 import { applyDockIcon } from "./utils/dock-icon";
-import { isImagePath } from "../shared/image-files";
+import { isImagePath, PROJECT_IMAGE_MAX_BYTES } from "../shared/image-files";
 import { z } from "zod";
 import { guard, expectPayload, pathString, nonEmptyString } from "./ipc-validation";
 import { execShell } from "./services/shell-service";
@@ -480,17 +482,26 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
 
   // file:*（目标路径必须在项目根内——见 projectRootContaining；FileService 内部再做一次 baseDir 包含校验）
   // 1.7：参数经 zod 运行时校验——畸形 payload（非字符串路径/缺字段）返回明确错误而非静默失败
-  const deliveryQuery = z.object({ project: pathString, path: pathString, action: z.enum(["inspect", "open", "reveal"]) });
-  ipcMain.handle("file:chatDelivery", (event, payload: unknown) => {
-    const input = expectPayload(deliveryQuery, payload);
+  const chatFileQuery = z.object({ project: pathString, path: pathString });
+  const deliveryQuery = chatFileQuery.extend({ action: z.enum(["inspect", "open", "reveal"]) });
+  const chatWorkspaceRoot = (event: Electron.IpcMainInvokeEvent, requested: string) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
     if (!owner || owner.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return null;
     const id = getWindowProjectId(owner.id);
     const project = id ? projectService.get(id) : undefined;
     if (!project?.exists) return null;
     const root = p.resolve(resolveHome(project.path));
-    if (root !== p.resolve(resolveHome(input.project))) return null;
-    return chatDelivery(root, input.path, input.action, fileService, shell);
+    return root === p.resolve(resolveHome(requested)) ? root : null;
+  };
+  ipcMain.handle("file:chatDelivery", (event, payload: unknown) => {
+    const input = expectPayload(deliveryQuery, payload);
+    const root = chatWorkspaceRoot(event, input.project);
+    return root ? chatDelivery(root, input.path, input.action, fileService, shell) : null;
+  });
+  ipcMain.handle("file:openChatFileLink", (event, payload: unknown) => {
+    const input = expectPayload(chatFileQuery, payload);
+    const root = chatWorkspaceRoot(event, input.project);
+    return root ? openChatFileLink(root, input.path, fileService, shell) : null;
   });
   ipcMain.handle("file:readTree", guard(z.object({ dirPath: pathString }).loose(), async (data) =>
     fileService.readTree(projectRootContaining(data.dirPath) ?? "", data.dirPath)));
@@ -635,6 +646,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   // 运行态快照:渲染层挂载/刷新时主动拉取一次——广播只在状态变化时发，
   // 刷新后不重播（agent:delegation-count / agent:shell-count），不拉取会导致胶囊与状态栏空白
   ipcMain.handle("agent:running-state", () => ({
+    runningSessionIds: agentService.getRunningSessionIds(),
     delegations: getRunningSummary(),
     shells: backgroundShellRegistry.list().map((s) => ({
       id: s.id, command: s.command, startedAt: s.startedAt, status: s.status, logPath: s.logPath, sessionId: s.sessionId,
@@ -889,12 +901,14 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     saveRunJson(projectPath, runnables);
   });
   ipcMain.handle("process:ask-repair", (_e, { projectPath, summary }) => agentService.steerProjectRepair(projectPath, summary));
-  ipcMain.handle("process:start", (_e, { projectPath, commandId, port }) => {
+  ipcMain.handle("process:start", async (_e, { projectPath, commandId, port }) => {
+    await waitForUserEnv();
     assertProjectAvailable(projectPath);
     return startProcess(projectPath, commandId, port, assertProjectAvailable);
   });
   ipcMain.handle("process:stop", (_e, { commandId }) => stopProcess(commandId));
-  ipcMain.handle("process:restart", (_e, { projectPath, commandId }) => {
+  ipcMain.handle("process:restart", async (_e, { projectPath, commandId }) => {
+    await waitForUserEnv();
     assertProjectAvailable(projectPath);
     return restartProcess(projectPath, commandId, assertProjectAvailable);
   });
@@ -1273,6 +1287,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
       (settings as unknown as Record<string, unknown>)[key] = value;
       store.saveSettings(settings);
     }
+    if (key === "performanceMode") refreshWindowsWorkerIdleTimers();
     // 原生配置已完成保存和重载，更新已开会话所引用的模型参数。
     if (key === "apiProviders" || key === "nativeAi" || key === "model") agentService.memory.frontActivity();
     if (key === "apiProviders" || key === "nativeAi") {
@@ -1439,7 +1454,6 @@ const filePath = p.join(projectPath, "task.json");
   // 为何不复用 file:readUpload：那个通道被硬限制在 ~/.momentum/uploads/（上传缓存目录）下，读不了项目内的图片。
   // 为何返回 dataUrl 而非让渲染层直接用 file://：dev 下页面源是 http://localhost，Chromium 会拦截 file:// 资源。
   // 为何要体积上限：整张图以 base64 一次性进内存 + 走 IPC，超大图（设计稿/打包产物）会同时拖垮两侧。
-  const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
   ipcMain.handle("file:readImage", guard(z.object({ filePath: pathString }).loose(), (data) => {
     // 只放行图片扩展名，**不限项目根**：用户与 Mint 都会看项目外的图（桌面截图、下载目录、临时文件）。
     // 取舍：该通道因此能读任意路径的图片并 base64 返回（用户定：放宽，换可用性）；
@@ -1449,7 +1463,7 @@ const filePath = p.join(projectPath, "task.json");
     if (pathHitsAny(abs, protectedCredentialPaths(), process.cwd())) return null;
     // 一次 stat 同时排掉「不存在」与「目录误标成 .png」两种情况（readFileSync 读目录会直接抛）
     const stat = fs.statSync(abs, { throwIfNoEntry: false });
-    if (!stat?.isFile() || stat.size > MAX_IMAGE_BYTES) return null;
+    if (!stat?.isFile() || stat.size > PROJECT_IMAGE_MAX_BYTES) return null;
     const buf = fs.readFileSync(abs);
     const mime = IMAGE_MIME[p.extname(abs).toLowerCase()] || "image/png";
     return `data:${mime};base64,${buf.toString("base64")}`;

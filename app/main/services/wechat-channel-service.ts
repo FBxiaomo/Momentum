@@ -20,7 +20,8 @@ import { createHash } from "node:crypto";
 import { appEventBus, type AppEvent } from "./app-event-bus";
 import type { AgentService } from "./agent-service";
 import { normalizePermissionMode, type PermissionMode } from "./permission/execution-context";
-import { ILinkClient, isStaleSessionRet } from "./wechat-ilink/client";
+import { classifyFetchError, ILinkClient, ILinkHttpError, isStaleSessionRet } from "./wechat-ilink/client";
+import { fetchTrace, type FetchTrace } from "./system-proxy";
 import {
   advanceCursor,
   contentFingerprint,
@@ -239,12 +240,16 @@ export class WechatChannelService {
   private async pollLoop(signal: AbortSignal): Promise<void> {
     if (!this.client || !this.credentials) return;
     let consecutiveFailures = 0;
+    let interrupted = false;
     let timeoutMs = LONG_POLL_TIMEOUT_MS;
 
     while (this.running && !signal.aborted) {
+      const trace: FetchTrace = {};
       try {
-        const response = await this.client.getUpdates<ILinkGetUpdatesResponse>(this.syncBuf, timeoutMs, signal);
+        const client = this.client;
+        const response = await fetchTrace.run(trace, () => client.getUpdates<ILinkGetUpdatesResponse>(this.syncBuf, timeoutMs, signal));
         if (signal.aborted) break;
+        if (response.localTimeout) continue;
 
         const suggested = response.longpolling_timeout_ms;
         if (typeof suggested === "number" && suggested > 0) timeoutMs = suggested;
@@ -269,6 +274,8 @@ export class WechatChannelService {
           continue;
         }
 
+        if (interrupted) this.log("微信轮询已恢复");
+        interrupted = false;
         consecutiveFailures = 0;
 
         // 先派发、后落游标：落盘是异步的，若中途被取消，宁可重投（有去重兜底）
@@ -292,11 +299,14 @@ export class WechatChannelService {
       } catch (error) {
         if (signal.aborted || !this.running) break;
         consecutiveFailures += 1;
-        this.logError(`轮询异常（${consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}）`, error);
-        await this.sleep(
-          consecutiveFailures >= MAX_CONSECUTIVE_FAILURES ? BACKOFF_DELAY_MS : RETRY_DELAY_MS,
-          signal,
-        );
+        interrupted = true;
+        const delay = consecutiveFailures >= MAX_CONSECUTIVE_FAILURES ? BACKOFF_DELAY_MS : RETRY_DELAY_MS;
+        const kind = classifyFetchError(error);
+        const reason = error instanceof ILinkHttpError ? "HTTP " + error.status
+          : { dns: "域名解析失败", tcp: "连接失败", tls: "TLS 连接异常", timeout: "连接超时", unknown: "请求异常" }[kind];
+        const route = trace.route === "proxy" ? " · 经代理" : trace.route === "direct" ? " · 直连" : "";
+        this.logError(`微信轮询暂时中断（${reason}${route}），${delay / 1000} 秒后自动重试`);
+        await this.sleep(delay, signal);
         if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) consecutiveFailures = 0;
       }
     }

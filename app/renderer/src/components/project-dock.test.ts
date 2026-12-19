@@ -4,14 +4,61 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProjectDock, type ProjectDockHandle } from "./ProjectDock";
 import { confirmDialog } from "./ui/ConfirmDialog";
+import { useSettingsStore } from "../stores/settings-store";
 
 vi.mock("./ui/ConfirmDialog", () => ({ confirmDialog: vi.fn() }));
 vi.mock("./EditorPanel", () => ({
-  EditorPanel: ({ filePath, dock }: { filePath: string; dock: { onDirty: (v: boolean) => void } }) =>
-    createElement("button", { "data-model": filePath, onClick: () => dock.onDirty(true) }, "edit"),
+  EditorPanel: ({ filePath, dock, revealLine }: { filePath: string; dock: { onDirty: (v: boolean) => void }; revealLine?: { line: number } }) =>
+    createElement("button", { "data-model": filePath, "data-line": revealLine?.line, onClick: () => dock.onDirty(true) }, "edit"),
 }));
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("按档位与最近访问顺序回收，保留脏文件和当前文件，重开时沿用定位行", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("electronAPI", { projectDeliveries: { list: async () => ({ items: [], nextOffset: null }) } });
+  const ref = createRef<ProjectDockHandle>();
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const { setPerformanceMode, performanceMode } = useSettingsStore.getState();
+  const open = (name: string, line?: number) => act(async () => ref.current!.open("files", { name, path: name, line }));
+  const model = (name: string) => host.querySelector<HTMLButtonElement>(`[data-model="${name}"]`);
+  const count = () => host.querySelectorAll("[data-model]").length;
+  try {
+    setPerformanceMode("balanced");
+    await act(async () => root.render(createElement(ProjectDock, {
+      ref, project: "/demo", visible: true, onVisible: vi.fn(), onSession: vi.fn(),
+    })));
+    await open("a.ts");
+    await open("b.ts", 42);
+    const previous = model("b.ts");
+    expect(previous).toBeTruthy();
+    await open("c.ts");
+    await open("a.ts");
+    await open("d.ts");
+    expect(count()).toBe(3);
+    expect(model("b.ts")).toBeNull();
+    expect(host.querySelectorAll(".dock-tab")).toHaveLength(4);
+    await act(async () => model("d.ts")!.click());
+    const dirty = model("d.ts");
+    await act(async () => host.querySelector<HTMLButtonElement>('.dock-tab button[title="b.ts"]')!.click());
+    expect(model("b.ts")).not.toBe(previous);
+    expect(model("b.ts")?.dataset.line).toBe("42");
+    await act(async () => setPerformanceMode("lite"));
+    expect(count()).toBe(2);
+    expect(model("d.ts")).toBe(dirty);
+    expect(model("b.ts")).toBeTruthy();
+    await act(async () => setPerformanceMode("full"));
+    expect(count()).toBe(2);
+    await open("a.ts");
+    await open("c.ts");
+    expect(count()).toBe(4);
+  } finally {
+    await act(async () => root.unmount());
+    setPerformanceMode(performanceMode);
+    host.remove();
+  }
+});
 
 it("preserves the editor across tool changes, protects dirty files and isolates projects", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

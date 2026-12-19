@@ -10,6 +10,17 @@ import type { ConversationConfig, MainChatProfile, CollaborationMode } from "../
 import type { TrayCloseRequest, TrayCloseResponse } from "../shared/window-tray";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { UpdateAction, UpdateCheckResult, UpdateSnapshot } from "../shared/app-update";
+import { buildPerformanceProfileForMode, readPerformanceMode, type PerformanceProfile } from "../shared/performance-profile";
+
+function readArgValue(prefix: string): string | undefined {
+  const hit = process.argv.find((arg) => arg.startsWith(prefix));
+  return hit ? hit.slice(prefix.length) : undefined;
+}
+
+const initialPerfMode = readPerformanceMode(readArgValue("--momentum-perf-mode="));
+const initialPerfTotalMemRaw = Number(readArgValue("--momentum-total-mem-mib="));
+const initialPerfTotalMemMiB = Number.isFinite(initialPerfTotalMemRaw) && initialPerfTotalMemRaw > 0 ? initialPerfTotalMemRaw : 8192;
+const initialPerformanceProfile: PerformanceProfile = buildPerformanceProfileForMode(initialPerfMode, initialPerfTotalMemMiB);
 
 const decoder = desktopCodec();
 const streamMetrics = createStreamMetrics();
@@ -112,6 +123,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     close: (url: string) => ipcRenderer.invoke("chat-html-preview:close", url) as Promise<void>,
   },
   platform: process.platform,
+  performanceProfile: initialPerformanceProfile,
   window: {
     openProject: (projectId: string, sessionId?: string, init?: boolean) => ipcRenderer.invoke("window:open-project", { projectId, sessionId, init }),
     focusProject: (projectId: string) => ipcRenderer.invoke("window:focus-project", { projectId }) as Promise<boolean>,
@@ -155,6 +167,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   file: {
     chatDelivery: (project: string, path: string, action: import("../shared/project-deliveries").ChatDeliveryAction) =>
       ipcRenderer.invoke("file:chatDelivery", { project, path, action }),
+    openChatFileLink: (project: string, path: string): Promise<import("../shared/chat-file-link").ChatFileLinkResult> =>
+      ipcRenderer.invoke("file:openChatFileLink", { project, path }),
     readTree: (dirPath: string) => ipcRenderer.invoke("file:readTree", { dirPath }),
     previewDocument: (filePath: string) => ipcRenderer.invoke("file:previewDocument", { filePath }),
     readContent: (filePath: string, textOnly?: boolean) => ipcRenderer.invoke("file:readContent", { filePath, textOnly }),

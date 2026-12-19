@@ -38,7 +38,7 @@ export function StatusBar({ sessionId, expanded, onToggle, showCompletedOutcome 
   if (!text || (hideRequest && current?.id === "request" && !waiting) || !(busy || waiting || terminal) ||
       (!showCompletedOutcome && !busy && current?.id === "outcome" && text === uiText("pi.completed"))) return null;
 
-  const displayText = activity ? text : appText(text);
+  const displayText = activity || current?.id === "retry" ? text : appText(text);
   // All active states share one monochrome treatment. Palette settings can never color this line.
   const sweep = animate && busy && !waiting && !terminal;
   const statusContent = <>

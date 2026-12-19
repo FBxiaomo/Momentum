@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { MlinManagedAction } from "../../shared/mlin-managed-runtime";
 import { MlinManagedRuntime } from "./mlin-managed-runtime";
 
@@ -15,6 +15,35 @@ const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 const options = { now: () => 100, isCurrent: () => true, execute: async () => "OK" };
 
 describe("managed Mlin approval runtime", () => {
+  it("同计划的已批准任务在前一项完成后唤醒，等待时不轮询", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    let finish!: (result: string) => void;
+    const execute = vi.fn(() => Promise.resolve("done"))
+      .mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+    const runtime = new MlinManagedRuntime(":memory:", { ...options, execute });
+    try {
+      runtime.start();
+      runtime.enqueue(snapshot);
+      runtime.decide(snapshot.id, 1, "approve");
+      await settle();
+      runtime.enqueue({ ...snapshot, id: "next", dueAt: 99 });
+      runtime.decide("next", 1, "approve");
+      await settle();
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+      finish("OK");
+      await settle();
+      expect(execute).toHaveBeenCalledTimes(2);
+      expect(runtime.getOccurrence("next")?.status).toBe("completed");
+      expect(vi.getTimerCount()).toBe(0);
+      runtime.enqueue({ ...snapshot, id: "pending", dueAt: 200 });
+      await settle();
+      expect(vi.getTimerCount()).toBe(1);
+      runtime.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { runtime.stop(); vi.useRealTimers(); }
+  });
+
   it("only executes the immutable occurrence once, after exact revision approval", async () => {
     const calls: MlinManagedAction[] = [];
     const runtime = new MlinManagedRuntime(":memory:", {...options,execute: async action => { calls.push(action); return "done"; }});

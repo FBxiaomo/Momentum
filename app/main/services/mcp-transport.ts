@@ -110,7 +110,9 @@ export class ProtectedMcpTransport implements McpTransport {
         // sandbox's APPDATA/LOCALAPPDATA redirection takes effect.
         const resolvedEnv = isCodegraph ? codegraphEnvironment({ ...hostEnv, ...config.env, PATH: context.environment.PATH }) : undefined;
         if (resolvedEnv) context.environment.PATH = resolvedEnv.PATH;
-        const createBrowserProfile = process.platform === "win32" ? () => {
+        // Under MXC, --isolated uses the writable runtime TEMP. The host temp
+        // directory is outside the sandbox and cannot hold Chrome's profile.
+        const createBrowserProfile = process.platform === "win32" && !usesWindowsMxc(process.platform, mode) ? () => {
           // Chrome remote debugging requires an explicit non-default profile.
           // Use a fresh directory for each local MCP connection.
           return this.browserProfile = fs.mkdtempSync(path.join(os.tmpdir(), "momentum-playwright-"));

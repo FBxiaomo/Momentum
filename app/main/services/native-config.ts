@@ -146,7 +146,7 @@ export class NativeConfig {
     this.initialModel = (await sdk.findInitialModel({ scopedModels: [], isContinuing: false,
       defaultProvider: settings.defaultProvider, defaultModelId: settings.defaultModel,
       defaultThinkingLevel: settings.defaultThinkingLevel, modelThinkingLevels: settings.modelThinkingLevels, modelRuntime: runtime })).model;
-    await installRequestRecovery(runtime, (getPath(this.storage.read(this.files.em), EM_PATH.providerPreferences) ?? {}) as JsonObject);
+    await installRequestRecovery(runtime, (getPath(this.storage.read(this.files.em), EM_PATH.providerPreferences) ?? {}) as JsonObject, revision);
     this.runtime = runtime;
     this.fingerprint = revision;
     notifyRuntimeReady();

@@ -2,6 +2,9 @@ import { fork, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
+import os from "node:os";
+import { resolvePerformanceProfile } from "../../../shared/performance-profile";
+import { readPerformanceModeFast } from "../store";
 import { buildExecutionPolicy } from "../permission/access-policy";
 import type { ExecutionContext } from "../permission/execution-context";
 import { sanitizeInheritedEnvironment } from "../permission/env-sanitizer";
@@ -25,6 +28,7 @@ interface WorkerHandle {
   initializationWait?: Promise<void>;
   initializationWaiters: number;
   leases: Set<string>;
+  idleTimer?: ReturnType<typeof setTimeout>;
   revoking: boolean;
   failure?:Error;
   shutdown?:Promise<void>;
@@ -76,9 +80,35 @@ function workerEntrypoint(): string {
   return path.join(__dirname, "windows-sandbox-worker.cjs");
 }
 
-/** 让这个 worker 上的所有等待一起失败，并把它换掉（超时 / 退出都走这里，避免留下"半死不活"的 worker） */
+function clearIdleTimer(worker: WorkerHandle): void {
+  if (worker.idleTimer) {
+    clearTimeout(worker.idleTimer);
+    worker.idleTimer = undefined;
+  }
+}
+
+function scheduleIdleShutdown(worker: WorkerHandle): void {
+  clearIdleTimer(worker);
+  if (!worker.initialized || worker.leases.size > 0 || worker.shutdown || worker.failure) return;
+  const idleMs = resolvePerformanceProfile(readPerformanceModeFast(), os.totalmem()).sandboxWorkerIdleMs;
+  if (idleMs === null) return;
+  worker.idleTimer = setTimeout(() => {
+    worker.idleTimer = undefined;
+    if (worker.leases.size === 0 && !worker.shutdown && !worker.failure && workers.get(worker.key) === worker) {
+      void shutdownWorker(worker).catch(error => console.warn("[sandbox] 空闲实例回收失败:", error));
+    }
+  }, idleMs);
+  worker.idleTimer.unref?.();
+}
+
+export function refreshWindowsWorkerIdleTimers(): void {
+  for (const worker of workers.values()) scheduleIdleShutdown(worker);
+}
+
+/** 超时和退出都让该实例的所有请求一起失败，避免继续复用失效实例。 */
 function failWorker(worker: WorkerHandle, message: string): void {
   if(worker.failure)return;
+  clearIdleTimer(worker);
   worker.failure=new Error(message);
   worker.resumeShutdown?.();
   for (const pending of worker.pending.values()) pending.reject(worker.failure);
@@ -196,7 +226,7 @@ async function ready(context: ExecutionContext, signal?: AbortSignal): Promise<W
 /** Prepare without starting a command; the real execution shares the same worker. */
 export async function prepareWindowsWorker(context: ExecutionContext, signal?: AbortSignal): Promise<void> {
   if (context.mode !== "standard") return;
-  await ready(context, signal);
+  scheduleIdleShutdown(await ready(context, signal));
 }
 
 export async function waitWindowsOwnerCleanup(owner: string): Promise<void> {
@@ -234,6 +264,7 @@ export async function wrapWithWindowsWorker(
   const leaseId = requestId();
   if (handle.revoking) throw new Error("Windows 沙盒正在关闭，请稍后重试");
   // Reserve before the asynchronous wrap: revocation must not close the worker mid-wrap.
+  clearIdleTimer(handle);
   handle.leases.add(leaseId);
   let response: WindowsSandboxWorkerResponse;
   try {
@@ -268,7 +299,9 @@ async function finishLease(worker: WorkerHandle, leaseId: string): Promise<void>
   if (worker.leases.size === 0 && worker.shutdown) {
     worker.resumeShutdown?.();
     await worker.shutdown;
+    return;
   }
+  if (worker.leases.size === 0) scheduleIdleShutdown(worker);
 }
 
 /** 权限降级和应用退出时调用。先由上层停掉进程，再销毁同一 owner 的 worker/ACL。 */
@@ -285,6 +318,7 @@ export async function revokeWindowsExecutionOwners(ownerIds: readonly string[]):
 }
 
 function shutdownWorker(worker: WorkerHandle, force = false): Promise<void> {
+  clearIdleTimer(worker);
   if (force) {
     worker.forceShutdown = true;
     worker.resumeShutdown?.();

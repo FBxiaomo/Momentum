@@ -4,6 +4,7 @@ import { diffBody, toolPresentation, type ToolPresentation } from "@shared/tool-
 import { appText } from "../lib/i18n";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { WorkView } from "./chat-work-context";
+import { ChatFileLinkContext } from "./chat-file-link";
 import { useContext, useState, useMemo, useEffect, useLayoutEffect, useRef, memo } from "react";
 import { burstFrame, packetWindow, planProseBurst, type ProseBurst } from "./stream-burst-paint";
 import { ThinkingIcon } from "./ThinkingIcon";
@@ -292,17 +293,36 @@ const LANG_LABELS: Record<string, string> = {
 /** markdown 单段 HTML 渲染(parse 按 content 字符串缓存);管线与编辑器预览共用(见 lib/markdown)。
  *  fadeTail > 0 时把末尾这几个可见字符包成渐隐 span(流式尾块专用,见 fadeTailChars)。 */
 const MarkdownHtml = memo(function MarkdownHtml({ content, fadeTail }: { content: string; fadeTail?: number }): JSX.Element {
+  const openFile = useContext(ChatFileLinkContext);
+  const fileLinks = !!openFile;
   // 普通段落直接更新文本节点，含 Markdown、自动链接或 HTML 的内容仍走完整净化管线。
   const plain = !!fadeTail && !!content && !/^[\s+=>-]|[\r\n\x60*_[\]\\|<>#~&@:]|^\d+[.)]\s|\bwww\./iu.test(content);
   const inner = useMemo(() => {
     if (plain) return null;
-    const raw = measureChatMarkdown(() => renderMarkdownToHtml(content));
+    const raw = measureChatMarkdown(() => renderMarkdownToHtml(content, { fileLinks }));
     return { __html: fadeTail ? fadeTailChars(raw, fadeTail) : raw };
-  }, [plain, content, fadeTail]);
-  if (inner) return <div className="chat-markdown-part" dangerouslySetInnerHTML={inner} />;
+  }, [plain, content, fadeTail, fileLinks]);
+  if (inner) return <div className="chat-markdown-part" dangerouslySetInnerHTML={inner}
+    onClick={openFile && (event => {
+      const anchor = inlineFileAnchor(event.target);
+      if (!anchor) return;
+      event.preventDefault();
+      const path = anchor.dataset.chatFilePath;
+      const line = Number(anchor.dataset.chatFileLine);
+      if (path) openFile(path, Number.isSafeInteger(line) && line > 0 ? line : undefined);
+    })}
+    onAuxClick={openFile && (event => {
+      if (inlineFileAnchor(event.target)) event.preventDefault();
+    })} />;
   const [head, end] = splitTailText(content.trimEnd(), fadeTail!);
   return <div className="chat-markdown-part"><p>{head}<span className="stream-tail-fade">{end}</span></p></div>;
 });
+
+function inlineFileAnchor(target: EventTarget): HTMLAnchorElement | null {
+  return target instanceof Element
+    ? target.closest<HTMLAnchorElement>('a.chat-file-link[data-chat-file-path][href="#"]')
+    : null;
+}
 
 type MdRawPart = { start: number; type: "html" | "code"; content: string; lang?: string; preview?: boolean; diagram?: boolean; openFence?: boolean };
 

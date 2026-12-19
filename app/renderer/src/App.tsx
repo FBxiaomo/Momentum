@@ -2,12 +2,12 @@ import { DialogCloseButton } from "./components/ui/DialogCloseButton";
 import { appMessage } from "./lib/i18n";
 import { appText } from "./lib/i18n";
 import { uiText, useUiLocale } from "./lib/i18n";
-import { useState, useEffect } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import { HashRouter, Routes, Route } from "react-router-dom";
 import { ProjectPage } from "./pages/ProjectPage";
-import { MlinTaskPage } from "./pages/MlinTaskPage";
-import { MlinWindowPage } from "./pages/MlinWindowPage";
-import { OnboardingPage } from "./pages/OnboardingPage";
+const MlinTaskPage = lazy(() => import("./pages/MlinTaskPage").then((mod) => ({ default: mod.MlinTaskPage })));
+const MlinWindowPage = lazy(() => import("./pages/MlinWindowPage").then((mod) => ({ default: mod.MlinWindowPage })));
+const OnboardingPage = lazy(() => import("./pages/OnboardingPage").then((mod) => ({ default: mod.OnboardingPage })));
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MigrationIncomingModal } from "./components/device/MigrationIncomingModal";
 import { PairRequestModal } from "./components/device/PairRequestModal";
@@ -21,7 +21,7 @@ import { NotificationHost } from "./components/NotificationHost";
 import { AppUpdateDialog } from "./components/AppUpdateDialog";
 import { useSettingsStore } from "./stores/settings-store";
 import { shouldToastExtensionError } from "./lib/pi-extension-error";
-import { useTabStore, type Tab } from "./stores/tab-store";
+import { restoreWorkspaceTabs, useTabStore } from "./stores/tab-store";
 import { useDelegationStore } from "./stores/delegation-store";
 
 export function App(): JSX.Element {
@@ -86,44 +86,19 @@ export function App(): JSX.Element {
     });
     // 刷新后广播不重播（主进程只在状态变化时发）——挂载时主动拉取一次快照。
     // 订阅先建立、拉取后到：快照作为初始值，随后到达的事件覆盖它（事件为权威）。
-    void window.electronAPI.agent.getRunningState().then((s) => {
+    let live = true;
+    // 运行快照可能早于标签备份到达，只有两者都到齐才知道哪些后台会话需要加载。
+    void Promise.all([window.electronAPI.agent.getRunningState(), restoreWorkspaceTabs()]).then(([s]) => {
+      if (!live) return;
+      const { tabs, activeTabId, setSessionRunning } = useTabStore.getState();
+      for (const sid of s.runningSessionIds ?? []) {
+        if (tabs.some(tab => tab.sessionId === sid && tab.id !== activeTabId)) setSessionRunning(sid, true);
+      }
       useDelegationStore.getState().setAgentTasks(s.delegations.tasks);
       useDelegationStore.getState().setShellTasks(s.shells);
     }).catch((e) => { console.error("[app] 拉取运行态快照失败:", e); });
-    return () => { off1(); off2(); };
+    return () => { live = false; off1(); off2(); };
   }, []);
-
-  // 从主进程恢复 tab 状态（macOS 合盖 GPU 恢复时 localStorage 不可靠）
-  useEffect(() => {
-    const restore = async () => {
-      try {
-        // 新窗口不恢复旧窗口的标签页（URL 参数 fresh=1 标记）
-        const hashQuery = window.location.hash.split("?")[1] || "";
-        if (new URLSearchParams(hashQuery).get("fresh") === "1") {
-          ensureDefaultTab();
-          return;
-        }
-        const backup = await window.electronAPI?.tab?.restore?.();
-        if (backup?.tabs?.length) {
-          const store = useTabStore.getState();
-          if (store.tabs.length === 0) {
-            backup.tabs.forEach((t) => store.openTab(t as Tab));
-            if (backup.activeTabId) store.setActiveTab(backup.activeTabId);
-          }
-        }
-        // restore 后仍无 tab → 建初始空会话 tab(打开 EM = 聊天页,tab 条隐藏,发送后显示)
-        ensureDefaultTab();
-      } catch { /* ignore */ }
-    };
-    restore();
-  }, []);
-
-  // 打开 EM 无任何 tab 时,自动建一个"新会话"空 tab(与点新建会话一致,仅 tab 条隐藏)
-  function ensureDefaultTab(): void {
-    if (useTabStore.getState().tabs.length === 0) {
-      useTabStore.getState().openTab({ id: `new-${Date.now()}`, type: "chat", title: uiText("ui.App.newSession"), titleKey: "ui.App.newSession" });
-    }
-  }
 
   useEffect(() => {
     const handler = () => setSetupComplete(true);
@@ -173,17 +148,21 @@ export function App(): JSX.Element {
       <div id="app-shell">
         <HashRouter>
           {!settingsLoaded ? null : !setupComplete ? (
-            <Routes>
-              <Route path="*" element={<OnboardingPage />} />
-            </Routes>
+            <Suspense fallback={null}>
+              <Routes>
+                <Route path="*" element={<OnboardingPage />} />
+              </Routes>
+            </Suspense>
           ) : (
-            <Routes>
-              <Route path="/" element={<ProjectPage />} />
-              <Route path="/project/:projectId" element={<ProjectPage />} />
-              {/* Mlin 独立聊天窗（主进程 window:open-mlin 打开） */}
-              <Route path="/mlin/task/:projectId/:todoId/:createdAt" element={<MlinTaskPage />} />
-              <Route path="/mlin" element={<MlinWindowPage />} />
-            </Routes>
+            <Suspense fallback={null}>
+              <Routes>
+                <Route path="/" element={<ProjectPage />} />
+                <Route path="/project/:projectId" element={<ProjectPage />} />
+                {/* Mlin 独立聊天窗（主进程 window:open-mlin 打开） */}
+                <Route path="/mlin/task/:projectId/:todoId/:createdAt" element={<MlinTaskPage />} />
+                <Route path="/mlin" element={<MlinWindowPage />} />
+              </Routes>
+            </Suspense>
           )}
         </HashRouter>
         {/* 配对请求弹窗(全局,接收端确认) */}

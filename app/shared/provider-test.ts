@@ -11,6 +11,8 @@ export type ModelDiscoveryResult =
 /** 连通结果 */
 export interface ProviderReachability {
   ok: boolean;
+  /** Route actually selected by the main-process fetch wrapper, when known. */
+  route?: "direct" | "proxy";
   /** 通过时 = HTTP 状态 + 耗时；失败时 = 用户可读原因 */
   detail: string;
   /** 有 HTTP 响应时的状态码（网络层失败无值） */

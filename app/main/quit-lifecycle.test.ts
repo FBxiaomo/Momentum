@@ -39,7 +39,8 @@ it("sends every cancellation and frozen-PID TERM/KILL before a slow memory close
  delegation.taskAbortControllers[0]!.signal.addEventListener("abort",()=>{note("delegated-task-abort");finishDelegation(delegation,"aborted");});
  chatController.signal.addEventListener("abort",()=>note("chat-controller-abort"));workerController.signal.addEventListener("abort",()=>note("worker-controller-abort"));
  const service=Object.create(AgentService.prototype) as any;
- Object.assign(service,{chatQueue:new ChatMessageQueue(),guidedDrafts:new WeakMap(),pendingQueueGuidance:new WeakMap()});
+ Object.assign(service,{chatQueue:new ChatMessageQueue(),guidedDrafts:new WeakMap(),pendingQueueGuidance:new WeakMap(),
+   closingChats:new Map(),sleepingSessions:new Map()});
  Object.assign(service,{memory,pendingSends:new Set(),activationPromises:new Map(),activeChats:new Map([["chat",{sessionId:"fixture-main",abortController:chatController,session:{abort:vi.fn(async()=>{note("chat-sdk-abort");liveProcesses=[];liveTracked=[];})}}]]),activeRuns:new Map([["worker",{abortController:workerController,session:{abort:vi.fn(async()=>note("worker-sdk-abort"))}}]]),streamBuffer:new Map()});
  vi.spyOn(piSession,"disposePiSession").mockImplementation(async()=>note("session-dispose"));
  let liveShells=[{child:{pid:101}}];

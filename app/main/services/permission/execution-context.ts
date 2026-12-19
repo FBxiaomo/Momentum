@@ -106,7 +106,7 @@ export function createExecutionContext(
 ): ExecutionContext {
   const workspaceRealPath = realWorkspace(workspace);
   const managed = readManagedEnvironment();
-  const windowsTools = bundledWindowsToolchain();
+  const windowsTools = bundledWindowsToolchain(workspaceRealPath);
   // MXC prepares private directories and Git configuration off the main thread.
   const runtime = !usesNativeExecution(mode) && !usesWindowsMxc(process.platform, mode)
     ? ensureDevelopmentRuntime(workspaceRealPath, runtimeBaseRoot)

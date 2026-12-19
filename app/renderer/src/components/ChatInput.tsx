@@ -33,6 +33,7 @@ interface ChatInputProps {
   projectPath: string;
   draftKey: string;
   newConversationDraftKey: string;
+  onDraftPresenceChange?: (present: boolean) => void;
   active?: boolean;
   showUserTodo?: boolean;
   phase: "idle" | "running" | "interrupted" | "resuming";
@@ -237,11 +238,13 @@ export const ChatInput = memo(function ChatInput({
   imgInputRef, docInputRef, onImgChange, onDocChange, onPreviewImage,
   permissionMode, onPermissionModeChange, chatModel, providerId, onModelChange,
   thinkingLevel, thinkingCapped, thinkingLevels, onThinkingLevelChange,
-  sessionId, onStatsClick,
+  sessionId, onStatsClick, onDraftPresenceChange,
 }: ChatInputProps & { sessionId: string; onStatsClick: () => void }): JSX.Element {
   useUiLocale();
   const busy = phase === "running" || phase === "resuming";
   const [input, setInput, captureForSend] = useComposerDraft(draftKey, newConversationDraftKey);
+  const hasDraft = input.length > 0;
+  useIsomorphicLayoutEffect(() => { onDraftPresenceChange?.(hasDraft); }, [hasDraft, onDraftPresenceChange]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(restoreQueuedDraft, () => (draft: ChatQueueDraft) => {
     setInput(current => [current, draft.text].filter(Boolean).join("\n\n"));

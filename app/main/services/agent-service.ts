@@ -18,10 +18,12 @@ import {
 import type { ContextImageEntry } from "../../shared/image-context";
 import type { ChatQueueAction, ChatQueueDraft, ChatQueueSubmission } from "../../shared/chat-message-queue";
 import { resolveHome, emHome } from "../utils/paths";
+import { waitForUserEnv } from "../utils/user-path";
 import { broadcast, broadcastDesktop, broadcastEvent } from "./ipc-broadcast";
 import { ChatMessageQueue, type QueuedChatMessage } from "./chat-message-queue";
 import { Store } from "./store";
 import { creationSessionReady, finishCreationOwnership, releaseCreationOwnership } from "./project-service";
+import { resolvePerformanceProfile } from "../../shared/performance-profile";
 import { waitForAbortSettlement, settleSessionIdle } from "./abort-settlement";
 import { getConversationConfig, conversationPromptBlocks } from "./system-prompt-manager";
 import { getNativeConfig } from "./native-config";
@@ -30,7 +32,7 @@ import { createWithPermissionGate, withSessionCreationLock } from "./session-per
 import { waitForSessionPermissionTransition } from "./session-permission-transition";
 import { syncPermissionTools, toolAvailable } from "./permission/tool-availability";
 import { ensureDesignerTemplates } from "./designer-seed";
-import { isSessionOpenElsewhere } from "./session-visibility";
+import { desktopAudience, isSessionInUse, isSessionOpenElsewhere } from "./session-visibility";
 import { discoverSessionsOnSend } from "./memory/tool-sessions";
 import { MemoryService, type MemorySessionContext } from "./memory/service";
 import { estimateMemoryTokens } from "./memory/context";
@@ -168,7 +170,10 @@ export class AgentService {
       refreshActiveSessionsModel: () => this.refreshActiveSessionsModel(),
       broadcastPostCompactionUsage: (chat, estimatedAfter) => this.modelControl.broadcastPostCompactionUsage(chat, estimatedAfter),
       assertAcceptingWork: () => this.assertAcceptingWork(),
-      onPromptSettled: (chat, completed) => this.settleChatQueueAfterPrompt(chat, completed),
+      onPromptSettled: (chat, completed) => {
+        chat.lastActiveAt = Date.now();
+        this.settleChatQueueAfterPrompt(chat, completed);
+      },
       onPersistedMessage: (chat, entry) => this.confirmGuidedDelivery(chat, entry),
       isTrackedProject: projectPath => this.store.getProjects?.().some(project => path.resolve(resolveHome(project.path)) === projectPath) ?? false,
     });
@@ -607,9 +612,12 @@ export class AgentService {
     queuedDelivery?: QueuedChatMessage,
     requireIdle = false,
   ): Promise<{ chatId: string; sessionId: string }> {
+    if (process.platform !== "win32") await waitForUserEnv();
     if (resumeSessionId) {
       await waitForSessionPermissionTransition(resumeSessionId);
       if (!queuedDelivery) await this.waitForSessionStart(resumeSessionId);
+      const sleeping = this.sleepingSessions.get(resumeSessionId);
+      if (sleeping) await sleeping;
     }
     this.assertAcceptingWork(projectPath);
     if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
@@ -715,14 +723,14 @@ export class AgentService {
         if (existing?.rebuildToolsOnNextMessage && existing.session && !existing.session.isStreaming) {
           await disposePiSession(existing.session);
           releaseSessionMapping(existing.tempSessionId);
-          this.activeChats.delete(existing.chatId);
+          this.unregisterChat(existing.chatId);
           console.log(`[agent] 权限从只读放宽，重建会话工具集 ${resumeSessionId}`);
         }
         // 按需激活的历史操作会话（minimal，无工具/系统提示）不能用于对话——丢弃后用完整配置重建
         else if (existing?.minimal) {
           if (existing.session) await disposePiSession(existing.session);
           releaseSessionMapping(existing.tempSessionId);
-          this.activeChats.delete(existing.chatId);
+          this.unregisterChat(existing.chatId);
           console.log(`[agent] 丢弃按需激活的会话 ${existing.chatId}，按完整配置重建`);
         } else if (existing && existing.session) {
           const choice = typeof model === "object" ? model : undefined;
@@ -952,7 +960,7 @@ export class AgentService {
           }
         }
 
-        this.activeChats.set(chatId, created);
+        this.registerChat(created);
         return created;
       });
       const session = chat.session as AgentSession; // 锁内刚创建并登记，必不为空
@@ -1033,6 +1041,13 @@ export class AgentService {
     return !!chat && this.activePromptSessions.has(chat.sessionId);
   }
 
+  /** 刷新时一次取回需要立即恢复的会话，后台空闲标签不必逐个读取历史。 */
+  getRunningSessionIds(): string[] {
+    return [...this.activeChats.values()]
+      .filter(chat => this.activePromptSessions.has(chat.sessionId) || chat.session?.isCompacting || chat.waitingForUser)
+      .map(chat => chat.sessionId);
+  }
+
   /** 会话状态（IPC agent:chatStatus 与远程快照共用）。
    *  实时从运行态推导，不缓存成字段：缓存字段没有维护点，历史实现里它恒为 "idle"，
    *  远程快照据此判定永远空闲（手机重开会话看不到运行中）。 */
@@ -1067,6 +1082,8 @@ export class AgentService {
 
   private bufferEvent(key: string, event: PiChatEvent, eventSequence: number): void {
     this.streamBuffer.push(key, { ...event, eventSequence });
+    const chat = this.activeChats.get(key) ?? this.findActiveChat(key);
+    if (chat) chat.lastActiveAt = Date.now();
   }
 
   getBufferedStream(sessionId: string): unknown[] {
@@ -1121,7 +1138,7 @@ export class AgentService {
       // preflight, abort and final SDK writes have actually settled.
       const stopped = await this.abort(chatId, { clearQueue: true });
       if (stopped.stopTimedOut) throw new Error("会话尚未停止，已保留会话，请稍后重试");
-      this.activeChats.delete(chatId);
+      this.unregisterChat(chatId);
       this.cancelReclaim(chat.sessionId);
       releaseSessionMapping(chat.tempSessionId);
       if (chat.session) await disposePiSession(chat.session);
@@ -1146,14 +1163,77 @@ export class AgentService {
 
   /** 关闭 tab 后的会话回收记录(按 sessionId 防重复) */
   private reclaims = new Map<string, ReturnType<typeof setTimeout>>();
+  /** 空闲休眠与低内存压力巡检定时器 */
+  private idleSweepTimer?: ReturnType<typeof setInterval>;
+  /** 只等待自动休眠，不把用户明确删除的会话重新打开。 */
+  private sleepingSessions = new Map<string, Promise<void>>();
+
+  private performanceProfile() {
+    return resolvePerformanceProfile(this.store.getPerformanceMode(), os.totalmem());
+  }
+
+  private hasPendingWork(chat: ActiveChat): boolean {
+    const { sessionId, session } = chat;
+    if (this.activePromptSessions.has(sessionId) || chat.promptDone || session?.isStreaming || session?.isCompacting
+      || chat.waitingForUser || getPendingAskSnapshots(sessionId).length || this.startingSessions.has(sessionId)
+      || this.activationPromises.has(sessionId) || this.mutatingSessions.has(sessionId)
+      || this.dispatchingQueueSessions.has(sessionId) || this.chatQueue.has(sessionId)
+      || this.pendingQueueGuidance.has(chat) || session?.agent?.hasQueuedMessages()
+      || getRunningDelegations(sessionId).length) return true;
+    const owned = getOwnedSessionIds(sessionId);
+    if (chat.tempSessionId) owned.add(chat.tempSessionId);
+    return backgroundShellRegistry.list().some(shell => !!shell.sessionId && owned.has(shell.sessionId));
+  }
+
+  private sleepChat(chat: ActiveChat): void {
+    const { sessionId } = chat;
+    const sleeping = this.killChat(chat.chatId).finally(() => this.sleepingSessions.delete(sessionId));
+    this.sleepingSessions.set(sessionId, sleeping);
+    void sleeping.catch(error => console.warn(`[agent] 空闲会话释放失败：session=${sessionId}`, error));
+  }
+
+  private unregisterChat(chatId: string): void {
+    this.activeChats.delete(chatId);
+    if (!this.activeChats.size) this.stopIdleSweep();
+  }
+
+  private stopIdleSweep(): void {
+    clearInterval(this.idleSweepTimer);
+    this.idleSweepTimer = undefined;
+  }
+
+  private registerChat(chat: ActiveChat): void {
+    chat.lastActiveAt = Date.now();
+    this.activeChats.set(chat.chatId, chat);
+    this.startIdleSweep();
+  }
+
+  private startIdleSweep(): void {
+    if (this.idleSweepTimer || this.shuttingDown) return;
+    this.idleSweepTimer = setInterval(() => {
+      if (this.shuttingDown || this.activeChats.size === 0) return;
+      const profile = this.performanceProfile();
+      const underPressure = os.freemem() < 400 * 1024 * 1024;
+      const maxIdleMs = underPressure ? Math.min(profile.sessionIdleSleepMs ?? 60_000, 60_000) : profile.sessionIdleSleepMs;
+      if (maxIdleMs === null) return;
+      const now = Date.now();
+      for (const chat of [...this.activeChats.values()]) {
+        if (!chat.session || (chat.lastActiveAt ?? 0) > now - maxIdleMs) continue;
+        if (isSessionInUse(chat.sessionId, now - maxIdleMs) || this.hasPendingWork(chat)) continue;
+        this.sleepChat(chat);
+      }
+    }, 15_000);
+    this.idleSweepTimer.unref?.();
+  }
 
 
-  /** 关闭标签后保留两分钟；运行中的回合、委派和后台命令完成后才回收。 */
+  /** 关闭标签后按当前性能档位延迟回收；运行中的回合、委派和后台命令完成后才回收。 */
   reclaimChat(sessionId: string): void {
     const chat = this.findActiveChat(sessionId);
     if (!chat?.session || this.shuttingDown) return;
     if (this.reclaims.has(sessionId)) return;
-    const timer = setTimeout(() => this.finishReclaim(sessionId), 2 * 60 * 1000);
+    const delayMs = this.performanceProfile().sessionReclaimDelayMs;
+    const timer = setTimeout(() => this.finishReclaim(sessionId), delayMs);
     this.reclaims.set(sessionId, timer);
   }
 
@@ -1170,21 +1250,16 @@ export class AgentService {
     const chat = this.findActiveChat(sessionId);
     if (!chat) return;
     if (isSessionOpenElsewhere(sessionId)) {
-      // Other windows/phones may later leave without issuing this tab's reclaim call.
+      // 其他桌面窗口仍打开时交回空闲巡检，最终关页会再次登记。手机租约到期没有关页事件。
+      if (desktopAudience(sessionId).size) return;
       this.reclaims.set(sessionId, setTimeout(() => this.finishReclaim(sessionId), 30_000));
       return;
     }
-    const owned = getOwnedSessionIds(sessionId);
-    const busy = this.isSessionRunning(sessionId) || !!chat.promptDone || !!chat.session?.isCompacting
-      || getRunningDelegations(sessionId).length > 0
-      || backgroundShellRegistry.list().some(shell => !!shell.sessionId && owned.has(shell.sessionId));
-    if (busy || this.chatQueue.has(sessionId) || this.pendingQueueGuidance.has(chat)) {
+    if (this.hasPendingWork(chat)) {
       this.reclaims.set(sessionId, setTimeout(() => this.finishReclaim(sessionId), 5_000));
       return;
     }
-    void this.killChat(chat.chatId).catch(error => {
-      console.warn(`[agent] 延后回收未完成，保留会话：session=${sessionId}`, error);
-    });
+    this.sleepChat(chat);
   }
 
   onSessionRenamed(sessionId: string): void {
@@ -1540,6 +1615,8 @@ export class AgentService {
   /** 按需恢复会话为活跃 chat（重启后未发过消息的会话不在 activeChats——压缩/撤回等操作需要）。
    *  最小恢复：只加载历史 + 模型，不注入工具/系统提示、不发起对话；返回 chatId。 */
   async activateSession(sessionId: string, projectPath: string): Promise<string | null> {
+    const sleeping = this.sleepingSessions.get(sessionId);
+    if (sleeping) await sleeping;
     this.assertAcceptingWork(projectPath);
     const existing = this.findActiveChat(sessionId);
     if (existing?.session) return existing.chatId;
@@ -1598,7 +1675,7 @@ export class AgentService {
       eventBuffer: [],
       compactCount: 0,
     };
-    this.activeChats.set(chat.chatId, chat);
+    this.registerChat(chat);
     console.log(`[agent] 按需激活会话 ${sessionId} → ${chat.chatId}`);
     return chat.chatId;
   }
@@ -1707,6 +1784,7 @@ export class AgentService {
   shutdown(): Promise<void> {
     if (this.shutdownPromise) return this.shutdownPromise;
     this.shuttingDown = true;
+    this.stopIdleSweep();
     // 取消监听器可能同步重入shutdown，先发布同一个退出Promise。
     let resolve!: () => void, reject!: (error: unknown) => void;
     this.shutdownPromise = new Promise<void>((done, failed) => { resolve = done; reject = failed; });
@@ -1724,7 +1802,10 @@ export class AgentService {
       abortDelegations(parent);
       for (const record of records) closing.push(record.completion.then(() => undefined));
     }
+    // 休眠可能已发出中止请求，退出时只等待同一份释放操作。
+    for (const item of this.closingChats.values()) closing.push(item.promise);
     for (const [id, chat] of this.activeChats) {
+      if (this.closingChats.has(id)) continue;
       this.chatQueue.clear(chat.sessionId);
       this.guidedDrafts.delete(chat);
       chat.session?.clearQueue?.();
@@ -1755,6 +1836,7 @@ export class AgentService {
     // 清理全部后台 shell 进程(杀进程树,防孤儿进程)
     backgroundShellRegistry.stopAll();
     closing.push(...this.pendingSends.keys());
+    closing.push(...this.sleepingSessions.values());
     // 激活请求自行向调用方报告失败；退出只等待其停止创建和释放迟到实例。
     closing.push(Promise.allSettled([...this.activationPromises.values()].map(item => item.promise)).then(() => undefined));
     if (this.memory) closing.push(this.memory.close());

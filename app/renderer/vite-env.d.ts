@@ -184,9 +184,11 @@ interface StreamEvent {
   title?: string;
   /** 重试态阶段（retry_state 事件）：start = 进入退避等待；end = 重试链结束（成功/重试耗尽/被取消） */
   retryPhase?: "start" | "end";
+  retryReason?: import("@shared/request-policy").RecoveryReason;
+  retryElapsedSeconds?: number;
   /** 第几次尝试（retry_state 事件） */
   retryAttempt?: number;
-  /** 重试上限（retry_state start 事件；settings.retry.maxRetries，默认 3） */
+  /** 重试上限，断网持续重连时为 0 */
   retryMaxAttempts?: number;
   /** 退避等待时长 ms（retry_state start 事件） */
   retryDelayMs?: number;
@@ -304,6 +306,7 @@ interface ElectronAPI {
     readTree: (dirPath: string) => Promise<{ nodes: FileNode[]; truncated: boolean }>;
     chatDelivery: (project: string, path: string, action: import("../shared/project-deliveries").ChatDeliveryAction) =>
       Promise<import("../shared/project-deliveries").ChatDeliveryFile | null>;
+    openChatFileLink: (project: string, path: string) => Promise<import("../shared/chat-file-link").ChatFileLinkResult>;
     previewDocument: (filePath: string) => Promise<import("../shared/attachment-preview").AttachmentPreview>;
     readContent: (filePath: string, textOnly?: boolean) => Promise<import("../shared/file-read").FileReadResult>;
     writeContent: (filePath: string, content: string, expectedHash: string) => Promise<import("../shared/file-read").FileWriteResult>;
@@ -338,6 +341,7 @@ interface ElectronAPI {
     getDelegations: (sessionId: string) => Promise<DelegationSnapshotItem[]>;
     /** 运行态快照（渲染层挂载/刷新时拉取一次；广播不重播，不拉取会空白） */
     getRunningState: () => Promise<{
+      runningSessionIds: string[];
       delegations: { count: number; tasks: Array<{ delegationId: string; index: number; title: string; sessionId?: string }> };
       shells: Array<{ id: string; command: string; startedAt: number; status: "running" | "stopping"; logPath: string; sessionId?: string }>;
     }>;
@@ -713,7 +717,7 @@ interface ElectronAPI {
       manageSkillEnabled?: boolean;
       memory?: import("../shared/memory").MemorySettings;
       importExternalSkills?: boolean;
-      availableModels?: string[]; contextThreshold?: number;
+      availableModels?: string[]; contextThreshold?: number; autoCompactAtThreshold?: boolean;
       chatThinkingLevel?: string;
       chatPermissionMode?: "standard" | "auto-review" | "full";
       sandboxDisabled?: boolean;
@@ -721,6 +725,7 @@ interface ElectronAPI {
       chatFontScale?: number;
       uiFontScale?: number;
       chatWidth?: "compact" | "wide";
+      performanceMode?: import("@shared/performance-profile").PerformanceMode;
       glowEffect?: import("../shared/glow-effect").GlowEffect;
       notificationTurnComplete?: import("../shared/notifications").NotificationTurnMode;
       notificationPermission?: boolean;
@@ -808,6 +813,8 @@ interface ElectronAPI {
     dispatch: (request: { key: string; kind: "turn" | "permission" | "question"; title: string; body?: string }) =>
       Promise<{ notified: boolean; sound: import("../shared/notifications").NotificationSound }>;
   };
+  /** 主进程启动时通过 additionalArguments 同步注入的性能档位信息 */
+  performanceProfile: import("@shared/performance-profile").PerformanceProfile;
 }
 
 interface Window {

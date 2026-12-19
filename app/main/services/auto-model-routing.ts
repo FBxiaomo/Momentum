@@ -1,5 +1,6 @@
 import type { AgentSession, ModelRuntime, ModelRouteRequest, ModelRoute } from "@earendil-works/pi-coding-agent";
 import { AUTO_MODEL_ID, type NativeAiSettings, type ModelReference } from "../../shared/native-ai";
+import { requestScope } from "./request-scheduler";
 
 const registered = new WeakMap<ModelRuntime, { provider: string; signature: string }>();
 const runtimeSessions = new WeakMap<ModelRuntime, Set<Pick<AgentSession, "model" | "isIdle">>>();
@@ -62,7 +63,16 @@ export function configureAutoModelRouting(runtime: ModelRuntime, settings: Nativ
   runtime.registerVirtualModel({ provider: config.planning.provider, id: AUTO_MODEL_ID, name: "Auto · Planning → Execution",
     thinkingLevels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
     contextWindow: model.contextWindow, maxTokens: model.maxTokens, input,
-    route: request => autoModelRoute(runtime, config, request),
+    route: request => {
+      const route = autoModelRoute(runtime, config, request);
+      const scope = requestScope.getStore();
+      // Pi checks the physical window against settings for the virtual selection.
+      // Only retain limits here, never provider headers or credentials.
+      if (scope && request.reason !== "direct") {
+        scope.routedModel = { contextWindow: route.model.contextWindow, inputLimits: route.model.inputLimits };
+      }
+      return route;
+    },
   });
   registered.set(runtime, { provider: config.planning.provider, signature });
 }

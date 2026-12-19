@@ -9,6 +9,8 @@
 /** 读取失败的原因码 */
 export type FileReadFailReason = "missing" | "outside-project" | "unsupported" | "too-large";
 
+export const PROJECT_DOCUMENT_MAX_BYTES = 20 * 1024 * 1024;
+
 export function isProjectDocument(path: string): boolean {
   return /\.(?:pdf|docx?|rtf|xlsx?|pptx?|odt|ods|odp)$/i.test(path);
 }

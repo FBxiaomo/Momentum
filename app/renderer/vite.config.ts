@@ -48,7 +48,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss(), monacoEditorPlugin({}), emCspPlugin(mode)],
   root: import.meta.dirname,
   base: "./",
-  publicDir: path.resolve(import.meta.dirname, "..", "..", "assets"),
+  publicDir: path.resolve(import.meta.dirname, "public"),
   build: {
     outDir: "dist",
     emptyOutDir: true,

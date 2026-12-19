@@ -184,8 +184,8 @@ it.each(["streaming", "same settings", "effort only", "recreated session", "befo
       ]);
       expect(JSON.stringify(last.messages.filter(m => m.role === "assistant"))).toContain(partial);
     }
-    expect(JSON.stringify(last.messages.at(-2))).toContain(instruction);
-    if (!recoverSubagent) expect(JSON.stringify(last.messages.at(-2))).not.toContain("resumeId");
+    expect(JSON.stringify(last.messages.at(-1))).toContain(instruction);
+    if (!recoverSubagent) expect(JSON.stringify(last.messages.at(-1))).not.toContain("resumeId");
     expect(events().filter(e => e.type === "error" || e.text === instruction)).toEqual([]);
     const manager = host.findActiveChat(sessionId).session.sessionManager;
     const entries = manager.getEntries();

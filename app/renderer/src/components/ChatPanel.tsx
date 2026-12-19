@@ -12,6 +12,7 @@ import { useProcessDisclosure } from "./chat-process-disclosure";
 import { useSandboxDraftPrewarm } from "./use-sandbox-draft-prewarm";
 import { TurnFileChangesCard, turnFileChangeRows, useTurnFileChanges } from "./TurnFileChanges";
 import { ChatDelivery } from "./ChatDelivery";
+import { ChatFileLinkContext, useChatFileLinks } from "./chat-file-link";
 import { HistoryImage, historyAttachment } from "./HistoryImage";
 import { SentAttachmentPreview } from "./SentAttachmentPreview";
 import { acceptSandboxPreparation, type ActiveSandboxPreparation } from "./sandbox-preparation-status";
@@ -22,9 +23,9 @@ import { uiText, useUiLocale, appText, appMessage } from "../lib/i18n";
 import { continuation, isHiddenMessage, readContinuationModelChange } from "../../../shared/continuation";
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, memo } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { createChatTailMotion } from "./chat-tail-motion";
+import { createChatTailMotion, showTailButton } from "./chat-tail-motion";
 import { motionAllowed, motionTiming } from "../lib/material-motion";
-import { AttachItem, ChatMessage, PendingUserBubble, displayCompactionSummary, piBlocksToEntries, mergeConsecutiveText, piEventToEntries, displayToolAction, applyNestedToolEvent, toolResultEntry, mapSessionMessages, modelChangeTarget, getMsgCopyText, acceptStreamEvent, claimEntryBubble, needsEditConfirm, rewindUnavailableReason, contextEditAction, retryStatusText, BUSY_PROBE_INTERVAL_MS, BUSY_PROBE_CLEAR_STREAK, stepBusyProbe, stopTarget, needsDeferredStop, shouldSteerSend, resolveSendSessionId } from "./chat-utils";
+import { AttachItem, ChatMessage, PendingUserBubble, displayCompactionSummary, newMsgBubbleEmergeOffset, newMsgBubbleState, piBlocksToEntries, mergeConsecutiveText, piEventToEntries, displayToolAction, applyNestedToolEvent, toolResultEntry, mapSessionMessages, modelChangeTarget, getMsgCopyText, acceptStreamEvent, claimEntryBubble, needsEditConfirm, rewindUnavailableReason, contextEditAction, retryStatusText, BUSY_PROBE_INTERVAL_MS, BUSY_PROBE_CLEAR_STREAK, stepBusyProbe, stopTarget, needsDeferredStop, shouldSteerSend, resolveSendSessionId } from "./chat-utils";
 import { confirmDialog } from "./ui/ConfirmDialog";
 import { toast } from "./ui/Toast";
 
@@ -32,7 +33,7 @@ import { confirmFullAccess } from "./permission-confirmation";
 import { resolveThinkingLevel } from "@shared/thinking-levels";
 import { sessionOverrides } from "@shared/session-resume-policy";
 import { useSettingsStore } from "../stores/settings-store";
-import { useTabStore } from "../stores/tab-store";
+import { registerTabRetention, useTabStore } from "../stores/tab-store";
 import { sessionListActions } from "../stores/session-list-actions";
 import { useChatStore, type FlowErrorCard } from "../stores/chat-store";
 import { MARKDOWN_PROSE_CLASS, renderMarkdownToHtml } from "../lib/markdown";
@@ -87,6 +88,8 @@ import { IMAGE_PARTIAL_PATH_NOTE, IMAGE_PATH_ONLY_NOTE, encodeAttachedImages, pe
 
 
 interface ChatPanelProps {
+  onIdleEvict?: () => void;
+  restoringHistory?: boolean;
   historyAction?: React.ReactNode;
   projectPath: string;
   projectId?: string;
@@ -106,6 +109,7 @@ interface ChatPanelProps {
   onFirstSendReceipt?: (sessionId: string) => void;
   onActivity?: () => void;
   onOpenFile?: (path: string, name: string) => void;
+  onOpenInlineFile?: (path: string, name: string, line?: number) => void;
   /** 拖入本地文件夹时交由宿主页面直接作为项目打开（不误当作聊天附件上传） */
   onDropDirectory?: (dirPath: string) => void;
 }
@@ -264,9 +268,53 @@ function ModelSwitchNoticeView({ notice }: { notice: ModelSwitchNotice }) {
   );
 }
 
-export function ChatPanel({ historyAction, projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, isDesigner, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onDropDirectory }: ChatPanelProps): JSX.Element {
+/** 后台历史标签只保留唤醒入口。运行中、首次激活和新建会话都同步挂载面板。 */
+export function WorkspaceChatPanel(props: ChatPanelProps): JSX.Element | null {
+  const { sessionId, active = true } = props;
+  const running = useTabStore(s => !!sessionId && s.runningSessions.has(sessionId));
+  const required = active || running || !sessionId;
+  const [retained, setRetained] = useState(required);
+  const mounted = required || retained;
+  const evictedHistory = useRef<string | undefined>(undefined);
+  const pendingEviction = useRef<string | undefined>(undefined);
+  const evict = useCallback(() => {
+    pendingEviction.current = sessionId;
+    setRetained(false);
+  }, [sessionId]);
+  useLayoutEffect(() => {
+    if (required) setRetained(true);
+    const release = pendingEviction.current === sessionId;
+    pendingEviction.current = undefined;
+    if (mounted || !sessionId) return;
+    const store = useChatStore.getState();
+    if (release) {
+      if (store.messagesBySession[sessionId]?.length) evictedHistory.current = sessionId;
+      store.evictSession(sessionId);
+    }
+    // 手机和其他窗口也可发起回合。复用已有流订阅，唤醒后由面板拉取最新快照。
+    return subscribeChatStream(event => {
+      if (event.sessionId === sessionId && event.source !== "worker" &&
+        ["turn_start", "user_message", "compacting", "waiting_user"].includes(event.type)) setRetained(true);
+    });
+  }, [required, mounted, sessionId]);
+  return mounted ? <ChatPanel {...props} onIdleEvict={evict} restoringHistory={!!sessionId && evictedHistory.current === sessionId} /> : null;
+}
+
+export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, isDesigner, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onOpenInlineFile, onDropDirectory }: ChatPanelProps): JSX.Element {
   const activeRef = useRef(active);
   activeRef.current = active;
+  useEffect(() => {
+    // 独立 Mlin 窗口不经过工作区的标签栏，仍需登记当前查看的会话。
+    if (!/^#\/mlin(?:[/?]|$)/.test(window.location.hash)) return;
+    const report = (id?: string) => {
+      void window.electronAPI.tab?.save({
+        tabs: id ? [{ id, type: "chat", sessionId: id, title: "" }] : [],
+        activeTabId: id ?? null,
+      }).catch(error => console.warn("[chat] 登记独立窗口会话失败", error));
+    };
+    report(active ? existingSid : undefined);
+    return () => report();
+  }, [active, existingSid]);
   useEffect(() => active ? monitorChatRendering(window.electronAPI?.performanceMetrics) : undefined, [active]);
   const workView = useChatViewMode(isMlinChat ? "code" : undefined) === "work";
   const locale = useUiLocale();
@@ -426,7 +474,9 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
   // 不能让界面被打回 busy（SDK 在回合内每个工具批次/续跑都会 emit turn_start）
   const abortedRunPendingRef = useRef(false);
   // 会话消息加载中(打开已有会话的磁盘读取+解析耗时):显示加载提示,避免空态跳变
-  const [sessionLoading, setSessionLoading] = useState(false);
+  const [sessionLoading, setSessionLoading] = useState(!!existingSid);
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const [historyRetry, setHistoryRetry] = useState(0);
   // 缓存恢复的使用率暂存:消息加载完成后再应用(避免加载期间输入卡片显示旧进度误导)
   const pendingCtxRef = useRef<number | null>(null);
   // Run boundaries and high-frequency signals guard different parts of snapshot recovery.
@@ -452,10 +502,102 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
   const [highlightMsgId, highlightQuestion] = useHistoryHighlight<number>(sid);
   const [awayFromBottom, setAwayFromBottom] = useState(false); // 用户是否离开底部(渲染驱动)
   const awayFromBottomRef = useRef(false); // 跨阈值去重(滚动高频时只在边界变化时 setState)
+  // 回到底部气泡三态:idle 静止(圆形箭头) / running 运动中(思考或执行,引力波) / unread 新消息(胶囊)
+  const bubbleState = newMsgBubbleState(showNewMsg, busy);
+  const [bubbleHovered, setBubbleHovered] = useState(false);
+  const bubbleArrowRef = useRef<HTMLSpanElement | null>(null);
+  const bubbleFloatRef = useRef<Animation | null>(null);
+  const bubbleRef = useRef<HTMLButtonElement | null>(null);
+  // 气泡是否挂载:离开底部时弹入,回底后播完 180ms 缩回再卸载(不再硬切消失)
+  const [bubblePresent, setBubblePresent] = useState(false);
+  // 引力波的上下微浮(±2px):只在运动中且未悬停时循环;离开运动态或悬停时从当前偏移缓出回中,
+  // 所以不能用 CSS animation 硬撤——由 WAAPI 接管。先读当前偏移再取消旧动画。
+  useEffect(() => {
+    const prev = bubbleFloatRef.current;
+    bubbleFloatRef.current = null;
+    const el = bubbleArrowRef.current;
+    if (!awayFromBottom) {
+      prev?.cancel();
+      // 按钮随回底卸载时指针离开事件不会再发,悬停状态要在这里复位,否则下次浮现时微浮被误判为悬停
+      if (bubbleHovered) setBubbleHovered(false);
+      return;
+    }
+    if (!el || !motionAllowed(el)) { prev?.cancel(); return; }
+    const m = motionTiming(el);
+    const matrix = getComputedStyle(el).transform;
+    const y = matrix && matrix !== "none" ? new DOMMatrixReadOnly(matrix).m42 : 0;
+    prev?.cancel();
+    if (!(bubbleState === "running" && !bubbleHovered)) {
+      if (Math.abs(y) > 0.05) {
+        bubbleFloatRef.current = el.animate(
+          [{ transform: `translateY(${y}px)` }, { transform: "translateY(0px)" }],
+          { duration: m.spatialFast.duration, easing: m.spatialFast.easing },
+        );
+      }
+      return;
+    }
+    const ease = m.effectsDefault.easing;
+    const loop = () => {
+      // motion-allow: continuous loop（运动中 2px 慢速微浮）
+      bubbleFloatRef.current = el.animate([
+        { transform: "translateY(0px)", easing: ease },
+        { transform: "translateY(-2px)", offset: 0.25, easing: ease },
+        { transform: "translateY(0px)", offset: 0.5, easing: ease },
+        { transform: "translateY(2px)", offset: 0.75, easing: ease },
+        { transform: "translateY(0px)" },
+      ], { duration: 3200, iterations: Infinity });
+    };
+    if (Math.abs(y) > 0.05) {
+      // 刚从悬停/退出态回来时箭头不在中位,先归中再起循环,避免 2px 的跳变
+      const align = el.animate(
+        [{ transform: `translateY(${y}px)` }, { transform: "translateY(0px)" }],
+        { duration: m.spatialFast.duration, easing: m.spatialFast.easing },
+      );
+      bubbleFloatRef.current = align;
+      align.finished.then(() => { if (bubbleFloatRef.current === align) loop(); }, () => {});
+    } else {
+      loop();
+    }
+  }, [awayFromBottom, bubbleState, bubbleHovered]);
+
+  // 出现 / 收起:离开底部 → 从输入卡片后面弹出;回底 → 180ms 缩回卡片再卸载。
+  // 位移用独立的 translate / scale 属性,不碰按钮的 transform(translateX(-50%) 居中与 :active 按压)。
+  useLayoutEffect(() => {
+    if (awayFromBottom) {
+      if (!bubblePresent) { setBubblePresent(true); return; }
+      const el = bubbleRef.current;
+      if (!el || !motionAllowed(el)) return;
+      const m = motionTiming(el);
+      // 静止时气泡底边在卡片上方 12px;再下沉 12 + 卡片在输入容器内的偏移 + 气泡高 + 4,整颗藏到卡片后面
+      const wrap = inputWrapRef.current;
+      const card = wrap?.querySelector<HTMLElement>(".input-card");
+      const delta = wrap && card ? Math.max(0, card.getBoundingClientRect().top - wrap.getBoundingClientRect().top) : 0;
+      const from = newMsgBubbleEmergeOffset(el.offsetHeight, delta);
+      el.animate([
+        { translate: `0 ${from}px`, scale: "0.86" },
+        { translate: "0 0", scale: "1" },
+      ], { duration: m.spatialFast.duration, easing: m.spatialFast.easing });
+      el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: m.effectsFast.duration, easing: m.effectsFast.easing });
+      return;
+    }
+    if (!bubblePresent) return;
+    const el = bubbleRef.current;
+    if (!el || !motionAllowed(el)) { setBubblePresent(false); return; }
+    const m = motionTiming(el);
+    const exit = el.animate([
+      { translate: "0 0", scale: "1", opacity: 1 },
+      { translate: "0 14px", scale: "0.92", opacity: 0 },
+    ], { duration: m.exit.duration, easing: m.exit.easing, fill: "forwards" });
+    let done = false;
+    exit.finished.then(() => { if (!done) setBubblePresent(false); }, () => { /* 被再次离开底部打断 */ });
+    return () => { done = true; exit.cancel(); };
+  }, [awayFromBottom, bubblePresent]);
 
   const imgInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
   const [attaches, setAttaches] = useState<AttachItem[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const [hasDraft, setHasDraft] = useState(false);
   const pendingImageBytes = useMemo(() => attaches.reduce((total, attachment) => total + pendingImageBase64Bytes(attachment.dataUrl), 0), [attaches]);
   // 点附件缩略图看原图：与聊天文件链接、文件树图片共用同一个查看器（状态在 viewer-store，查看器挂在 ProjectPage）
   const openViewer = useCallback((src: string, name: string, source?: HTMLElement) => useViewerStore.getState().openImage(src, name, source), []);
@@ -741,7 +883,6 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
     applyLevel(globalThinkingLevel);
   }, [globalThinkingLevel, applyLevel]);
 
-  const msgIdRef = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
 
   /** 输入框变化处理：检测开头 / 触发命令面板（仅在输入框纯命令上下文下，不影响代码片段） */
@@ -826,6 +967,15 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
     prevBusyRef.current = {sid,busy};
   }, [busy,sid,messages]);
 
+  const hasMessages = messages.length > 0 || pendingQueue.length > 0;
+  const syncTailButton = useCallback(() => {
+    const el = containerRef.current;
+    if (!el || !el.clientHeight) return;
+    const visible = hasMessages && showTailButton(el, awayFromBottomRef.current);
+    if (visible === awayFromBottomRef.current) return;
+    awayFromBottomRef.current = visible;
+    setAwayFromBottom(visible);
+  }, [hasMessages]);
   const lastUserInputRef = useRef(-Infinity);
   const pointerDownRef = useRef(false);
   const pendingJumpRef = useRef<number | null>(null);
@@ -859,30 +1009,42 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
   }, []);
   const detachReader = useCallback(() => {
     autoScrollRef.current = false; tailMotion.cancel();
-    if (!awayFromBottomRef.current) { awayFromBottomRef.current = true; setAwayFromBottom(true); }
+    syncTailButton();
     rememberReadingAnchor();
-  }, [tailMotion,rememberReadingAnchor]);
+  }, [tailMotion,rememberReadingAnchor,syncTailButton]);
   const refreshTail = useCallback(() => {
     if (autoScrollRef.current) { if (!pointerDownRef.current) tailMotion.request(); return; }
+    syncTailButton();
     const anchor=readingAnchorRef.current, el=containerRef.current;
     if (!el || !anchor || pointerDownRef.current || pendingJumpRef.current!==null || Date.now()-lastUserInputRef.current<150) return;
     const row=el.querySelector<HTMLElement>(`[data-reader-row="${anchor.row}"]`);
     if (!row || !row.offsetHeight) return;
     const diff=row.getBoundingClientRect().top-el.getBoundingClientRect().top-anchor.offset;
     if (Math.abs(diff)>1) el.scrollBy({top:diff,behavior:"instant"});
-  }, [tailMotion]);
+  }, [tailMotion,syncTailButton]);
   const handleScroll = useCallback(() => {
-    if (!pointerDownRef.current && Date.now()-lastUserInputRef.current>500) return;
+    if (!pointerDownRef.current && Date.now()-lastUserInputRef.current>500) {
+      if (!autoScrollRef.current) syncTailButton();
+      return;
+    }
     const el=containerRef.current; if(!el)return;
     if (el.scrollHeight-el.scrollTop-el.clientHeight<8) {
       autoScrollRef.current=true; acknowledgeTail();
     } else detachReader();
-  }, [acknowledgeTail,detachReader]);
+  }, [acknowledgeTail,detachReader,syncTailButton]);
   const readerInput = useCallback((detach:boolean) => {
     pendingJumpRef.current=null;
     lastUserInputRef.current=Date.now();
-    if(detach)detachReader();
-  },[detachReader]);
+    // Only interrupt an active animation on intent. Otherwise wait for actual scrolling.
+    if (detach && hasMessages && tailMotion.moving) detachReader();
+  },[detachReader,hasMessages,tailMotion]);
+  useLayoutEffect(() => {
+    if (!hasMessages) {
+      autoScrollRef.current = true;
+      pendingJumpRef.current = null;
+      acknowledgeTail();
+    }
+  }, [hasMessages, acknowledgeTail]);
   useEffect(()=>{
     const release=()=>{
       if(!pointerDownRef.current)return;
@@ -1153,16 +1315,13 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
       if (!expandedTurns[`${sid}:${turn.key}`]) toggleProcess(`${sid}:${turn.key}`);
       idx = turn.first;
     }
-    if (idx < messages.length - 1) {
-      // 非末尾:显示回底按钮(用户可从历史位置一键回底);目标即末尾则保持贴底态
-      awayFromBottomRef.current = true;
-      setAwayFromBottom(true);
-    }
+    lastUserInputRef.current = -Infinity;
     pendingJumpRef.current = idx;
     jumpStartedAtRef.current = Date.now();
     virtualizer.scrollToIndex(idx, { align: "start" });
+    syncTailButton();
     highlightQuestion(msgId);
-  }, [messages, virtualizer, turnPresentations, expandedTurns, sid, toggleProcess, tailMotion, highlightQuestion]);
+  }, [messages, virtualizer, turnPresentations, expandedTurns, sid, toggleProcess, tailMotion, highlightQuestion, syncTailButton]);
 
   const squadReceipts = useSquadReceipts(isMlinChat ? undefined : projectId, sid, active, messages, jumpToMessage);
   const squadReference = useSquadReference(isMlinChat ? undefined : projectId, sid, active);
@@ -1212,9 +1371,10 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
   // ── Upload helpers ─────────────────────────────────
 
   const uploadFiles = useCallback(async (files: FileList | File[], kind: "image" | "doc") => {
+    setUploading(count => count + 1);
+    const selected = Array.from(files);
     const items: AttachItem[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i]!;
+    for (const file of selected) {
       try {
         const buf = await file.arrayBuffer();
         const ext = file.name.split(".").pop()?.toLowerCase();
@@ -1225,6 +1385,7 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
       } catch (e) { console.error("[upload]", e); }
     }
     if (items.length > 0) setAttaches((prev) => [...prev, ...items]);
+    setUploading(count => count - 1);
   }, []);
 
   // ── Paste ──────────────────────────────────────────
@@ -1273,6 +1434,7 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
       return;
     }
 
+    setUploading(count => count + 1);
     void extractDroppedDirectory(files)
       .then((directory) => {
         if (directory) {
@@ -1283,7 +1445,7 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
       })
       .catch(() => {
         uploadAsAttachments();
-      });
+      }).finally(() => setUploading(count => count - 1));
   }, [uploadFiles, onDropDirectory]);
 
   // ── File inputs ────────────────────────────────────
@@ -1697,49 +1859,60 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
   }, [dropReconciledDelegations]);
 
   useEffect(() => {
-    if (!existingSid) return; let cancelled = false;
+    if (!existingSid) { setSessionLoading(false); return; }
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     setSessionLoading(true);
+    setHistoryFailed(false);
     const projectDir = projectPath || getWorkspaceDir();
-    (async () => {
-        const buffered = await window.electronAPI.agent.getBufferedStream(existingSid);
-        if (!cancelled && buffered.length > 0) {
-          // 缓冲事件：仅全量替换临时显示（streaming 标记）；缓冲内容随后被 conv.messages 覆盖
-          for (const raw of buffered) {
-            const ev = raw as StreamEvent;
-            if (isHiddenMessage(ev)) continue;
-            const entries = mergeConsecutiveText(piEventToEntries(ev));
-            if (entries.length > 0) {
-              useChatStore.getState().replaceAiEntries(sidRef.current, entries);
-            }
+    const loadHistory = async (attempt: number): Promise<void> => {
+      try {
+        const msgs = await window.electronAPI.conv.messages(existingSid, projectDir);
+        if (cancelled) return;
+        const mapped = mapSessionMessages(msgs, true);
+        if (!msgs.length || (restoringHistory && !mapped.length)) {
+          // 新会话可能还在落盘。已回收过的非空会话不能静默退回欢迎页。
+          if (attempt < 3) {
+            retry = setTimeout(() => { void loadHistory(attempt + 1); }, 400 * (attempt + 1));
+            return;
           }
-        }
-      if (cancelled) return; const snapshot = msgIdRef.current;
-        let msgs = await window.electronAPI.conv.messages(existingSid, projectDir);
-        // 历史为空 → 最多补 3 次（退避 400/800/1200ms）。新建项目/新建会话刚落盘时
-        // 会话列表可能还没看到该会话，一次 500ms 重试不够就永久空白（本 effect 不会自行重跑）
-        for (let attempt = 0; !cancelled && msgs.length === 0 && attempt < 3; attempt++) {
-          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
-          if (cancelled) return;
-          msgs = await window.electronAPI.conv.messages(existingSid, projectDir);
-        }
-        if (!cancelled && msgs.length > 0 && msgIdRef.current <= snapshot) {
-          const mapped = mapSessionMessages(msgs, true);
-          // 写入 key 用 existingSid（本 effect 的入参，恒为真值），**不能用 `sid` 状态**：
-          // 面板挂载后才拿到 sessionId 时（新建项目流程），effect 601 的 setSid 还没重渲染，
-          // 此刻 `sid` 仍是临时 `__new_*` key —— 历史会被写进一个随后没人读的 key，
-          // 聊天区永久空白（tab 有会话、有标题，却是空态）
+          setHistoryFailed(!!restoringHistory);
+        } else {
+          // 首次绑定真实会话时，组件状态仍可能是临时 ID，始终写入本次请求的会话。
           useChatStore.getState().loadSession(existingSid, mapped, true);
-          msgIdRef.current = mapped.at(-1)?.id ?? 0;
-          // 加载完成 → 恢复会话缓存的使用率（延迟到此时：避免加载期间输入卡片显示旧进度误导）
-          if (!cancelled && pendingCtxRef.current) {
+          if (pendingCtxRef.current != null) {
             useStatusStore.getState().setCtxPct(existingSid, pendingCtxRef.current);
             pendingCtxRef.current = null;
           }
         }
-        if (!cancelled) setSessionLoading(false);
+      } catch (error) {
+        if (cancelled) return;
+        if (attempt < 3) {
+          retry = setTimeout(() => { void loadHistory(attempt + 1); }, 400 * (attempt + 1));
+          return;
+        }
+        console.error("[chat] 加载聊天记录失败", error);
+        setHistoryFailed(true);
+      }
+      setSessionLoading(false);
+    };
+    void (async () => {
+      try {
+        const buffered = await window.electronAPI.agent.getBufferedStream(existingSid);
+        if (cancelled) return;
+        for (const raw of buffered) {
+          const ev = raw as StreamEvent;
+          if (isHiddenMessage(ev)) continue;
+          const entries = mergeConsecutiveText(piEventToEntries(ev));
+          if (entries.length > 0) useChatStore.getState().replaceAiEntries(existingSid, entries);
+        }
+      } catch (error) {
+        if (!cancelled) console.warn("[chat] 缓冲流读取失败，继续加载历史", error);
+      }
+      if (!cancelled) await loadHistory(0);
     })();
-    return () => { cancelled = true; };
-  }, [existingSid, projectPath]);
+    return () => { cancelled = true; clearTimeout(retry); };
+  }, [existingSid, projectPath, historyRetry, restoringHistory]);
 
   useEffect(() => {
     if (!existingSid) return;
@@ -2082,7 +2255,7 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
       if (event.type === "retry_state") {
         if (event.retryPhase === "start") {
           useStatusStore.getState().pushSignal(sidRef.current, "retry",
-            retryStatusText(event.retryAttempt ?? 1, event.retryMaxAttempts ?? 1, event.retryDelayMs ?? 0));
+            retryStatusText(event.retryAttempt ?? 1, event.retryMaxAttempts ?? 1, event.retryDelayMs ?? 0, event.retryReason, event.retryElapsedSeconds));
         } else {
           useStatusStore.getState().popSignal(sidRef.current, "retry");
           if (event.retrySuccess && busyRef.current) {
@@ -2184,6 +2357,12 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
         }
       }).catch(() => {});
     }
+    // 内存压力下后台面板可能比 SDK 会话存活得更久，旧 chatId 会挡住恢复后的跨端回合。
+    const unsubClosed = window.electronAPI.agent.onChatClosed?.(({ sessionId }) => {
+      if (sessionId !== sidRef.current) return;
+      currentChatRef.current = null;
+      setCurrentRunId(null);
+    });
     const unsubSid = window.electronAPI.agent.onChatSession(({ sessionId: realSid, chatId: eventChatId }) => {
       if (currentChatRef.current && eventChatId !== currentChatRef.current) return;
       if (!currentChatRef.current && (!existingSid || realSid !== existingSid)) return;
@@ -2318,13 +2497,14 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
       // 主动压缩：使用率达到设置阈值就弹窗询问（不直接压缩——用户可跳过或带命令压缩）。
       // 回合中(busy)不弹——SDK 压缩需会话空闲,输出中点击会导致 abort 后压缩竞态失败;
       // 回合结束的强制上报(成功/错误路径)会再次触发此判断,届时空闲自然弹窗
-      const threshold = useSettingsStore.getState().contextThreshold || 75;
+      const { contextThreshold, autoCompactAtThreshold } = useSettingsStore.getState();
+      const threshold = contextThreshold || 75;
       const sid = sidRef.current;
       const st = useStatusStore.getState().bySession[sid];
       const runningNow = useTabStore.getState().runningSessions.has(sid);
       if (
         pct != null &&
-        pct >= threshold &&
+        !autoCompactAtThreshold && pct >= threshold &&
         !runningNow &&
         !st?.compacting &&
         ctxThresholdFiredRef.current !== threshold &&
@@ -2335,10 +2515,10 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
         setCompactDialog({ source: "auto", threshold });
       }
       // 使用率显著回落（压缩完成）后允许再次触发
-      if (pct != null && pct < threshold - 20) ctxThresholdFiredRef.current = 0;
+      if (pct === null || (pct != null && pct < threshold - Math.min(20, threshold / 2))) ctxThresholdFiredRef.current = 0;
     });
     return () => {
-      sandboxSubscribed = false; unsub(); unsubExit(); unsubSid(); unsubSandbox(); unsubModel(); unsubLevel(); unsubPermission(); unsubCtxSum(); unsubCtxUsage();
+      sandboxSubscribed = false; unsub(); unsubExit(); unsubSid(); unsubClosed?.(); unsubSandbox(); unsubModel(); unsubLevel(); unsubPermission(); unsubCtxSum(); unsubCtxUsage();
       // 仅清理临时会话或已空闲会话的运行态标记；若会话仍在主进程后台执行，不得卸载时误标为已停止
       if (sidRef.current && (sidRef.current.startsWith("__new_") || !busyRef.current)) {
         useTabStore.getState().setSessionRunning(sidRef.current, false);
@@ -2960,7 +3140,6 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
     setImageRecovery({ mode: "manage", candidates: result.candidates });
   }, [projectPath]);
 
-  const hasMessages = messages.length > 0 || pendingQueue.length > 0;
   // 新建会话空态欢迎语：按会话 ID 稳定随机抽取（1B / 2C / 3A），同一会话内不抖动
   const emptyGreetingIdx = useMemo(() => Math.floor(Math.random() * 3), [sid]);
   const emptyGreeting = useMemo(() => {
@@ -2979,17 +3158,59 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
   // (回合进行中 / 该气泡没认领到条目 id)——不可用时置灰并把原因放进 title
   // 编辑态状态(提升到 ChatPanel:嵌套 UserBubble 无 hooks,避免重挂载丢状态)
   const [editingMsg, setEditingMsg] = useState<{ id: number; draft: string } | null>(null);
-  // Release only reconstructible rows. Keep the measured spacer, draft, scroll
-  // anchors and event subscriptions alive, and never evict an interactive preview.
+  // 行休眠和整面板回收共用保护条件，只有面板本身知道哪些内容还不能重建。
   const [sleeping, setSleeping] = useState(false);
-  const canSleep = !active && !busy && !editingMsg && !pendingAsk;
-  useEffect(() => {
-    if (!canSleep) { setSleeping(false); return; }
-    const timer = setTimeout(() => {
-      if (!contentRef.current?.querySelector("iframe, webview, video, audio")) setSleeping(true);
-    }, 60_000);
-    return () => clearTimeout(timer);
-  }, [canSleep, sid]);
+  const evictMs = useSettingsStore(s => s.performanceProfile.chatIdleEvictMs);
+  const idleSince = useRef<number | undefined>(undefined);
+  const backgroundWork = useDelegationStore(s => s.agentTasks.some(t => t.sessionId === sid)
+    || s.shellTasks.some(t => t.sessionId === sid));
+  const hasUnfinishedInput = !!(editingMsg || pendingAsk || attaches.length || uploading || hasDraft
+    || pendingQueue.length || compactDialog || imageRecovery || squadReference.selected || replyQuote || sentAttachment);
+  const hasPreview = useCallback(() => !!contentRef.current?.querySelector("iframe, webview, video, audio"), []);
+  useLayoutEffect(() => {
+    if (!tabId || !onIdleEvict) return;
+    return registerTabRetention(tabId, () => hasUnfinishedInput || hasPreview());
+  }, [tabId, onIdleEvict, hasUnfinishedInput, hasPreview]);
+  const canSleep = !active && !busy && !sessionLoading && !backgroundWork && !compacting
+    && !hasUnfinishedInput && !sessionErrors.length && !showNewMsg;
+  useLayoutEffect(() => {
+    if (!canSleep) {
+      idleSince.current = undefined;
+      setSleeping(false);
+      return;
+    }
+    idleSince.current ??= Date.now();
+    const elapsed = Date.now() - idleSince.current;
+    let previewObserver: MutationObserver | undefined;
+    let evictDue = false;
+    const release = () => {
+      const state = useTabStore.getState();
+      if (activeRef.current || sidRef.current !== sid || state.runningSessions.has(sid)
+        || (tabId && state.activeTabId === tabId)
+        || Object.values(useAskStore.getState().asks).some(ask => ask.sessionId === sid)) return;
+      if (hasPreview() && contentRef.current) {
+        // 预览也可能由内嵌组件自行关闭，只在它挡住回收时观察移除事件。
+        if (!previewObserver) {
+          previewObserver = new MutationObserver(() => {
+            if (hasPreview()) return;
+            previewObserver?.disconnect();
+            previewObserver = undefined;
+            release();
+          });
+          previewObserver.observe(contentRef.current, { childList: true, subtree: true });
+        }
+        return;
+      }
+      if (!evictDue) setSleeping(true);
+      else if (useSettingsStore.getState().performanceProfile.chatIdleEvictMs === evictMs) onIdleEvict?.();
+    };
+    const sleep = setTimeout(release, Math.max(0, 60_000 - elapsed));
+    const evict = existingSid === sid && onIdleEvict && evictMs !== null ? setTimeout(() => {
+      evictDue = true;
+      release();
+    }, Math.max(0, evictMs - elapsed)) : undefined;
+    return () => { clearTimeout(sleep); clearTimeout(evict); previewObserver?.disconnect(); };
+  }, [canSleep, sid, existingSid, tabId, evictMs, onIdleEvict, hasPreview]);
   const startEdit = useCallback((msg: ChatMessage) => {
     setEditingMsg({ id: msg.id, draft: msg.text ?? "" });
   }, []);
@@ -3352,6 +3573,7 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
         projectPath={projectPath}
         draftKey={existingSid ? `session:${existingSid}` : newConversationDraftKey}
         newConversationDraftKey={newConversationDraftKey}
+        onDraftPresenceChange={setHasDraft}
         phase={phase}
         hasMessages={messages.length > 0}
         attaches={attaches}
@@ -3485,7 +3707,9 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
     </>
   );
 
+  const openInlineFile = useChatFileLinks(projectPath, sid, active, onOpenInlineFile);
   return (
+    <ChatFileLinkContext.Provider value={openInlineFile}>
     <WorkView.Provider value={workPresentation}><WorkAnswers.Provider value={askResults}>
     <MlinIdentity.Provider value={isMlinChat ? mlinName : undefined}><div className="chat-workspace absolute inset-0 flex flex-col" data-mlin-chat={isMlinChat || undefined} data-chat-view={workView ? "work" : "code"} data-chat-presentation={isMlinChat ? "mlin" : workView ? "work" : "code"}
       onKeyDownCapture={e=>{
@@ -3527,6 +3751,13 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
                 <path d="M14 8a6 6 0 00-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
               </svg>
               {uiText("ui.ChatPanel.loadingSession")}</div>
+          ) : historyFailed ? (
+            <div role="alert" className="flex items-center justify-center h-full text-sm text-text-secondary gap-2">
+              {uiText("ui.ChatPanel.historyLoadFailed")}
+              <button type="button" className="btn-accent px-3 py-1" onClick={() => setHistoryRetry(value => value + 1)}>
+                {uiText("ui.ChatPanel.retry")}
+              </button>
+            </div>
           ) : !leavingStartCard && !pendingAsk && !liveProcess && (isMlinChat || !busy) ? (
             <div className="chat-empty-brand-stage">
               {!isMlinChat && <MomentumBrandGlow size={88} />}
@@ -3676,17 +3907,28 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
       <div className="relative shrink-0">
         {hasMessages && <div className="chat-bottom-blur-mask" aria-hidden="true" />}
         {renderChatInput}
-        {/* 回底/新消息气泡:悬浮在输入卡片上方居中,不属于卡片 DOM。
-            只要滚离底部就常驻显示(正常浏览历史也显示)——圆圈箭头=回底部;
-            输出结束且有新内容时=「新消息」胶囊带箭头 */}
-        {awayFromBottom && (
+        {/* 回底/新消息气泡:悬浮在输入卡片上方居中,不属于卡片 DOM。按实际离底距离显示。
+            三态(data-state):idle 静止=圆形箭头;running 运动中(思考/执行)=箭头+引力波;unread=「新消息」胶囊带箭头。
+            出现/收起由上面的 useLayoutEffect 驱动(从输入卡片后面弹出、回底缩回),箭头的上下微浮由 WAAPI effect 接管。 */}
+        {hasMessages && bubblePresent && (
           <button
+            ref={bubbleRef}
             className={`new-msg-bubble${showNewMsg ? "" : " new-msg-bubble--icon"}`}
+            data-state={bubbleState}
+            data-leaving={awayFromBottom ? undefined : ""}
             onClick={() => scrollToBottom(true)}
+            onPointerEnter={() => setBubbleHovered(true)}
+            onPointerLeave={() => setBubbleHovered(false)}
             aria-label={showNewMsg ? uiText("ui.ChatPanel.newMessages") : uiText("ui.ChatPanel.latestMessage")}
           >
-            {showNewMsg && <span>{uiText("ui.ChatPanel.newMessages")}</span>}
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3v9M4.5 8.5L8 12l3.5-3.5"/></svg>
+            <span className="new-msg-bubble-wave" aria-hidden="true">
+              <svg viewBox="-28 -28 56 56" fill="none"><defs><linearGradient id="new-msg-wave-arc" x1="0" y1="0" x2="1" y2="0"><stop stopColor="var(--color-wave-from)"/><stop offset="1" stopColor="var(--color-wave-to)"/></linearGradient></defs><path d="M -17 0 A 17 17 0 0 0 17 0" stroke="url(#new-msg-wave-arc)" strokeWidth="1"/></svg>
+            </span>
+            <span className="new-msg-bubble-label">{uiText("ui.ChatPanel.newMessages")}</span>
+            <span className="new-msg-bubble-arrow" ref={bubbleArrowRef} aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3v9M4.5 8.5L8 12l3.5-3.5"/></svg>
+              <svg className="new-msg-bubble-arrow-accent" width="16" height="16" viewBox="0 0 16 16" fill="none" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><defs><linearGradient id="new-msg-wave-arrow" x1="0" y1="0" x2="1" y2="1"><stop stopColor="var(--color-wave-from)"/><stop offset="1" stopColor="var(--color-wave-to)"/></linearGradient></defs><path d="M8 3v9M4.5 8.5L8 12l3.5-3.5" stroke="url(#new-msg-wave-arrow)"/></svg>
+            </span>
           </button>
         )}
       </div>
@@ -3747,6 +3989,7 @@ export function ChatPanel({ historyAction, projectPath, projectId, draftScope = 
       <ContextMenu menu={ctxMenu} onClose={closeMenu} />
     </div></MlinIdentity.Provider>
     </WorkAnswers.Provider></WorkView.Provider>
+    </ChatFileLinkContext.Provider>
   );
 }
 

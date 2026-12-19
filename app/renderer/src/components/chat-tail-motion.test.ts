@@ -1,5 +1,20 @@
 import {describe,expect,it} from "vitest";
-import {createChatTailMotion} from "./chat-tail-motion";
+import {createChatTailMotion, showTailButton} from "./chat-tail-motion";
+
+describe("return to latest button", () => {
+  const viewport = { clientHeight: 600, scrollHeight: 1600, scrollTop: 1000 };
+  it("ignores wheel intent without displacement, short chats and small scrolls", () => {
+    expect(showTailButton(viewport, false)).toBe(false);
+    expect(showTailButton({ ...viewport, scrollHeight: 600, scrollTop: -120 }, true)).toBe(false);
+    expect(showTailButton({ ...viewport, scrollTop: 905 }, false)).toBe(false);
+    expect(showTailButton({ ...viewport, clientHeight: 0 }, false)).toBe(false);
+  });
+  it("shows after a real scroll and stays visible until close to the bottom", () => {
+    expect(showTailButton({ ...viewport, scrollTop: 904 }, false)).toBe(true);
+    expect(showTailButton({ ...viewport, scrollTop: 975 }, true)).toBe(true);
+    expect(showTailButton({ ...viewport, scrollTop: 976 }, true)).toBe(false);
+  });
+});
 
 function driver() {
   let top=0,end=1600,reduced=false,following=true,now=0,id=0,reached=0;

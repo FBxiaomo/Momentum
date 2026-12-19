@@ -48,6 +48,9 @@ const parseWindowsInvocation = (crossSpawn as typeof crossSpawn & {
 export function structuredWindowsCommand(argv: readonly [string, ...string[]], cwd: string, env: NodeJS.ProcessEnv): string {
   const [file, ...args] = argv;
   const invocation = parseWindowsInvocation(file, args, { cwd, env });
+  if (!invocation.file && /^codegraph(?:\.cmd)?$/i.test(file)) {
+    throw new Error("找不到 CodeGraph 命令。请确认已安装并加入 PATH，或在「设置 → 插件 → MCP」中关闭 CodeGraph。");
+  }
   if (!invocation.file) throw new Error("找不到 Windows 命令 " + file + "。请检查项目工具链。");
   if (invocation.options.windowsVerbatimArguments) {
     const cmd = path.win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe");

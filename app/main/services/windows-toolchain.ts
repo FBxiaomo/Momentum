@@ -17,12 +17,19 @@ export function windowsToolchainAt(root: string) {
   };
 }
 
-export function bundledWindowsToolchain(): ReturnType<typeof windowsToolchainAt> | undefined {
+export function bundledWindowsToolchain(workspaceRealPath?: string): ReturnType<typeof windowsToolchainAt> | undefined {
   if (process.platform !== "win32" || !app) return undefined;
   const root = app.isPackaged ? path.join(getResourcesDir(), "windows-toolchain")
     : path.resolve(getResourcesDir(), "..", "temp", "runtime-resources", "windows", process.arch, "toolchain");
-  // Dev can still use the host's tools before beforePack has staged the Windows distribution.
-  if (!app.isPackaged && !fs.existsSync(path.join(root, "manifest.json"))) return undefined;
+  if (!app.isPackaged) {
+    // A beforePack build inside the writable project cannot be a trusted tool root.
+    // Use the same host PATH as a clean checkout. Keep packaged overlap checks intact.
+    if (!fs.existsSync(path.join(root, "manifest.json"))) return undefined;
+    if (workspaceRealPath) {
+      const relative = path.relative(workspaceRealPath, fs.realpathSync.native(root));
+      if (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep)) return undefined;
+    }
+  }
   return windowsToolchainAt(root);
 }
 

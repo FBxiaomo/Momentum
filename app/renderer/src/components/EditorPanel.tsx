@@ -1,6 +1,6 @@
 import { appText } from "../lib/i18n";
 import { uiText, useUiLocale } from "../lib/i18n";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import Editor, { loader, type OnMount } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
 import type { editor } from "monaco-editor";
@@ -20,9 +20,25 @@ loader.config({ monaco });
 monaco.languages.setMonarchTokensProvider("markdown", mdLanguage);
 monaco.languages.setLanguageConfiguration("markdown", mdConf);
 
+// 语言服务在同一窗口内共享，JS 默认关闭语义检查，恢复时分别沿用各自的初始选项。
+const diagnostics = [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults]
+  .map(service => ({ service, defaults: service.getDiagnosticsOptions() }));
+
+function syncDiagnostics(): void {
+  const profile = useSettingsStore.getState().performanceProfile;
+  for (const { service, defaults } of diagnostics) {
+    const current = service.getDiagnosticsOptions();
+    const noSemanticValidation = profile.disableMonacoSemanticValidation || defaults.noSemanticValidation;
+    const noSyntaxValidation = profile.disableMonacoSyntaxValidation || defaults.noSyntaxValidation;
+    if (current.noSemanticValidation === noSemanticValidation && current.noSyntaxValidation === noSyntaxValidation) continue;
+    service.setDiagnosticsOptions({ ...current, noSemanticValidation, noSyntaxValidation });
+  }
+}
+
 interface EditorPanelProps {
   filePath?: string;
   fileName?: string;
+  revealLine?: { line: number };
   dock?: { active: boolean; dirty: boolean; source?: boolean; onDirty: (dirty: boolean) => void };
 }
 
@@ -117,19 +133,23 @@ function langForFile(name: string | undefined): string {
   }
 }
 
-export function EditorPanel({ filePath, fileName, dock }: EditorPanelProps): JSX.Element {
+export function EditorPanel({ filePath, fileName, dock, revealLine }: EditorPanelProps): JSX.Element {
   useUiLocale();
   const [content, setContent] = useState<string>("");
   const [loading, setLoading] = useState(!!filePath);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(savedTimer.current), []);
+  const tier = useSettingsStore(s => s.performanceProfile.tier);
+  useLayoutEffect(syncDiagnostics, [tier]);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const dirtyRef = useRef(false);
   const fileVersion = useRef<{ path: string; hash: string } | null>(null);
   const loadRequest = useRef(0);
   const savePending = useRef(false);
   const [saving, setSaving] = useState(false);
-  const [localView, setLocalView] = useState<"source" | "preview">(dock?.source ? "source" : "preview");
+  const [localView, setLocalView] = useState<"source" | "preview">(dock?.source || revealLine ? "source" : "preview");
   const [sourceOpened, setSourceOpened] = useState(false);
   const dockRef = useRef(dock);
   dockRef.current = dock;
@@ -148,6 +168,25 @@ export function EditorPanel({ filePath, fileName, dock }: EditorPanelProps): JSX
   const canPreview = isMarkdown || isHtml;
   const view = !canPreview ? "source" : dock ? localView : myTab?.mdView ?? "preview";
   const showPreview = view === "preview";
+  const appliedLine = useRef<typeof revealLine>(undefined);
+  const revealRequestedLine = (ed: editor.IStandaloneCodeEditor) => {
+    if (!isActive || showPreview || !revealLine || appliedLine.current === revealLine) return;
+    const model = ed.getModel();
+    if (!model) return;
+    const lineNumber = Math.min(revealLine.line, model.getLineCount());
+    ed.layout();
+    ed.setPosition({ lineNumber, column: 1 });
+    ed.revealLineInCenter(lineNumber);
+    appliedLine.current = revealLine;
+  };
+  const revealRef = useRef(revealRequestedLine);
+  useLayoutEffect(() => {
+    revealRef.current = revealRequestedLine;
+    if (editorRef.current) revealRef.current(editorRef.current);
+  });
+  useLayoutEffect(() => {
+    if (revealLine) setLocalView("source");
+  }, [revealLine]);
 
   const switchView = (next: "preview" | "source") => {
     if (next === view) return;
@@ -224,7 +263,8 @@ export function EditorPanel({ filePath, fileName, dock }: EditorPanelProps): JSX
       if (editorRef.current !== ed || ed.getValue() !== text) return;
       markDirty(false);
       setSaved(true);
-      setTimeout(() => setSaved(false), 1500);
+      clearTimeout(savedTimer.current);
+      savedTimer.current = setTimeout(() => setSaved(false), 1500);
     } catch (cause) {
       toast(appText(cause instanceof Error ? cause.message : String(cause)));
       if (fileVersion.current === version) markDirty(true);
@@ -236,6 +276,7 @@ export function EditorPanel({ filePath, fileName, dock }: EditorPanelProps): JSX
 
   const handleMount: OnMount = (ed) => {
     editorRef.current = ed;
+    revealRef.current(ed);
     // Defer layout to the next frame so Monaco cannot resize its observed host mid-delivery.
     const host = ed.getContainerDomNode();
     let frame = 0;
@@ -246,7 +287,11 @@ export function EditorPanel({ filePath, fileName, dock }: EditorPanelProps): JSX
       });
     });
     observer.observe(host);
-    ed.onDidDispose(() => { observer.disconnect(); cancelAnimationFrame(frame); });
+    ed.onDidDispose(() => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      if (editorRef.current === ed) editorRef.current = null;
+    });
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save());
   };
 
@@ -321,6 +366,7 @@ export function EditorPanel({ filePath, fileName, dock }: EditorPanelProps): JSX
               loading={<div className="flex items-center justify-center h-full text-text-secondary text-sm">{uiText("ui.EditorPanel.loading")}</div>}
               beforeMount={(monaco) => {
                 monaco.editor.defineTheme("momentum", buildMonacoTheme());
+                syncDiagnostics();
               }}
               onMount={handleMount}
               onChange={handleChange}

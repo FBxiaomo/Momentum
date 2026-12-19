@@ -3,9 +3,10 @@ import type {ChildProcess} from "node:child_process";
 import {afterEach,beforeEach,describe,it,expect,vi} from "vitest";
 import type {ExecutionContext} from "../permission/execution-context";
 import type {WindowsSandboxWorkerRequest,WindowsSandboxWorkerResponse} from "./windows-worker-protocol";
-const mocks=vi.hoisted(()=>({fork:vi.fn()}));
+const mocks=vi.hoisted(()=>({fork:vi.fn(), mode:vi.fn(() => "full")}));
+vi.mock("../store",()=>({readPerformanceModeFast:mocks.mode}));
 vi.mock("node:child_process",()=>({fork:mocks.fork}));
-import {adoptWindowsWorker,prepareWindowsWorker,waitWindowsOwnerCleanup,wrapWithWindowsWorker,revokeWindowsExecutionOwners,shutdownWindowsExecutionWorkers} from "./windows-execution-manager";
+import {adoptWindowsWorker,prepareWindowsWorker,refreshWindowsWorkerIdleTimers,waitWindowsOwnerCleanup,wrapWithWindowsWorker,revokeWindowsExecutionOwners,shutdownWindowsExecutionWorkers} from "./windows-execution-manager";
 class FakeWorker extends EventEmitter {
  sent:WindowsSandboxWorkerRequest[]=[];automatic=true;
  kill=vi.fn(()=>true);
@@ -24,6 +25,36 @@ const context:ExecutionContext={mode:"standard",workspaceRealPath:"C:\\work",run
 beforeEach(()=>{vi.useFakeTimers();children=[];mocks.fork.mockReset().mockImplementation(()=>{const worker=new FakeWorker();children.push(worker);return worker as unknown as ChildProcess;});});
 afterEach(async()=>{await shutdownWindowsExecutionWorkers();expect(vi.getTimerCount()).toBe(0);vi.useRealTimers();});
 describe("Windows worker instance ownership during failure and replacement",()=>{
+ beforeEach(()=>{mocks.mode.mockReturnValue("full");});
+ it("预热后未使用的实例按当前档位回收，切回完整档清除倒计时",async()=>{
+  mocks.mode.mockReturnValue("lite");
+  await prepareWindowsWorker(context);
+  const worker = children[0]!;
+  await vi.advanceTimersByTimeAsync(44_999);
+  expect(worker.kill).not.toHaveBeenCalled();
+  mocks.mode.mockReturnValue("full");
+  refreshWindowsWorkerIdleTimers();
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(worker.kill).not.toHaveBeenCalled();
+  mocks.mode.mockReturnValue("balanced");
+  refreshWindowsWorkerIdleTimers();
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(worker.kill).toHaveBeenCalledOnce();
+ });
+ it("有命令持有实例时不回收，最后一条命令结束后重新计时",async()=>{
+  mocks.mode.mockReturnValue("lite");
+  await prepareWindowsWorker(context);
+  const worker = children[0]!;
+  const lease = await wrapWithWindowsWorker("test",context);
+  refreshWindowsWorkerIdleTimers();
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(worker.kill).not.toHaveBeenCalled();
+  await lease.release();
+  await vi.advanceTimersByTimeAsync(44_999);
+  expect(worker.kill).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(worker.kill).toHaveBeenCalledOnce();
+ });
  it("does not prepare a worker for full or readonly modes",async()=>{
   await prepareWindowsWorker({...context,mode:"full"});await prepareWindowsWorker({...context,mode:"readonly"});
   expect(children).toHaveLength(0);

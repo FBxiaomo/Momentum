@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { testProvider } from "./provider-test";
+import { installSystemProxyFetch } from "./system-proxy";
 
 /**
  * 2026-09-09 起 testProvider 只做连通测试：GET base 拿到任何 HTTP 状态即连通。
@@ -21,6 +22,25 @@ beforeAll(async () => {
 afterAll(() => { server.close(); });
 
 describe("testProvider", () => {
+  it("reports the route of each concurrent probe including bypass and TLS failure, without proxy credentials", async () => {
+    const original = globalThis.fetch;
+    const target = { fetch: (async (url, init) => {
+      if ((init as { dispatcher?: unknown }).dispatcher) {
+        throw new TypeError("fetch failed", { cause: Object.assign(
+          new Error("Client network socket disconnected before secure TLS connection was established"), { code: "ECONNRESET" }) });
+      }
+      return original(url, init);
+    }) as typeof fetch };
+    installSystemProxyFetch({ target, env: { HTTPS_PROXY: "http://user:SECRET@example.invalid:123" }, createAgent: async () => ({}) });
+    globalThis.fetch = target.fetch;
+    try {
+      const [direct, proxy] = await Promise.all([testProvider({ baseUrl: base }), testProvider({ baseUrl: "https://api.example.invalid" })]);
+      expect(direct.reachability).toMatchObject({ ok: true, route: "direct" });
+      expect(proxy.reachability).toMatchObject({ ok: false, route: "proxy", detail: "TLS 握手前连接被重置" });
+      expect(JSON.stringify(proxy)).not.toContain("SECRET");
+    } finally { globalThis.fetch = original; }
+  });
+
   it("任何 HTTP 状态都算连通(401 也算)", async () => {
     const r = await testProvider({ baseUrl: `${base}/ok` });
     expect(r.reachability.ok).toBe(true);

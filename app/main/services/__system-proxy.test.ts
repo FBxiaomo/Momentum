@@ -6,10 +6,11 @@
  * 这里钉住三件事：
  * ① 检测解析（macOS `scutil --proxy` / Windows `reg query` 的真实输出形态）；
  * ② 本机/NO_PROXY 必须直连（乱挂代理会把本地服务打穿）；
- * ③ 检测不到代理时**一个字节都不改**（默认路径上的用户不该受这个特性影响）。
+ * ③ Windows 运行时更新不重放请求，其他平台保留原有静态行为。
  */
 import { describe, expect, it, vi } from "vitest";
 import {
+  currentSystemProxy,
   detectSystemProxy,
   detectSystemProxyExceptions,
   installSystemProxyFetch,
@@ -201,6 +202,91 @@ describe("接管 fetch", () => {
     });
     return { target: { fetch: fetchImpl as unknown as typeof fetch }, calls, fetchImpl };
   };
+
+  it("Windows follows on, port, exception and off changes with one shared refresh", async () => {
+    vi.useFakeTimers();
+    try {
+      const { target, calls } = makeTarget();
+      const env: NodeJS.ProcessEnv = { NO_PROXY: "local.example" };
+      const off = REG_WINDOWS.replace("0x1", "0x0");
+      const changed = REG_WINDOWS.replace("7890", "7891");
+      const readWindowsSettings = vi.fn().mockResolvedValueOnce(REG_WINDOWS)
+        .mockResolvedValueOnce(changed).mockResolvedValueOnce(changed + "    ProxyOverride REG_SZ api.example\n")
+        .mockResolvedValueOnce(off);
+      const close = vi.fn();
+      const createAgent = vi.fn(async (url: string) => ({ url, close }));
+      const deps = { platform: "win32", target, env, run: () => off, readWindowsSettings, createAgent };
+      installSystemProxyFetch(deps);
+      expect(installSystemProxyFetch(deps).reason).toBe("已安装");
+      const send = () => target.fetch("https://api.example/", { method: "POST" });
+      await send();
+      expect(currentSystemProxy(target)).toBeUndefined();
+      vi.advanceTimersByTime(5100);
+      await Promise.all([send(), send()]);
+      expect(readWindowsSettings).toHaveBeenCalledOnce();
+      expect(env.HTTPS_PROXY).toBe("http://127.0.0.1:7890");
+      vi.advanceTimersByTime(5100);
+      await send();
+      expect(close).toHaveBeenCalledOnce();
+      expect(currentSystemProxy(target)).toBe("http://127.0.0.1:7891");
+      vi.advanceTimersByTime(5100);
+      await send();
+      vi.advanceTimersByTime(5100);
+      await send();
+      expect(env).toEqual({ NO_PROXY: "local.example" });
+      expect(currentSystemProxy(target)).toBeUndefined();
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(calls.map(c => (c.init?.dispatcher as { url: string } | undefined)?.url?.slice(-4)))
+        .toEqual([undefined, "7890", "7890", "7891", undefined, undefined]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("retains the last proxy on failed reads and never replays a failed POST or dispatches after cancellation", async () => {
+    vi.useFakeTimers();
+    try {
+      const { target, calls, fetchImpl } = makeTarget();
+      const readWindowsSettings = vi.fn().mockRejectedValueOnce(new Error("registry unavailable"))
+        .mockResolvedValueOnce("ProxyEnable REG_DWORD 0x1\nProxyServer REG_SZ    \nOther REG_SZ 0");
+      const agent = {};
+      installSystemProxyFetch({ platform: "win32", target, env: {}, run: () => REG_WINDOWS,
+        createAgent: async () => agent, readWindowsSettings });
+      vi.advanceTimersByTime(5100);
+      await target.fetch("https://api.example");
+      expect(calls[0].init?.dispatcher).toBe(agent);
+      vi.advanceTimersByTime(5100);
+      fetchImpl.mockRejectedValueOnce(new Error("ECONNRESET"));
+      await expect(target.fetch("https://api.example", { method: "POST" })).rejects.toThrow("ECONNRESET");
+      expect(currentSystemProxy(target)).toBe("http://127.0.0.1:7890");
+      vi.advanceTimersByTime(5100);
+      const ctrl = new AbortController();
+      const canceled = target.fetch("https://api.example", { signal: ctrl.signal });
+      ctrl.abort();
+      await expect(canceled).rejects.toMatchObject({ name: "AbortError" });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("allows a new request to rebuild a failed agent without resending the first request", async () => {
+    const { target, calls } = makeTarget();
+    const createAgent = vi.fn().mockRejectedValueOnce(new Error("agent failed")).mockResolvedValueOnce("ready");
+    installSystemProxyFetch({ platform: "win32", target, env: {}, run: () => REG_WINDOWS, createAgent });
+    await expect(target.fetch("https://api.example", { method: "POST" })).rejects.toThrow("agent failed");
+    expect(calls).toHaveLength(0);
+    await target.fetch("https://api.example");
+    expect(calls[0].init?.dispatcher).toBe("ready");
+    expect(createAgent).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps explicit Windows environment proxies pinned", async () => {
+    const { target, calls } = makeTarget();
+    const run = vi.fn(), readWindowsSettings = vi.fn();
+    installSystemProxyFetch({ platform: "win32", target, env: { HTTPS_PROXY: "http://env:8080" },
+      run, readWindowsSettings, createAgent: async url => url });
+    await target.fetch("https://api.example");
+    expect(calls[0].init?.dispatcher).toBe("http://env:8080");
+    expect(run).not.toHaveBeenCalled();
+    expect(readWindowsSettings).not.toHaveBeenCalled();
+  });
 
   it("检测到代理：非本机请求补 dispatcher，本机请求保持原样", async () => {
     const { target, calls } = makeTarget();

@@ -7,6 +7,8 @@
  */
 
 /** 支持的图片扩展名（小写，不带点） */
+export const PROJECT_IMAGE_MAX_BYTES = 32 * 1024 * 1024;
+
 export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
   "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg", "ico",
 ]);

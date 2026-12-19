@@ -15,7 +15,7 @@
  * 的 `getProxyEnv`/`resolveHttpProxyUrlForTarget`）；只有 OAuth 换 token 这类裸全局 fetch 没人照顾。
  * 所以本模块在改写 fetch 的同时，也把小写代理变量写进 process.env 供那些路径使用。
  *
- * 策略：检测到代理才动手（检测不到 → 完全不改行为）；**环回、私有/本地网络、系统例外列表**一律直连。
+ * Windows 手动代理按需刷新，显式环境代理优先。环回、私有/本地网络、系统例外列表直连。
  * 逃生阀：`MOMENTUM_NO_SYSTEM_PROXY=1`（整个特性关掉）、`MOMENTUM_PROXY_LAN=1`（只关"局域网直连"）。
  *
  * 为什么必须排除私有网络（2026-09-15 实测，用户开着 VPN 时局域网模型不可用）：
@@ -26,13 +26,16 @@
  *   而 Node 的 fetch 两者都不认（见文件头第一段），所以这套判定只能由我们自己实现。
  */
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+import path from "node:path";
 
 export interface ProxyDeps {
   platform?: string;
   env?: NodeJS.ProcessEnv;
   /** 执行系统命令取 stdout（注入以便测试）；失败应返回空串 */
   run?: (cmd: string, args: string[]) => string;
+  readWindowsSettings?: () => Promise<string>;
   /** 建连接代理（默认真实实现为 undici 的 ProxyAgent，动态加载以免拖慢启动） */
   createAgent?: (proxyUrl: string) => Promise<unknown>;
   /** 改写对象（测试注入；默认 globalThis） */
@@ -150,13 +153,12 @@ function isParsableProxyUrl(value: string): boolean {
 /**
  * 当前生效的系统代理（`http://host:port`，未接管时为 undefined）。
  *
- * 只读接管时留下的标记，不重新探测——探测要跑 `scutil` / `reg query`，逐请求付不起这个成本。
- * 用途：把网络失败归因到"代理"时要有据可依（见 `provider-test.ts` 的失败详情）。
+ * 返回最近一次成功读取的配置。单次请求是否命中例外列表请使用 fetchTrace。
  * `target` 只为测试注入而暴露：接管标记挂在被包装的那份 fetch 上，默认就是 globalThis。
  */
 export function currentSystemProxy(target: object = globalThis): string | undefined {
   const marked = (target as Marked)[WRAPPED];
-  return typeof marked === "string" ? marked : undefined;
+  return marked || undefined;
 }
 
 /**
@@ -204,11 +206,11 @@ export function parseScutilProxy(out: string): string | undefined {
  */
 export function parseWindowsProxy(out: string): string | undefined {
   if (!/ProxyEnable\s+REG_DWORD\s+0x1/i.test(out)) return undefined;
-  const server = out.match(/ProxyServer\s+REG_SZ\s+(.+?)\s*$/im)?.[1];
+  const server = out.match(/ProxyServer[ \t]+REG_SZ[ \t]+(.+?)[ \t]*$/im)?.[1];
   if (!server) return undefined;
   const perProtocol = server.match(/(?:^|;)\s*https=([^;]+)/i)?.[1];
   const host = (perProtocol ?? server.split(";")[0]?.replace(/^[a-z]+=/i, "") ?? "").trim();
-  return host ? `http://${host}` : undefined;
+  return normalizeProxyUrl(host);
 }
 
 /** 旁路判定的附加依据 */
@@ -234,7 +236,7 @@ export function shouldBypassProxy(hostname: string, noProxy: string, opts: Bypas
 /** 执行系统命令取 stdout（默认实现；失败返回空串——检测不到代理是正常情况，不该抛） */
 function defaultRun(cmd: string, args: string[]): string {
   try {
-    return execFileSync(cmd, args, { encoding: "utf-8", timeout: 3000 });
+    return execFileSync(cmd, args, { encoding: "utf-8", timeout: 3000, windowsHide: true });
   } catch {
     return "";
   }
@@ -244,15 +246,32 @@ function defaultRun(cmd: string, args: string[]): string {
 const SCUTIL = ["/usr/sbin/scutil", ["--proxy"]] as const;
 /** Windows 的当前用户 Internet 设置（ProxyServer 与 ProxyOverride 都在这里） */
 const REG_INTERNET_SETTINGS = [
-  "reg",
+  path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "reg.exe"),
   ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"],
 ] as const;
 
+function readWindowsSettings(): Promise<string> {
+  return new Promise(resolve => {
+    execFile(REG_INTERNET_SETTINGS[0], [...REG_INTERNET_SETTINGS[1]],
+      { encoding: "utf8", timeout: 1500, windowsHide: true },
+      (error, stdout) => resolve(error ? "" : stdout));
+  });
+}
+
+// Only record the route selected for this particular request. A global proxy
+// snapshot cannot account for bypass rules or a switch while awaiting headers.
+export type FetchTrace = { route?: "proxy" | "direct" | "custom" };
+export const fetchTrace = new AsyncLocalStorage<FetchTrace>();
+const REFRESH_MS = 5000;
+
+function environmentProxy(env: NodeJS.ProcessEnv) {
+  return env.https_proxy || env.HTTPS_PROXY || env.http_proxy || env.HTTP_PROXY
+    || env.all_proxy || env.ALL_PROXY;
+}
+
 /** 代理来源顺序：显式环境变量 → 系统设置。Linux 只认环境变量（桌面环境的图形设置不作为来源） */
 export function detectSystemProxy(deps: ProxyDeps = {}): string | undefined {
-  const env = deps.env ?? process.env;
-  const fromEnv = env.https_proxy || env.HTTPS_PROXY || env.http_proxy || env.HTTP_PROXY
-    || env.all_proxy || env.ALL_PROXY;
+  const fromEnv = environmentProxy(deps.env ?? process.env);
   if (fromEnv) return normalizeProxyUrl(fromEnv);
 
   const platform = deps.platform ?? process.platform;
@@ -280,7 +299,7 @@ export function parseScutilExceptions(out: string): string[] {
 /** Windows `ProxyOverride`（`;` 分隔；`<local>` 是"不含点的主机名"的记号） */
 export function parseWindowsProxyOverride(out: string): string[] {
   if (!/ProxyEnable\s+REG_DWORD\s+0x1/i.test(out)) return [];
-  const value = /ProxyOverride\s+REG_SZ\s+(.+?)\s*$/im.exec(out)?.[1];
+  const value = /ProxyOverride[ \t]+REG_SZ[ \t]+(.+?)[ \t]*$/im.exec(out)?.[1];
   return value ? value.split(";").map((s) => s.trim()).filter(Boolean) : [];
 }
 
@@ -291,8 +310,7 @@ export function parseWindowsProxyOverride(out: string): string[] {
  */
 export function detectSystemProxyExceptions(deps: ProxyDeps = {}): string[] {
   const env = deps.env ?? process.env;
-  if (env.https_proxy || env.HTTPS_PROXY || env.http_proxy || env.HTTP_PROXY
-    || env.all_proxy || env.ALL_PROXY) return [];
+  if (environmentProxy(env)) return [];
 
   const platform = deps.platform ?? process.platform;
   const run = deps.run ?? defaultRun;
@@ -341,15 +359,19 @@ const LOOPBACK_ONLY_NO_PROXY = "localhost,127.0.0.1,::1";
 export function installSystemProxyFetch(deps: ProxyDeps = {}): ProxyInstallResult {
   const env = deps.env ?? process.env;
   const target = deps.target ?? globalThis;
-  if ((target as Marked)[WRAPPED]) return { installed: false, reason: "已安装" };
+  if (WRAPPED in target) return { installed: false, reason: "已安装" };
   if (env.MOMENTUM_NO_SYSTEM_PROXY === "1") {
     return { installed: false, reason: "已由 MOMENTUM_NO_SYSTEM_PROXY=1 关闭" };
   }
-  const proxy = detectSystemProxy({ ...deps, env });
-  if (!proxy) return { installed: false, reason: "未检测到系统代理" };
-  if (!isParsableProxyUrl(proxy)) {
-    console.warn(`[system-proxy] 系统代理地址无法解析，已忽略（按直连处理）：${redactProxyUrl(proxy)}`);
-    return { installed: false, reason: "系统代理地址无法解析" };
+  // Decide ownership before writing SDK variables. Otherwise our own environment
+  // snapshot would permanently win over subsequent changes in Internet Settings.
+  const followWindows = (deps.platform ?? process.platform) === "win32" && !environmentProxy(env);
+  const initial = followWindows ? (deps.run ?? defaultRun)(REG_INTERNET_SETTINGS[0], [...REG_INTERNET_SETTINGS[1]]) : "";
+  let proxy = followWindows ? parseWindowsProxy(initial) : detectSystemProxy(deps);
+  if (!proxy && !followWindows) return { installed: false, reason: "未检测到系统代理" };
+  if (proxy && !isParsableProxyUrl(proxy)) {
+    if (!followWindows) return { installed: false, reason: "系统代理地址无法解析" };
+    proxy = undefined;
   }
 
   // 局域网直连默认开启：代理（尤其 VPN 隧道）通常只管公网，把局域网目标交给它会超时。
@@ -358,7 +380,7 @@ export function installSystemProxyFetch(deps: ProxyDeps = {}): ProxyInstallResul
   const bypassLocalNetwork = env.MOMENTUM_PROXY_LAN !== "1";
   const noProxy = env.no_proxy || env.NO_PROXY
     || (bypassLocalNetwork ? DEFAULT_NO_PROXY : LOOPBACK_ONLY_NO_PROXY);
-  const exceptions = detectSystemProxyExceptions({ ...deps, env });
+  let exceptions = followWindows ? parseWindowsProxyOverride(initial) : detectSystemProxyExceptions(deps);
   const createAgent = deps.createAgent ?? (async (url: string) => {
     // 动态加载：undici 约 2MB，没代理时不该为它付启动成本（本模块只在检测到代理后才走到这里）
     const { ProxyAgent } = await import("undici");
@@ -367,7 +389,41 @@ export function installSystemProxyFetch(deps: ProxyDeps = {}): ProxyInstallResul
 
   const original = target.fetch.bind(target);
   let agentPromise: Promise<unknown> | undefined;
-  const ensureAgent = (): Promise<unknown> => (agentPromise ??= createAgent(proxy));
+  const owned = new Map<string, string>();
+  function syncEnvironment() {
+    for (const [key, previous] of owned) {
+      if (env[key] === previous) delete env[key];
+    }
+    owned.clear();
+    (target as Marked)[WRAPPED] = proxy ?? "";
+    if (!proxy) return;
+    for (const key of ["https_proxy", "http_proxy", "all_proxy", "no_proxy", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"]) {
+      if (env[key]) continue;
+      const value = key.toLowerCase() === "no_proxy" ? noProxy : proxy;
+      env[key] = value;
+      owned.set(key, value);
+    }
+  }
+  syncEnvironment();
+  let refreshAfter = Date.now() + REFRESH_MS;
+  let pending: Promise<void> | undefined;
+  async function refresh() {
+    try {
+      const out = await (deps.readWindowsSettings ?? readWindowsSettings)();
+      const next = parseWindowsProxy(out);
+      // A failed read or a partially written setting must never force a direct retry.
+      if (next ? !isParsableProxyUrl(next) : !/ProxyEnable\s+REG_DWORD\s+0x0\b/i.test(out)) return;
+      exceptions = parseWindowsProxyOverride(out);
+      if (next === proxy) return;
+      const retired = agentPromise;
+      agentPromise = undefined;
+      proxy = next;
+      syncEnvironment();
+      // close() drains in-flight streams. Never destroy them or replay a POST.
+      void retired?.then(agent => (agent as { close?: () => Promise<void> })?.close?.()).catch(() => {});
+    } catch { /* Keep the last complete snapshot. */ }
+    finally { refreshAfter = Date.now() + REFRESH_MS; pending = undefined; }
+  }
 
   target.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     let hostname: string | undefined;
@@ -378,22 +434,30 @@ export function installSystemProxyFetch(deps: ProxyDeps = {}): ProxyInstallResul
       hostname = undefined; // 解析不了就按原样发，别把好好的请求拦死
     }
     // 已带 dispatcher 的调用方自己决定走哪条路，不覆盖（此前会无条件覆盖，等于废掉调用方的选择）
-    if (!hostname || (init as { dispatcher?: unknown } | undefined)?.dispatcher
-      || shouldBypassProxy(hostname, noProxy, { exceptions, bypassLocalNetwork })) {
+    const trace = fetchTrace.getStore();
+    if (!hostname || (init as { dispatcher?: unknown } | undefined)?.dispatcher) {
+      if (trace) trace.route = "custom";
       return original(input, init);
     }
-    const dispatcher = await ensureAgent();
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    signal?.throwIfAborted();
+    if (followWindows && Date.now() >= refreshAfter && !shouldBypassProxy(hostname, noProxy, { bypassLocalNetwork })) {
+      await (pending ??= refresh());
+      signal?.throwIfAborted();
+    }
+    if (!proxy || shouldBypassProxy(hostname, noProxy, { exceptions, bypassLocalNetwork })) {
+      if (trace) trace.route = "direct";
+      return original(input, init);
+    }
+    if (trace) trace.route = "proxy";
+    const current = agentPromise ??= createAgent(proxy);
+    const dispatcher = await current.catch(error => {
+      if (agentPromise === current) agentPromise = undefined;
+      throw error;
+    });
+    signal?.throwIfAborted();
     return original(input, { ...(init ?? {}), dispatcher } as RequestInit);
   }) as typeof globalThis.fetch;
 
-  // 小写优先：SDK 的 getProxyEnv 先读小写，再读大写（大写一并写，兼容其它按惯例读大写变量的库）
-  for (const [key, value] of [
-    ["https_proxy", proxy], ["http_proxy", proxy], ["all_proxy", proxy], ["no_proxy", noProxy],
-    ["HTTPS_PROXY", proxy], ["HTTP_PROXY", proxy], ["ALL_PROXY", proxy], ["NO_PROXY", noProxy],
-  ] as const) {
-    if (!env[key]) env[key] = value;
-  }
-
-  (target as Marked)[WRAPPED] = proxy;
-  return { installed: true, proxy, reason: "已接管主进程 fetch" };
+  return { installed: true, proxy, reason: followWindows ? "已启用 Windows 系统代理自动更新" : "已接管主进程 fetch" };
 }

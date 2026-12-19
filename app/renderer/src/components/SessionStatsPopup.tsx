@@ -1,4 +1,4 @@
-import type { ContextComposition } from "@shared/context-composition";
+import type { ContextComposition, LastModelRequest } from "@shared/context-composition";
 import { DialogCloseButton } from "./ui/DialogCloseButton";
 import { useChatStore } from "../stores/chat-store";
 import { formatNumber } from "../lib/locale-format";
@@ -24,7 +24,18 @@ interface SessionStats {
   totalMessages: number;
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
   contextComposition?: ContextComposition;
-  contextUsage?: { percent: number; tokens: number; contextWindow: number };
+  contextUsage?: { percent: number | null; tokens: number; contextWindow: number };
+  lastModelRequest?: LastModelRequest;
+}
+
+function bytes(size: number) {
+  if (size >= 1_000_000) return (size / 1_000_000).toFixed(2) + " MB";
+  if (size >= 1000) return (size / 1000).toFixed(1) + " KB";
+  return size + " B";
+}
+
+function duration(ms: number) {
+  return ms >= 1000 ? (ms / 1000).toFixed(2) + " s" : (ms < 1 ? "<1" : Math.round(ms)) + " ms";
 }
 
 const contextBuckets = [
@@ -35,9 +46,9 @@ const contextBuckets = [
 /** 一行「名称 —— 数值」：没有值就只留名称（空会话的形态） */
 function Row({ label, value, title }: { label: string; value?: string; title?: string }): JSX.Element {
   return (
-    <div className="flex justify-between" title={value ? title : undefined}>
+    <div className="flex justify-between gap-3" title={value ? title : undefined}>
       <span className="text-text-secondary">{label}</span>
-      {value ? <span className="text-text-primary tabular-nums">{value}</span> : null}
+      {value ? <span className="text-text-primary tabular-nums text-right">{value}</span> : null}
     </div>
   );
 }
@@ -61,6 +72,7 @@ export function SessionStatsPopup({ sessionId, projectPath, onClose, onCompress 
 
   useEffect(() => {
     let cancelled = false;
+    setStats(null);
     window.electronAPI.agent.sessionStats(sessionId, projectPath).then((data) => {
       if (cancelled || !data) return;
       setStats(data as unknown as SessionStats);
@@ -72,16 +84,23 @@ export function SessionStatsPopup({ sessionId, projectPath, onClose, onCompress 
   // 0 与「还没数据」在这里是同一种表达：留空，不写 0
   const count = (n: number | undefined) => (n ? formatNumber(n) : undefined);
   const tokens = (n: number | undefined) => (n ? formatTokenCount(n) : undefined);
+  const last = stats?.lastModelRequest;
+  const route = last?.route === "direct" ? uiText("context.direct") : last?.route === "proxy" ? uiText("context.proxy") : undefined;
+  const response = [
+    last?.localEndpoint && uiText("context.localEndpoint"),
+    last?.httpStatus && `HTTP ${last.httpStatus}`,
+    last?.interrupted && uiText("context.interrupted"),
+  ].filter(Boolean).join(" · ");
 
   return (
     <Modal overlayClassName="bg-black/40" onClose={onClose}>
-      <div className="bg-[var(--modal-fill)] rounded-[var(--radius-lg)] p-5 max-w-sm w-full shadow-2xl mx-4">
-        <div className="flex items-center justify-between mb-4">
+      <div className="bg-[var(--modal-fill)] rounded-[var(--radius-lg)] p-5 max-w-sm w-full max-h-[90vh] flex flex-col shadow-2xl mx-4">
+        <div className="flex shrink-0 items-center justify-between mb-4">
           <span className="text-sm font-medium text-text-primary">{uiText("ui.SessionStatsPopup.sessionStatistics")}</span>
           <DialogCloseButton onClick={onClose} />
         </div>
 
-        <div className="space-y-3 text-xs">
+        <div className="space-y-3 text-xs min-h-0 overflow-y-auto -mr-2 pr-2">
           <div className="grid grid-cols-2 gap-2">
             {[
               { label: uiText("ui.SessionStatsPopup.userMessages"), value: count(stats?.userMessages) },
@@ -116,9 +135,26 @@ export function SessionStatsPopup({ sessionId, projectPath, onClose, onCompress 
           {stats?.contextUsage && (
             <div className="border-t border-border pt-3 space-y-1">
               <div className="text-text-secondary mb-1">{uiText("ui.SessionStatsPopup.contextUsage")}</div>
-              <Row label={uiText("ui.SessionStatsPopup.share")} value={fmtPct(stats.contextUsage.percent)} />
+              <Row label={uiText("ui.SessionStatsPopup.share")} value={stats.contextUsage.percent == null ? undefined : fmtPct(stats.contextUsage.percent)} />
               <Row label={uiText("ui.SessionStatsPopup.used")} value={tokens(stats.contextUsage.tokens)} />
               <Row label={uiText("ui.SessionStatsPopup.limit")} value={formatTokenWindow(stats.contextUsage.contextWindow)} />
+            </div>
+          )}
+          {last && (route || response || last.requestBytes != null || last.foldedToolResults > 0 || last.firstOutputMs != null || last.waitForHeadersMs != null || last.lastGatewayStatus) && (
+            <div className="border-t border-border pt-3 space-y-1">
+              <p className="text-text-secondary mb-1">{uiText("context.lastRequest")}</p>
+              {response && <Row label={uiText("context.response")} value={response} />}
+              {route && <Row label={uiText("context.route")} value={route} title={uiText("context.routeHint")} />}
+              {last.lastGatewayStatus && last.lastGatewayStatus !== last.httpStatus &&
+                <Row label={uiText("context.lastGateway")} value={`HTTP ${last.lastGatewayStatus}`} />}
+              {last.requestBytes != null && <Row label={uiText("context.bodySize")}
+                value={[bytes(last.requestBytes), last.requestEncoding].filter(Boolean).join(" · ")} />}
+              {last.uploadMs != null && <Row label={uiText("context.upload")} value={duration(last.uploadMs)} title={uiText("context.uploadHint")} />}
+              {last.waitForHeadersMs != null && <Row label={uiText("context.waitHeaders")} value={duration(last.waitForHeadersMs)} title={uiText("context.waitHint")} />}
+              {last.firstOutputMs != null && <Row label={uiText("context.firstOutput")} value={duration(last.firstOutputMs)} title={uiText("context.firstOutputHint")} />}
+              {last.foldedToolResults > 0 && <Row label={uiText("context.shortenedTools")} value={count(last.foldedToolResults)} />}
+              {last.foldedImages > 0 && <Row label={uiText("context.omittedImages")} value={count(last.foldedImages)} />}
+              {last.toolBytesSaved > 0 && <Row label={uiText("context.toolSavings")} value={bytes(last.toolBytesSaved)} title={uiText("context.toolSavingsHint")} />}
             </div>
           )}
 
@@ -148,17 +184,14 @@ export function SessionStatsPopup({ sessionId, projectPath, onClose, onCompress 
             />
           </div>
 
-          {onCompress && (
-            <div className="border-t border-border pt-3 flex justify-end">
-              <button
-                type="button"
-                onClick={onCompress}
-                className="update-install-btn"
-              >
-                {uiText("ui.SessionStatsPopup.compactSession")}</button>
-            </div>
-          )}
         </div>
+        {onCompress && (
+          <div className="border-t border-border pt-3 mt-3 flex shrink-0 justify-end">
+            <button type="button" onClick={onCompress} className="update-install-btn">
+              {uiText("ui.SessionStatsPopup.compactSession")}
+            </button>
+          </div>
+        )}
       </div>
     </Modal>
   );

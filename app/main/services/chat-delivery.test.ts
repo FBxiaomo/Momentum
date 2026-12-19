@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { chatDelivery } from "./chat-delivery";
+import { chatDelivery, openChatFileLink } from "./chat-delivery";
 import { FileService } from "./file-service";
 
 vi.mock("electron", () => ({ app: { getPath: () => os.tmpdir() } }));
@@ -56,4 +56,49 @@ it("rejects shortcuts, executables, schemes, protected paths, traversal, junctio
   }
   expect(shell.openPath).not.toHaveBeenCalled();
   expect(shell.showItemInFolder).not.toHaveBeenCalled();
+});
+
+it.each(["temp/drafts/entry.ts", "README.md", "Makefile", "image.png"])("previews %s via either relative or absolute path", candidate => {
+  const absolute = path.join(root, candidate);
+  fs.writeFileSync(absolute, "preview");
+  const result = { kind: "preview", path: absolute, name: path.basename(absolute) };
+  expect(openChatFileLink(root, candidate, files, shell)).toEqual(result);
+  expect(openChatFileLink(root, absolute, files, shell)).toEqual(result);
+  expect(shell.openPath).not.toHaveBeenCalled();
+  expect(shell.showItemInFolder).not.toHaveBeenCalled();
+});
+
+it.each(["xingya.glb", "archive.zip"])("reveals unsupported binary %s and handles a file deleted before clicking again", candidate => {
+  const absolute = path.join(root, candidate);
+  fs.writeFileSync(absolute, Buffer.from([0, 0xff]));
+  expect(openChatFileLink(root, candidate, files, shell)).toEqual({ kind: "revealed" });
+  expect(shell.showItemInFolder).toHaveBeenCalledWith(absolute);
+  fs.unlinkSync(absolute);
+  expect(openChatFileLink(root, candidate, files, shell)).toBeNull();
+  expect(shell.showItemInFolder).toHaveBeenCalledOnce();
+  expect(shell.openPath).not.toHaveBeenCalled();
+});
+
+it("reveals binary content even when the extension is unknown", () => {
+  const absolute = path.join(root, "payload.bin");
+  fs.writeFileSync(absolute, Buffer.from([0, 0xff]));
+  expect(openChatFileLink(root, "payload.bin", files, shell)).toEqual({ kind: "revealed" });
+  expect(shell.showItemInFolder).toHaveBeenCalledWith(absolute);
+});
+
+it("rejects foreign paths, junctions and hardlinks before reading or revealing an inline file", () => {
+  const outside = path.join(base, "outside.glb");
+  fs.writeFileSync(outside, Buffer.from([0, 0xff]));
+  fs.linkSync(outside, path.join(root, "alias.glb"));
+  fs.symlinkSync(base, path.join(root, "linked"), "junction");
+  const readContent = vi.spyOn(files, "readContent");
+  try {
+    for (const candidate of [outside, "../outside.glb", "alias.glb", "linked/outside.glb", "NUL.glb", "a.glb:stream"]) {
+      expect(openChatFileLink(root, candidate, files, shell), candidate).toBeNull();
+    }
+    expect(readContent).not.toHaveBeenCalled();
+    expect(shell.showItemInFolder).not.toHaveBeenCalled();
+  } finally {
+    readContent.mockRestore();
+  }
 });
