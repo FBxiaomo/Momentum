@@ -9,7 +9,7 @@ import {getFileMutationQueueFn} from "./pi-sdk";
 import path from "path";
 import { resolveHome, emHome } from "../utils/paths";
 import type { FileReadResult, FileWriteResult } from "../../shared/file-read";
-import { CONVERSATION_CONFIG_FILE } from "../../shared/collaboration";
+import { PROMPT_CONFIG_FILE } from "./prompt-config-schema";
 import { canonicalPolicyPath, isWithin, pathHitsAny, protectedCredentialPaths, protectedWriteRoots } from "./permission/access-policy";
 
 interface FileNode {
@@ -160,8 +160,8 @@ export class FileService {
     if (!filePath || !this.isPathSafe(filePath, baseDir)) {
       throw new Error(invalidPathMessage);
     }
-    if (pathHitsAny(this.expand(filePath), [path.join(emHome(), CONVERSATION_CONFIG_FILE), path.join(emHome(), "system-prompts.json")], this.expand(baseDir))) {
-      throw new Error("角色、模式和执行模板请在设置中修改，普通编辑器不能覆盖提示词配置");
+    if (pathHitsAny(this.expand(filePath), [path.join(emHome(), PROMPT_CONFIG_FILE), path.join(emHome(), "system-prompts.json")], this.expand(baseDir))) {
+      throw new Error("执行模板请在设置中修改，普通编辑器不能覆盖提示词配置");
     }
   }
 

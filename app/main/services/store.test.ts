@@ -148,6 +148,21 @@ it("连接手机指引状态落盘并在重启后保持", () => {
   const second = new Store(dir); expect(second.getSettings().mobileConnectionGuideDismissed).toBe(true);
   const disk = JSON.parse(fs.readFileSync(path.join(dir, "em-settings.json"), "utf8"));
   expect(disk.mobileApp.connectionGuideDismissed).toBe(true);
-  second.saveSettings({ ...second.getSettings(), contextThreshold: 72 });
+  second.saveSettings({ ...second.getSettings(), chatWidth: "wide" });
   expect(new Store(dir).getSettings().mobileConnectionGuideDismissed).toBe(true);
+});
+
+it("实验室新版页面按 labs.newUi 分组落盘并可读回", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-labs-new-ui-")); dirs.push(dir);
+  const store = new Store(dir);
+  const file = path.join(dir, "em-settings.json");
+  expect(store.getSettings().labsNewUi).toBe(false);
+
+  store.saveSettings({ ...store.getSettings(), labsNewUi: true });
+  expect(new Store(dir).getSettings().labsNewUi).toBe(true);
+  expect(JSON.parse(fs.readFileSync(file, "utf8")).labs.newUi).toBe(true);
+
+  store.saveSettings({ ...store.getSettings(), labsNewUi: false });
+  expect(new Store(dir).getSettings().labsNewUi).toBe(false);
+  expect(JSON.parse(fs.readFileSync(file, "utf8")).labs.newUi).toBe(false);
 });

@@ -142,6 +142,7 @@ export async function createProductTools(projectPath?: string): Promise<ToolDefi
         if (!issue) return { content: [{ type: "text" as const, text: `序号 ${params.index} 不存在（共 ${issues.length} 条）` }] };
         issue.status = params.status === "fixed" ? "fixed" : "open";
         writeFileSync(p, JSON.stringify(data, null, 2), "utf-8");
+        broadcast("issue:changed", { projectPath });
         return { content: [{ type: "text" as const, text: `已更新：[${params.status === "fixed" ? "已修复" : "未修复"}] ${issue.title}` }] };
       } catch (e) { return { content: [{ type: "text" as const, text: `更新失败: ${(e as Error).message}` }] }; }
     },

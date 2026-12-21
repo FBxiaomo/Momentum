@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { continuation } from "../../shared/continuation";
+import { isEmptyReply } from "../../shared/empty-reply";
 
 // Pi discards aborted assistant messages during provider conversion. Project only
 // interrupted turns that the user explicitly resumed, including earlier resumes
@@ -23,7 +24,9 @@ export function continuationContext(messages: AgentMessage[]): AgentMessage[] {
       continue;
     }
     if (message.role !== "assistant") continue; // orphan result
-    if (message.stopReason === "error") continue;
+    // Legacy providers can mark a large reasoning-only draft as a normal stop.
+    // Keep it in history, but resume from the preceding real results.
+    if (message.stopReason === "error" || isEmptyReply(message)) continue;
     const results = new Map<string, Extract<AgentMessage, { role: "toolResult" }>>();
     while (messages[i + 1]?.role === "toolResult") {
       const result = messages[++i]!;

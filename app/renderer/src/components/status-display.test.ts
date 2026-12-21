@@ -139,4 +139,15 @@ describe("observable run status", () => {
     useTabStore.getState().setSessionRunning("session", false);
     expect(render()).toBe("");
   });
+  it("labs new UI lets the avatar label carry the generic request state and keeps specific stages on the status bar", () => {
+    useSettingsStore.setState({ labsNewUi: true });
+    const status = useStatusStore.getState();
+    useTabStore.getState().setSessionRunning("session", true);
+    status.pushSignal("session", "request", uiText("ui.ChatPanel.thinking"));
+    expect(render()).toBe("");
+    status.pushSignal("session", "tool:a", "正在运行命令 npm test");
+    expect(render()).toContain("正在运行命令 npm test");
+    status.pushSignal("session", "retry", "等待模型响应… · 已等待 1 分 40 秒");
+    expect(render()).toContain("等待模型响应… · 已等待 1 分 40 秒");
+  });
 });

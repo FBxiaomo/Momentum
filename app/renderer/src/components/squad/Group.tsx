@@ -15,7 +15,8 @@ import { SquadLive } from "./SquadLive";
 import { addressMember, audienceKey, groupChoices, roomMembers } from "./group-members";
 import { Failure } from "./Parts";
 import { MemberPicker } from "./TeamDialog";
-import { squadError, useSquadQuery, type useSquadTeam } from "./state";
+import { openSquad, squadError, useSquadQuery, type useSquadTeam } from "./state";
+import { SQUAD_TASKS_ENABLED } from "./availability";
 import { groupIntent, withoutGroupAddress } from "@shared/squad-intent";
 
 const searchHistory = (query: string, page: number) => window.electronAPI.squad.questions(query, page);
@@ -233,7 +234,12 @@ export function Group({ draft, setDraft, settings, onProviders }: {
         data-state={turn?.question ? "question" : turn ? "active" : recent?.problem ? "error" : undefined}
         onClick={() => { setPicker(false); setLive(true); }}>
         <RoundedIcon name="activity" size={18} />
-      </button><button ref={trigger} type="button" className="qh-trigger-btn no-drag flex items-center justify-center text-text-secondary"
+      </button>
+      {SQUAD_TASKS_ENABLED && <button type="button" className="qh-trigger-btn no-drag flex items-center justify-center text-text-secondary"
+        title={uiText("squad.tasks")} aria-label={uiText("squad.tasks")} onClick={() => openSquad({ mode: "tasks" })}>
+        <RoundedIcon name="tasks" size={17} />
+      </button>}
+      <button ref={trigger} type="button" className="qh-trigger-btn no-drag flex items-center justify-center text-text-secondary"
         title={title} aria-label={title} aria-expanded={!!picker} aria-haspopup="dialog" disabled={!settings.value || !catalog.value}
         onClick={() => picker ? setPicker(false) : configure()}>
         <RoundedIcon name="squad" size={17} />

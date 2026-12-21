@@ -131,6 +131,7 @@ function ModelThinkingPicker({
           anchor={triggerRef}
           panel={panelRef}
           align="end"
+          observeAnchor={false}
           id={panelId}
           aria-label={`${uiText("settings.providers")} / ${uiText("ui.ChatInput.thinkingLevel")}`}
           className="model-thinking-popover"
@@ -189,7 +190,7 @@ function AttachPreview_({ attaches, setAttaches, onPreview }: AttachPreviewProps
         // 纵横比保持),删除按钮贴容器右上角;点击缩略图(✕ 除外)查看原图
         <div
           key={i}
-          className="relative shrink-0 w-16 h-16 rounded-[var(--radius-lg)] bg-surface-alt overflow-hidden"
+          className="composer-attachment relative shrink-0 w-16 h-16 rounded-[var(--radius-lg)] bg-surface-alt overflow-hidden"
         >
           {onPreview ? (
             <button type="button" className="md-transform-origin absolute inset-0 cursor-zoom-in"
@@ -205,7 +206,7 @@ function AttachPreview_({ attaches, setAttaches, onPreview }: AttachPreviewProps
         </div>
       ) : (
         // 文档附件:与图片同款 64×64 容器,仅显示文档名(单行截断居中,无图标)
-        <div key={i} className="relative shrink-0 w-16 h-16 rounded-[var(--radius-lg)] bg-surface-alt overflow-hidden flex items-center justify-center px-1">
+        <div key={i} className="composer-attachment relative shrink-0 w-16 h-16 rounded-[var(--radius-lg)] bg-surface-alt overflow-hidden flex items-center justify-center px-1">
           <span className="truncate w-full text-center text-[length:var(--text-11)] text-text-primary leading-tight">{a.name}</span>
           <button
             type="button"
@@ -315,11 +316,10 @@ export const ChatInput = memo(function ChatInput({
   const ctxPct = useStatusStore((s) => s.bySession[sessionId]?.ctxPct ?? null);
   const ctxWindow = useStatusStore((s) => s.bySession[sessionId]?.ctxWindow ?? null);
   const compacting = useStatusStore((s) => s.bySession[sessionId]?.compacting ?? false);
-  const inputDisabled = compacting;
   const running = active && busy && !waiting && !compacting;
   // 忙碌且无输入时显示停止按钮。有消息待发时，点击与回车共用发送入口。
-  const showStopState = !inputDisabled && busy && !input.trim() && attaches.length === 0;
-  const showContinue = !inputDisabled && phase === "interrupted" && !!onContinue && !input.trim() && attaches.length === 0;
+  const showStopState = busy && !input.trim() && attaches.length === 0;
+  const showContinue = phase === "interrupted" && !!onContinue && !input.trim() && attaches.length === 0;
   const instructionPlaceholder = busy
     ? uiText("ui.ChatInput.placeholderBusy")
     : hasMessages
@@ -340,7 +340,7 @@ export const ChatInput = memo(function ChatInput({
   }, [draftKey]);
 
   const submit = useCallback(() => {
-    if (inputDisabled || pendingSubmit.current) return;
+    if (pendingSubmit.current) return;
     const { text, clear } = captureForSend();
     const msg = text.trim();
     if (!msg && attaches.length === 0) return;
@@ -361,7 +361,7 @@ export const ChatInput = memo(function ChatInput({
       if (!accepted) pendingSubmit.current = false;
     });
     textareaRef.current?.focus();
-  }, [inputDisabled, captureForSend, attaches.length, onSend]);
+  }, [captureForSend, attaches.length, onSend]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // ↑↓ 历史导航
@@ -394,15 +394,6 @@ export const ChatInput = memo(function ChatInput({
   return (
     <div className="input-card" data-turn-phase={phase}>
       <ComposerGlow active={running} />
-      {/* Compact 蒙版 */}
-      {compacting && (
-        <div className="absolute inset-0 z-float rounded-[var(--radius-lg)] bg-surface/70 backdrop-blur-[2px] flex items-center justify-center">
-          <div className="flex items-center gap-2">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-4 h-4 text-accent animate-spin"><circle cx="8" cy="8" r="6" strokeOpacity="0.3"/><path d="M8 2a6 6 0 015.5 3.5" strokeLinecap="round"/></svg>
-            <span className="text-sm text-text-secondary font-medium">{uiText("ui.ChatInput.compactingContextPleaseWait")}</span>
-          </div>
-        </div>
-      )}
       {/* 上半：输入框 */}
       <div className="input-top">
         {hasInlineAttaches && (
@@ -417,12 +408,11 @@ export const ChatInput = memo(function ChatInput({
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             onPaste={onPaste}
-            placeholder={compacting ? undefined : instructionPlaceholder}
+            placeholder={instructionPlaceholder}
             rows={1}
-            disabled={inputDisabled}
             className="chat-input"
           />
-          {!input && !compacting && (
+          {!input && (
             <div className="chat-input-placeholder" aria-hidden="true">{instructionPlaceholder}</div>
           )}
         </div>
@@ -515,8 +505,9 @@ export const ChatInput = memo(function ChatInput({
             onThinkingLevelChange={onThinkingLevelChange}
           />
           {/* 上下文使用率环:点击打开统计;百分比 hover 悬浮显示(圈内不常驻数字,悬浮向上与缓存命中率一致) */}
-          <Tooltip tip={ctxTip(ctxPct, ctxWindow)} className="shrink-0">
-            <button type="button" className="ctx-ring" onClick={onStatsClick} aria-label={ctxTip(ctxPct, ctxWindow)} aria-haspopup="dialog">
+          <Tooltip tip={compacting ? `${ctxTip(ctxPct, ctxWindow)} · ${uiText("ui.ChatPanel.contextNeedsCompactionCompacting")}` : ctxTip(ctxPct, ctxWindow)} className="shrink-0">
+            <button type="button" className="ctx-ring" data-compacting={compacting || undefined} onClick={onStatsClick}
+              aria-label={compacting ? uiText("ui.ChatPanel.contextNeedsCompactionCompacting") : ctxTip(ctxPct, ctxWindow)} aria-haspopup="dialog" aria-busy={compacting || undefined}>
               <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
                 <circle className="ctx-ring-track" cx="10" cy="10" r="8"/>
                 <circle className="ctx-ring-fill" cx="10" cy="10" r="8"
@@ -526,7 +517,7 @@ export const ChatInput = memo(function ChatInput({
           </Tooltip>
           <ComposerSendButton resume={showContinue} stop={showStopState} waiting={!running}
             label={showContinue ? uiText("environment.continue") : showStopState ? uiText("ui.AgentBar.stop") : busy ? uiText("ui.ChatInput.queueSend") : uiText("ui.AskUserCard.send")}
-            disabled={inputDisabled || (!showContinue && !showStopState && !input.trim() && attaches.length === 0)}
+            disabled={!showContinue && !showStopState && !input.trim() && attaches.length === 0}
             onClick={() => (showStopState ? onStop() : showContinue ? onContinue?.() : submit())} />
         </div>
       </div>

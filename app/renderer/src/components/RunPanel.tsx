@@ -8,7 +8,7 @@ import { toast } from "./ui/Toast";
 
 interface RunPanelProps {
   projectPath: string;
-  open: boolean;
+  onOpenScript: () => void;
 }
 
 interface PortStatus {
@@ -16,6 +16,15 @@ interface PortStatus {
   free: boolean;
   pid?: number;
   name?: string;
+}
+
+async function runCommand(action: Promise<boolean>): Promise<void> {
+  try {
+    if (!await action) toast(uiText("activity.commandInUse"));
+  } catch (error) {
+    console.error("[RunPanel] Could not launch command", error);
+    toast(uiText("activity.startError"));
+  }
 }
 
 /** 从 url 中提取端口号 */
@@ -155,11 +164,12 @@ function TitleMarquee({ text, onClick }: { text: string; onClick: () => void }):
   );
 }
 
-export function RunPanel({ projectPath, open }: RunPanelProps): JSX.Element {
+export function RunPanel({ projectPath, onOpenScript }: RunPanelProps): JSX.Element {
   useUiLocale();
   // 细 selector 订阅（zustand 默认整店订阅 → 任意字段变更都重渲染整个面板；
   // 日志行高频追加只动 store.logLines，本面板只关心命令状态，分开订阅后日志不再触发卡片重渲染）
   const runnables = useProcessStore((s) => s.runnables);
+  const detection = useProcessStore((s) => s.detection);
   const cmdStates = useProcessStore((s) => s.cmdStates);
   const activeLogId = useProcessStore((s) => s.activeLogId);
   const detect = useProcessStore((s) => s.detect);
@@ -170,7 +180,6 @@ export function RunPanel({ projectPath, open }: RunPanelProps): JSX.Element {
   const appendLog = useProcessStore((s) => s.appendLog);
   const setRunning = useProcessStore((s) => s.setRunning);
   const loadStatus = useProcessStore((s) => s.loadStatus);
-  const [detectSpinning, setDetectSpinning] = useState(false);
   const [portStatuses, setPortStatuses] = useState<Record<string, PortStatus>>({});
   const portChecks = useRef(new Map<string, symbol>());
   const [customPorts, setCustomPorts] = useState<Record<string, string>>({});
@@ -231,14 +240,20 @@ export function RunPanel({ projectPath, open }: RunPanelProps): JSX.Element {
     return function() { document.removeEventListener("mousedown", handler); };
   }, [showDetail]);
 
+  // 仅在查看运行页时读取配置和日志。关闭期间的变更在下次打开时一次同步。
   useEffect(() => {
-    if (open) void detect(projectPath);
-  }, [projectPath, detect, open]);
-
-  // run.json 变化(Mint 直接写文件)→ 自动重新检测,无需手动刷新
-  useEffect(() => {
-    const off = window.electronAPI?.process?.onRunJsonChanged?.(() => detect(projectPath));
-    return () => { off?.(); };
+    void detect(projectPath);
+    const offRun = window.electronAPI.process.onRunJsonChanged(({ projectPath: path }) => {
+      if (path === projectPath) void detect(projectPath);
+    });
+    const offTask = window.electronAPI.agent.onTaskStatus(({ projectPath: path, status }) => {
+      if (status === "done" && (!path || path === projectPath)) void detect(projectPath);
+    });
+    return () => {
+      offRun();
+      offTask();
+      void detect("");
+    };
   }, [projectPath, detect]);
 
   // 启动时检测所有端口
@@ -249,44 +264,42 @@ export function RunPanel({ projectPath, open }: RunPanelProps): JSX.Element {
   // 监听进程输出
   useEffect(() => {
     const off = window.electronAPI?.process?.onOutput?.((data) => {
-      appendLog(data.commandId, data.line);
+      if (data.projectPath === projectPath) appendLog(data.commandId, data.line);
     });
     return () => { off?.(); };
-  }, [appendLog]);
+  }, [appendLog, projectPath]);
 
   // 监听状态变更
   useEffect(() => {
     const off = window.electronAPI?.process?.onStatusChanged?.((data) => {
+      if (data.projectPath !== projectPath) return;
       setRunning(data.commandId, data.running, data.ready);
       if (!data.running) loadStatus(data.commandId);
     });
     return () => { off?.(); };
-  }, [setRunning, loadStatus]);
+  }, [setRunning, loadStatus, projectPath]);
 
   return (
     <div className="h-full flex flex-col">
       {/* Header */}
       <div className="flex items-center gap-2 h-9 px-3 shrink-0">
-        <span className="text-[length:var(--text-11)] font-semibold tracking-[0.04em] uppercase text-text-secondary">{uiText("nav.runs")}</span>
+        <span className="text-[length:var(--text-11)] font-semibold tracking-[0.04em] uppercase text-text-secondary">{uiText("activity.projectRuns")}</span>
         <div className="flex-1" />
         <button
           className="w-5 h-5 flex items-center justify-center rounded-[var(--radius-lg)] text-text-secondary hover:text-accent hover:bg-surface-hover transition-colors"
           aria-label={uiText("ui.RunPanel.detectLaunchConfigurations")}
           title={uiText("ui.RunPanel.detectLaunchConfigurations")}
-          onClick={async () => {
-            setDetectSpinning(true);
-            await detect(projectPath);
-            setTimeout(() => setDetectSpinning(false), 600);
-          }}
-         
+          onClick={() => void detect(projectPath)}
+          disabled={detection === "loading"}
         >
-          <svg className={`w-3.5 h-3.5 ${detectSpinning ? "animate-spin" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+          <svg className={`w-3.5 h-3.5 ${detection === "loading" ? "animate-spin" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
         </button>
       </div>
 
       {/* 命令列表 */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-[9px] pt-[3px] pb-2">
-        {runnables.length === 0 ? (
+      <div className="flex-1 min-h-0 overflow-y-auto px-[9px] pt-[3px] pb-2" aria-busy={detection === "loading"}>
+        {detection === "failed" && <p role="alert" className="px-2.5 py-2 text-xs text-danger">{uiText("activity.runLoadError")}</p>}
+        {runnables.length === 0 ? detection === "ready" && (
           <div className="grid content-center gap-1 h-full text-[length:var(--text-11)] text-text-muted text-center px-4">
             <p>{uiText("ui.RunPanel.noLaunchConfigurationDetected")}</p>
             <p>{uiText("ui.RunPanel.configureLaunchWithAssistant")}</p>
@@ -388,15 +401,15 @@ export function RunPanel({ projectPath, open }: RunPanelProps): JSX.Element {
                         >{uiText("ui.AgentBar.stop")}</button>
                         <button
                           className="em-hover-control w-6 h-6 flex items-center justify-center rounded-[var(--radius-lg)] text-text-secondary hover:text-accent transition-colors shrink-0"
-                          onClick={() => restart(projectPath, r.id)}
-                         
+                          onClick={() => runCommand(restart(projectPath, r.id))}
+                          aria-label={uiText("activity.restart")}
                         >
                           <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                         </button>
                         <button
                           className="em-hover-control w-6 h-6 flex items-center justify-center rounded-[var(--radius-lg)] text-text-secondary hover:text-accent transition-colors shrink-0"
                           onClick={() => openLog(r.id)}
-                         
+                          aria-label={uiText("activity.viewLog")}
                         >
                           <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                         </button>
@@ -404,7 +417,7 @@ export function RunPanel({ projectPath, open }: RunPanelProps): JSX.Element {
                           <button
                             className="em-hover-control w-6 h-6 flex items-center justify-center rounded-[var(--radius-lg)] text-text-secondary hover:text-accent transition-colors shrink-0"
                             onClick={() => window.open(r.url, "_blank")}
-                            
+                            aria-label={uiText("editor.openInBrowser")}
                           >
                             <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
                           </button>
@@ -421,7 +434,7 @@ export function RunPanel({ projectPath, open }: RunPanelProps): JSX.Element {
                         <button
                           className="em-hover-control w-7 h-7 flex items-center justify-center rounded-[var(--radius-lg)] text-text-secondary hover:text-text-primary transition-colors shrink-0"
                           onClick={() => setConfirmDeleteId(null)}
-                         
+                          aria-label={uiText("common.cancel")}
                         >✕</button>
                       </div>
                     ) : (
@@ -431,7 +444,7 @@ export function RunPanel({ projectPath, open }: RunPanelProps): JSX.Element {
                           onClick={() => {
                             const cp = customPorts[r.id];
                             const p = cp ? parseInt(cp) : undefined;
-                            canStart && start(projectPath, r.id, p);
+                            if (canStart) void runCommand(start(projectPath, r.id, p));
                           }}
                           disabled={!canStart}
                           
@@ -439,7 +452,7 @@ export function RunPanel({ projectPath, open }: RunPanelProps): JSX.Element {
                         <button
                           className="em-hover-control w-9 py-1 rounded-[var(--radius-lg)] text-text-secondary hover:text-danger transition-colors shrink-0 flex items-center justify-center"
                           onClick={() => setConfirmDeleteId(r.id)}
-                         
+                          aria-label={uiText("ui.AgentTemplateSettings.delete")}
                         >
                           <svg className="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M2 4h12M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 7v4M9.5 7v4"/></svg>
                         </button>
@@ -461,6 +474,7 @@ export function RunPanel({ projectPath, open }: RunPanelProps): JSX.Element {
           projectPath={projectPath}
           runnable={editing.r}
           runnables={editing.runnables}
+          onOpenScript={onOpenScript}
           onClose={() => setEditing(null)}
         />
       )}

@@ -23,7 +23,6 @@ export interface AgentContextHost {
   mutatingSessions: Set<string>;
   startingSessions: ReadonlySet<string>;
   activePromptSessions: ReadonlySet<string>;
-  activeChatCount(): number;
   sourceChanged: MemoryService["sourceChanged"];
   broadcastPostCompactionUsage(chat: ActiveChat, estimatedAfter?: number): void;
 }
@@ -497,19 +496,15 @@ export class ContextEditingController {
     }
   }
 
-  /** 手动压缩上下文。 */
-  async compact(sessionId: string, instructions?: string): Promise<void> {
+  /** 详情面板的手动压缩入口；自动压缩仍由固定策略独立触发。 */
+  async compact(sessionId: string): Promise<void> {
     const chat = this.host.findActiveChat(sessionId);
-    console.log(`[compact] sessionId=${sessionId} chat=${!!chat} session=${!!chat?.session}`);
-    if (!chat?.session) {
-      console.error(`[compact] 未找到活跃会话: ${sessionId}（activeChats=${this.host.activeChatCount()}）`);
-      return;
-    }
-    if (this.host.startingSessions.has(sessionId) || this.host.startingSessions.has(chat.sessionId) || this.host.mutatingSessions.has(chat.sessionId) || chat.session.isCompacting) {
+    if (!chat?.session) throw new Error("未找到活跃会话，请先打开会话后再试");
+    if (this.host.startingSessions.has(sessionId) || this.host.startingSessions.has(chat.sessionId)
+      || this.host.mutatingSessions.has(chat.sessionId) || chat.session.isCompacting) {
       throw new Error("会话正在处理另一项操作，请稍后重试");
     }
     this.host.mutatingSessions.add(chat.sessionId);
-    broadcast("agent:context-summarizing", { chatId: chat.chatId, sessionId, type: "compact" });
     const unsub = chat.session.subscribe((event: AgentSessionEvent) => {
       try {
         if (event.type === "compaction_start") {
@@ -533,8 +528,8 @@ export class ContextEditingController {
           }
           broadcast("agent:stream", { type: "compaction_finished", sessionId, chatId: chat.chatId });
         }
-      } catch (e) {
-        console.error("[agent] compact bridge error:", e);
+      } catch (error) {
+        console.error("[agent] compact bridge error:", error);
       }
     });
     let compactTimer: ReturnType<typeof setTimeout> | undefined;
@@ -545,34 +540,28 @@ export class ContextEditingController {
           throw new Error("会话停止等待 timed out (8s)");
         }
       }
-      console.log(`[compact] 调用 SDK compact（chatId=${chat.chatId}）…`);
       await Promise.race([
-        chat.session.compact([
-          "保留用户原始目标、最新确认的约束和决定、当前阶段、复核证据、尚待处理的事项与相关文件路径。区分用户确认与推测。",
-          instructions,
-        ].filter(Boolean).join("\n\n")),
+        chat.session.compact("保留用户原始目标、最新确认的约束和决定、当前阶段、复核证据、尚待处理的事项与相关文件路径。区分用户确认与推测。"),
         new Promise((_, reject) => { compactTimer = setTimeout(() => {
-          chat.session!.abortCompaction();
+          chat.session?.abortCompaction();
           reject(new Error("Compaction timed out (120s)"));
         }, 120_000); }),
       ]);
-      console.log(`[compact] SDK compact 返回（chatId=${chat.chatId}）`);
-    } catch (e) {
-      const errMsg = (e as Error).message;
-      if (errMsg.includes("timed out")) {
-        console.error(`[agent] compact 超时: chatId=${chat.chatId}`);
-        broadcast("agent:stream", {
-          type: "error", sessionId, chatId: chat.chatId,
-          message: errMsg.includes("8s") ? "会话尚未停止，请稍后重试或关闭会话后重新打开" : "上下文压缩超时（120s），请稍后重试", canRetry: true, operation: "compaction",
-        });
-      } else {
-        console.error(`[agent] compact failed: chatId=${chat.chatId}`, errMsg);
-      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[agent] compact failed: chatId=${chat.chatId}`, message);
+      broadcast("agent:stream", {
+        type: "error", sessionId, chatId: chat.chatId,
+        message: message.includes("8s") ? "会话尚未停止，请稍后重试或关闭会话后重新打开"
+          : message.includes("timed out") ? "上下文压缩超时，请稍后重试" : `上下文压缩失败：${message}`,
+        canRetry: true, operation: "compaction",
+      });
+      broadcast("agent:stream", { type: "compaction_finished", sessionId, chatId: chat.chatId });
     } finally {
       if (compactTimer) clearTimeout(compactTimer);
       unsub();
       this.host.mutatingSessions.delete(chat.sessionId);
-      broadcast("agent:context-summarizing", { chatId: chat.chatId, sessionId, type: "done" });
     }
   }
+
 }

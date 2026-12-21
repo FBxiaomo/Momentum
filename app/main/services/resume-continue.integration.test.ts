@@ -135,7 +135,7 @@ it.each(["streaming", "same settings", "effort only", "recreated session", "befo
       expect(requests.map(r => r.model)).toEqual(streaming ? [a.model, a.model] : [a.model]);
     }
     const resume = (taskCheckpointId?: string) => service!.sendMessage(cwd, "", sessionId, mode, undefined,
-      { model: target.model, provider: target.id }, undefined, undefined, effort,
+      { model: target.model, provider: target.id }, undefined, effort,
       { ...continuation, details: { ...continuation.details, continuationOfTurnId, taskCheckpointId } });
     const saved = recoverSubagent ? claimTask(checkpointDir(getPiSessionDir(cwd), sessionId), { task: "Finish unfinished work" }) : undefined;
     if (saved) {

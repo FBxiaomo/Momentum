@@ -1,13 +1,18 @@
 import { DialogCloseButton } from "./ui/DialogCloseButton";
 import { formatDate } from "../lib/locale-format";
 import { uiText, useUiLocale } from "../lib/i18n";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useIssueStore, type IssueItem } from "../stores/issue-store";
 import { Modal } from "./ui/Modal";
+import { toast } from "./ui/Toast";
 
 interface IssuePanelProps {
   projectPath: string;
-  onCollapse: () => void;
+}
+
+function notifyWriteError(error: unknown) {
+  console.error("[IssuePanel] Could not update issues", error);
+  toast(uiText("activity.issueWriteError"));
 }
 
 function formatTime(ts: number): string {
@@ -26,7 +31,7 @@ function IssueRow({ issue, projectPath, onEdit }: { issue: IssueItem; projectPat
 
   const handleDelete = () => {
     if (confirmDelete) {
-      remove(projectPath, issue.id);
+      void remove(projectPath, issue.id).catch(notifyWriteError);
     } else {
       setConfirmDelete(true);
       setTimeout(() => setConfirmDelete(false), 5000);
@@ -58,7 +63,7 @@ function IssueRow({ issue, projectPath, onEdit }: { issue: IssueItem; projectPat
           {uiText("menu.edit")}</button>
         <button
           className={`px-1.5 py-0.5 rounded-[var(--radius-lg)] text-[length:var(--text-2xs)] transition-colors ${isFixed ? "bg-success-soft text-success" : "text-text-muted hover:bg-surface-hover hover:text-text-primary"}`}
-          onClick={() => setStatus(projectPath, issue.id, isFixed ? "open" : "fixed")}
+          onClick={() => void setStatus(projectPath, issue.id, isFixed ? "open" : "fixed").catch(notifyWriteError)}
         >
           {isFixed ? uiText("ui.IssuePanel.fixed") : uiText("ui.IssuePanel.markAsFixed")}
         </button>
@@ -77,13 +82,12 @@ function IssueRow({ issue, projectPath, onEdit }: { issue: IssueItem; projectPat
 
 export function IssuePanel({ projectPath }: IssuePanelProps): JSX.Element {
   useUiLocale();
-  const { issues, load, add, update } = useIssueStore();
+  const { issues, loadError, add, update } = useIssueStore();
   // 表单弹层:new=记录 / edit=编辑(预填)
   const [form, setForm] = useState<{ mode: "new" } | { mode: "edit"; issue: IssueItem } | null>(null);
   const [module, setModule] = useState("");
   const [symptom, setSymptom] = useState("");
-
-  useEffect(() => { load(projectPath); }, [projectPath, load]);
+  const [saving, setSaving] = useState(false);
 
   const openNew = () => { setModule(""); setSymptom(""); setForm({ mode: "new" }); };
   const openEdit = (issue: IssueItem) => {
@@ -93,14 +97,20 @@ export function IssuePanel({ projectPath }: IssuePanelProps): JSX.Element {
   };
 
   const handleSave = async () => {
-    if (!symptom.trim() || !form) return;
-    if (form.mode === "new") {
-      // 无独立标题:问题现象即标题(列表主显示)
-      await add(projectPath, symptom.trim(), module);
-    } else {
-      await update(projectPath, form.issue.id, { title: symptom.trim(), module });
+    if (!symptom.trim() || !form || saving) return;
+    setSaving(true);
+    try {
+      if (form.mode === "new") {
+        await add(projectPath, symptom.trim(), module);
+      } else {
+        await update(projectPath, form.issue.id, { title: symptom.trim(), module });
+      }
+      setForm(current => current === form ? null : current);
+    } catch (error) {
+      notifyWriteError(error);
+    } finally {
+      setSaving(false);
     }
-    setForm(null);
   };
 
   return (
@@ -110,9 +120,8 @@ export function IssuePanel({ projectPath }: IssuePanelProps): JSX.Element {
         <span className="text-[length:var(--text-11)] font-semibold tracking-[0.04em] uppercase text-text-secondary">{uiText("ui.IssuePanel.issues")}</span>
         <button
           className="ml-auto h-6 px-2 flex items-center gap-1 rounded-full text-[length:var(--text-11)] text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
-          disabled={!projectPath}
+          disabled={saving || !projectPath}
           onClick={openNew}
-         
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5"><circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/></svg>
           {uiText("ui.IssuePanel.recordIssue")}
@@ -121,13 +130,14 @@ export function IssuePanel({ projectPath }: IssuePanelProps): JSX.Element {
 
       {/* Issue 列表 */}
       <div className="flex-1 min-h-0 overflow-y-auto px-2.5 pt-[3px] pb-2">
+        {loadError && <p role="alert" className="px-2.5 py-2 text-xs text-danger">{uiText("activity.issueLoadError")}</p>}
         {issues.length > 0 ? (
           <div className="space-y-1.5">
             {issues.map((issue) => (
               <IssueRow key={issue.id} issue={issue} projectPath={projectPath} onEdit={openEdit} />
             ))}
           </div>
-        ) : (
+        ) : !loadError && (
           <div className="flex items-center justify-center h-full text-[length:var(--text-11)] text-text-muted">{uiText("ui.IssuePanel.noIssuesRecorded")}</div>
         )}
       </div>
@@ -135,7 +145,8 @@ export function IssuePanel({ projectPath }: IssuePanelProps): JSX.Element {
       {/* 记录/编辑弹层(Modal 经 createPortal 挂 body 脱离抽屉 transform 劫持,全窗口居中大尺寸) */}
       {form && (
         <Modal tier="modal" overlayClassName="bg-black/40" onClose={() => setForm(null)}>
-          <div className="relative bg-[var(--modal-fill)] rounded-[var(--radius-lg)] w-[760px] max-w-[calc(100dvw-32px)] h-[600px] max-h-[calc(100dvh-32px)] flex flex-col overflow-hidden shadow-2xl">
+          <div role="dialog" aria-modal="true" aria-label={uiText(form.mode === "new" ? "ui.IssuePanel.recordIssue" : "ui.IssuePanel.editIssue")}
+            className="relative bg-[var(--modal-fill)] rounded-[var(--radius-lg)] w-[760px] max-w-[calc(100dvw-32px)] h-[600px] max-h-[calc(100dvh-32px)] flex flex-col overflow-hidden shadow-2xl">
             <div className="flex items-center justify-between px-4 py-1.5 shrink-0 bg-[var(--color-surface-alt)]">
               <span className="text-sm font-medium text-text-primary">{form.mode === "new" ? uiText("ui.IssuePanel.recordIssue") : uiText("ui.IssuePanel.editIssue")}</span>
               <DialogCloseButton onClick={() => setForm(null)} />
@@ -171,7 +182,7 @@ export function IssuePanel({ projectPath }: IssuePanelProps): JSX.Element {
                 type="button"
                 className="h-8 px-4 whitespace-nowrap rounded-[var(--radius-lg)] btn-accent text-xs font-medium shrink-0"
                 onClick={handleSave}
-                disabled={!symptom.trim()}
+                disabled={saving || !symptom.trim()}
               >
                 {uiText("ui.AgentTemplateSettings.save")}</button>
             </div>

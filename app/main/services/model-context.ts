@@ -14,7 +14,7 @@ const IMAGE_NOTE = "[Earlier file image omitted. Use read with the original path
 const TEXT_NOTE = "\n[… tool output shortened for context. Use a narrower query or a range to inspect omitted text …]\n";
 
 // Only a successful read with a corresponding file path can be reconstructed.
-// User attachments, screenshots from other tools and orphaned results stay intact.
+// Leave other images to the aggregate request budget.
 function oldReadImages(messages: AgentMessage[], budget: number): Set<number> {
   const paths = new Set<string>();
   const candidates: { index: number; bytes: number }[] = [];
@@ -102,6 +102,42 @@ function toolBytes(message: ToolResult): number {
     (block.type === "image" ? block.data.length : Buffer.byteLength(block.text)), 0);
 }
 
+// Apply a second byte budget after recoverable reads have been folded. Keep
+// the latest user input and tool results the assistant hasn't seen yet.
+function budgetHistoryImages(messages: AgentMessage[], budget: number, stats: ContextProjectionStats) {
+  let total = 0, lastUser = -1, lastAssistant = -1;
+  const candidates: number[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (message.role === "assistant") lastAssistant = i;
+    if (message.role === "user") lastUser = i;
+    if (message.role !== "user" && message.role !== "toolResult") continue;
+    if (typeof message.content === "string") continue;
+    let bytes = 0;
+    for (const block of message.content) if (block.type === "image") bytes += block.data.length;
+    total += bytes;
+    if (bytes) candidates.push(i);
+  }
+  let result = messages;
+  const note = "[Older image omitted for request size. Reopen the original path if available.]";
+  for (const i of candidates) {
+    if (total <= budget) break;
+    const message = messages[i];
+    if (i >= lastAssistant || i === lastUser || (message.role !== "user" && message.role !== "toolResult")
+        || typeof message.content === "string") continue;
+    const content = message.content.map(block => {
+      if (block.type !== "image" || total <= budget || block.data.length <= note.length) return block;
+      total -= block.data.length;
+      stats.foldedImages++;
+      if (message.role === "toolResult") stats.toolBytesSaved += block.data.length - note.length;
+      return { type: "text" as const, text: note };
+    });
+    if (result === messages) result = messages.slice();
+    result[i] = { ...message, content };
+  }
+  return result;
+}
+
 /** Build a request-only view. Session entries, UI, undo and tool execution keep the originals. */
 export function projectModelContext(
   input: AgentMessage[], model: ContextModel | undefined, estimate: (message: AgentMessage) => number,
@@ -136,5 +172,6 @@ export function projectModelContext(
       messages[i] = next;
     }
   }
-  return { messages, stats };
+  const imageBudget = Math.min(16 * 1024 * 1024, Math.floor(requestShare * 1.5));
+  return { messages: budgetHistoryImages(messages, imageBudget, stats), stats };
 }

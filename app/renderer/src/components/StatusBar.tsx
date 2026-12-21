@@ -24,6 +24,8 @@ export function StatusBar({ sessionId, expanded, onToggle, showCompletedOutcome 
   const busy = presentation?.busy ?? sessionBusy;
   const asking = useAskStore(s => Object.values(s.asks).some(ask => ask.sessionId === sessionId));
   const animate = useSettingsStore(s => s.statusTextStyle === "shimmer");
+  // 实验室新版页面里泛化的 request 状态由底部头像标签表达，状态栏只保留具体阶段与耗时。
+  const labsNewUi = useSettingsStore(s => s.labsNewUi);
   const signals = [...(session?.signals ?? [])].sort((a,b)=>b.seq-a.seq);
   const current = presentation ? undefined : signals.find(signal => signal.id === "stopping") ?? signals.find(signal => signal.id === "dialog") ??
     (busy ? signals.find(signal => signal.id === "compact") ??
@@ -35,7 +37,7 @@ export function StatusBar({ sessionId, expanded, onToggle, showCompletedOutcome 
     : !current && !waiting && busy ? fallback : undefined);
   const text = waiting ? uiText("pi.waitingUser") : activity?.text ?? current?.text ?? "";
   const terminal = current?.id === "outcome" || current?.id === "error" || current?.id === "stopping";
-  if (!text || (hideRequest && current?.id === "request" && !waiting) || !(busy || waiting || terminal) ||
+  if (!text || ((hideRequest || labsNewUi) && current?.id === "request" && !waiting) || !(busy || waiting || terminal) ||
       (!showCompletedOutcome && !busy && current?.id === "outcome" && text === uiText("pi.completed"))) return null;
 
   const displayText = activity || current?.id === "retry" ? text : appText(text);

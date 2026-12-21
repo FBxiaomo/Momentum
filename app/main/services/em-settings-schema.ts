@@ -50,9 +50,6 @@ export const EM_PATH = {
   projectDefaultDir: "project.defaultDir",
   projectLastId: "project.lastId",
   projectSetupComplete: "project.setupComplete",
-  // ── session ──
-  sessionCompactThreshold: "session.compactThreshold",
-  sessionAutoCompact: "session.autoCompactAtThreshold",
   // ── permissions / sandbox ──
   permissionChatMode: "permissions.chatMode",
   permissionSandboxDisabled: "permissions.sandboxDisabled",
@@ -97,6 +94,8 @@ export const EM_PATH = {
   appearanceStatusGroupsDark: "appearance.status.groupsDark",
   appearanceStatusActiveLight: "appearance.status.activeLight",
   appearanceStatusActiveDark: "appearance.status.activeDark",
+  // ── labs（实验室功能）──
+  labsNewUi: "labs.newUi",
   // ── skills ──
   skillsManageEnabled: "skills.manageEnabled",
   memory: "capabilities.memory",
@@ -142,8 +141,6 @@ export const SETTINGS_FIELDS = [
   [EM_PATH.projectDefaultDir, "defaultProjectDir"],
   [EM_PATH.projectLastId, "lastProjectId"],
   [EM_PATH.projectSetupComplete, "setupComplete"],
-  [EM_PATH.sessionCompactThreshold, "contextThreshold"],
-  [EM_PATH.sessionAutoCompact, "autoCompactAtThreshold"],
   [EM_PATH.permissionChatMode, "chatPermissionMode"],
   [EM_PATH.permissionSandboxDisabled, "sandboxDisabled"],
   [EM_PATH.appearanceFontUi, "uiFontScale"],
@@ -166,6 +163,7 @@ export const SETTINGS_FIELDS = [
   [EM_PATH.appearanceStatusGroupsDark, "statusTextGroupsDark"],
   [EM_PATH.appearanceStatusActiveLight, "activeStatusGroupLight"],
   [EM_PATH.appearanceStatusActiveDark, "activeStatusGroupDark"],
+  [EM_PATH.labsNewUi, "labsNewUi"],
   [EM_PATH.skillsManageEnabled, "manageSkillEnabled"],
   [EM_PATH.memory, "memory"],
   [EM_PATH.skillsImportExternal, "importExternalSkills"],

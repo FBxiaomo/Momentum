@@ -1,14 +1,9 @@
 import { RoundedIcon } from "./ui/RoundedIcon";
-import { SelectionIndicator } from "./ui/SelectionIndicator";
 import { navigateMenu, useAnchoredPanel } from "./ui/menu";
 import { useTranslation } from "react-i18next";
 import "../lib/i18n";
 import { useState, useCallback, useEffect, useRef } from "react";
-import { isInsideOverlay } from "../lib/overlay-stack";
 import { ProjectTreePanel } from "./ProjectTreePanel";
-import { TaskPanel } from "./TaskPanel";
-import { IssuePanel } from "./IssuePanel";
-import { RunPanel } from "./RunPanel";
 import { ToolboxPanel } from "./toolbox/ToolboxPanel";
 import { DevicePanel } from "./device/DevicePanel";
 import { MobileTerminalPanel } from "./device/MobileTerminalPanel";
@@ -20,15 +15,11 @@ import { useAppUpdate } from "../lib/use-app-update";
 import { ProjectMenuIcon } from "./ui/ProjectMenuIcon";
 import { MlinLauncher } from "./MlinLauncher";
 import { useSquadPending } from "./squad/state";
-import { ChatViewSwitch } from "./ChatViewSwitch";
 import { EnvironmentNotice, useEnvironmentNotice } from "./env/EnvironmentNotice";
 import type { SettingsTab } from "./SettingsDialog";
 import type { MlinStatus } from "@shared/mlin";
 
-type DrawerTab = "tasks" | "issues" | "runs";
-
 interface SidebarProps {
-  projectPath: string;
   projectId: string;
   mlinStatus?: MlinStatus | null;
   mlinActive?: boolean;
@@ -58,7 +49,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({
-  projectPath, projectId, squadActive, onOpenSquad,
+  projectId, squadActive, onOpenSquad,
   mlinStatus, mlinActive = false, onOpenMlin, onOpenMlinSettings, onResetMlinPrimary,
   activeSessionId, sessionRefreshKey,
   onNewSession, mlinUnread = 0,
@@ -66,7 +57,7 @@ export function Sidebar({
   onShowFiles, onNewProject, onOpenProject, onImportProject, onRenameProject,
   onSettings, settingsOpen, onEnvironmentRepair,
 }: SidebarProps): JSX.Element {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const squadPending = useSquadPending();
   const [narrowViewport, setNarrowViewport] = useState(
     () => typeof window !== "undefined" && window.matchMedia("(max-width: 780px)").matches,
@@ -86,7 +77,6 @@ export function Sidebar({
       setNarrowViewport(e.matches);
       if (e.matches) {
         setMenuOpen(false);
-        setDrawerOpen(false);
         setToolboxOpen(false);
         setCollapsed(true);
       } else {
@@ -110,8 +100,6 @@ export function Sidebar({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>("tasks");
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [toolboxOpen, setToolboxOpen] = useState(false);
   const [devicePanelOpen, setDevicePanelOpen] = useState(false);
@@ -124,9 +112,7 @@ export function Sidebar({
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const newProjectRef = useRef<HTMLButtonElement>(null);
   const creationGuide = useProjectCreationGuide(projectId);
-  const mobileGuide = useMobileConnectionGuide(collapsed || creationGuide.active || toolboxOpen || devicePanelOpen || mobilePanelOpen || menuOpen || drawerOpen);
-  const drawerRef = useRef<HTMLDivElement>(null);
-  const segRef = useRef<HTMLDivElement>(null);
+  const mobileGuide = useMobileConnectionGuide(collapsed || creationGuide.active || toolboxOpen || devicePanelOpen || mobilePanelOpen || menuOpen);
 
   useEffect(() => {
     if (searchOpen) window.setTimeout(() => searchInputRef.current?.focus(), 0);
@@ -166,50 +152,11 @@ export function Sidebar({
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  // 点击面板/seg 按钮以外区域 → 收起抽屉
-  useEffect(() => {
-    if (!drawerOpen) return;
-    const handler = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (drawerRef.current && drawerRef.current.contains(target)) return;
-      if (segRef.current && segRef.current.contains(target)) return;
-      if (isInsideOverlay(target)) return;
-      setDrawerOpen(false);
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [drawerOpen]);
-
-  useEffect(() => {
-    if (!drawerOpen) return;
-    const align = () => {
-      const drawerEl = drawerRef.current;
-      const btn = segRef.current?.querySelector<HTMLButtonElement>('.sb-seg-btn[aria-expanded="true"]');
-      const arrow = drawerEl?.querySelector<HTMLDivElement>(".sb-drawer-arrow");
-      if (!drawerEl || !btn || !arrow) return;
-      const dRect = drawerEl.getBoundingClientRect();
-      const bRect = btn.getBoundingClientRect();
-      arrow.style.left = `${bRect.left - dRect.left + bRect.width / 2 - arrow.offsetWidth / 2}px`;
-    };
-    align();
-    window.addEventListener("resize", align);
-    return () => window.removeEventListener("resize", align);
-  }, [drawerOpen, drawerTab, i18n.resolvedLanguage]);
-
   const mode = useThemeStore((s) => s.mode);
   const themeLabel = `${t("settings.appearance")}: ${mode === "auto" ? t("settings.followSystem") : mode === "light" ? t("ui.AppearanceTab.light") : t("ui.AppearanceTab.dark")}`;
   const toggleTheme = useCallback(() => {
     useThemeStore.getState().toggle();
   }, []);
-
-  const toggleDrawer = useCallback((tab: DrawerTab) => {
-    if (drawerTab === tab && drawerOpen) {
-      setDrawerOpen(false);
-    } else {
-      setDrawerTab(tab);
-      setDrawerOpen(true);
-    }
-  }, [drawerTab, drawerOpen]);
 
   const handleProjectSelect = useCallback((id: string) => {
     onSelectProject?.(id);
@@ -238,8 +185,6 @@ export function Sidebar({
 
         {/* 顶部工作区标题 + 搜索 / 项目菜单 / 收起 */}
         <div className="sb-project-area">
-          <ChatViewSwitch />
-
           {!collapsed && (
             <button
               type="button"
@@ -310,7 +255,6 @@ export function Sidebar({
             aria-expanded={!collapsed} aria-controls="workspace-sidebar-body"
             onClick={() => {
               setMenuOpen(false);
-              setDrawerOpen(false);
               setToolboxOpen(false);
               setCollapsed((value) => {
                 const next = !value;
@@ -404,18 +348,6 @@ export function Sidebar({
               />
             </div>
           </div>
-
-          {/* Drawer — Task / Issue / Run panels */}
-          <div ref={drawerRef} inert={!drawerOpen} className={`sb-drawer ${drawerOpen ? "open" : ""} ${drawerTab === "tasks" ? "ptr-left" : drawerTab === "runs" ? "ptr-mid" : "ptr-right"}`}>
-            <div className="sb-drawer-body-wrap em-glass">
-              <div className="sb-drawer-body">
-                {drawerOpen && drawerTab === "tasks" && <TaskPanel key={projectPath} projectPath={projectPath} />}
-                {drawerTab === "issues" && <IssuePanel projectPath={projectPath} onCollapse={() => setDrawerOpen(false)} />}
-                {drawerTab === "runs" && <RunPanel projectPath={projectPath} open={drawerOpen} />}
-              </div>
-            </div>
-            <div className="sb-drawer-arrow em-glass" />
-          </div>
         </div>
 
         {/* Footer（保持 Momentum 原生底部栏） */}
@@ -424,23 +356,6 @@ export function Sidebar({
           {!collapsed && environment.visible && !settingsOpen && !mobileGuide.visible && !creationGuide.active && onEnvironmentRepair && (
             <EnvironmentNotice runtime={environment.id === "windowsRuntime"} onLater={() => { environment.dismiss(); settingsButtonRef.current?.focus(); }} onRepair={openEnvironment} />
           )}
-          <div className="sb-foot-row" hidden={collapsed}>
-            <div className="sb-seg-control" ref={segRef}>
-              <SelectionIndicator value={drawerOpen ? drawerTab : ""} selector='button[aria-expanded="true"]' />
-              <button className={`sb-seg-btn ${drawerTab === "tasks" && drawerOpen ? "active" : ""}`} type="button" aria-expanded={drawerOpen && drawerTab === "tasks"} onClick={() => toggleDrawer("tasks")}>
-                <RoundedIcon name="tasks" size={14} />
-                <span className="sb-seg-label">{t("nav.tasks")}</span>
-              </button>
-              <button className={`sb-seg-btn ${drawerTab === "runs" && drawerOpen ? "active" : ""}`} type="button" aria-expanded={drawerOpen && drawerTab === "runs"} onClick={() => toggleDrawer("runs")}>
-                <RoundedIcon name="play" size={14} />
-                <span className="sb-seg-label">{t("nav.runs")}</span>
-              </button>
-              <button className={`sb-seg-btn ${drawerTab === "issues" && drawerOpen ? "active" : ""}`} type="button" aria-expanded={drawerOpen && drawerTab === "issues"} onClick={() => toggleDrawer("issues")}>
-                <RoundedIcon name="issue" size={14} />
-                <span className="sb-seg-label">{t("nav.issues")}</span>
-              </button>
-            </div>
-          </div>
           <div className="sb-foot-bottom">
             <div className="relative inline-flex gap-1">
               <button ref={settingsButtonRef} type="button" aria-label={t("environment.settings")} title={t("environment.settings")} aria-haspopup="dialog"

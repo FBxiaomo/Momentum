@@ -1,4 +1,5 @@
 import { thinkingLevelLabel } from "../../lib/thinking-options";
+import { modelDisplayName } from "./model-display-name";
 import { uiText, useUiLocale } from "../../lib/i18n";
 /** 官方目录与自定义模型共用搜索和默认选择。仅自定义模型可编辑参数。 */
 
@@ -186,7 +187,7 @@ export function ModelManager({
         && draft.maxOutCustom === original.maxOutCustom && draft.reasoning === original.reasoning && draft.vision === original.vision
         && (!draft.levelsTouched || draft.levels === original.levels))) return { extraModels, model: defaultModel };
     const id = draft.id.trim();
-    const name = draft.name.trim() || id;
+    const name = draft.name.trim() || modelDisplayName(id);
     if (!id) { toast(uiText("ui.ModelManager.enterAModelId")); return; }
     const ctx = resolveTokens(draft.ctx, draft.ctxCustom);
     const maxOut = resolveTokens(draft.maxOut, draft.maxOutCustom);
@@ -247,7 +248,7 @@ export function ModelManager({
   // 已读取到能力时：模型不支持的档位置灰不可点（否则会保存出无效映射）
   const supportedLevels = supported && supported.id === draftId ? supported.levels : null;
 
-  const official = isCustom ? [] : officialModels ?? fallbackIds.map(id => ({ id, name: id, contextWindow: 0 }));
+  const official = isCustom ? [] : officialModels ?? fallbackIds.map(id => ({ id, name: modelDisplayName(id), contextWindow: 0 }));
   const customIds = new Set(rows.map(row => row.id));
   const choices = [
     ...rows.map(row => ({ id: row.id, name: row.name, row, contextWindow: row.entry?.contextWindow })),
@@ -310,7 +311,7 @@ export function ModelManager({
               <label className="text-[length:var(--text-2xs)] text-text-secondary block mb-1">{uiText("ui.ModelManager.modelName")}</label>
               <input
                 className="em-input em-input-compact w-full h-8 px-2.5 text-xs text-text-primary"
-                placeholder={draft.id || uiText("ui.catalog.optional")}
+                placeholder={modelDisplayName(draftId) || uiText("ui.catalog.optional")}
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />

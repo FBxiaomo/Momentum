@@ -31,15 +31,17 @@ interface CmdState {
 }
 
 interface ProcessState {
+  projectPath: string;
+  detection: "idle" | "loading" | "ready" | "failed";
   runnables: Runnable[];
   cmdStates: Record<string, CmdState>; // key = commandId
   /** 运行日志按 commandId 独立存放（高频 append 只换本条数组，不扰动只关心状态的订阅者） */
   logLines: Record<string, LogLine[]>; // key = commandId
   activeLogId: string | null;          // 当前打开的日志 Overlay 对应的 commandId
   detect: (projectPath: string) => Promise<void>;
-  start: (projectPath: string, commandId: string, port?: number) => Promise<void>;
+  start: (projectPath: string, commandId: string, port?: number) => Promise<boolean>;
   stop: (commandId: string) => Promise<void>;
-  restart: (projectPath: string, commandId: string) => Promise<void>;
+  restart: (projectPath: string, commandId: string) => Promise<boolean>;
   loadStatus: (commandId: string) => Promise<void>;
   appendLog: (commandId: string, line: string) => void;
   setRunning: (commandId: string, running: boolean, ready?: boolean) => void;
@@ -48,6 +50,7 @@ interface ProcessState {
 }
 
 const MAX_LOG = 500;
+let detectRequest = 0;
 
 /** 日志行全局单调序号：头部裁剪后剩余行 id 不变，日志窗口不因 key={i} 位移而全量重挂载 */
 let lineSeq = 0;
@@ -64,35 +67,48 @@ function appendLine(cur: LogLine[], line: string): LogLine[] {
 }
 
 export const useProcessStore = create<ProcessState>((set, get) => ({
+  projectPath: "",
+  detection: "idle",
   runnables: [],
   cmdStates: {},
   logLines: {},
   activeLogId: null,
 
   detect: async (projectPath) => {
-    if (!projectPath) { set({ runnables: [], cmdStates: {}, logLines: {} }); return; }
+    const request = ++detectRequest;
+    if (projectPath !== get().projectPath) {
+      set({ projectPath, detection: "idle", runnables: [], cmdStates: {}, logLines: {}, activeLogId: null });
+    }
+    if (!projectPath) return;
+    set({ detection: "loading" });
     try {
-      const runnables = (await window.electronAPI.process.detect(projectPath)) as Runnable[];
-      set({ runnables });
+      const runnables = await window.electronAPI.process.detect(projectPath);
+      if (request !== detectRequest) return;
       // 同步所有命令的运行状态——以 status 拉取结果为准（单一真相源），
       // 不用 runningIds 预判后硬编码 true，避免列表与拉取之间的竞态误报
       const cmdStates: Record<string, CmdState> = {};
       const logLines: Record<string, LogLine[]> = {};
       for (const r of runnables) {
-        const s = await window.electronAPI.process.status(r.id);
+        const s = await window.electronAPI.process.status(r.id, projectPath);
+        if (request !== detectRequest) return;
         if (s.running) {
-          cmdStates[r.id] = { running: true, pid: s.pid };
+          cmdStates[r.id] = { running: true, pid: s.pid, ready: s.ready };
           logLines[r.id] = toLogLines(s.output);
         } else {
           cmdStates[r.id] = { running: false };
         }
       }
-      set({ cmdStates, logLines });
-    } catch { /* ignore */ }
+      set({ detection: "ready", runnables, cmdStates, logLines });
+    } catch (error) {
+      if (request !== detectRequest) return;
+      console.error("[RunPanel] Could not load commands", error);
+      set({ detection: "failed" });
+    }
   },
 
   start: async (projectPath, commandId, port) => {
-    await window.electronAPI.process.start(projectPath, commandId, port);
+    const started = await window.electronAPI.process.start(projectPath, commandId, port);
+    if (!started || get().projectPath !== projectPath) return started;
     set((s) => ({
       cmdStates: { ...s.cmdStates, [commandId]: { running: true } },
       logLines: { ...s.logLines, [commandId]: [] },
@@ -101,10 +117,13 @@ export const useProcessStore = create<ProcessState>((set, get) => ({
     // 拉取真实 pid:start 只置 running,主进程 status 含 proc.pid——
     // 不拉则运行面板 PID 显示 undefined(字母而非进程 id)
     await get().loadStatus(commandId);
+    return true;
   },
 
   stop: async (commandId) => {
-    await window.electronAPI.process.stop(commandId);
+    const { projectPath } = get();
+    await window.electronAPI.process.stop(commandId, projectPath);
+    if (get().projectPath !== projectPath) return;
     set((s) => ({
       cmdStates: { ...s.cmdStates, [commandId]: { running: false } },
       logLines: { ...s.logLines, [commandId]: [] },
@@ -112,18 +131,22 @@ export const useProcessStore = create<ProcessState>((set, get) => ({
   },
 
   restart: async (projectPath, commandId) => {
-    await window.electronAPI.process.restart(projectPath, commandId);
+    const started = await window.electronAPI.process.restart(projectPath, commandId);
+    if (!started || get().projectPath !== projectPath) return started;
     set((s) => ({
       cmdStates: { ...s.cmdStates, [commandId]: { running: true } },
       logLines: { ...s.logLines, [commandId]: [] },
     }));
     // 同 start:补拉真实 pid
     await get().loadStatus(commandId);
+    return true;
   },
 
   loadStatus: async (commandId) => {
     try {
-      const st = await window.electronAPI.process.status(commandId);
+      const { projectPath } = get();
+      const st = await window.electronAPI.process.status(commandId, projectPath);
+      if (get().projectPath !== projectPath) return;
       set((s) => {
         // 主进程返回空输出(进程已退出,内存 map 已删)→ 保留前端已有日志,不覆盖成空
         const logs = st.output.length > 0 ? toLogLines(st.output) : (s.logLines[commandId] || []);

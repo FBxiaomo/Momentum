@@ -11,8 +11,9 @@
  */
 
 import type { LastModelRequest } from "./context-composition";
+import { EMPTY_REPLY_MESSAGE } from "./empty-reply";
 
-export type ApiErrorCode = "stopped" | "request_too_large" | "context_limit" | "authentication" | "quota" | "forbidden" | "model_missing" | "rate_limit" | "service_unavailable" | "timeout" | "connection" | "network" | "certificate" | "local_queue" | "invalid_response" | "compacting" | "unknown";
+export type ApiErrorCode = "stopped" | "request_too_large" | "context_limit" | "authentication" | "quota" | "forbidden" | "model_missing" | "rate_limit" | "service_unavailable" | "timeout" | "connection" | "network" | "certificate" | "local_queue" | "invalid_response" | "empty_reply" | "compacting" | "unknown";
 
 export type ErrorTone = "warn" | "error";
 
@@ -150,6 +151,7 @@ function cleanupRaw(msg: string): string {
 /** 分类:返回视觉档位 + 面向用户的文案。未识别的错误保留原文(截断),便于用户反馈定位 */
 export function classifyApiError(err: unknown): ApiErrorInfo {
   const raw = err instanceof Error ? err.message : String(err);
+  if (raw === EMPTY_REPLY_MESSAGE) return { code: "empty_reply", tone: "warn", message: raw };
   const code = err && typeof err === "object" ? (err as { code?: unknown }).code : undefined;
   if (!code && (raw === localGateway || raw === remoteGateway)) {
     return { code: "service_unavailable", tone: "warn", message: raw,

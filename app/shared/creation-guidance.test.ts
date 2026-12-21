@@ -1,7 +1,8 @@
+import { getAgentDeliveryRules } from "../main/services/agent-context-rules";
 import { getPromptDefaults } from "../main/services/system-prompt-manager";
 import { vi } from "vitest";
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => "/tmp" } }));
-const MINT_SYSTEM_PROMPT = getPromptDefaults().main.rules;
+const MINT_SYSTEM_PROMPT = getAgentDeliveryRules("conversation");
 const BUILDER_AGENT_PROMPT = getPromptDefaults().templates.find(item => item.id === "default-builder")!.prompt;
 const EVALUATOR_AGENT_PROMPT = getPromptDefaults().templates.find(item => item.id === "default-evaluator")!.prompt;
 import fs from 'node:fs';

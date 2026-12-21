@@ -163,7 +163,6 @@ export class RemoteCommandRouter {
       permission,
       this.mainWindow,
       typeof data.model === "string" ? data.model : undefined,
-      false,
       attached.images.length ? attached.images : undefined,
       typeof data.thinkingLevel === "string" ? data.thinkingLevel : undefined,
       undefined,

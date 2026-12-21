@@ -71,6 +71,29 @@ it.each(DOG_IDS)("renders every gesture and chat state for %s", id => {
   }
 });
 
+it("routes main-window activity to Mlin's private task window without duplicating it inside that window", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const openMlin = vi.fn(async (_showActivity?: boolean) => {});
+  vi.stubGlobal("electronAPI", { window: { openMlin } });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const stage = (popout: boolean) => createElement(CatStage, { sid: "main", busy: false, waiting: false, active: true, popout });
+  try {
+    await act(async () => root.render(stage(true)));
+    const activity = host.querySelector<HTMLButtonElement>('.mlin-stage-tool:has([data-icon="activity"])');
+    expect(activity?.getAttribute("aria-label")).toContain("Mlin");
+    await act(async () => activity!.click());
+    expect(openMlin).toHaveBeenCalledExactlyOnceWith(true);
+    expect(host.querySelector(".project-activity-trigger")).toBeNull();
+    await act(async () => root.render(stage(false)));
+    expect(host.querySelector(".mlin-cat-stage-tools")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps Mai's sidebar outline independent of the selected companion and its gestures", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.body.appendChild(document.createElement("div"));

@@ -62,6 +62,31 @@ const reply = (content: string) => ({
   timestamp: Date.now(),
 });
 
+it("reuses sidebar metadata until a transcript changes and keeps previews available to other callers", async () => {
+  const source = SessionManager.create(cwd, dir);
+  source.appendMessage(user("original question"));
+  source.appendMessage(reply("original answer"));
+  const scan = vi.spyOn(SessionManager, "list");
+  try {
+    const sidebar = () => service.listSessions(cwd, { includePreview: false });
+    const [first, reopened] = await Promise.all([sidebar(), sidebar()]);
+    expect(first[0]).toMatchObject({ title: "original question", lastMessage: "" });
+    expect(reopened).toEqual(first);
+    expect(await sidebar()).toEqual(first);
+    expect(scan).toHaveBeenCalledTimes(1);
+
+    source.appendSessionInfo("Renamed");
+    expect((await sidebar())[0]?.title).toBe("Renamed");
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect((await service.listSessions(cwd))[0]?.lastMessage).toBe("original answer");
+
+    rmSync(source.getSessionFile()!);
+    expect(await sidebar()).toEqual([]);
+  } finally {
+    scan.mockRestore();
+  }
+});
+
 it("opens a distinct, listed branch through the selected answer and resumes it independently", async () => {
   const source = SessionManager.create(cwd, dir);
   const question = source.appendMessage(user("original question"));
@@ -115,7 +140,7 @@ it("preserves design and memory preferences without transferring elevated access
   const sourceId = source.getSessionId();
   cache.writeCache(sourceId, {
     permissionMode: "full", memoryMode: "off", thinkingLevel: "high", model: "fixture",
-    contextUsage: 95, collaborationModeIds: ["review"], collaborationModesLocked: true,
+    contextUsage: 95,
   });
   types.sessionAgentTypes.set(sourceId, "designer");
 
@@ -124,7 +149,7 @@ it("preserves design and memory preferences without transferring elevated access
   expect(result.isDesigner).toBe(true);
   expect(cache.readCache(result.sessionId)).toMatchObject({
     permissionMode: "standard", memoryMode: "off", thinkingLevel: "high", model: "fixture",
-    contextUsage: 0, collaborationModeIds: ["review"], collaborationModesLocked: true,
+    contextUsage: 0,
   });
   expect(cache.readCache(sourceId)?.permissionMode).toBe("full");
   expect((await service.listDesignSessions(cwd)).some(item => item.sessionId === result.sessionId)).toBe(true);

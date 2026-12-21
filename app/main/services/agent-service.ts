@@ -8,7 +8,6 @@ import { BrowserWindow } from "electron";
 import type { UserMessage } from "@earendil-works/pi-ai";
 import type { SessionMessageEntry } from "@earendil-works/pi-coding-agent";
 import { AUTO_MODEL_ID } from "../../shared/native-ai";
-import { UI_DESIGN_MODE_ID } from "../../shared/collaboration";
 import {
   systemMessage,
   SYSTEM_MESSAGE_LABELS,
@@ -25,13 +24,11 @@ import { Store } from "./store";
 import { creationSessionReady, finishCreationOwnership, releaseCreationOwnership } from "./project-service";
 import { resolvePerformanceProfile } from "../../shared/performance-profile";
 import { waitForAbortSettlement, settleSessionIdle } from "./abort-settlement";
-import { getConversationConfig, conversationPromptBlocks } from "./system-prompt-manager";
 import { getNativeConfig } from "./native-config";
 import { createPiSession, resumePiSession, listPiSessions, disposePiSession, steerWithReceipt } from "./pi-session";
 import { createWithPermissionGate, withSessionCreationLock } from "./session-permission-gate";
 import { waitForSessionPermissionTransition } from "./session-permission-transition";
 import { syncPermissionTools, toolAvailable } from "./permission/tool-availability";
-import { ensureDesignerTemplates } from "./designer-seed";
 import { desktopAudience, isSessionInUse, isSessionOpenElsewhere } from "./session-visibility";
 import { discoverSessionsOnSend } from "./memory/tool-sessions";
 import { MemoryService, type MemorySessionContext } from "./memory/service";
@@ -48,7 +45,7 @@ import {
 } from "./task/registry";
 import { checkpointDir, loadCheckpoint } from "./task/checkpoint";
 import { getPiSessionDir } from "./pi-session-dir";
-import type { TaskStatus } from "./task/types";
+import type { AgentProgress, TaskStatus } from "./task/types";
 import { formatShellResult, formatHumanAction } from "./background-shell/tool";
 import type { HumanAction } from "./background-shell/human-action";
 import { backgroundShellRegistry, type BackgroundShell } from "./background-shell/registry";
@@ -103,6 +100,7 @@ interface RunningDelegationSnapshotItem {
     description?: string;
     prompt?: string;
     status: TaskStatus;
+    waitingFor?: AgentProgress["waitingFor"];
   }>;
 }
 
@@ -150,7 +148,6 @@ export class AgentService {
       mutatingSessions: this.mutatingSessions,
       startingSessions: this.startingSessions,
       activePromptSessions: this.activePromptSessions,
-      activeChatCount: () => this.activeChats.size,
       sourceChanged: (id, projectPath, entries) => this.memory.sourceChanged(id, projectPath, entries),
       broadcastPostCompactionUsage: (chat, estimatedAfter) => this.modelControl.broadcastPostCompactionUsage(chat, estimatedAfter),
     }, ABORT_SETTLEMENT_TIMEOUT_MS);
@@ -597,13 +594,11 @@ export class AgentService {
     permissionMode: string | undefined,
     _mainWindow: BrowserWindow | undefined,
     model?: string | { model: string; provider: string },
-    isDesigner?: boolean,
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
     thinkingLevel?: string,
     systemPayload?: SystemMessagePayload | ContinuationPayload,
     /** 前端发起发送的 tab id(透传回 chat-session 广播,前端精确绑定 tab,防多新 tab 错配) */
     tabId?: string,
-    collaborationModeIds?: string[],
     memoryMode?: import("../../shared/memory").MemoryMode,
     /** Host-only durable creation handoff, before publishing identity or starting a turn. */
     onSessionReady?:()=>void,
@@ -661,14 +656,6 @@ export class AgentService {
     try {
       const ready=onSessionReady ?? creationSessionReady({finishCreation:(...args)=>finishCreationOwnership(this.store,...args)},resolvedPath,resumeSessionId,systemPayload);
       const handoff=()=>{if(ready)ready();else releaseCreationOwnership(this.store,resolvedPath);};
-      const availableModes = getConversationConfig().modes;
-      const fixedModes = resumeSessionId ? readCache(resumeSessionId)?.collaborationModeIds ?? (isDesigner || sessionAgentTypes.get(resumeSessionId) === "designer" ? [UI_DESIGN_MODE_ID] : []) : undefined;
-      if(resumeSessionId && collaborationModeIds !== undefined){
-        const requested=new Set(collaborationModeIds),saved=new Set(fixedModes);
-        if(requested.size!==saved.size || [...requested].some(id=>!saved.has(id)))throw new Error("协作模式仅可在创建会话前选择");
-      }
-      if(resumeSessionId && readCache(resumeSessionId)?.collaborationModeIds===undefined)writeCache(resumeSessionId,{collaborationModeIds:fixedModes,collaborationModesLocked:true});
-      const requestedModes = resumeSessionId ? undefined : collaborationModeIds?.filter(id => availableModes.some(mode => mode.id === id));
       // 无项目时 cwd 是 workspace 兜底目录——确保存在(不存在则 Pi 会话创建失败)
       if (!fs.existsSync(resolvedPath)) fs.mkdirSync(resolvedPath, { recursive: true });
 
@@ -751,7 +738,6 @@ export class AgentService {
             }
           }
           this.assertAcceptingWork();
-          if (fixedModes?.includes(UI_DESIGN_MODE_ID) && normalizePermissionMode(readCache(resumeSessionId)?.permissionMode ?? permissionMode) !== "readonly") ensureDesignerTemplates(resolvedPath);
           if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
           handoff();
           this.launchPrompt(existing.session, resumeSessionId, existing.chatId, message, existing, images, systemPayload, queuedDelivery);
@@ -772,21 +758,8 @@ export class AgentService {
         throw new Error(resumeSessionId ? "当前供应商没有可用模型，请在设置里配置" : "未配置 AI 模型，请在设置中配置 API");
       }
 
-      // 恢复会话时补全 isDesigner：tab 恢复不会带此标记，从持久化的 session 类型中读取
-      const modeIds = requestedModes ?? (resumeSessionId
-        ? fixedModes!
-        : [...new Set([...availableModes.filter(mode => mode.defaultEnabled).map(mode => mode.id), ...(isDesigner ? [UI_DESIGN_MODE_ID] : [])])]);
-
       // 新会话用临时 ID（task 工具绑定它），真实 sessionId 在 createPiSession 返回后更新
       const newSessionId = randomUUID();
-      writeCache(resumeSessionId ?? newSessionId, { collaborationModeIds: modeIds, ...(resumeSessionId?{collaborationModesLocked:true}:{}) });
-      let lastPromptWarning: string | undefined;
-      const getConversationSettings = () => {
-        const config = getConversationConfig();
-        if (config.warning && config.warning !== lastPromptWarning) broadcast("conversation:changed", config);
-        lastPromptWarning = config.warning;
-        return conversationPromptBlocks(readCache(resolveParentSessionId(resumeSessionId ?? newSessionId))?.collaborationModeIds ?? modeIds, config);
-      };
 
       // 前端权限模式 → 写入会话缓存：canUseTool 每次调用实时读 readCache(sessionId)。
       // 前端在发首条消息前切的模式写的是 __new_xxx 临时缓存，主进程的 sessionId 是 randomUUID，
@@ -858,7 +831,6 @@ export class AgentService {
                 store: this.store,
                 resumeSessionFile: info.path,
                 systemPrompt: this.buildSystemPrompt(resolvedPath),
-                getConversationSettings,
                 getMemoryReference: prompt => this.memory.reference(this.memoryContext(resumeSessionId, resolvedPath), prompt),
                 deliveryMode: "conversation",
                 extraTools,
@@ -887,7 +859,6 @@ export class AgentService {
             model: piModel ?? undefined,
             store: this.store,
             systemPrompt: this.buildSystemPrompt(resolvedPath),
-            getConversationSettings,
             getMemoryReference: prompt => this.memory.reference(this.memoryContext(newSessionId, resolvedPath), prompt),
             deliveryMode: "conversation",
             extraTools,
@@ -924,7 +895,7 @@ export class AgentService {
           // 会话缓存迁移：首条消息前 sendMessage 把权限模式/思考等级落盘在临时 key（newSessionId），
           // 而 canUseTool 解析到真实 sid 后、前端补写前读的是真实 key——这里同步迁移，消除竞态窗口
           const tmp = readCreationCache();
-          const migrate: Record<string, unknown> = {collaborationModeIds:modeIds,collaborationModesLocked:true};
+          const migrate: Record<string, unknown> = {};
           if (tmp?.permissionMode !== undefined) migrate.permissionMode = tmp.permissionMode;
           if (tmp?.thinkingLevel !== undefined) migrate.thinkingLevel = tmp.thinkingLevel;
           if (tmp?.memoryMode !== undefined) migrate.memoryMode = tmp.memoryMode;
@@ -952,13 +923,6 @@ export class AgentService {
           provider: session.model?.provider,
           currentModel: session.model?.id,
         };
-
-        if (modeIds.includes(UI_DESIGN_MODE_ID) && normalizePermissionMode(readCache(resumeSessionId ?? newSessionId)?.permissionMode ?? permissionMode) !== "readonly") {
-          if (resolvedPath) {
-            // 种子模板/品牌库播种（与委派 designer 子 Agent 的入口共用同一函数）
-            ensureDesignerTemplates(resolvedPath);
-          }
-        }
 
         this.registerChat(created);
         return created;
@@ -1060,10 +1024,9 @@ export class AgentService {
    *
    *  - busy 用 isSessionRunning 而不是裸 activePromptSessions.has：前者把 id 归一到 chat.sessionId，
    *    且会话已被回收时判空闲——残留登记配着已回收的会话会让界面永远卡住，正是本兜底要救的场景。
-   *  - 压缩计入 busy：手动压缩是空闲起跑，activePromptSessions 里没有它，而界面此刻是忙碌态
-   *    （compacting 事件置位）→ 不计入的话兜底会在压缩中途把界面误清成空闲，而「停止」按钮
-   *    正是取消长压缩的入口（SDK abort() 内含 abortCompaction）。SDK 的两条压缩路径都在 finally 里
-   *    复位 isCompacting，压缩挂死时点「停止」也能把 abort 传进去，不会变成新的卡死路径。
+   *  - 压缩计入 busy：自动压缩在回合收尾或下次请求前进行，界面由 compacting 事件置为忙碌态；
+   *    不计入的话兜底会在压缩中途把界面误清成空闲，而「停止」按钮仍可取消长压缩
+   *    （SDK abort() 内含 abortCompaction）。
    *  - sdkIdle 只用于日志/排查，不参与判定（它的取值语义见 SDK agent-session 的 isIdle：
    *    无运行中回合且无压缩）。 */
   getBusyState(sessionId: string): import("../../shared/agent-status").AgentBusyState {
@@ -1315,6 +1278,7 @@ export class AgentService {
         title: t.title || (t.task.split("\n")[0] ?? "").replace(/^##\s*任务[:：]\s*/, "").slice(0, 60),
         description: t.description,
         prompt: t.prompt,
+        waitingFor: r.taskWaits[i],
         status: r.taskStatuses[i] ?? ("pending" as TaskStatus),
       })),
     }));
@@ -1593,8 +1557,8 @@ export class AgentService {
         }
       }
       await this.sendMessage(
-        item.projectPath, item.prompt, sessionId, undefined, undefined, undefined, undefined, item.images,
-        undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, item,
+        item.projectPath, item.prompt, sessionId, undefined, undefined, undefined, item.images,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, item,
       );
       const nextChat = this.findActiveChat(sessionId);
       if (this.chatQueue.owns(sessionId, item) && (!nextChat || this.queuedPrompts.get(nextChat) !== item)) {
@@ -1680,9 +1644,9 @@ export class AgentService {
     return chat.chatId;
   }
 
-  /** 手动压缩上下文 */
-  async compact(sessionId: string, instructions?: string): Promise<void> {
-    return this.contextEditing.compact(sessionId, instructions);
+  /** 手动压缩上下文（详情面板按钮） */
+  async compact(sessionId: string): Promise<void> {
+    return this.contextEditing.compact(sessionId);
   }
 
   /** 切换思考级别 */
@@ -1715,7 +1679,7 @@ export class AgentService {
   /** 只读会话创建时不会连接 MCP；放宽后在下一条消息前重建会话工具集。 */
   sendScheduledMessage(projectPath: string, message: string, sessionId: string): Promise<{ chatId: string; sessionId: string }> {
     return this.sendMessage(projectPath, message, sessionId, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, true);
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, true);
   }
 
   scheduleWebToolRebuild(): void {

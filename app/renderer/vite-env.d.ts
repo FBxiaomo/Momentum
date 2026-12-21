@@ -85,6 +85,7 @@ interface DelegationProgressEvent {
   chatId?: string;
   delegationId: string;
   progress: {
+    waitingFor?: "capacity" | "dependency" | "conflict" | "model";
     index: number;
     agent: string;
     status: "pending" | "running" | "completed" | "failed" | "aborted";
@@ -107,6 +108,7 @@ interface DelegationSnapshotItem {
   chatId?: string;
   startedAt: number;
   tasks: Array<{
+    waitingFor?: DelegationProgressEvent["progress"]["waitingFor"];
     index: number;
     agent: string;
     task: string;
@@ -335,7 +337,7 @@ interface ElectronAPI {
     cancelFormAssist: (requestId: string) => Promise<void>;
     nativeAiModels: () => Promise<{ chat: Array<import("@shared/native-ai").ModelReference & { name: string }>; image: Array<import("@shared/native-ai").ModelReference & { name: string }> }>;
     runWorker: (projectPath: string, prompt: string) => Promise<{ runId: string }>;
-    sendMessage: (projectPath: string, message: string, opts?: { sessionId?: string | null; permissionMode?: string; model?: string; provider?: string; isDesigner?: boolean; collaborationModeIds?: string[]; memoryMode?: import("../shared/memory").MemoryMode; images?: Array<{ type: "image"; data: string; mimeType: string }>; thinkingLevel?: string; systemPayload?: { customType: string; content: string; display: boolean; details: Record<string, unknown> }; tabId?: string }) => Promise<{ chatId: string; sessionId: string }>;
+    sendMessage: (projectPath: string, message: string, opts?: { sessionId?: string | null; permissionMode?: string; model?: string; provider?: string; memoryMode?: import("../shared/memory").MemoryMode; images?: Array<{ type: "image"; data: string; mimeType: string }>; thinkingLevel?: string; systemPayload?: { customType: string; content: string; display: boolean; details: Record<string, unknown> }; tabId?: string }) => Promise<{ chatId: string; sessionId: string }>;
     steer: (sessionId: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>, tabId?: string) => Promise<void>;
     stopDelegation: (delegationId: string, taskIndex: number) => Promise<void>;
     getDelegations: (sessionId: string) => Promise<DelegationSnapshotItem[]>;
@@ -351,7 +353,7 @@ interface ElectronAPI {
     readChatQueue: (sessionId: string) => Promise<import("@shared/chat-message-queue").ChatQueueItem[]>;
     actOnChatQueue: (sessionId: string, id: string, action: import("@shared/chat-message-queue").ChatQueueAction) => Promise<import("@shared/chat-message-queue").ChatQueueDraft | boolean>;
     onChatQueue: (callback: (snapshot: import("@shared/chat-message-queue").ChatQueueSnapshot) => void) => () => void;
-    compact: (sessionId: string, instructions?: string) => Promise<void>;
+    compact: (sessionId: string) => Promise<void>;
     activate: (sessionId: string, projectPath: string) => Promise<string | null>;
     setThinkingLevel: (sessionId: string, level: string) => Promise<void>;
     cycleModel: (sessionId: string, direction?: "forward" | "backward") => Promise<void>;
@@ -414,7 +416,6 @@ interface ElectronAPI {
     onShellOutput: (callback: (data: ShellOutputEvent) => void) => () => void;
     onChatSession: (callback: (data: { chatId: string; sessionId: string; tabId?: string; projectPath?: string }) => void) => () => void;
     onSandboxPreparation: (callback: (data: { sessionId: string; tabId?: string; preparationId: string; state: "preparing" | "ready" | "failed" | "stopping" | "stopped"; error?: string }) => void) => () => void;
-    onContextSummarizing: (callback: (data: { chatId: string; sessionId?: string; type?: string }) => void) => () => void;
     onContextUsage: (callback: (data: { chatId: string; percentage: number | null; totalTokens: number; maxTokens: number }) => void) => () => void;
     onTaskStatus: (callback: (data: { taskId: string; status: string; projectPath: string }) => void) => () => void;
     onCommandsChanged: (callback: (data: { commands: Array<{ name: string; description: string; argumentHint: string; aliases?: string[] }> }) => void) => () => void;
@@ -606,6 +607,7 @@ interface ElectronAPI {
     openDir: () => Promise<void>;
   },
   issue: {
+    onChanged: (callback: (data: { projectPath: string }) => void) => () => void;
     list: (projectPath: string) => Promise<Array<{ id: string; title: string; module: string; status: "open" | "fixed"; createdAt: number }>>;
     add: (projectPath: string, title: string, module: string) => Promise<{ id: string; title: string; module: string; status: "open" | "fixed"; createdAt: number }>;
     setStatus: (projectPath: string, id: string, status: "open" | "fixed") => Promise<void>;
@@ -619,17 +621,17 @@ interface ElectronAPI {
   process: {
     detect: (projectPath: string) => Promise<Array<{ id: string; platform: string; label: string; run_command: string; cwd?: string; install_command?: string; url?: string }>>;
     saveRunJson: (projectPath: string, runnables: Array<{ id?: string; platform: string; label: string; run_command: string; cwd?: string; install_command?: string; url?: string }>) => Promise<void>;
-    start: (projectPath: string, commandId: string, port?: number) => Promise<void>;
-    stop: (commandId: string) => Promise<void>;
-    restart: (projectPath: string, commandId: string) => Promise<void>;
-    status: (commandId: string) => Promise<{ running: boolean; pid?: number; run_command?: string; output: string[]; ready?: boolean }>;
+    start: (projectPath: string, commandId: string, port?: number) => Promise<boolean>;
+    stop: (commandId: string, projectPath: string) => Promise<void>;
+    restart: (projectPath: string, commandId: string) => Promise<boolean>;
+    status: (commandId: string, projectPath?: string) => Promise<{ running: boolean; pid?: number; run_command?: string; output: string[]; ready?: boolean }>;
     askRepair: (projectPath: string, summary: string) => Promise<boolean>;
-    runningIds: () => Promise<string[]>;
+    runningIds: (projectPath?: string) => Promise<string[]>;
     checkPort: (port: number) => Promise<{ free: boolean; pid?: number; name?: string }>;
     killPort: (port: number) => Promise<boolean>;
-    onOutput: (callback: (data: { commandId: string; line: string; stream: string }) => void) => () => void;
-    onStatusChanged: (callback: (data: { commandId: string; running: boolean; ready?: boolean }) => void) => () => void;
-    onRunJsonChanged: (callback: () => void) => () => void;
+    onOutput: (callback: (data: { projectPath: string; commandId: string; line: string; stream: string }) => void) => () => void;
+    onStatusChanged: (callback: (data: { projectPath: string; commandId: string; running: boolean; ready?: boolean }) => void) => () => void;
+    onRunJsonChanged: (callback: (data: { projectPath: string }) => void) => () => void;
   };
   evaluator: {
     isEnabled: () => Promise<boolean>;
@@ -654,7 +656,7 @@ interface ElectronAPI {
     onChanged: (callback: (state: import("../shared/environment").EnvironmentState) => void) => () => void;
   };
   conv: {
-    list: (projectPath: string) => Promise<{ sessionId: string; title: string; createdAt: number; updatedAt: number; pinnedAt?: number; archivedAt?: number }[]>;
+    list: (projectPath: string, options?: { includePreview?: boolean }) => Promise<{ sessionId: string; title: string; createdAt: number; updatedAt: number; pinnedAt?: number; archivedAt?: number }[]>;
 	    listDesign: (projectPath: string) => Promise<{ sessionId: string; title: string; createdAt: number; updatedAt: number; pinnedAt?: number }[]>;
     get: (id: string, projectPath: string) => Promise<{ sessionId: string; title: string; createdAt: number; updatedAt: number; pinnedAt?: number } | null>;
     messages: (id: string, projectPath: string) => Promise<{ type: string; uuid: string; session_id: string; message: unknown; parent_tool_use_id: string | null; out_of_context?: boolean; image_stripped?: boolean }[]>;
@@ -698,7 +700,7 @@ interface ElectronAPI {
     move: (from: string, to: string) => Promise<string>;
   };
   sessionCache: {
-    read: (sessionId: string) => Promise<{ permissionMode: string; model?: string; provider?: string; thinkingLevel?: string; collaborationModeIds?: string[]; contextUsage: number | null; updatedAt: number } | null>;
+    read: (sessionId: string) => Promise<{ permissionMode: string; model?: string; provider?: string; thinkingLevel?: string; contextUsage: number | null; updatedAt: number } | null>;
     write: (sessionId: string, data: Record<string, unknown>) => Promise<void>;
     delete: (sessionId: string) => Promise<void>;
   };
@@ -717,7 +719,7 @@ interface ElectronAPI {
       manageSkillEnabled?: boolean;
       memory?: import("../shared/memory").MemorySettings;
       importExternalSkills?: boolean;
-      availableModels?: string[]; contextThreshold?: number; autoCompactAtThreshold?: boolean;
+      availableModels?: string[];
       chatThinkingLevel?: string;
       chatPermissionMode?: "standard" | "auto-review" | "full";
       sandboxDisabled?: boolean;
@@ -727,6 +729,7 @@ interface ElectronAPI {
       chatWidth?: "compact" | "wide";
       performanceMode?: import("@shared/performance-profile").PerformanceMode;
       glowEffect?: import("../shared/glow-effect").GlowEffect;
+      labsNewUi?: boolean;
       notificationTurnComplete?: import("../shared/notifications").NotificationTurnMode;
       notificationPermission?: boolean;
       notificationQuestion?: boolean;
@@ -775,23 +778,6 @@ interface ElectronAPI {
     /** 消耗一次手动重置（不可逆；调用前界面必须先二次确认） */
     codexConsumeReset: (creditId?: string) => Promise<import("@shared/codex-quota").ConsumeResetResult>;
     onAuthEvent: (callback: (data: import("@shared/provider-auth").ProviderAuthEventMessage) => void) => () => void;
-  };
-  agentTemplates: {
-    list: () => Promise<{ id: string; name: string; description: string; prompt: string; agentType: string; revision?: string }[]>;
-    create: (input: { name: string; description: string; prompt: string; agentType?: string }) => Promise<{ id: string; name: string; description: string; prompt: string; agentType: string; revision?: string }>;
-    update: (id: string, input: { name?: string; description?: string; prompt?: string; agentType?: string }, revision?: string) => Promise<{ id: string; name: string; description: string; prompt: string; agentType: string; revision?: string }>;
-    delete: (id: string, revision?: string) => Promise<void>;
-    restore: (id: string, revision?: string) => Promise<{ id: string; name: string; description: string; prompt: string; agentType: string; revision?: string }>;
-  };
-  conversation: {
-    get: () => Promise<import("@shared/collaboration").ConversationConfig>;
-    saveMain: (input: import("@shared/collaboration").MainChatProfile, revision?: string) => Promise<import("@shared/collaboration").ConversationConfig>;
-    restoreMain: (revision?: string) => Promise<import("@shared/collaboration").ConversationConfig>;
-    saveMode: (input: Omit<import("@shared/collaboration").CollaborationMode, "id" | "builtin"> & { id?: string }) => Promise<import("@shared/collaboration").ConversationConfig>;
-    deleteMode: (id: string, revision?: string) => Promise<import("@shared/collaboration").ConversationConfig>;
-    restoreMode: (id: string, revision?: string) => Promise<import("@shared/collaboration").ConversationConfig>;
-    onChanged: (callback: (config: import("@shared/collaboration").ConversationConfig) => void) => () => void;
-    getModes: (sessionId: string, legacyDesigner?: boolean, created?:boolean) => Promise<string[]>;
   };
   app: {
     getVersion: () => Promise<string>;

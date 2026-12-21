@@ -204,7 +204,7 @@ describe("RemoteTerminalService", () => {
     connection.socket.close();
   });
 
-  it("压缩状态事件随会话下发（载荷缺 sessionId 会被订阅过滤丢弃）", async () => {
+  it("上下文用量事件随会话下发（载荷缺 sessionId 会被订阅过滤丢弃）", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-terminal-"));
     const service = new RemoteTerminalService(vi.fn(), { port: 0, pairedFile: path.join(dir, "paired.json") });
     service.on("error", () => {});
@@ -212,7 +212,7 @@ describe("RemoteTerminalService", () => {
 
     const offer = await service.createPairingOffer();
     const connection = await connectPhone(service, offer);
-    // 先发一条带 sessionId 的命令登记会话订阅（对应手机进会话后的首次命令），再推压缩事件
+    // 先发一条带 sessionId 的命令登记会话订阅（对应手机进会话后的首次命令），再推会话事件
     await sendCommand(connection, 1, {
       version: 1,
       sentAt: Date.now(),
@@ -225,14 +225,14 @@ describe("RemoteTerminalService", () => {
 
     service.forwardAppEvent({
       sequence: 7,
-      channel: "agent:context-summarizing",
-      data: { chatId: "chat-1", sessionId: "session-1", type: "compact" },
+      channel: "agent:context-usage",
+      data: { chatId: "chat-1", sessionId: "session-1", percentage: 42, totalTokens: 42, maxTokens: 100 },
       emittedAt: Date.now(),
     });
     const envelope = await receiveEvent(connection);
     expect(envelope.kind).toBe("event");
-    expect(envelope.payload.channel).toBe("agent:context-summarizing");
-    expect(envelope.payload.data).toMatchObject({ chatId: "chat-1", sessionId: "session-1", type: "compact" });
+    expect(envelope.payload.channel).toBe("agent:context-usage");
+    expect(envelope.payload.data).toMatchObject({ chatId: "chat-1", sessionId: "session-1", percentage: 42 });
     connection.socket.close();
   });
 

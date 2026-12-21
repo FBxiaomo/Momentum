@@ -11,9 +11,7 @@ describe("unified execution templates", () => {
     const file = path.join(root, "system-prompts.json"); fs.writeFileSync(file, "{broken");
     const templates = await import("./agent-templates");
     expect(templates.seedDefaults()).toContain("初始化未完成");
-    const manager = await import("./system-prompt-manager");
-    expect(manager.getConversationConfig().warning).toContain("合法 JSON");
-    expect(manager.getConversationConfig().main.nickname).toBe("xMo");
+    expect(templates.getTemplate("default-builder")?.prompt).toContain("Builder");
     expect(fs.readFileSync(file, "utf8")).toBe("{broken");
   });
   it("resolves exact historical IDs before aliases and never treats prototype names as aliases", async () => {
@@ -64,14 +62,13 @@ describe("unified execution templates", () => {
     expect(() => templates.updateTemplate(before.id, { prompt: "STALE" }, before.revision)).toThrow("其他窗口");
     expect(templates.getTemplate(before.id)?.prompt).toBe("NEW_RULES");
   });
-  it("custom templates retain IDs on edit and use the same config as the main profile", async () => {
-    const templates = await import("./agent-templates"); const manager = await import("./system-prompt-manager");
+  it("custom templates retain IDs on edit and are listed without a synthetic main-chat entry", async () => {
+    const templates = await import("./agent-templates");
     const custom = templates.createTemplate({ name: "测试员", description: "Desc", prompt: "RULES", agentType: "builder" });
     expect(custom.agentType).toBe("builder");
-    manager.saveMainChat({ ...manager.getConversationConfig().main, nickname: "Mori" });
     expect(templates.updateTemplate(custom.id, { name: "新名称" }, custom.revision).id).toBe(custom.id);
-    expect(manager.getConversationConfig().main.nickname).toBe("Mori");
-    expect(templates.listTemplates().find(item => item.id === "mint")?.name).toBe("Mori");
+    expect(templates.listTemplates().some(item => item.id === "mint")).toBe(false);
+    expect(templates.listTemplates().find(item => item.id === custom.id)?.name).toBe("新名称");
     templates.deleteTemplate(custom.id); expect(templates.getTemplate(custom.id)).toBeUndefined();
   });
 });

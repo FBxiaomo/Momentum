@@ -232,6 +232,8 @@ export class PromptBridgeController {
         metrics,
         priority: systemPayload ? 1 : 0,
         reconnectOnDisconnect: !!chat && (!systemPayload || isContinuation),
+        chatReply: chat && (!systemPayload || isContinuation)
+          ? { sessionId: session.sessionId, retried: false } : undefined,
         signal: promptAbortSignal,
         update: (state: import("../request-scheduler").RecoveryUpdate) => emitEvent({
           type: "retry_state", sessionId, retryPhase: state.finished ? "end" : "start",

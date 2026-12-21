@@ -28,3 +28,15 @@ it("writes failed for a formal task whose selected template has been removed", a
   expect(mocks.create).not.toHaveBeenCalled();
  }finally{resetRegistry();fs.rmSync(cwd,{recursive:true,force:true});}
 });
+
+it("reports five admitted and four queued for nine scoped durable tasks", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "agent-batch-"));
+  try {
+    const onComplete = vi.fn();
+    const tool = await createTaskTool({ cwd, agentDir: cwd, store: {} as never, parentSessionId: "fixture", onComplete });
+    const tasks = Array.from({ length: 9 }, (_, i) => ({ description: "skin " + i, writePaths: ["skin-" + i] }));
+    const ack = await tool.execute("batch", { agent: "removed-template", concurrency: 5, tasks }, undefined, undefined, {} as never);
+    expect(ack.details).toMatchObject({ taskCount: 9, waitingCount: 4, completionEvidence: false });
+    await vi.waitFor(() => expect(onComplete).toHaveBeenCalledOnce());
+  } finally { resetRegistry(); fs.rmSync(cwd, { recursive: true, force: true }); }
+});

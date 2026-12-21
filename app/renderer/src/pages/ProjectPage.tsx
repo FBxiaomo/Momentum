@@ -1,6 +1,7 @@
 import { subscribeChatStream } from "../lib/chat-stream";
 import { MlinApprovalNotice } from "../components/mlin/MlinLocalActivity";
 import { ProjectDock, type ProjectDockHandle } from "../components/ProjectDock";
+import { ActivityCenter } from "../components/ActivityCenter";
 import { ProjectFileContext, ProjectHtmlContext, openStandaloneFile } from "../components/project-file-context";
 import { DialogCloseButton } from "../components/ui/DialogCloseButton";
 import { RoundedIcon } from "../components/ui/RoundedIcon";
@@ -20,7 +21,6 @@ import { isImagePath } from "@shared/image-files";
 import { confirmDialog } from "../components/ui/ConfirmDialog";
 import { Modal } from "../components/ui/Modal";
 import { toast } from "../components/ui/Toast";
-import { useProcessStore } from "../stores/process-store";
 import { useMountedEditors } from "../lib/use-mounted-editors";
 import { useTabStore } from "../stores/tab-store";
 import { sessionListActions } from "../stores/session-list-actions";
@@ -206,8 +206,8 @@ export function ProjectPage(): JSX.Element {
     const incoming = panes.find(pane => pane.dataset.workspaceTab === activeTabId);
     const outgoing = panes.find(pane => pane.dataset.workspaceTab === previous.id);
     if (!incoming) return;
-    // A removed tab's replacement may take over its exact index.
-    return animateSharedAxis({ viewport, incoming, outgoing, direction: activeTabIndex >= previous.index ? 1 : -1 });
+    // 面板都有不透明表面，交叉淡入会让两侧气泡/卡片重影；只保留方向位移并让新页盖住旧页
+    return animateSharedAxis({ viewport, incoming, outgoing, direction: activeTabIndex >= previous.index ? 1 : -1, crossfade: false });
   }, [activeTabId, activeTabIndex, projectExists]);
   const openTab = useTabStore((s) => s.openTab);
   // 图片查看器挂在这一层（全局唯一）：文件树与聊天里的图片入口都要能打开它，
@@ -373,23 +373,9 @@ export function ProjectPage(): JSX.Element {
     }
   }, [activeTabId]);
 
-  // 任务完成后重新检测项目的启动配置。
-  useEffect(() => {
-    if (!projectPath) return;
-    return window.electronAPI.agent.onTaskStatus(({ status, projectPath: eventPath }) => {
-      if (status === "done" && (!eventPath || eventPath === projectPath)) {
-        void useProcessStore.getState().detect(projectPath);
-      }
-    });
-  }, [projectPath]);
-
-  // 项目切换时检测可运行程序（开启软件/打开项目自动检测）
-  useEffect(() => {
-    if (projectPath) useProcessStore.getState().detect(projectPath);
-  }, [projectPath]);
-
   const toolsAvailable = !!projectId && projectId === loadedProject && projectExists && !!projectPath;
   const showTools = toolsAvailable && !mlinTabActive && !squadActive;
+
   const handleHtml = useCallback((html: string) => dock.current?.preview(html), []);
   const handleFileClick = useCallback((path: string, name: string) => {
     if (!toolsAvailable || !dock.current) return openStandaloneFile(path, name);
@@ -422,6 +408,8 @@ export function ProjectPage(): JSX.Element {
   const handleSessionClick = useCallback(
     (sessionId: string) => {
       if (sessionId !== activeSessionId) setDockOpen(false);
+      // Activate immediately. The title is cosmetic and can arrive after transcript restore.
+      useTabStore.getState().openSession(sessionId, undefined, projectId, projectPath || getWorkspaceDir());
       setActiveSessionId(sessionId);
       const seq = ++clickSeqRef.current;
       // 先取标题再打开(openSession 统一:关闭空 tab + 激活/新建),避免"对话"占位
@@ -720,12 +708,15 @@ export function ProjectPage(): JSX.Element {
     }
   }, [navigate]);
 
-  const dockTrigger = showTools && (
-    <button type="button" className="project-dock-trigger no-drag w-8 h-8" aria-expanded={dockOpen}
-      aria-controls="project-dock" aria-label={uiText("dock.title")} title={uiText("dock.title")}
-      onClick={() => setDockOpen(value => !value)}>
-      <RoundedIcon name="dock" size={17} />
-    </button>
+  const projectActions = showTools && (
+    <>
+      <ActivityCenter key={projectPath} projectPath={projectPath} projectName={projectName} />
+      <button type="button" className="project-dock-trigger no-drag w-8 h-8" aria-expanded={dockOpen}
+        aria-controls="project-dock" aria-label={uiText("dock.title")} title={uiText("dock.title")}
+        onClick={() => setDockOpen(value => !value)}>
+        <RoundedIcon name="dock" size={17} />
+      </button>
+    </>
   );
 
   const renderTabContent = () => {
@@ -747,7 +738,7 @@ export function ProjectPage(): JSX.Element {
               <div key={tab.id} className="md-workspace-pane absolute inset-0 flex flex-col" data-workspace-tab={tab.id} inert={!isActive} aria-hidden={!isActive}>
                 {tab.isMlin && isActive && <><MlinApprovalNotice /><SquadNotice /></>}
                 <div className="relative flex-1 min-h-0"><WorkspaceChatPanel
-                  historyAction={isActive ? dockTrigger : undefined}
+                  historyAction={isActive ? projectActions : undefined}
                   active={isActive} isMlinChat={!!tab.isMlin} mlinPopout={!!tab.isMlin} mlinName={mlinStatus?.config.name}
                   projectPath={tab.projectPath ?? projectPath}
                   projectId={tab.isMlin ? undefined : (tab.projectId ?? projectId)}
@@ -755,7 +746,6 @@ export function ProjectPage(): JSX.Element {
                   deferSandboxPrewarm={tab.isMlin ? false : deferSandboxPrewarm}
                   sessionId={tab.sessionId}
                   tabId={tab.id}
-                  isDesigner={tab.isDesigner}
                   onSessionCreated={(sid) => {
                     if (tab.isMlin) {
                       useTabStore.getState().updateTab(tab.id, { sessionId: sid, title: mlinStatus?.config.name || "Mlin" });
@@ -787,8 +777,8 @@ export function ProjectPage(): JSX.Element {
           if (tab.type === "file") {
             return (
               <div key={tab.id} className="md-workspace-pane absolute inset-0" data-workspace-tab={tab.id} inert={!isActive} aria-hidden={!isActive}>
-                {isActive && dockTrigger && <div className="flex h-10 items-center justify-end pr-[18px]">{dockTrigger}</div>}
-                <div className={isActive && dockTrigger ? "absolute inset-x-0 bottom-0 top-10" : "absolute inset-0"}>
+                {isActive && projectActions && <div className="flex h-10 items-center justify-end gap-0.5 pr-[18px]">{projectActions}</div>}
+                <div className={isActive && projectActions ? "absolute inset-x-0 bottom-0 top-10" : "absolute inset-0"}>
                 {/* 编辑器 chunk 加载期间留白（不是空态提示）：首次打开文件才有一次几十 ms 的空白 */}
                 <React.Suspense fallback={<div className="absolute inset-0" />}>
                   {mountedEditors.has(tab.id) && <EditorPanel filePath={tab.filePath} fileName={tab.title} />}
@@ -815,7 +805,6 @@ export function ProjectPage(): JSX.Element {
       onDrop={handleShellDrop}
     >
       <Sidebar
-        projectPath={projectPath}
         projectId={projectId!}
         mlinStatus={mlinStatus}
         mlinActive={mlinTabActive}

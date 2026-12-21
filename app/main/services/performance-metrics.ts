@@ -12,7 +12,7 @@ const codes = [
   "REVIEW_PARSE_ERROR", "REVIEW_UNAVAILABLE", "SHELL_SYNTAX_ERROR", "PROCESS_SPAWN_FAILED",
   "PROCESS_EXIT_NONZERO", "PROCESS_TIMEOUT", "PROCESS_ABORTED", "POWERSHELL_ERROR",
   "SANDBOX_PREPARE_FAILED", "EDIT_MATCH_FAILED", "MODEL_RATE_LIMIT", "MODEL_REQUEST_TIMEOUT",
-  "MODEL_REQUEST_FAILED", "MODEL_REQUEST_ABORTED", "TOOL_EXECUTION_FAILED",
+  "MODEL_REQUEST_FAILED", "MODEL_EMPTY_REPLY", "MODEL_REQUEST_ABORTED", "TOOL_EXECUTION_FAILED",
 ] as const;
 export type MetricErrorCode = typeof codes[number];
 export const elapsed = (start: number) => performance.now() - start;
@@ -21,6 +21,7 @@ export const opaqueId = (id: string) => createHash("sha256").update(id).digest("
 export function modelError(error: unknown, aborted = false, status?: number): MetricErrorCode {
   const code = classifyApiError(error).code;
   if (aborted || code === "stopped") return "MODEL_REQUEST_ABORTED";
+  if (code === "empty_reply") return "MODEL_EMPTY_REPLY";
   if (status === 429 || code === "rate_limit") return "MODEL_RATE_LIMIT";
   if (status === 408 || code === "timeout") return "MODEL_REQUEST_TIMEOUT";
   return "MODEL_REQUEST_FAILED";
@@ -97,7 +98,7 @@ export async function measureSandbox<T>(target: ToolMetrics | undefined, run: ()
 
 const fields = {
   model_attempt_metrics: ["attempt", "connectMs", "sendStartMs", "bodySentMs", "wireHeadersMs", "headersMs", "requestBytes", "uncompressedBytes",
-    "firstTokenMs", "maxIdleMs", "totalMs", "httpStatus"],
+    "firstTokenMs", "maxIdleMs", "totalMs", "httpStatus", "outputTokens", "reasoningTokens"],
   model_request_metrics: ["queueMs", "contextBuildMs", "memoryLoadMs", "firstTokenMs", "generationMs", "tokensPerSecond",
     "inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens", "retryCount", "contextWindow",
     "foldedImages", "foldedToolResults", "toolBytesSaved"],

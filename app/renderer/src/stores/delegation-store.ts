@@ -27,6 +27,8 @@ export interface ShellTaskInfo {
   sessionId?: string;
 }
 
+interface TaskExecution { status: string; durationMs: number }
+
 interface DelegationState {
   /** 运行中的子 Agent 任务列表 */
   agentTasks: RunningTaskInfo[];
@@ -34,14 +36,14 @@ interface DelegationState {
   shellTasks: ShellTaskInfo[];
   /** delegationId:index → 子会话 jsonl 路径(委派进度回填,查看 Agent 过程弹层定位) */
   sessionFiles: Record<string, string>;
-  /** taskId → 委派实时执行状态(TaskPanel 行实时视图;终态移除) */
-  taskExecutions: Record<string, { status: string; durationMs: number }>;
+  /** task.json 的 id 只在项目内唯一。 */
+  taskExecutions: Record<string, Record<string, TaskExecution>>;
   /** 活跃顺序:谁先出现谁在左,后出现的自动排右边(消失时移除) */
   order: IndicatorKey[];
   setAgentTasks: (tasks: RunningTaskInfo[]) => void;
   setShellTasks: (tasks: ShellTaskInfo[]) => void;
   setSessionFile: (delegationId: string, index: number, sessionFile: string) => void;
-  setTaskExecution: (taskId: string, exec: { status: string; durationMs: number }) => void;
+  setTaskExecution: (projectPath: string, taskId: string, exec: TaskExecution) => void;
   reset: () => void;
 }
 
@@ -80,14 +82,17 @@ export const useDelegationStore = create<DelegationState>((set) => ({
       }
       return { sessionFiles: files };
     }),
-  setTaskExecution: (taskId, exec) =>
+  setTaskExecution: (projectPath, taskId, exec) =>
     set((s) => {
       const next = { ...s.taskExecutions };
+      const project = { ...next[projectPath] };
       if (exec.status === "running") {
-        next[taskId] = exec;
+        project[taskId] = exec;
       } else {
-        delete next[taskId]; // 终态:task.json 已回写,由刷新驱动显示
+        delete project[taskId];
       }
+      if (Object.keys(project).length) next[projectPath] = project;
+      else delete next[projectPath];
       return { taskExecutions: next };
     }),
   reset: () => set({ agentTasks: [], shellTasks: [], sessionFiles: {}, taskExecutions: {}, order: [] }),

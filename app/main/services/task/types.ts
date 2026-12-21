@@ -42,6 +42,7 @@ export interface StructuredSubagentOutput {
 
 /** 子 Agent 进度（简化版） */
 export interface AgentProgress {
+  waitingFor?: "capacity" | "dependency" | "conflict" | "model";
   index: number;
   id: string;
   agent: string;
@@ -80,6 +81,7 @@ export interface AgentProgress {
 
 /** 任务项 */
 export interface TaskItem {
+  writePaths?: string[];
   dependsOn?: string[];
   name?: string;
   agent?: string;
@@ -158,6 +160,7 @@ export interface DelegationRecord {
   taskStopSources: (TaskStopSource | undefined)[];
   /** 每任务状态(executor 进度回写;AgentBar 列表按此过滤运行中的任务) */
   taskStatuses: TaskStatus[];
+  taskWaits: AgentProgress["waitingFor"][];
   /** 每任务当前工具(executor progress 实时回写;运行中实时状态,jsonl 不落盘时唯一可靠信息) */
   taskCurrentTools: (string | undefined)[];
   /** 每任务已调工具数(executor progress 实时回写) */

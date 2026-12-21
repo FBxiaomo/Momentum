@@ -102,8 +102,15 @@
 .md-shared-axis-viewport { position: relative; }
 .md-shared-axis-viewport[data-axis-moving] { overflow: clip; }
 [data-axis-incoming] { z-index: 1; }
+/* 不透明切页：入场面板自带底色，盖住旧页避免内容叠影 */
+.md-workspace-pane[data-axis-incoming] { background: var(--color-content); }
 .md-workspace-pane[aria-hidden="true"]:not([data-axis-outgoing]) { visibility: hidden; }
 .md-workspace-pane[aria-hidden="true"] { pointer-events: none; }
+/* 切页位移期间停用聊天顶部 backdrop 采样：面板移动时逐帧重算背景模糊会闪烁并拖慢帧率 */
+.md-shared-axis-viewport[data-axis-moving] .chat-workspace > .chat-top-blur-mask::before,
+.md-shared-axis-viewport[data-axis-moving] .chat-workspace > .chat-top-blur-mask::after {
+  backdrop-filter: none !important;
+}
 
 /* 折叠面板：展开走 Default Spatial 弹簧 + Default Effects 淡入，收起走快速退场曲线 */
 .md-fold {

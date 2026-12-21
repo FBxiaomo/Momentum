@@ -1,7 +1,6 @@
-import { getPromptDefaults } from "./system-prompt-manager";
 import { vi } from "vitest";
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => "/tmp" } }));
-const MINT_SYSTEM_PROMPT = getPromptDefaults().main.rules;
+const MINT_SYSTEM_PROMPT = "";
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

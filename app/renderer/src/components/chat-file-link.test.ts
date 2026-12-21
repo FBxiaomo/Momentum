@@ -58,6 +58,20 @@ it.each([
   expect(preview).toHaveBeenCalledWith(path, "fixture", line);
 });
 
+it("passes external HTML links from saved delivery lists through without opening an internal preview", async () => {
+  const path = "D:/其他文件/想法/UI动画/Encre/语音胶囊/index.html";
+  const text = "交付文件：\n- [index.html](" + path + ")";
+  openChatFileLink.mockResolvedValueOnce({ kind: "opened" });
+  await act(async () => root.render(createElement(Message, { text })));
+  const anchor = container.querySelector<HTMLAnchorElement>("a.chat-file-link")!;
+  expect(openChatFileLink).not.toHaveBeenCalled();
+  await act(async () => anchor.click());
+  expect(openChatFileLink).toHaveBeenCalledOnce();
+  expect(openChatFileLink).toHaveBeenCalledWith(project, path);
+  expect(preview).not.toHaveBeenCalled();
+  expect(toast).not.toHaveBeenCalled();
+});
+
 it("keeps web destinations on the external link path and leaves standalone Markdown unchanged", async () => {
   await act(async () => root.render(createElement(Message, { text: "[website](https://example.test/path#L42)" })));
   const anchor = container.querySelector<HTMLAnchorElement>("a")!;

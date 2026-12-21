@@ -21,7 +21,7 @@ import { bundledWindowsToolchain } from "./services/windows-toolchain";
 import { checkpointDir, interruptedTasks } from "./services/task/checkpoint";
 import { getPiSessionDir } from "./services/pi-session-dir";
 import { undoRecordedChanges, getTurnFileChangeDetails, listTurnFileChanges } from "./services/turn-file-changes";
-import { chatDelivery, openChatFileLink } from "./services/chat-delivery";
+import { chatDelivery, handleChatFileClick } from "./services/chat-delivery";
 import { isSafeSessionId } from "../shared/session-id";
 import { saveCreationProjectAssets } from "./services/project-design";
 import { parseNativeAiSettings } from "../shared/native-ai";
@@ -65,15 +65,6 @@ import { getWindowProjectId, isProjectOpenInAnotherWindow, isWorkspaceWindow, li
 import { detectGit } from "./utils/git-detector";
 import { detectNode } from "./utils/node-detector";
 import { detectCodegraph } from "./utils/codegraph-detector";
-import {
-  listTemplates,
-  createTemplate,
-  updateTemplate,
-  deleteTemplate,
-  restoreTemplate,
-} from "./services/agent-templates";
-import { getConversationConfig, saveMainChat, restoreMainChat, saveCollaborationMode, deleteCollaborationMode, restoreCollaborationMode } from "./services/system-prompt-manager";
-import { UI_DESIGN_MODE_ID } from "../shared/collaboration";
 import {
   scanSkills,
   readSkill,
@@ -122,7 +113,7 @@ import {
   unarchiveSession,
   setLiveSessionLookup,
 } from "./services/session-service";
-import { readCache, writeCache, writeClientCache, deleteCache } from "./services/session-cache";
+import { readCache, writeClientCache, deleteCache } from "./services/session-cache";
 import { listIssues, addIssue, setStatus, updateIssue, deleteIssue } from "./services/issue-service";
 import { getPins, setPins } from "./services/pin-service";
 import type { IssueStatus } from "./services/issue-service";
@@ -501,7 +492,8 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   ipcMain.handle("file:openChatFileLink", (event, payload: unknown) => {
     const input = expectPayload(chatFileQuery, payload);
     const root = chatWorkspaceRoot(event, input.project);
-    return root ? openChatFileLink(root, input.path, fileService, shell) : null;
+    if (!root) return null;
+    return handleChatFileClick(root, input.path, fileService, shell);
   });
   ipcMain.handle("file:readTree", guard(z.object({ dirPath: pathString }).loose(), async (data) =>
     fileService.readTree(projectRootContaining(data.dirPath) ?? "", data.dirPath)));
@@ -613,12 +605,12 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   ipcMain.handle("agent:setModel", (_e, { sessionId, model, provider }) => {
     return agentService.setModel(sessionId, model, provider);
   });
-  ipcMain.handle("agent:sendMessage", async (event, { projectPath, message, sessionId, permissionMode, model, provider, isDesigner, images, thinkingLevel, systemPayload, tabId, collaborationModeIds, memoryMode }) => {
+  ipcMain.handle("agent:sendMessage", async (event, { projectPath, message, sessionId, permissionMode, model, provider, images, thinkingLevel, systemPayload, tabId, memoryMode }) => {
     bindPiExtensionWindow(projectPath, event.sender.id);
     try {
       const draftKey = typeof tabId === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(tabId) ? windowsDraftKey(event.sender.id, tabId) : undefined;
       const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-      const result = await agentService.sendMessage(projectPath, message, sessionId ?? null, permissionMode, window, provider && model ? { provider, model } : model, isDesigner, images, thinkingLevel, systemPayload, tabId, collaborationModeIds === undefined ? undefined : z.array(z.string()).parse(collaborationModeIds), memoryMode === undefined ? undefined : z.enum(["record", "use", "off"]).parse(memoryMode),creationSessionReady(projectService,projectPath,sessionId,systemPayload),draftKey, data => { if (!event.sender.isDestroyed()) event.sender.send("agent:sandbox-preparation", data); });
+      const result = await agentService.sendMessage(projectPath, message, sessionId ?? null, permissionMode, window, provider && model ? { provider, model } : model, images, thinkingLevel, systemPayload, tabId, memoryMode === undefined ? undefined : z.enum(["record", "use", "off"]).parse(memoryMode),creationSessionReady(projectService,projectPath,sessionId,systemPayload),draftKey, data => { if (!event.sender.isDestroyed()) event.sender.send("agent:sandbox-preparation", data); });
       if (!isHiddenMessage(systemPayload)) broadcast("agent:stream", {
         type: "user_message",
         sessionId: result.sessionId,
@@ -695,10 +687,10 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     }).parse(payload);
     return agentService.actOnQueuedMessage(sessionId, id, action);
   });
-  ipcMain.handle("agent:compact", async (_e, { sessionId, instructions }) => {
-    await agentService.compact(sessionId, instructions);
+  ipcMain.handle("agent:compact", async (_e, { sessionId }) => {
+    await agentService.compact(sessionId);
   });
-  // 按需激活会话（重启后未发过消息的会话不在主进程活跃列表，压缩前需先恢复）
+  // 按需激活会话（重启后未发过消息的会话不在主进程活跃列表，打开会话时需先恢复）
   ipcMain.handle("agent:activate", async (event, { sessionId, projectPath }) => {
     bindPiExtensionWindow(projectPath, event.sender.id);
     return agentService.activateSession(sessionId, projectPath);
@@ -742,35 +734,6 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   ipcMain.handle("agent:kill-session", (_e, { sessionId }) => {
     return agentService.killSession(sessionId);
   });
-
-  // agent-template:*
-  ipcMain.handle("agent-template:list", () => listTemplates());
-  ipcMain.handle("agent-template:create", (_e, { input }) => createTemplate(input));
-  ipcMain.handle("agent-template:update", (_e, { id, input, revision }) => updateTemplate(id, input, revision));
-  ipcMain.handle("agent-template:delete", (_e, { id, revision }) => { deleteTemplate(id, revision); });
-  ipcMain.handle("agent-template:restore", (_e, { id, revision }) => restoreTemplate(id, revision));
-  ipcMain.handle("conversation:config", () => getConversationConfig());
-  ipcMain.handle("conversation:modes", (_e, { sessionId, legacyDesigner, created }) => {
-    const saved = readCache(sessionId)?.collaborationModeIds;
-    if (saved !== undefined) {
-      if((created||!sessionId.startsWith("__new_"))&&!readCache(sessionId)?.collaborationModesLocked)writeCache(sessionId,{collaborationModesLocked:true});
-      return saved;
-    }
-    const draft=!created&&sessionId.startsWith("__new_");
-    const modes=legacyDesigner || getDesignSessionIds().includes(sessionId) ? [UI_DESIGN_MODE_ID]
-      : draft ? getConversationConfig().modes.filter(mode => mode.defaultEnabled).map(mode => mode.id) : [];
-    if(!draft)writeCache(sessionId,{collaborationModeIds:modes,collaborationModesLocked:true});
-    return modes;
-  });
-  const conversationChanged = (config: ReturnType<typeof getConversationConfig>) => {
-    broadcast("conversation:changed", config);
-    return config;
-  };
-  ipcMain.handle("conversation:save-main", (_e, { input, revision }) => conversationChanged(saveMainChat(input, revision)));
-  ipcMain.handle("conversation:restore-main", (_e, { revision } = {}) => conversationChanged(restoreMainChat(revision)));
-  ipcMain.handle("conversation:save-mode", (_e, { input }) => conversationChanged(saveCollaborationMode(input)));
-  ipcMain.handle("conversation:delete-mode", (_e, { id, revision }) => conversationChanged(deleteCollaborationMode(id, revision)));
-  ipcMain.handle("conversation:restore-mode", (_e, { id, revision }) => conversationChanged(restoreCollaborationMode(id, revision)));
 
   // skill:*
   ipcMain.handle("pi-extension:list", guard(z.object({ projectPath: pathString.optional() }).loose(), ({ projectPath }) => discoverAvailableExtensions({ projectPath })));
@@ -906,17 +869,18 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     assertProjectAvailable(projectPath);
     return startProcess(projectPath, commandId, port, assertProjectAvailable);
   });
-  ipcMain.handle("process:stop", (_e, { commandId }) => stopProcess(commandId));
+  ipcMain.handle("process:stop", (_e, { commandId, projectPath }) => stopProcess(commandId, projectPath));
   ipcMain.handle("process:restart", async (_e, { projectPath, commandId }) => {
     await waitForUserEnv();
     assertProjectAvailable(projectPath);
     return restartProcess(projectPath, commandId, assertProjectAvailable);
   });
-  ipcMain.handle("process:status", (_e, { commandId }) => getStatus(commandId));
-  ipcMain.handle("process:running-ids", () => getRunningIds());
+  ipcMain.handle("process:status", (_e, { commandId, projectPath }) => getStatus(commandId, projectPath));
+  ipcMain.handle("process:running-ids", (_e, args?: { projectPath?: string }) => getRunningIds(args?.projectPath));
   ipcMain.handle("process:checkPort", (_e, { port }) => checkPort(port));
   ipcMain.handle("process:killPort", (_e, { port }) => killPort(port));
-  ipcMain.handle("conv:list", (_e, { projectPath }) => listSessions(projectPath));
+  ipcMain.handle("conv:list", (_e, { projectPath, includePreview }) =>
+    listSessions(projectPath, { includePreview }));
   ipcMain.handle("conv:listDesign", (_e, { projectPath }) => listDesignSessions(projectPath));
   ipcMain.handle("conv:get", (_e, { id, projectPath }) => getSessionInfo(id, projectPath));
   ipcMain.handle("conv:design-sessions", () => getDesignSessionIds());

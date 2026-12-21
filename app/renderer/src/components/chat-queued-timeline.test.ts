@@ -236,14 +236,14 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
         else message("我先检查", 2);
         emit({ type: "turn_end", outcome: "cancelled" });
       });
-      expect(host.querySelector(".chat-live-identity")).toBeNull();
+      expect(host.querySelector(".chat-live-identity .mint-live")).toBeNull();
       expect(button().title).not.toBe(resumeLabel);
       if (initialSend) await act(async () => exit({ runId: chatId, code: 0 }));
       await act(async () => stopped());
       expect(button().title).toBe(resumeLabel);
       if (!withTool) expect(host.textContent).toContain("我先检查");
       if (withQueue) expect(host.textContent).not.toContain(uiText("ui.DroppedSteerNotice.discarded"));
-      const identity = host.querySelector(".msg-assistant-identity");
+      const identity = host.querySelector(".chat-live-identity .msg-assistant-identity");
       expect(identity).toBeTruthy();
       const sameButton = button();
       await type("draft");
@@ -351,9 +351,8 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
       expect(button().title).toBe(uiText("ui.AgentBar.stop"));
       expect(host.querySelectorAll(".msg-bubble-user")).toHaveLength(1);
       const oneReply = () => {
-        expect(host.querySelectorAll(".msg-assistant-identity")).toHaveLength(1);
-        expect(host.querySelector(".msg-assistant-identity")).toBe(identity);
-        expect(host.querySelector(".chat-live-identity")).toBeNull();
+        expect(host.querySelectorAll(".chat-live-identity")).toHaveLength(1);
+        expect(host.querySelector(".chat-live-identity .msg-assistant-identity")).toBe(identity);
         expect(host.querySelectorAll(".msg-bubble-user")).toHaveLength(1);
         expect(host.textContent).not.toContain(uiText("ui.DroppedSteerNotice.discarded"));
         expect(host.textContent).not.toContain("Queued before stop");

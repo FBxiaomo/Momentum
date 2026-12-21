@@ -314,9 +314,9 @@ export function systemMessage(
   return { customType: "system_message", content, display: true, details: { kind, ...extra } };
 }
 
-/** 摘要卡的可广播字段（实时展示用）——三处构造点共用这一份，避免只改两处造成字段漂移：
- *  ①event-bridge 的 compacted 事件（自动压缩）②agent-service 手动压缩的自建订阅 ③session-service
- *  从落盘 compaction 条目重建（走 systemMessage 同形结构，不用本函数）。
+/** 摘要卡的可广播字段（实时展示用）——两处构造点共用这一份，避免只改一处造成字段漂移：
+ *  ①event-bridge 的 compacted 事件（自动压缩）②session-service 从落盘 compaction 条目重建
+ *  （走 systemMessage 同形结构，不用本函数）。
  *  text 的文案来自 compactionSummaryNotice（单一来源）；摘要为空时 text 为 undefined（前端据此跳过建卡）。
  *  注意：这些字段**不发给模型**（模型从 compaction 记录读摘要），纯展示。 */
 export function compactionCardFields(summary: string | undefined): {

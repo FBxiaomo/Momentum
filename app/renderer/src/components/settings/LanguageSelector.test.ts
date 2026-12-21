@@ -7,9 +7,7 @@ const state = vi.hoisted(() => ({
   uiLanguage: "zh-CN",
   setUiLanguage: vi.fn(async () => {}),
   defaultProjectDir: "/projects",
-  contextThreshold: 75,
   setDefaultProjectDir: vi.fn(),
-  setContextThreshold: vi.fn(),
 }));
 vi.mock("../../stores/settings-store", () => ({
   useSettingsStore: (selector?: (value: typeof state) => unknown) => selector ? selector(state) : state,

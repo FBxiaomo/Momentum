@@ -46,6 +46,7 @@ export function createDelegation(
     taskAbortControllers,
     taskStopSources: tasks.map(() => undefined),
     taskStatuses: tasks.map(() => "pending" as const),
+    taskWaits: tasks.map(() => undefined),
     taskCurrentTools: tasks.map(() => undefined),
     taskToolCounts: tasks.map(() => 0),
     abort: (source) => {

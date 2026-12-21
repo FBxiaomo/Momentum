@@ -53,12 +53,12 @@ it.each([1,2,3,4])("starts fresh exactly once for recognized schema %s and leave
   db=new MemoryDatabase(f.file);expect(db.status().recordingStartedAt).toBe(epoch);expect(db.get(fresh.key)?.text).toBe("FRESH_VERIFIED_BODY");
  }finally{db?.close();fs.rmSync(f.root,{recursive:true,force:true});}
 });
-it.each([undefined,{version:2,rolesInJson:true,main:"BROKEN",modes:[],templates:[]},{version:2,rolesInJson:true,main:{},modes:[],templates:[null]},{version:2,rolesInJson:true,main:{},modes:[],templates:[{id:"custom"}]}])("refuses cleanup while a unique MD role has no valid JSON owner",config=>{
+it.each([undefined,{version:2,rolesInJson:true,main:"BROKEN",modes:[],templates:[]},{version:2,rolesInJson:true,main:{},modes:[],templates:[null]}])("cleans retired MD role sections without requiring a prompt config owner",config=>{
  const f=fixture();let db:MemoryDatabase|undefined;try{db=new MemoryDatabase(f.file);db.save({kind:"activity",text:"KEEP_OLD"},{confirmed:true,source:{type:"manual",ref:"old"}});fs.appendFileSync(path.join(f.directory,"MEMORY.md"),"\n## 规则\nCUSTOM_ONLY_COPY\n");if(config)fs.writeFileSync(path.join(f.home,"system-prompts-v2.json"),JSON.stringify(config));db.db.exec("PRAGMA user_version=4");db.close();db=undefined;
-  expect(()=>new MemoryDatabase(f.file)).toThrow("角色配置尚未确认");expect(fs.readFileSync(path.join(f.directory,"MEMORY.md"),"utf8")).toContain("CUSTOM_ONLY_COPY");const raw=new DatabaseSync(f.file);try{expect((raw.prepare("PRAGMA user_version").get() as any).user_version).toBe(4);expect((raw.prepare("SELECT count(*) n FROM memory").get() as any).n).toBe(1);}finally{raw.close();}
+  db=new MemoryDatabase(f.file);expect(db.status().recordingStartedAt).toBeTypeOf("number");expect(fs.readFileSync(path.join(f.directory,"MEMORY.md"),"utf8")).toBe(DOCUMENT_SEED);if(config)expect(fs.readFileSync(path.join(f.home,"system-prompts-v2.json"),"utf8")).toBe(JSON.stringify(config));
  }finally{db?.close();fs.rmSync(f.root,{recursive:true,force:true});}
 });
-it("accepts real v2 partial main overrides while preserving the role configuration",()=>{
+it("preserves legacy prompt config bytes during fresh initialization",()=>{
  const f=fixture();let db:MemoryDatabase|undefined;try{db=new MemoryDatabase(f.file);fs.writeFileSync(path.join(f.directory,"MEMORY.md"),"# MEMORY\n\n## 规则\nCUSTOM_RULE\n");roles(f.home);const config=fs.readFileSync(path.join(f.home,"system-prompts-v2.json"));db.db.exec("PRAGMA user_version=4");db.close();db=new MemoryDatabase(f.file);expect(db.status().recordingStartedAt).toBeTypeOf("number");expect(fs.readFileSync(path.join(f.home,"system-prompts-v2.json"))).toEqual(config);}finally{db?.close();fs.rmSync(f.root,{recursive:true,force:true});}
 });
 it("fails closed for missing fresh indexes and incomplete schema5 eligibility",()=>{

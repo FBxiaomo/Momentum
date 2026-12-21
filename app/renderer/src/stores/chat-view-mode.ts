@@ -3,9 +3,12 @@ import { useSyncExternalStore } from "react";
 export type ChatViewMode = "work" | "code";
 const key = "momentum.chat-view-mode";
 const changed = "momentum:chat-view-mode";
+// Work 视图暂时下线：保留偏好存储与各处 Work 显示分支，运行期统一按 Code 呈现。
+const WORK_VIEW_ENABLED = false;
 let temporaryMode: ChatViewMode | undefined;
 
 function readMode(): ChatViewMode {
+  if (!WORK_VIEW_ENABLED) return "code";
   if (temporaryMode) return temporaryMode;
   try { return window.localStorage.getItem(key) === "work" ? "work" : "code"; }
   catch { return "code"; }

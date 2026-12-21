@@ -141,7 +141,7 @@ export function OnboardingPage(): JSX.Element {
   }, [currentStep, piProbe]);
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="onboarding-page flex flex-col h-full">
       {/* Windows 自绘窗口按钮 + 顶部拖拽区（无 TabBar 的页面单独提供） */}
       <div className="relative h-[35px] shrink-0" style={{ WebkitAppRegion: "drag" } as React.CSSProperties}>
         <WindowControls />

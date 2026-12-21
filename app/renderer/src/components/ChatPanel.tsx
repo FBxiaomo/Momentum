@@ -23,7 +23,7 @@ import { uiText, useUiLocale, appText, appMessage } from "../lib/i18n";
 import { continuation, isHiddenMessage, readContinuationModelChange } from "../../../shared/continuation";
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, memo } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { createChatTailMotion, showTailButton } from "./chat-tail-motion";
+import { CHAT_FOLLOW_THRESHOLD_PX, chatBottomPadding, createChatTailMotion, showTailButton } from "./chat-tail-motion";
 import { motionAllowed, motionTiming } from "../lib/material-motion";
 import { AttachItem, ChatMessage, PendingUserBubble, displayCompactionSummary, newMsgBubbleEmergeOffset, newMsgBubbleState, piBlocksToEntries, mergeConsecutiveText, piEventToEntries, displayToolAction, applyNestedToolEvent, toolResultEntry, mapSessionMessages, modelChangeTarget, getMsgCopyText, acceptStreamEvent, claimEntryBubble, needsEditConfirm, rewindUnavailableReason, contextEditAction, retryStatusText, BUSY_PROBE_INTERVAL_MS, BUSY_PROBE_CLEAR_STREAK, stepBusyProbe, stopTarget, needsDeferredStop, shouldSteerSend, resolveSendSessionId } from "./chat-utils";
 import { confirmDialog } from "./ui/ConfirmDialog";
@@ -52,7 +52,6 @@ import { classifyApiError, type ErrorTone } from "../../../shared/api-errors";
 import { ChatInput, AttachPreview, type PermissionMode } from "./ChatInput";
 import { TodoStrip } from "./TodoStrip";
 import { SessionStatsPopup } from "./SessionStatsPopup";
-import { CompactionDialog } from "./CompactionDialog";
 import { getWorkspaceDir } from "../lib/getWorkspaceDir";
 import { extractDroppedDirectory } from "../lib/drop-directory";
 import { blocksToMarkdown, selectionToBlocks } from "../lib/selection-to-markdown";
@@ -70,9 +69,6 @@ import { CatStage } from "./mlin/cats/CatStage";
 import { MlinIdentity, useMlinIdentity } from "./mlin/cats/CatVisual";
 import { useActivityMotion } from "./activity-motion";
 import { MintAvatar } from "./MintAvatar";
-import { CollaborationModePicker } from "./CollaborationModePicker";
-import { useConversationConfig, useConversationStore } from "../stores/conversation-store";
-import { useCollaborationModes } from "../hooks/useCollaborationModes";
 import { ExecutionTimer } from "./ExecutionTimer";
 import type { StreamEntry } from "./StreamPanel";
 import { AssistantContent } from "./AssistantContent";
@@ -84,7 +80,10 @@ import { mergeContinuationText, createTimelineSelector, hasStreamingText, isStre
 import { UserMessageText } from "./UserMessageText";
 import { MessageEditComposer, type MessageEditOrigin } from "./MessageEditComposer";
 import { ImageRecoveryDialog } from "./ImageRecoveryDialog";
-import { IMAGE_PARTIAL_PATH_NOTE, IMAGE_PATH_ONLY_NOTE, encodeAttachedImages, pendingImageBase64Bytes, type ContextImageEntry } from "@shared/image-context";
+import { IMAGE_PARTIAL_PATH_NOTE, IMAGE_PATH_ONLY_NOTE, encodeAttachedImages, type ContextImageEntry } from "@shared/image-context";
+import { readSessionHistoryCache } from "../lib/session-history-cache";
+import { turnHasOutput, workingIndicatorLabel, workingIndicatorDetail } from "./chat-working-indicator";
+import { LiveStatusText } from "./LiveStatusText";
 
 
 interface ChatPanelProps {
@@ -100,8 +99,6 @@ interface ChatPanelProps {
   active?: boolean;
   deferSandboxPrewarm?: boolean;
   sessionId?: string;
-  /** 设计会话标记(tab 直传,避免多新 tab 反查错配导致用错 Mint-D/Mint 模板) */
-  isDesigner?: boolean;
   /** 所在 tab id(sendMessage 透传,onChatSession 回绑时精确锚定,防发送中切 tab/关 tab 错配) */
   tabId?: string;
   onSessionCreated?: (sessionId: string) => void;
@@ -241,9 +238,6 @@ function FlowErrorCardView({ card, onRetry, onRecoverImages, onDismiss }: {
 }
 
 
-/** 压缩弹窗「写交接提示词」:让 Mint 总结当前会话,输出可复制的交接内容(不压缩) */
-const HANDOFF_PROMPT = "请总结当前会话的全部内容，并写一份交接提示词（包含项目状态、已完成的工作、当前进度、遇到的问题、下一步计划），以便在新会话中继续工作。请直接输出交接提示词内容，使用用户所用的语言。";
-
 type PendingChatMessage = ChatQueueItem & { attaches?: AttachItem[]; submitting?: boolean };
 const EMPTY_QUEUE: PendingChatMessage[] = [];
 
@@ -300,7 +294,7 @@ export function WorkspaceChatPanel(props: ChatPanelProps): JSX.Element | null {
   return mounted ? <ChatPanel {...props} onIdleEvict={evict} restoringHistory={!!sessionId && evictedHistory.current === sessionId} /> : null;
 }
 
-export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, isDesigner, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onOpenInlineFile, onDropDirectory }: ChatPanelProps): JSX.Element {
+export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onOpenInlineFile, onDropDirectory }: ChatPanelProps): JSX.Element {
   const activeRef = useRef(active);
   activeRef.current = active;
   useEffect(() => {
@@ -418,11 +412,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   // 持久错误卡片(3.5):按锚定消息 id 分组,渲染在对应消息行下方
   const emptyErrorsRef = useRef<FlowErrorCard[]>([]);
   const sessionErrors = useChatStore((s) => s.errorsBySession[sid]) || emptyErrorsRef.current;
-  const [imageRecovery, setImageRecovery] = useState<({ mode: "retry"; card: FlowErrorCard; candidates: ContextImageEntry[]; currentImageCount: number } | { mode: "manage"; candidates: ContextImageEntry[] }) | null>(null);
-  const [contextImageBytes, setContextImageBytes] = useState(0);
-  const [contextImageWarnAt, setContextImageWarnAt] = useState(32 * 1024 * 1024);
-  /** 大图片提示是常驻条，用户手动关掉后本会话不再出现 */
-  const [imageWarnDismissed, setImageWarnDismissed] = useState(false);
+  const [imageRecovery, setImageRecovery] = useState<({ mode: "retry"; card: FlowErrorCard; candidates: ContextImageEntry[]; currentImageCount: number }) | null>(null);
   const errorsByAnchor = useMemo(() => {
     const m = new Map<number, FlowErrorCard[]>();
     for (const c of sessionErrors) {
@@ -483,15 +473,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const runStatusRevisionRef = useRef(0);
   const statusRevisionRef = useRef(0);
   const askStatusRevisionRef = useRef(0);
-  const ctxThresholdFiredRef = useRef(0); // 已按阈值触发过主动压缩（防止同轮重复触发）
-  // 压缩弹窗「下次回复完触发」:回复结束(agent:exit)后重置阈值防重 → 重新弹窗走同样流程
-  const rearmAfterExitRef = useRef(false);
-  // 待执行的压缩（回合中点了压缩——SDK 压缩需空闲，等 agent:exit 回合结束后执行）
-  const pendingCompactRef = useRef<{ instructions?: string; operationId: number; sessionId: string } | null>(null);
-  const compactOperationRef = useRef(0);
-  // 手动压缩标记(context-summarizing type=compact 已广播):compacting 事件据此区分
-  // 手动压缩 vs SDK 自动压缩(阈值/溢出)——自动压缩时给用户原因提示
-  const manualCompactingRef = useRef(false);
   // 当前输出段块(assistant 消息)id:Pi 每条输出段消息有独立 message_start/update/end
   // 生命周期(磁盘逐条落盘);块 piTs = 消息对象创建时间戳,通知按 ts 插到块之间
   // → UI 顺序 = jsonl 顺序(不依赖广播到达顺序)
@@ -568,8 +549,8 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       const el = bubbleRef.current;
       if (!el || !motionAllowed(el)) return;
       const m = motionTiming(el);
-      // 静止时气泡底边在卡片上方 12px;再下沉 12 + 卡片在输入容器内的偏移 + 气泡高 + 4,整颗藏到卡片后面
-      const wrap = inputWrapRef.current;
+      // 静止时气泡底边在卡片上方 12px;再下沉 12 + 卡片在底部悬浮区内的偏移 + 气泡高 + 4,整颗藏到卡片后面
+      const wrap = composerDockRef.current;
       const card = wrap?.querySelector<HTMLElement>(".input-card");
       const delta = wrap && card ? Math.max(0, card.getBoundingClientRect().top - wrap.getBoundingClientRect().top) : 0;
       const from = newMsgBubbleEmergeOffset(el.offsetHeight, delta);
@@ -598,7 +579,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const [attaches, setAttaches] = useState<AttachItem[]>([]);
   const [uploading, setUploading] = useState(0);
   const [hasDraft, setHasDraft] = useState(false);
-  const pendingImageBytes = useMemo(() => attaches.reduce((total, attachment) => total + pendingImageBase64Bytes(attachment.dataUrl), 0), [attaches]);
+
   // 点附件缩略图看原图：与聊天文件链接、文件树图片共用同一个查看器（状态在 viewer-store，查看器挂在 ProjectPage）
   const openViewer = useCallback((src: string, name: string, source?: HTMLElement) => useViewerStore.getState().openImage(src, name, source), []);
   const [sentAttachment, setSentAttachment] = useState<{ file: AttachItem; sid: string }>();
@@ -653,8 +634,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const pendingThinkingLevelRef = useRef<string | null>(null);
   // 手动切换时所在的会话 id:null = 会话创建前的选择(属"即将创建的新会话",不被新会话重置覆盖)
   const manualThinkingSidRef = useRef<string | null>(null);
-  const conversationConfig = useConversationConfig();
-  const collaboration = useCollaborationModes(sid, isDesigner, {created:Boolean(existingSid)||!sid.startsWith("__new_"),blocked:pendingFirstTurnRef.current});
   const [leavingStartCard, setLeavingStartCard] = useState(false);
   // 首条消息发送:输入卡片从居中平滑下移到底部(FLIP + WAAPI)。
   // Measure the input card itself: the draft-only mode row disappears in this layout change.
@@ -846,8 +825,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     }
   }, [permissionMode, tabId]);
   const [showStats, setShowStats] = useState(false);
-  // 压缩确认弹层：auto=阈值自动触发 / manual=统计弹窗按钮
-  const [compactDialog, setCompactDialog] = useState<{ source: "auto" | "manual"; threshold?: number } | null>(null);
   /** 按当前模型支持档位自适应后落到界面（避免选中值不在选项里 → 显示英文原名） */
   /** 按模型支持档位自适应后落到界面（避免选中值不在选项里 → 显示英文原名）。
    *  list 可显式传入本次查询到的档位——不传时用 thinkingLevelsRef（它滞后一帧：
@@ -908,6 +885,8 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const pendingAsk = useAskStore((s) => Object.values(s.asks).find((a) => a.sessionId === sid)) || null;
   // 按会话读压缩状态(须在 sidRef 声明后——useStatusStore selector 渲染期执行)
   const compacting = useStatusStore((s) => s.bySession[sidRef.current]?.compacting ?? false);
+  const statusSignals = useStatusStore((s) => s.bySession[sidRef.current]?.signals);
+  const labsNewUi = useSettingsStore((s) => s.labsNewUi);
   // 防御性兜底:临时 sid → 真实 sessionId 的常规迁移已由 onChatSession(698 行)同步完成,
   // 此处仅防 prop 直变(existingSid 从 undefined 一步到位)的遗漏场景,正常路径恒不命中
   useEffect(() => {
@@ -968,6 +947,22 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   }, [busy,sid,messages]);
 
   const hasMessages = messages.length > 0 || pendingQueue.length > 0;
+  // 底部悬浮输入区的高度实时测量：会话内容底部留白 = 输入区高度 + 渐隐过渡高度
+  const composerDockRef = useRef<HTMLDivElement>(null);
+  const [composerHeight, setComposerHeight] = useState(0);
+  useLayoutEffect(() => {
+    const el = composerDockRef.current;
+    if (!el) return;
+    const measure = (entry?: ResizeObserverEntry) => {
+      const height = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect.height ??
+        (el.getBoundingClientRect().height || el.offsetHeight);
+      setComposerHeight(prev => Math.abs(prev - height) < 0.5 ? prev : height);
+    };
+    measure();
+    const observer = new ResizeObserver(entries => measure(entries[entries.length - 1]));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const syncTailButton = useCallback(() => {
     const el = containerRef.current;
     if (!el || !el.clientHeight) return;
@@ -1028,7 +1023,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       return;
     }
     const el=containerRef.current; if(!el)return;
-    if (el.scrollHeight-el.scrollTop-el.clientHeight<8) {
+    if (el.scrollHeight-el.scrollTop-el.clientHeight<=CHAT_FOLLOW_THRESHOLD_PX) {
       autoScrollRef.current=true; acknowledgeTail();
     } else detachReader();
   }, [acknowledgeTail,detachReader,syncTailButton]);
@@ -1093,7 +1088,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   }, [messages]);
   const expandedTurns = useProcessDisclosure(state => state.expanded);
   const toggleProcess = useProcessDisclosure(state => state.toggle);
-  const executionBusy = (busy || stoppedRef.current) && !manualCompactingRef.current;
+  const executionBusy = busy || stoppedRef.current;
   const selectPresentation = useMemo(createPresentationSelector, [sid]);
   const { turnTimings, turnPresentations, finalAnswerEntries, deliveries } = useMemo(() => selectPresentation(messages, executionBusy, resumingTurnId), [selectPresentation, messages, executionBusy, resumingTurnId]);
   // A cancelled/failed run stops its identity clock before the busy flag settles.
@@ -1105,28 +1100,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const workHistory = useMemo(() => workView ? workTurnStatus(messages,turnTimings,finalAnswerEntries,legacyFinals) : undefined,
     [workView,messages,turnTimings,finalAnswerEntries,legacyFinals]);
   const hasLiveReply = busy && hasStreamingText(messages[streamIndex]);
-  // An ask can be restored before the tab's busy flag. Reuse an existing heading if present.
-  const restoredAskHasIdentity=!!pendingAsk && !busy && (()=>{
-    for(let i=messages.length-1;i>=0;i--){
-      const m=messages[i]!;
-      if(m.role==="user" && (!m.customType || m.details?.startsExecution===true))break;
-      if(m.role==="ai" && (turnPresentations.get(i)?.first===i || (!turnPresentations.has(i) && !!m.entries?.length && startsMessageIdentity(messages,i)))) return true;
-    }
-    return false;
-  })();
-  const needsLiveIdentity=!isMlinChat && !sessionLoading && !stoppedRef.current && (busy || !!pendingAsk) && !restoredAskHasIdentity &&
-    activeTurnFirst===undefined;
-  // Only the most recent visible assistant owns the session animation, including its closing pose.
-  const motionRow = useMemo(() => {
-    if (!active || isMlinChat || needsLiveIdentity) return;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i]!;
-      if (m.role === "user" && !m.customType) break;
-      if (m.role !== "ai" || m.customType) continue;
-      if (turnPresentations.has(i)) return turnPresentations.get(i)!.first;
-      if (m.entries?.length && startsMessageIdentity(messages, i)) return i;
-    }
-  }, [active, isMlinChat, needsLiveIdentity, messages, turnPresentations]);
   const workShellTasks = useDelegationStore(state => workView ? state.shellTasks : undefined);
   const workHumanActions = useMemo(() => workShellTasks?.length ? activeWorkHumanActions(messages,workShellTasks,sid) : undefined,
     [messages,workShellTasks,sid]);
@@ -1168,6 +1141,14 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   }, [messages]);
   const writingAtTail = hasLiveReply && !isMlinChat && !pendingAsk && !liveProcess && streamIndex === messages.length - 1;
   const showExecutionRunway = !isMlinChat && lastUserIndex >= 0 && (busy || Boolean(liveProcess));
+  const turnOutput = useMemo(() => turnHasOutput(messages) || hasLiveReply || Boolean(liveProcess), [messages, hasLiveReply, liveProcess]);
+  const workingLabel = useMemo(() => workingIndicatorLabel({
+    busy, stopped: stoppedRef.current, compacting, hasOutput: turnOutput, signals: statusSignals,
+    labsNewUi, waitingUser: Boolean(pendingAsk),
+  }), [busy, compacting, turnOutput, statusSignals, labsNewUi, pendingAsk]);
+  const workingDetail = useMemo(() => labsNewUi && workingLabel
+    ? workingIndicatorDetail({ signals: statusSignals })
+    : "", [labsNewUi, workingLabel, statusSignals]);
   // 动态计算给模型输出预留的剩余空间：目标阅读区（可视区 65%）减去当前轮次已占高度，输出填满后自然归 0
   const updateRunwayHeight = useCallback(() => {
     const el = scrollEl;
@@ -1209,10 +1190,11 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const hasScrollMessages=messages.length>0;
   useLayoutEffect(()=>{
     if(!scrollEl)return;
+    refreshTail();
     const observer=new ResizeObserver(refreshTail);
     for(const el of [scrollEl,contentRef.current,tailRef.current,runwayRef.current]) if(el)observer.observe(el);
     return ()=>observer.disconnect();
-  },[scrollEl,refreshTail,hasScrollMessages,pendingQueue.length > 0]);
+  },[scrollEl,refreshTail,hasScrollMessages,pendingQueue.length > 0,composerHeight]);
   // 仅从当前屏幕上的执行态延续公开内容。重新打开的历史记录沿用折叠偏好。
   const visibleRun = useRef<{ sid: string; first: number; key: string } | undefined>(undefined);
   useLayoutEffect(() => {
@@ -1489,21 +1471,53 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     });
   }, []);
 
-  const handleCompactFailure = useCallback((sessionId: string, operationId: number, error: unknown) => {
-    console.error("[ChatPanel] 压缩上下文失败:", error);
-    if (sidRef.current !== sessionId || compactOperationRef.current !== operationId) return;
-    const compacting = useStatusStore.getState().bySession[sessionId]?.compacting ?? false;
-    useStatusStore.getState().popSignal(sessionId, "compact");
-    if (compacting || !busyRef.current) manualCompactingRef.current = false;
-    if (compacting) {
+  // ── 详情面板手动压缩（自动压缩仍独立运行） ──────────────
+  const manualCompactingRef = useRef(false);
+  const pendingManualCompactRef = useRef<string | null>(null);
+
+  const handleManualCompactFailure = useCallback((sessionId: string, error: unknown) => {
+    console.error("[ChatPanel] 手动压缩上下文失败:", error);
+    manualCompactingRef.current = false;
+    pendingManualCompactRef.current = null;
+    if (sidRef.current !== sessionId) return;
+    const compactingNow = useStatusStore.getState().bySession[sessionId]?.compacting ?? false;
+    if (compactingNow) {
+      useStatusStore.getState().setCompacting(sessionId, false);
+      useStatusStore.getState().popSignal(sessionId, "compact");
       busyRef.current = false;
       setBusy(false);
-      useStatusStore.getState().setCompacting(sessionId, false);
+      useTabStore.getState().setSessionRunning(sessionId, false);
     }
     const message = uiText("ui.ChatPanel.compactionFailed", { v0: appMessage(error instanceof Error ? error.message : String(error)) });
     useStatusStore.getState().pushSignal(sessionId, "error", message, 8000);
-    if (sidRef.current === sessionId) showFlowError("system", message);
+    showFlowError("system", message);
   }, [showFlowError]);
+
+  const runManualCompact = useCallback(async (sessionId: string) => {
+    manualCompactingRef.current = true;
+    try {
+      if (!currentChatRef.current) {
+        const cid = await window.electronAPI.agent.activate(sessionId, projectPath);
+        if (sidRef.current !== sessionId) { manualCompactingRef.current = false; return; }
+        if (cid) { currentChatRef.current = cid; setCurrentRunId(cid); }
+      }
+      await window.electronAPI.agent.compact(sessionId);
+    } catch (error) {
+      handleManualCompactFailure(sessionId, error);
+    }
+  }, [projectPath, handleManualCompactFailure]);
+
+  const handleManualCompact = useCallback(() => {
+    setShowStats(false);
+    const sessionId = sidRef.current;
+    if (useStatusStore.getState().bySession[sessionId]?.compacting || manualCompactingRef.current) return;
+    if (busyRef.current) {
+      pendingManualCompactRef.current = sessionId;
+      useStatusStore.getState().pushSignal(sessionId, "compact", uiText("ui.ChatPanel.contextWillCompactAfterTheCurrentTurn"));
+      return;
+    }
+    void runManualCompact(sessionId);
+  }, [runManualCompact]);
 
   // ── 子 Agent 委派进度卡片 ─────────────────────────
   // 多委派并存：按 delegationId 索引（此前是单对象 state——新委派直接覆盖旧卡片，
@@ -1620,6 +1634,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
         title: data.progress.description || (data.progress.task.split("\n")[0] ?? "").replace(/^##\s*任务[:：]\s*/, "").slice(0, 60),
         detail: data.progress.prompt,
         status: data.progress.status,
+        waitingFor: data.progress.waitingFor,
       };
       // 新委派(首次或 delegationId 变化):捕获触发委派的消息 id
       // (最后一条 AI 消息,含 task 工具调用),卡片固定附着在该消息下方;
@@ -1664,8 +1679,8 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
         useStatusStore.getState().popSignal(sidRef.current, "agent");
       }
       // taskId 关联:委派实时状态写 delegation-store(TaskPanel 行实时视图)
-      if (data.progress.taskId) {
-        useDelegationStore.getState().setTaskExecution(data.progress.taskId, {
+      if (projectPath && !isMlinChat && data.progress.taskId) {
+        useDelegationStore.getState().setTaskExecution(projectPath, data.progress.taskId, {
           status: data.progress.status,
           durationMs: data.progress.durationMs,
         });
@@ -1677,7 +1692,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       setDelegations(delegationsRef.current);
     });
     return unsub;
-  }, []);
+  }, [projectPath, isMlinChat]);
 
   // 委派/shell 状态订阅已移至 App.tsx 全局常驻(所有 tab 关闭时也要保持 store 新鲜);
   // 此处组件直接读 useDelegationStore 按会话过滤显示
@@ -1761,6 +1776,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
           title: t.description || t.title,
           detail: t.prompt,
           status: t.status,
+          waitingFor: t.waitingFor,
         })),
         finished: false,
         startedAt: d.startedAt || Date.now(),
@@ -1865,6 +1881,16 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     setSessionLoading(true);
     setHistoryFailed(false);
     const projectDir = projectPath || getWorkspaceDir();
+    // An evicted tab must revalidate from disk. A stale prefetch must not turn
+    // an empty or newly-reset session into a false successful restore.
+    const cachedRows = restoringHistory ? undefined : readSessionHistoryCache(existingSid, projectDir);
+    if (cachedRows) {
+      const mapped = mapSessionMessages(cachedRows, true);
+      if (mapped.length || !restoringHistory) {
+        useChatStore.getState().loadSession(existingSid, mapped, true);
+        setSessionLoading(false);
+      }
+    }
     const loadHistory = async (attempt: number): Promise<void> => {
       try {
         const msgs = await window.electronAPI.conv.messages(existingSid, projectDir);
@@ -2061,7 +2087,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       // 各自 ts 插到块之间,UI 顺序 = jsonl 落盘顺序(不依赖广播到达顺序)
       const handleBlocks = (blocks: Array<{ type: string; text?: string; name?: string; id?: string; input?: Record<string, unknown>; content?: unknown; thinking?: string; phase?: "commentary" | "final_answer" }>, frameTs: number) => {
         const rawEntries = piBlocksToEntries(blocks);
-        if (rawEntries.length === 0) return;
+        if (rawEntries.length === 0 && !event.details?.emptyReply) return;
         if (activeRef.current) sampleChatPaint(sidRef.current);
         const tail = rawEntries.at(-1);
         const activity = event.activity ?? (tail?.kind === "thinking" ? "thinking" : tail?.kind === "text" ? "text" : undefined);
@@ -2104,7 +2130,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       // Pi 新 assistant turn 开始 → 重置输出段块状态
       // (turn_start 不创建消息——磁盘上无空消息;首个内容帧才创建块)
       if (event.type === "turn_start") {
-        manualCompactingRef.current = false;
         useStatusStore.getState().popSignal(sidRef.current, "outcome");
         // 重试退避等待结束(新一次尝试真跑起来了) → 清重试态:退避窗口已过,
         // 留着会让「正在重试 1/3（约 2 秒后）」挂到本次尝试结束(甚至重试成功后)
@@ -2114,8 +2139,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
         useStatusStore.getState().pushSignal(sidRef.current, "request", uiText("ui.ChatPanel.waitingForModel"));
         latestAiIdRef.current = 0;
         steeringRef.current = false;
-        // 不在此关闭压缩弹窗:turn_start 在回合内每个工具批次都会发,Mint 输出中触发弹窗会被
-        // 下一批次秒关(一闪即逝)。关闭逻辑在 sendText(用户真实发起新消息)处
       }
       // message_start = 新输出段消息(磁盘逐条 assistant)开始:下个内容帧创建新块;
       // 非流式消息(message_start 携带完整内容)直接渲染
@@ -2131,7 +2154,10 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
         handleBlocks(event.blocks, event.timestamp ?? Date.now());
         // 回合完整消息（message_end，partial=false）携带 usage → 挂到本回合 AI 消息
         if (!event.partial && latestAiIdRef.current) {
-          useChatStore.getState().setMessageUsage(sidRef.current, latestAiIdRef.current, event.usage, { durationMs: event.durationMs, provider: event.provider, model: event.model, stopReason: event.stopReason });
+          useChatStore.getState().setMessageUsage(sidRef.current, latestAiIdRef.current, event.usage, {
+            durationMs: event.durationMs, provider: event.provider, model: event.model, stopReason: event.stopReason,
+            ...(event.details?.emptyReply ? { emptyReply: true } : {}),
+          });
         }
       }
       // entry_appended — 条目 id 回填(气泡 ↔ 会话条目 id 贯通):
@@ -2206,22 +2232,23 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
           useChatStore.getState().replaceAiEntriesById(sidRef.current, target.id, merged);
         }
       }
-      // compaction UI — compacting 事件 = SDK compaction_start = 压缩真实开始（显示蒙版）
-      // 手动/自动统一在此显示：手动路径的 type=compact 只标记来源,不预显示
+      // 自动压缩在后台进行：只更新轻量状态，不打断输入、不弹确认。
       if (event.type === "compacting") {
         useTabStore.getState().setSessionRunning(sidRef.current, true);
-        busyRef.current = true; // 同步 busyRef(doCompact/steer 按它判断;压缩期间再点压缩应拦截)
+        busyRef.current = true;
         useStatusStore.getState().setCompacting(sidRef.current, true);
-        useStatusStore.getState().pushSignal(sidRef.current, "compact",
-          manualCompactingRef.current ? uiText("ui.ChatPanel.compactingSession") : uiText("ui.ChatPanel.contextNeedsCompactionCompacting"));
+        useStatusStore.getState().pushSignal(sidRef.current, "compact", uiText("ui.ChatPanel.contextNeedsCompactionCompacting"));
       }
-      // compaction_finished = 压缩完成；压缩蒙版由 applyPiRunStatus 清理。
-      // 手动压缩需恢复 busy，自动压缩仍属于正在执行的回合。
+      // 自动压缩属于正在执行的回合，结束不改变 busy；手动压缩空闲起跑，结束需恢复空闲。
       if (event.type === "compaction_finished") {
-        // Automatic compaction belongs to an active prompt; its end is not the end of that prompt.
-        if (manualCompactingRef.current) setBusy(false);
-        manualCompactingRef.current = false;
-        // 压缩后 Pi 重发的帧是摘要内容 → 作为新输出段块处理
+        if (manualCompactingRef.current) {
+          manualCompactingRef.current = false;
+          busyRef.current = false;
+          setBusy(false);
+          useStatusStore.getState().setCompacting(sidRef.current, false);
+          useStatusStore.getState().popSignal(sidRef.current, "compact");
+          useTabStore.getState().setSessionRunning(sidRef.current, false);
+        }
         latestAiIdRef.current = 0;
       }
       // error — 回合级错误(agent_error / stopReason=error):回合已结束 → 清 busy
@@ -2241,6 +2268,10 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
         // 主进程有的路径已把 AbortError 归一化为「已停止」；按分类结果判定，
         // 否则英文原文被改写后反而会出现一张「已停止」错误卡。
         const info = classifyApiError(event.message);
+        // Its inline receipt resumes from the tool results. The generic error
+        // card would offer to resend the entire original request.
+        if (info.code === "empty_reply" && useChatStore.getState().messagesBySession[sidRef.current]
+          ?.some(row => row.id === latestAiIdRef.current && row.emptyReply)) return;
         if (info.code !== "stopped") {
           useStatusStore.getState().pushSignal(sidRef.current, "error", info.message, 8000);
           showFlowError(event.operation === "compaction" ? "system" : "round", info.message, { tone: info.tone, ...(info.hint ? { hint: info.hint } : {}), ...(event.operation !== "compaction" && info.kind ? { errorKind: info.kind } : {}) });
@@ -2323,13 +2354,11 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       useStatusStore.getState().popSignal(sidRef.current, "dialog");
       useStatusStore.getState().popSignalsByPrefix(sidRef.current, "tool:");
       onActivity?.();
-      if (rearmAfterExitRef.current) { rearmAfterExitRef.current = false; ctxThresholdFiredRef.current = 0; }
-      // 回合中点了压缩 → 回合已结束（空闲），现在执行待压压缩
-      const pend = pendingCompactRef.current;
-      if (pend) {
-        pendingCompactRef.current = null;
-        useStatusStore.getState().pushSignal(sidRef.current, "compact", uiText("ui.ChatPanel.turnFinishedCompactingContext"));
-        window.electronAPI.agent.compact(pend.sessionId, pend.instructions || undefined).catch(error => handleCompactFailure(pend.sessionId, pend.operationId, error));
+      // 回合中点了详情面板的压缩按钮 → 等本回合结束后再执行，避免空闲压缩竞态。
+      const pendingManual = pendingManualCompactRef.current;
+      if (pendingManual) {
+        pendingManualCompactRef.current = null;
+        void runManualCompact(pendingManual);
       }
     });
     let sandboxStatusRevision = 0;
@@ -2387,8 +2416,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
         if (sandboxSessionStatusRef.current?.sessionId === realSid) {
           useStatusStore.getState().pushSignal(realSid, "sandbox-session", uiText(sandboxSessionStatusRef.current.state === "preparing" ? "ui.ChatPanel.preparingSandbox" : "ui.ChatPanel.finishingSandbox"));
         }
-        // 会话切换重置阈值防重标记(组件实例复用,不重置会残留上个会话的 threshold → 新会话不弹窗)
-        ctxThresholdFiredRef.current = 0;
         // 新会话创建前的等级选择(sid 为空时写不进缓存)→ 现在补写持久化
         if (pendingThinkingLevelRef.current) {
           window.electronAPI.sessionCache.write(realSid, { thinkingLevel: pendingThinkingLevelRef.current }).catch(() => {});
@@ -2459,31 +2486,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       }
       setPermissionMode(mode);
     });
-    // Manual compaction lifecycle — filter by chatId
-    const unsubCtxSum = window.electronAPI.agent.onContextSummarizing(({ chatId: ctxChatId, type }: { chatId: string; type?: string }) => {
-      if (!currentChatRef.current) return;
-      if (ctxChatId !== currentChatRef.current) return;
-      if (type === "done") {
-        // 压缩结束兜底:清除压缩蒙版(compacted 可能因中止不广播),
-        // 并恢复 busy(压缩置位后此处兜底清——防 compacted 未达时残留)
-        useStatusStore.getState().setCompacting(sidRef.current, false);
-        useStatusStore.getState().popSignal(sidRef.current, "compact");
-        useTabStore.getState().setSessionRunning(sidRef.current, false);
-        busyRef.current = false;
-        manualCompactingRef.current = false;
-        // 压缩完成 = 新周期,重置阈值防重标记——不依赖 pct<55 兜底
-        // (压缩失败/跳过/弹窗关闭等残留都会导致 ref 卡在 threshold,75% 后不再弹窗)
-        ctxThresholdFiredRef.current = 0;
-        return;
-      }
-      if (type === "compact") {
-        // 手动压缩:仅标记手动来源(compacting 事件据此区分文案);
-        // 不预显示蒙版——显示跟随 SDK compaction_start(compacting 事件),
-        // SDK 未真正开始压缩(如 abort 挂起)则不显示,避免误导用户
-        manualCompactingRef.current = true;
-        return;
-      }
-    });
     const unsubCtxUsage = window.electronAPI.agent.onContextUsage(({ chatId: ctxChatId, percentage, maxTokens }) => {
       if (!currentChatRef.current) return;
       if (ctxChatId !== currentChatRef.current) return;
@@ -2494,31 +2496,9 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       if (sidRef.current && !sidRef.current.startsWith("__new_")) {
         window.electronAPI.sessionCache.write(sidRef.current, { contextUsage: pct }).catch(() => {});
       }
-      // 主动压缩：使用率达到设置阈值就弹窗询问（不直接压缩——用户可跳过或带命令压缩）。
-      // 回合中(busy)不弹——SDK 压缩需会话空闲,输出中点击会导致 abort 后压缩竞态失败;
-      // 回合结束的强制上报(成功/错误路径)会再次触发此判断,届时空闲自然弹窗
-      const { contextThreshold, autoCompactAtThreshold } = useSettingsStore.getState();
-      const threshold = contextThreshold || 75;
-      const sid = sidRef.current;
-      const st = useStatusStore.getState().bySession[sid];
-      const runningNow = useTabStore.getState().runningSessions.has(sid);
-      if (
-        pct != null &&
-        !autoCompactAtThreshold && pct >= threshold &&
-        !runningNow &&
-        !st?.compacting &&
-        ctxThresholdFiredRef.current !== threshold &&
-        currentChatRef.current
-      ) {
-        ctxThresholdFiredRef.current = threshold;
-        console.log(`[ChatPanel] ctx ${pct}% ≥ ${threshold}% → 弹窗询问压缩`);
-        setCompactDialog({ source: "auto", threshold });
-      }
-      // 使用率显著回落（压缩完成）后允许再次触发
-      if (pct === null || (pct != null && pct < threshold - Math.min(20, threshold / 2))) ctxThresholdFiredRef.current = 0;
     });
     return () => {
-      sandboxSubscribed = false; unsub(); unsubExit(); unsubSid(); unsubClosed?.(); unsubSandbox(); unsubModel(); unsubLevel(); unsubPermission(); unsubCtxSum(); unsubCtxUsage();
+      sandboxSubscribed = false; unsub(); unsubExit(); unsubSid(); unsubClosed?.(); unsubSandbox(); unsubModel(); unsubLevel(); unsubPermission(); unsubCtxUsage();
       // 仅清理临时会话或已空闲会话的运行态标记；若会话仍在主进程后台执行，不得卸载时误标为已停止
       if (sidRef.current && (sidRef.current.startsWith("__new_") || !busyRef.current)) {
         useTabStore.getState().setSessionRunning(sidRef.current, false);
@@ -2527,17 +2507,13 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     };
   }, []);
 
-  // Compacting timeout — 120s safety net:压缩状态异常(summarization 调用挂起)时恢复界面。
-  // 只恢复显示,不中断 SDK 压缩(压缩可能仍在后台,完成后 compacted 事件会清状态)
+  // 自动压缩状态兜底：只静默复位显示，不打断后台压缩，也不向用户弹错误。
   useEffect(() => {
     if (!compacting) return;
     const timer = setTimeout(() => {
       useStatusStore.getState().setCompacting(sidRef.current, false);
       useStatusStore.getState().popSignal(sidRef.current, "compact");
-      const msg = uiText("ui.ChatPanel.compactionStatusWasInconsistentTheInterfaceHas");
-      useStatusStore.getState().pushSignal(sidRef.current, "error", msg, 8000);
-      showFlowError("system", msg);
-      console.error("[ChatPanel] compaction timed out after 120s");
+      console.warn("[ChatPanel] compaction status timed out after 120s");
     }, 120_000);
     return () => clearTimeout(timer);
   }, [compacting]);
@@ -2747,7 +2723,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   }, [projectPath]);
 
   const dismissTurnPrompts = useCallback((sessionId: string) => {
-    setCompactDialog(null);
     for (const [id, ask] of Object.entries(useAskStore.getState().asks)) {
       if (ask.sessionId === sessionId) {
         window.electronAPI.agent.respondAsk(id, null);
@@ -2775,9 +2750,8 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       resolveReady,
     };
     pendingSendRef.current = pendingSend;
+    pendingManualCompactRef.current = null;
     if (!useStatusStore.getState().bySession[sidRef.current]?.compacting) useStatusStore.getState().popSignal(sidRef.current, "compact");
-    pendingCompactRef.current = null;
-    compactOperationRef.current++;
     runStatusRevisionRef.current++;
     statusRevisionRef.current++;
     if (!busyRef.current) applyPiRunStatus(sidRef.current, { type: "turn_start" });
@@ -2794,7 +2768,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       if (resume) while (permissionChangePendingRef.current) await permissionChangePendingRef.current;
       await sessionHydrationRef.current;
       await memoryHydration.current;
-      const collaborationModeIds = sendSessionId ? undefined : await collaboration.getIds();
       const switched = await (pendingModel.current ?? modelChange);
       if (resume && (switched === false || sidRef.current !== sendSessionId || !activeRef.current || pendingSend.stopRequested)) {
         throw new Error("Continuation cancelled before dispatch");
@@ -2811,7 +2784,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       const mode = window.electronAPI.platform === "win32" ? permissionModeRef.current : permissionMode;
       if (resume && awaitingModel.current?.sessionId === sendSessionId) awaitingModel.current = null;
       const systemPayload = resume ? { ...continuation, details: { ...continuation.details, ...resume } } : undefined;
-      const result = await window.electronAPI.agent.sendMessage(effectivePath, agentText, { systemPayload, sessionId: sendSessionId, permissionMode: mode ?? "standard", collaborationModeIds, memoryMode: memoryModeRef.current, images: images.length > 0 ? images : undefined, thinkingLevel: overrides.thinkingLevel, model: overrides.model, provider: overrides.provider, tabId });
+      const result = await window.electronAPI.agent.sendMessage(effectivePath, agentText, { systemPayload, sessionId: sendSessionId, permissionMode: mode ?? "standard", memoryMode: memoryModeRef.current, images: images.length > 0 ? images : undefined, thinkingLevel: overrides.thinkingLevel, model: overrides.model, provider: overrides.provider, tabId });
       pendingSend.resolvedSessionId = result.sessionId;
       if (!sendSessionId && result.sessionId) {
         onFirstSendReceipt?.(result.sessionId);
@@ -2854,7 +2827,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
         clearPiRunSignals(sendSessionId);
         useStatusStore.getState().popSignal(sendSessionId, "request");
         useStatusStore.getState().popSignal(sendSessionId, "stopping");
-      } else collaboration.cancelCreation();
+      }
       pendingFirstTurnRef.current = false; busyRef.current = false; setBusy(false); currentChatRef.current = null;
       if (resume && (pendingSend.stopRequested || !activeRef.current)) return;
       const errText = uiText("ui.ChatPanel.sendFailedCheckYourConnectionAndTry");
@@ -2864,14 +2837,15 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       // 不说这一句的话用户只看到「发送失败」，不知道上下文已经被截断了
       if (sentMsgId != null) showFlowError("send", errText, { sourceMsgId: sentMsgId, anchorMsgId: sentMsgId, tone: "warn", ...(opts?.afterRewind ? { hint: uiText("ui.ChatPanel.thisMessageHasLeftTheContextSelect"), afterRewind: true } : {}) });
     }
-  }, [projectPath, permissionMode, thinkingLevel, chatModel, providerId, collaboration.getIds, collaboration.cancelCreation, tabId, isMlinChat, reportMlinSession, onFirstSendReceipt, applyStopRewind, transition]);
+  }, [projectPath, permissionMode, thinkingLevel, chatModel, providerId, tabId, isMlinChat, reportMlinSession, onFirstSendReceipt, applyStopRewind, transition]);
 
-  const resumeTurn = () => {
+  const resumeTurn = (emptyReplyId?: number) => {
     const state = turnRef.current;
     if (!activeRef.current || busyRef.current || state.phase === "resuming" || sidRef.current !== sid) return;
     const interrupted = state.phase === "interrupted" && state.sessionId === sid;
-    if (!interrupted && !recoverableCheckpoint) return;
     const rows: ChatMessage[] = useChatStore.getState().messagesBySession[sid] ?? [];
+    const fromEmpty = emptyReplyId !== undefined && rows.at(-1)?.id === emptyReplyId && rows.at(-1)?.emptyReply;
+    if (emptyReplyId !== undefined ? !fromEmpty : !interrupted && !recoverableCheckpoint) return;
     // A checkpoint from an earlier task must never hijack a new main-thread answer.
     let start = rows.length - 1;
     for (; start >= 0; start--) {
@@ -2880,7 +2854,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     }
     const currentTask = checkpoint && checkpoint.updated >= (rows[start]?.timestamp ?? 0) &&
       rows.slice(start + 1).some(row => row.entries?.some(entry => entry.kind === "tool_use" && entry.name === "task"));
-    const turnId = interrupted ? state.turnId : currentTask ? interruptedAssistant(rows) : undefined;
+    const turnId = fromEmpty ? interruptedAssistant(rows) : interrupted ? state.turnId : currentTask ? interruptedAssistant(rows) : undefined;
     transition({ phase: "resuming", sessionId: sid, turnId });
     nextContinuation.current = turnId;
     latestAiIdRef.current = 0;
@@ -2890,7 +2864,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     scrollToBottom(true);
     void launchTurn(sid, "", [], null, { skipAppend: true }, {
       ...(turnId ? { continuationOfTurnId: turnId } : {}),
-      ...((!interrupted || currentTask) && recoverableCheckpoint ? { taskCheckpointId: recoverableCheckpoint } : {}),
+      ...(!fromEmpty && (!interrupted || currentTask) && recoverableCheckpoint ? { taskCheckpointId: recoverableCheckpoint } : {}),
     });
   };
 
@@ -3102,14 +3076,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const confirmImageRecovery = useCallback(async (entryIds: string[], omitCurrentImages: boolean): Promise<string | null> => {
     const recovery = imageRecovery;
     if (!recovery) return uiText("ui.ChatPanel.imageCleanupDialogClosed");
-    if (recovery.mode === "manage") {
-      const result = await window.electronAPI.agent.removeContextImages(sidRef.current, entryIds, projectPath || getWorkspaceDir());
-      if (!result.ok) return result.reloadRequired ? reloadAfterImageMutationFailure(result.error || uiText("ui.ChatPanel.cleanupFailed")) : result.error || uiText("ui.ChatPanel.cleanupFailedTryAgain");
-      useChatStore.getState().markImagesStripped(sidRef.current, entryIds);
-      setContextImageBytes((previous) => Math.max(0, previous - (result.removedBytes ?? 0)));
-      setImageRecovery(null);
-      return null;
-    }
     const source = (useChatStore.getState().messagesBySession[sidRef.current] || []).find((msg) => msg.id === recovery.card.sourceMsgId && msg.role === "user");
     if (!source?.entryId) return uiText("ui.ChatPanel.theFailedPromptChangedReopenThisSession");
     const result = await window.electronAPI.agent.prepareImageRetry(sidRef.current, source.entryId, entryIds, omitCurrentImages, projectPath || getWorkspaceDir());
@@ -3121,24 +3087,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     void sendText("", { skipAppend: true, sourceMsgId: source.id, forceNewTurn: true, afterRewind: true, omitImages: omitCurrentImages });
     return null;
   }, [imageRecovery, projectPath, reloadAfterImageMutationFailure, sendText]);
-
-  useEffect(() => {
-    if (sid.startsWith("__new_") || busy || sessionLoading) return;
-    let cancelled = false;
-    void window.electronAPI.agent.contextImageStats(sid, projectPath || getWorkspaceDir()).then((result) => {
-      if (!cancelled && result.ok) {
-        setContextImageBytes(result.encodedBytes ?? 0);
-        setContextImageWarnAt(result.maxRequestBytes ? Math.min(32 * 1024 * 1024, result.maxRequestBytes * 0.75) : 32 * 1024 * 1024);
-      }
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [sid, busy, sessionLoading, messages.length, projectPath]);
-
-  const manageContextImages = useCallback(async () => {
-    const result = await window.electronAPI.agent.contextImageStats(sidRef.current, projectPath || getWorkspaceDir());
-    if (!result.ok || !result.candidates?.length) return;
-    setImageRecovery({ mode: "manage", candidates: result.candidates });
-  }, [projectPath]);
 
   // 新建会话空态欢迎语：按会话 ID 稳定随机抽取（1B / 2C / 3A），同一会话内不抖动
   const emptyGreetingIdx = useMemo(() => Math.floor(Math.random() * 3), [sid]);
@@ -3165,7 +3113,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const backgroundWork = useDelegationStore(s => s.agentTasks.some(t => t.sessionId === sid)
     || s.shellTasks.some(t => t.sessionId === sid));
   const hasUnfinishedInput = !!(editingMsg || pendingAsk || attaches.length || uploading || hasDraft
-    || pendingQueue.length || compactDialog || imageRecovery || squadReference.selected || replyQuote || sentAttachment);
+    || pendingQueue.length || imageRecovery || squadReference.selected || replyQuote || sentAttachment);
   const hasPreview = useCallback(() => !!contentRef.current?.querySelector("iframe, webview, video, audio"), []);
   useLayoutEffect(() => {
     if (!tabId || !onIdleEvict) return;
@@ -3542,29 +3490,8 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
         <button type="button" data-mlin-reply-cancel aria-label={uiText("mlin.quote.cancel")} title={uiText("mlin.quote.cancel")}
           onClick={()=>{setReplyQuote(undefined); inputWrapRef.current?.querySelector<HTMLTextAreaElement>("textarea.chat-input")?.focus();}}>×</button>
       </aside>}
-      {collaboration.showPicker && <div className="ml-[var(--chat-content-inset)] mr-[var(--chat-content-inset-right)] mb-2 flex items-center gap-2">
-        <CollaborationModePicker modes={conversationConfig?.modes ?? []} selected={collaboration.ids}
-          active={active}
-          disabled={!conversationConfig || !collaboration.ready || !collaboration.editable} onChange={ids => { void collaboration.change(ids); }} />
-      </div>}
       {/* 执行步骤条（Mint 执行追踪，用户只读）——todo_write 广播实时更新 */}
-      <TodoStrip sessionId={sidRef.current} />
-      {contextImageBytes + pendingImageBytes >= contextImageWarnAt && !busy && !imageWarnDismissed && (
-        <div className="ml-[var(--chat-content-inset)] mr-[var(--chat-content-inset-right)] mb-2 px-3 py-2 rounded-[var(--radius-lg)] border border-warning-border bg-surface-elevated text-xs text-text-secondary flex items-center justify-between gap-3">
-          <span>
-            {uiText("ui.ChatPanel.largeImagePayload")}{contextImageBytes > 0 ? uiText("ui.ChatPanel.aboutMbInHistory", { v0: (contextImageBytes / (1024 * 1024)).toFixed(1) }) : ""}{pendingImageBytes > 0 ? uiText("ui.ChatPanel.aboutMbOfNewlyEncodedImages", { v0: (pendingImageBytes / (1024 * 1024)).toFixed(1) }) : ""}{uiText("ui.ChatPanel.newImagesWillBeResizedButThe")}</span>
-          <span className="flex shrink-0 items-center gap-2">
-            {contextImageBytes > 0 && <button type="button" className="text-text-primary underline cursor-pointer" onClick={() => { void manageContextImages(); }}>{uiText("ui.ChatPanel.cleanUpHistoricalImages")}</button>}
-            {/* 手动关闭：这是常驻提示，用户看过一次就该能收起（本会话内不再出现） */}
-            <button type="button" onClick={() => setImageWarnDismissed(true)} title={uiText("common.close")} aria-label={uiText("common.close")}
-              className="p-0.5 rounded-[var(--radius-lg)] text-text-muted hover:text-text-primary hover:bg-surface-hover transition-colors cursor-pointer">
-              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                <path d="M3 3l10 10M13 3L3 13" />
-              </svg>
-            </button>
-          </span>
-        </div>
-      )}
+      <TodoStrip key={sid} sessionId={sid} running={busy} />
       {active && !isMlinChat && projectId && <ProjectWorktreeAction root={projectPath} projectId={projectId} />}
       <ChatInput
         active={active}
@@ -3620,9 +3547,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
               });
           }
           if (!rid && !pendingSend) setBusy(false);
-          if (pendingCompactRef.current) useStatusStore.getState().popSignal(stoppedSid, "compact");
-          compactOperationRef.current++;
-          pendingCompactRef.current = null;
+          pendingManualCompactRef.current = null;
           abortedRunPendingRef.current = !!(rid || pendingSend); // 无 chatId 时回包后补 abort
           clearPiRunSignals(stoppedSid);
           useStatusStore.getState().popSignal(stoppedSid, "outcome");
@@ -3649,38 +3574,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     </div>
   );
 
-  // 立即压缩：手动点选项①与 auto 倒计时到点(onExpire)共用同一动作。
-  // 不预置 compacting——蒙版显示完全跟随 SDK 真实状态(compacting 事件);
-  // SDK 未真正开始压缩(如 abort 挂起)则不显示,避免误导。
-  // 回合中(busy)不直接调 SDK——compact() 会先 abort 当前回合,输出中触发存在压缩竞态;
-  // 挂到 pendingCompactRef,agent:exit(回合结束空闲)后再执行
-  const doCompact = useCallback(async (instructions?: string) => {
-    // 压缩进行中(compacting):忽略重复触发——等当前压缩结束(其完成事件清 busy 后用户可再触发)
-    if (useStatusStore.getState().bySession[sidRef.current]?.compacting) return;
-    const operationId = ++compactOperationRef.current;
-    const sessionId = sidRef.current;
-    if (busyRef.current) {
-      pendingCompactRef.current = { instructions, operationId, sessionId };
-      useStatusStore.getState().pushSignal(sessionId, "compact", uiText("ui.ChatPanel.contextWillCompactAfterTheCurrentTurn"));
-      return;
-    }
-    // 重启后会话未激活（未发过消息）：主进程 activeChats 里没有它，压缩会直接失败。
-    // 先按需激活（加载历史）拿 chatId——后续 compacted/usage 广播也按它匹配
-    if (!currentChatRef.current) {
-      try {
-        const cid = await window.electronAPI.agent.activate(sessionId, projectPath);
-        if (sidRef.current !== sessionId || compactOperationRef.current !== operationId) return;
-        if (cid) { currentChatRef.current = cid; setCurrentRunId(cid); }
-      } catch (e) { console.error("[ChatPanel] 激活会话失败:", e); }
-    }
-    if (sidRef.current !== sessionId || compactOperationRef.current !== operationId) return;
-    window.electronAPI.agent.compact(sessionId, instructions).catch(error => handleCompactFailure(sessionId, operationId, error));
-  }, [projectPath, handleCompactFailure]);
-  const handleImmediateCompact = useCallback(() => {
-    doCompact();
-    setCompactDialog(null);
-  }, [doCompact]);
-
   const renderSystemMessage = (message: ChatMessage) => workView && message.details?.kind === "human-action"
     ? <WorkHumanAction /> : (
     <MemoChatMessage msg={message} streaming={false} busy={busy} userBubble={userBubble}
@@ -3693,7 +3586,6 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
             key=requestId：同一时刻可能有多条挂起请求排队（模型一批并行调用），一次只显示第一条；
             前一条被响应后组件若被复用（无 key），后一条会继承前一条的本地 state——已置 true 的
             submitting 让确认/取消永久点不动，编辑中的正文也会串到下一条上。key 保证换请求即重挂载。 */}
-        {needsLiveIdentity && <div className="chat-live-identity"><AssistantIdentity motionSid={active ? sid : undefined} waiting={!!pendingAsk} live={busy} /></div>}
         {pendingAsk && (
           <div className="ml-[var(--chat-content-inset)] mr-[var(--chat-content-inset-right)] pt-1 pb-2">
             <AskUserCard key={pendingAsk.requestId} request={pendingAsk} />
@@ -3703,6 +3595,11 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
           {workView ? <WorkLiveProgress key={activeTurnFirst} activities={liveWorkSteps} sid={sid} busy={busy} hasLiveReply={hasLiveReply} waiting={!!pendingAsk} settledPhase={busy ? undefined : workHistory?.latestSettled} /> : liveProcess ? <div className="execution-live-process">
             <ExecutionProcess key={liveProcess.key} id={`${sid}:${liveProcess.key}`} chunks={liveProcess.chunks!} active liveStatusSessionId={sidRef.current} onInspect={inspectProcess} onContextMenu={handleMsgContextMenu} />
           </div> : <StatusBar sessionId={sidRef.current} showCompletedOutcome={false} hideRequest={isMlinChat} />}
+          {/* 底部 xMo 指示器（对齐 Kimi Code WorkingIndicator）：活动/状态详情在上，这一行固定在最后。
+              空闲只显示头像；运行中头像右侧显示弱化状态标签；压缩中隐藏。 */}
+          {!isMlinChat && !compacting && (hasMessages || busy || !!pendingAsk) && (
+            <div className="chat-live-identity"><AssistantIdentity motionSid={active ? sid : undefined} waiting={!!pendingAsk} live={busy && !stoppedRef.current} label={workingLabel} detail={workingDetail} labsNewUi={labsNewUi} /></div>
+          )}
         </div>
     </>
   );
@@ -3739,8 +3636,8 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
           if(["PageUp","PageDown","Home","ArrowUp","ArrowDown"," "].includes(e.key))
             readerInput(["PageUp","Home","ArrowUp"].includes(e.key) || e.key===" " && e.shiftKey || tailMotion.moving && awayFromBottomRef.current);
         }}
-        className="chat-messages relative flex-1 overflow-y-auto overflow-x-hidden pb-8"
-        style={{ fontSize: "var(--text-body)" }}
+        className="chat-messages relative flex-1 overflow-y-auto overflow-x-hidden"
+        style={{ fontSize: "var(--text-body)", paddingBottom: chatBottomPadding(composerHeight) }}
       >
         {!hasMessages ? (
           // 空态:无消息时居中展示品牌炫光标志（类似参考图，对话框沉在底部）
@@ -3759,7 +3656,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
               </button>
             </div>
           ) : !leavingStartCard && !pendingAsk && !liveProcess && (isMlinChat || !busy) ? (
-            <div className="chat-empty-brand-stage">
+            <div className="chat-empty-brand-stage" style={{ paddingBottom: chatBottomPadding(composerHeight) }}>
               {!isMlinChat && <MomentumBrandGlow size={88} />}
               <TypewriterGreeting text={isMlinChat ? uiText("mlin.cat.greeting", { v0: mlinName }) : emptyGreeting} />
             </div>
@@ -3801,7 +3698,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
                   >
                     {vi.index === 0 && modelSwitchesByAnchor.get(undefined) && <ModelSwitchNoticeView notice={modelSwitchesByAnchor.get(undefined)!} />}
                     {msg.role === "ai" && (header || vi.index === activeTurnFirst || !turn && !hidden && !!msg.entries?.length && startsMessageIdentity(messages, vi.index)) && (
-                      <AssistantIdentity msg={msg} motionSid={motionRow === vi.index ? sid : undefined} waiting={!!pendingAsk} live={busy && vi.index === activeTurnFirst} />
+                      <AssistantIdentity msg={msg} waiting={!!pendingAsk} live={busy && vi.index === activeTurnFirst} />
                     )}
                     {!isMlinChat && vi.index === activeTurnFirst && (
                       <div className="execution-time-heading"><ExecutionTimer startedAt={turnTimings.get(vi.index)!.startedAt} /></div>
@@ -3845,7 +3742,8 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
                         inputWrapRef.current?.querySelector<HTMLTextAreaElement>("textarea.chat-input")?.focus();
                       }} />
                     ))}
-                    {deliveries.has(vi.index) && <ChatDelivery root={projectPath} row={deliveries.get(vi.index)!} onPreview={onOpenFile} />}
+                    {deliveries.has(vi.index) && <ChatDelivery root={projectPath} row={deliveries.get(vi.index)!} onPreview={onOpenFile}
+                      onContinue={!busy && msg.emptyReply && vi.index === messages.length - 1 ? () => resumeTurn(msg.id) : undefined} />}
                     {fileChangeCards.get(vi.index)?.map(record => (
                       <TurnFileChangesCard key={record.id} root={projectPath} sessionId={sid} record={record}
                         summaryOnly={workView} onOpenFile={onOpenFile} />
@@ -3896,16 +3794,15 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
         />
       </div>
 
-      {/* Attach preview — above thinking when busy;左右边距与输入卡片(--chat-content-inset)一致,条与卡片同宽,内部 px-4 对齐 input-top 的 --s4 内边距;
-          复用 ChatInput 胶囊式组件(busy/非 busy 视觉一致,不再有 64px 放大缩略图) */}
-      {busy && attaches.length > 0 && (
-        <div className="ml-[var(--chat-content-inset)] mr-[var(--chat-content-inset-right)] px-4 py-2 bg-surface-alt/30 border-t border-border/50 shrink-0"><AttachPreview attaches={attaches} setAttaches={setAttaches} onPreview={openViewer} /></div>
-      )}
-
-      {/* 气泡锚点容器:仅用于气泡悬浮定位(独立于输入卡片 DOM,悬浮在卡片上方)。
-          对话框始终稳固在底部（新会话时上方主画布居中展示品牌炫光图标，与参考图一致） */}
-      <div className="relative shrink-0">
-        {hasMessages && <div className="chat-bottom-blur-mask" aria-hidden="true" />}
+      {/* 底部悬浮输入区：相对会话滚动区绝对定位（对齐 Kimi Code 的 chat-dock），
+          高度实时测量后写入 .chat-messages 的底部留白 = 输入区高度 + 48px 渐隐过渡。
+          容器不拦截指针，输入卡片与回底气泡各自可交互。 */}
+      <div ref={composerDockRef} className="chat-composer-dock">
+        {/* Attach preview — above thinking when busy;左右边距与输入卡片(--chat-content-inset)一致,条与卡片同宽,内部 px-4 对齐 input-top 的 --s4 内边距;
+            复用 ChatInput 胶囊式组件(busy/非 busy 视觉一致,不再有 64px 放大缩略图) */}
+        {busy && attaches.length > 0 && (
+          <div className="ml-[var(--chat-content-inset)] mr-[var(--chat-content-inset-right)] px-4 py-2 bg-surface-alt/30 border-t border-border/50 shrink-0"><AttachPreview attaches={attaches} setAttaches={setAttaches} onPreview={openViewer} /></div>
+        )}
         {renderChatInput}
         {/* 回底/新消息气泡:悬浮在输入卡片上方居中,不属于卡片 DOM。按实际离底距离显示。
             三态(data-state):idle 静止=圆形箭头;running 运动中(思考/执行)=箭头+引力波;unread=「新消息」胶囊带箭头。
@@ -3937,44 +3834,16 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
           sessionId={sidRef.current}
           projectPath={projectPath || getWorkspaceDir()}
           onClose={() => setShowStats(false)}
-          onCompress={() => { setShowStats(false); setCompactDialog({ source: "manual" }); }}
-        />
-      )}
-      {compactDialog && (
-        <CompactionDialog
-          title={compactDialog.source === "auto"
-            ? uiText("ui.ChatPanel.thisSessionReachedTheCompactionThresholdWhat", { v0: compactDialog.threshold ?? 75 })
-            : uiText("ui.ChatPanel.compactThisSessionSContext")}
-          countdown={compactDialog.source === "auto"
-            ? { total: 60, onExpire: handleImmediateCompact }
-            : undefined}
-          onImmediate={handleImmediateCompact}
-          onWithInstructions={(instructions) => {
-            doCompact(instructions || undefined);
-            setCompactDialog(null);
-          }}
-          onWriteHandoff={() => {
-            sendText(HANDOFF_PROMPT);
-            setCompactDialog(null);
-          }}
-          onDefer={() => {
-            // 下次回复完(agent:exit)重置阈值防重 → 重新弹窗走同样流程
-            rearmAfterExitRef.current = true;
-            setCompactDialog(null);
-          }}
-          onClose={() => {
-            // 直接关闭同「稍后」:下次回复完重置阈值防重,再涨到阈值会重新询问
-            rearmAfterExitRef.current = true;
-            setCompactDialog(null);
-          }}
+          onCompress={handleManualCompact}
+          compactDisabled={compacting || manualCompactingRef.current}
         />
       )}
       {imageRecovery && (
         <ImageRecoveryDialog
-          key={imageRecovery.mode === "retry" ? imageRecovery.card.id : "manage"}
+          key={imageRecovery.card.id}
           mode={imageRecovery.mode}
           candidates={imageRecovery.candidates}
-          currentImageCount={imageRecovery.mode === "retry" ? imageRecovery.currentImageCount : 0}
+          currentImageCount={imageRecovery.currentImageCount}
           onCancel={() => setImageRecovery(null)}
           onConfirm={confirmImageRecovery}
         />
@@ -4019,21 +3888,28 @@ function SessionAvatar({ sid, live, waiting }: { sid: string; live: boolean; wai
   return <MintAvatar size={28} motion={motion} />;
 }
 
-export function AssistantIdentity({ msg, live, motionSid, waiting = false }: {
-  msg?: ChatMessage; live: boolean; motionSid?: string; waiting?: boolean;
+export function AssistantIdentity({ msg, live, motionSid, waiting = false, label, detail = "", labsNewUi = false }: {
+  msg?: ChatMessage; live: boolean; motionSid?: string; waiting?: boolean; label?: string; detail?: string; labsNewUi?: boolean;
 }): JSX.Element | null {
   useUiLocale();
   const role = msg?.agentRole;
   const mlinName = useMlinIdentity();
-  const profile = useConversationStore(state => state.config?.main);
   if (mlinName !== undefined && !role) {
     if (!msg?.outOfContext && !msg?.imageStripped) return null;
     return <div className="msg-system-row">{msg.outOfContext ? <OutOfContextTag /> : <ImageStrippedTag />}</div>;
   }
+  // 底部 xMo 指示器：头像 + 可选工作状态标签（空闲时不显示文字，对齐 Kimi Code WorkingIndicator）。
+  if (!msg && !role) {
+    return <div className={`msg-in msg-assistant-identity${live ? " mint-live" : ""}`}>
+      {motionSid ? <SessionAvatar sid={motionSid} live={live} waiting={waiting} /> : <MintAvatar size={28} />}
+      <LiveStatusText text={(labsNewUi ? detail || label : label) ?? ""} serif={!detail} animated={labsNewUi} />
+    </div>;
+  }
+  // 逐条消息只保留委派角色标题与上下文标记。
+  if (!role && !msg!.outOfContext && !msg!.imageStripped) return null;
   return <div className={`msg-in msg-assistant-identity${live ? " mint-live" : ""}`}>
-    {role ? <div className="msg-avatar agent" style={{ backgroundColor: roleColor(role), color: "#fff" }}>{role.charAt(0).toUpperCase()}</div>
-      : profile?.avatar ? <img src={profile.avatar} alt={profile.nickname} className="w-7 h-7 rounded-[var(--radius-lg)] object-cover" /> : motionSid ? <SessionAvatar sid={motionSid} live={live} waiting={waiting} /> : <MintAvatar size={28} />}
-    <span>{role ?? profile?.nickname ?? "xMo"}</span>
+    {role && <div className="msg-avatar agent" style={{ backgroundColor: roleColor(role), color: "#fff" }}>{role.charAt(0).toUpperCase()}</div>}
+    {role && <span>{role}</span>}
     {msg?.outOfContext && <OutOfContextTag />}
     {msg?.imageStripped && !msg.outOfContext && <ImageStrippedTag />}
     {role && msg?.forwarded && <span className="text-text-secondary">{msg.forwardedFrom ? uiText("ui.ChatPanel.from", { v0: msg.forwardedFrom }) : uiText("ui.ChatPanel.forwarded")}</span>}
@@ -4089,7 +3965,7 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclus
   useLayoutEffect(() => {
     if (msg.role === "ai" && streaming) recordChatCommit(sid);
   }, [msg, sid, streaming]);
-  const mainNickname = useConversationStore(state => state.config?.main.nickname ?? "xMo");
+  const mainNickname = "xMo";
   // 指令型系统消息的展开/收起（事件型不折叠——无此 state 参与）
   const [sysExpanded, setSysExpanded] = useState(false);
   // 已折叠轮次只渲染结论，保留原消息引用和分支锚点。

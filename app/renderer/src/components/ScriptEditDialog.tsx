@@ -21,6 +21,7 @@ interface ScriptEditDialogProps {
   runnable: Runnable | null;
   /** 全量脚本列表（保存时替换目标条目写回 run.json） */
   runnables: Runnable[];
+  onOpenScript: () => void;
   onClose: () => void;
 }
 
@@ -42,7 +43,7 @@ function extractScriptPath(runCommand: string, cwd: string | undefined, projectP
 
 /** 脚本编辑弹窗：极简（标题+命令）；命令引用脚本文件时可跳转 EM 编辑器编辑文件本体。
  *  保存只更新标题/命令，其余字段（platform/cwd/url 等）继承原条目，不影响面板功能 */
-export function ScriptEditDialog({ projectPath, runnable, runnables, onClose }: ScriptEditDialogProps): JSX.Element | null {
+export function ScriptEditDialog({ projectPath, runnable, runnables, onOpenScript, onClose }: ScriptEditDialogProps): JSX.Element | null {
   useUiLocale();
   const openProjectFile = useProjectFile();
   const [label, setLabel] = useState(runnable?.label || "");
@@ -78,16 +79,15 @@ export function ScriptEditDialog({ projectPath, runnable, runnables, onClose }: 
   const handleEditScript = () => {
     if (!scriptPath) return;
     openProjectFile(scriptPath, scriptFileName);
-    onClose();
+    onOpenScript();
   };
 
   const inputCls = "em-input w-full h-8 px-2.5 text-xs text-text-primary";
 
-  // Modal 经 createPortal 挂 body：侧边栏抽屉(sb-drawer)常驻 transform 会劫持 fixed 定位
-  // （fixed 相对 transform 祖先而非视口）——弹窗必须脱离才能在软件窗口内居中
   return (
     <Modal overlayClassName="bg-black/40" onClose={onClose}>
-      <div className="relative bg-[var(--modal-fill)] rounded-[var(--radius-lg)] shadow-2xl w-[760px] h-[600px] flex flex-col overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-label={uiText("ui.ScriptEditDialog.editScript")}
+        className="relative bg-[var(--modal-fill)] rounded-[var(--radius-lg)] shadow-2xl w-[760px] max-w-[calc(100dvw-32px)] h-[600px] max-h-[calc(100dvh-32px)] flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-4 py-1.5 shrink-0 bg-[var(--color-surface-alt)]">
           <span className="text-sm font-medium text-text-primary">{uiText("ui.ScriptEditDialog.editScript")}</span>
           <DialogCloseButton onClick={onClose} />

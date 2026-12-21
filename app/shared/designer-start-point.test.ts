@@ -1,7 +1,6 @@
 import { getPromptDefaults } from "../main/services/system-prompt-manager";
 import { vi } from "vitest";
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => "/tmp" } }));
-const MINT_DESIGN_BOOST = getPromptDefaults().modes.find(item => item.id === "ui-design")!.prompt;
 const DESIGNER_AGENT_PROMPT = getPromptDefaults().legacyDesigner;
 /**
  * 「设计起点由谁定」的契约锚定（2026-09-16）。
@@ -33,27 +32,15 @@ describe("设计起点契约", () => {
 
   it("品牌也归委派方指定：子 Agent 不遍历 brand-tokens 挑品牌", () => {
     expect(DESIGNER_AGENT_PROMPT).toContain("不要遍历 brand-tokens");
-    expect(MINT_DESIGN_BOOST).toContain("委派时把品牌名一并写进 prompt");
   });
 
-  it("品牌库是内置 skill：两个宿主都只给 skill 相对路径，不再提项目内路径", () => {
+  it("品牌库是内置 skill：子 Agent 只靠 available_skills 定位技能目录", () => {
     // 旧布局是按项目播种 .momentum/brand-tokens（每个项目 2.5MB）—— 提它就是回退
     expect(DESIGNER_AGENT_PROMPT).not.toContain(".momentum/brand-tokens");
-    expect(MINT_DESIGN_BOOST).not.toContain(".momentum/brand-tokens");
     // 子 Agent 没有 use_skill，只能靠 available_skills 的 <location> 定位技能目录 —— 提示词必须说清这条依据
     expect(DESIGNER_AGENT_PROMPT).toContain("available_skills");
     expect(DESIGNER_AGENT_PROMPT).toContain("brands/<品牌>/DESIGN.md");
-    expect(MINT_DESIGN_BOOST).toContain("brands/<品牌>/DESIGN.md");
     // 硬编码品牌数量是漂移源头（曾写死"74 个品牌"），清单归生成的 brands.md
     expect(DESIGNER_AGENT_PROMPT).not.toContain("74 个品牌");
-    expect(MINT_DESIGN_BOOST).not.toContain("74 个品牌");
-  });
-
-  it("主会话版给出清单 + 指定要求（含委派写法）", () => {
-    for (const f of DESIGNER_TEMPLATE_FILES) {
-      expect(MINT_DESIGN_BOOST).toContain(f);
-    }
-    expect(MINT_DESIGN_BOOST).toContain("你负责指定");
-    expect(MINT_DESIGN_BOOST).toContain("必须写进子任务的 prompt");
   });
 });

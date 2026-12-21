@@ -8,12 +8,10 @@ import type { MemoryConclusion, MemoryPage, MemoryQuery, MemoryRecord, MemorySou
 import { MEMORY_TEXT_LIMIT, MEMORY_DETAILS_LIMIT, MEMORY_SUMMARY_LIMIT, isGlobalSharedSemanticKind } from "../../../shared/memory";
 import { memoryTokens, validateMemoryWrite } from "./policy";
 import {assertNoUnindexedBodies,cleanupLegacyGlobal,cleanupLegacyProject,memoryHome} from "./first-launch";
-import { CONVERSATION_CONFIG_FILE } from "../../../shared/collaboration";
-import { assertPromptStoreEntries, storeSchema } from "../prompt-config-schema";
 import {MemoryFileStore,type FileCommit} from "./file-store";
 import {estimateMemoryTokens} from "./context";
 import {roleSnapshot} from "../../../shared/memory-doc";
-import {DOCUMENT_SEED,documentTransaction,readDocument} from "./document-store";
+import {DOCUMENT_SEED,documentTransaction} from "./document-store";
 import {parseEntries,upsertEntry,removeEntry,type MemoryEntry} from "./memory-entries";
 
 export function summarize(item: MemoryRecord): MemorySummary {
@@ -88,20 +86,7 @@ export class MemoryDatabase {
           return;
         }
         if(typeof recordingStartedAt!=="number"||!Number.isFinite(recordingStartedAt)||recordingStartedAt<0||!Number.isFinite(new Date(recordingStartedAt).getTime()))throw new Error("首次记忆记录起点无效，未清理旧数据");
-        if(this.documentFile){
-          const root=path.dirname(this.documentFile);
-          if(version===0)assertNoUnindexedBodies(root);
-          if(roleSnapshot(current ?? DOCUMENT_SEED)!==roleSnapshot(DOCUMENT_SEED)){
-            let ready=false;
-            try {
-              const config = storeSchema.parse(JSON.parse(readDocument(path.join(memoryHome(root), CONVERSATION_CONFIG_FILE)) ?? "null"));
-              assertPromptStoreEntries(config);
-              ready = config.rolesInJson === true;
-            }
-            catch{/* 未核实角色真源时必须先保留旧MD。 */}
-            if(!ready)throw new Error("旧记忆仍有人设或规则，角色配置尚未确认保存；未清理旧记忆，请先恢复角色配置");
-          }
-        }
+        if(this.documentFile&&version===0)assertNoUnindexedBodies(path.dirname(this.documentFile));
         this.db.exec("DROP TABLE IF EXISTS memory; DROP TABLE IF EXISTS revisions; DROP TABLE IF EXISTS blocked_sources; DROP TABLE IF EXISTS metadata; DROP TABLE IF EXISTS jobs; DROP TABLE IF EXISTS usage; DROP TABLE IF EXISTS search_tokens; DROP TABLE IF EXISTS current_search; DROP TABLE IF EXISTS history_search");
         this.db.exec(`
       CREATE TABLE IF NOT EXISTS memory (key TEXT PRIMARY KEY, id TEXT NOT NULL, scope TEXT NOT NULL,

@@ -12,6 +12,7 @@ function getInitialPerformanceProfile(): PerformanceProfile {
   return buildPerformanceProfileForMode("auto", 8192);
 }
 import { DEFAULT_NOTIFICATION_SOUND, DEFAULT_NOTIFICATION_TURN_MODE, readNotificationSound, readNotificationTurnMode, type NotificationSound, type NotificationTurnMode } from "@shared/notifications";
+import { ensureLabsStatusFont } from "../lib/labs-status-font";
 import { appMessage } from "../lib/i18n";
 import { uiText } from "../lib/i18n";
 import type { UiLanguage, UiLanguageState } from "@shared/i18n/locale";
@@ -65,6 +66,15 @@ function applyUiScale(scale: number): void {
   document.documentElement.style.setProperty("--ui-scale", String(scale));
 }
 
+/** 应用实验室「新版页面」到根元素:开启时写入 data-labs-new-ui,由 labs-new-ui.css 接管表面几何。 */
+function applyLabsNewUi(enabled: boolean): void {
+  if (typeof document === "undefined") return;
+  if (enabled) {
+    document.documentElement.dataset.labsNewUi = "true";
+    ensureLabsStatusFont();
+  } else delete document.documentElement.dataset.labsNewUi;
+}
+
 /** 自添加模型的显示名映射(键 = 请求标识)——界面一律显示 name,请求标识只用于发请求 */
 export function extraModelLabels(cfg?: ProviderConfig | null): Record<string, string> {
   const map: Record<string, string> = {};
@@ -99,8 +109,6 @@ interface SettingsState {
   /** 模型显示名映射(键 = 请求标识):自添加模型显示声明的名称,官方模型显示官方目录的 name */
   modelLabels: Record<string, string>;
   setupComplete: boolean;
-  contextThreshold: number;
-  autoCompactAtThreshold: boolean;
   /** 全局聊天思考等级(新聊天会话初始默认,不控制 agent/task) */
   chatThinkingLevel: string;
   /** 全局默认权限模式(新聊天会话初始默认;输入条可临时切换,切换即更新默认) */
@@ -123,6 +131,8 @@ interface SettingsState {
   uiFontScale: number;
   /** 生成回复时的输入框微光 */
   glowEffect: import("../../../shared/glow-effect").GlowEffect;
+  /** 实验室：新版页面（柔和圆角层级、胶囊主按钮、细描边） */
+  labsNewUi: boolean;
   /** 轮次完成通知时机 */
   notificationTurnComplete: NotificationTurnMode;
   /** 请求权限确认时提醒 */
@@ -148,8 +158,6 @@ interface SettingsState {
   apiProviders: ApiProvidersData | null;
   setDefaultProjectDir: (dir: string) => Promise<void>;
   setModel: (model: string) => void;
-  setContextThreshold: (pct: number) => Promise<void>;
-  setAutoCompactAtThreshold: (enabled: boolean) => Promise<void>;
   setChatThinkingLevel: (level: string) => void;
   setChatPermissionMode: (mode: "readonly" | "standard" | "auto-review" | "full") => void;
   setSandboxDisabled: (disabled: boolean) => void;
@@ -158,6 +166,7 @@ interface SettingsState {
   setChatWidth: (mode: "compact" | "wide") => void;
   setPerformanceMode: (mode: PerformanceMode) => void;
   setGlowEffect: (v: import("../../../shared/glow-effect").GlowEffect) => void;
+  setLabsNewUi: (enabled: boolean) => void;
   setNotificationTurnComplete: (v: NotificationTurnMode) => void;
   setNotificationPermission: (v: boolean) => void;
   setNotificationQuestion: (v: boolean) => void;
@@ -190,8 +199,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   apiProviders: null,
 
   setupComplete: false,
-  contextThreshold: 75,
-  autoCompactAtThreshold: false,
   chatThinkingLevel: "medium",
   chatPermissionMode: "standard",
   sandboxDisabled: false,
@@ -203,6 +210,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   performanceMode: getInitialPerformanceProfile().mode,
   performanceProfile: getInitialPerformanceProfile(),
   glowEffect: "subtle",
+  labsNewUi: false,
   notificationTurnComplete: DEFAULT_NOTIFICATION_TURN_MODE,
   notificationPermission: true,
   notificationQuestion: true,
@@ -225,14 +233,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setDefaultProjectDir: async (dir) => {
     await window.electronAPI?.settings?.set?.("defaultProjectDir", dir);
     set({ defaultProjectDir: dir });
-  },
-  setContextThreshold: async (pct) => {
-    await window.electronAPI?.settings?.set?.("contextThreshold", pct);
-    set({ contextThreshold: pct });
-  },
-  setAutoCompactAtThreshold: async enabled => {
-    await window.electronAPI.settings.set("autoCompactAtThreshold", enabled);
-    set({ autoCompactAtThreshold: enabled });
   },
   setChatThinkingLevel: (level: string) => {
     set({ chatThinkingLevel: level });
@@ -280,6 +280,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     });
   },
   setGlowEffect: (v) => { set({ glowEffect: v }); window.electronAPI?.settings?.set?.("glowEffect", v); },
+  setLabsNewUi: (enabled) => {
+    set({ labsNewUi: enabled });
+    applyLabsNewUi(enabled);
+    window.electronAPI?.settings?.set?.("labsNewUi", enabled);
+  },
   setNotificationTurnComplete: (v) => { set({ notificationTurnComplete: v }); window.electronAPI?.settings?.set?.("notificationTurnComplete", v); },
   setNotificationPermission: (v) => { set({ notificationPermission: v }); window.electronAPI?.settings?.set?.("notificationPermission", v); },
   setNotificationQuestion: (v) => { set({ notificationQuestion: v }); window.electronAPI?.settings?.set?.("notificationQuestion", v); },
@@ -318,8 +323,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           defaultProjectDir: settings.defaultProjectDir || "~/MomentumProject",
           model: settings.model ?? "",
           availableModels: settings.availableModels ?? [],
-          contextThreshold: settings.contextThreshold ?? 75,
-          autoCompactAtThreshold: settings.autoCompactAtThreshold === true,
           chatThinkingLevel: settings.chatThinkingLevel ?? "medium",
           chatPermissionMode: (settings.chatPermissionMode as "readonly" | "standard" | "auto-review" | "full") ?? "standard",
           sandboxDisabled: Boolean(settings.sandboxDisabled),
@@ -336,6 +339,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
             return { performanceMode: perfMode, performanceProfile: profile };
           })(),
           glowEffect: readGlowEffect(settings.glowEffect),
+          labsNewUi: settings.labsNewUi === true,
           notificationTurnComplete: readNotificationTurnMode(settings.notificationTurnComplete),
           notificationPermission: settings.notificationPermission ?? true,
           notificationQuestion: settings.notificationQuestion ?? true,
@@ -366,6 +370,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         applyUiScale(settings.uiFontScale ?? 1);
         // 启动时应用宽度模式——否则设置只在切换时生效,重启后回落紧凑
         applyChatWidth(settings.chatWidth === "wide" ? "wide" : "compact");
+        // 启动时应用实验室新版页面,避免开关开启后重启丢失样式
+        applyLabsNewUi(settings.labsNewUi === true);
         // 老版本只有 chatFontLevel(1-6 级):迁移为百分比并落盘新字段
         if (settings.chatFontScale === undefined && settings.chatFontLevel !== undefined) {
           window.electronAPI?.settings?.set?.("chatFontScale", chatScale);

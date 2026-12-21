@@ -1,4 +1,5 @@
 import { isHiddenMessage } from "../../shared/continuation";
+import { EMPTY_REPLY_MESSAGE, isEmptyReply } from "../../shared/empty-reply";
 import { responsePhase, type ResponsePhase } from "../../shared/response-phase";
 import { toolResultForUi, type ToolPresentation } from "../../shared/tool-presentation";
 /**
@@ -105,6 +106,7 @@ interface ChatBlock {
 
 interface AssistantMessageLike {
   role: "assistant";
+  errorMessage?: string;
   timestamp?: number;
   stopReason?: string;
   durationMs?: number;
@@ -269,7 +271,7 @@ export function createMessageEntryTracker(opts: {
 
 interface BridgeCallbacks {
   onEvent: (event: PiChatEvent) => void;
-  getSession: () => { getLastAssistantText(): string | undefined; messages?: readonly { role: string; stopReason?: string }[] } | null;
+  getSession: () => { getLastAssistantText(): string | undefined; messages?: readonly { role: string; stopReason?: string; content?: unknown }[] } | null;
   setPendingResult: (result: PiChatEvent) => void;
   onError?: (error: unknown) => void;
 }
@@ -432,9 +434,11 @@ export function bridgeSessionEvents(
       const msg = event.message;
       if (!isAssistantMessage(msg)) break;
       const blocks = messageToBlocks(msg);
-      if (blocks.length > 0) {
+      const emptyReply = isEmptyReply(msg) || (msg.stopReason === "error" && msg.errorMessage === EMPTY_REPLY_MESSAGE);
+      if (blocks.length > 0 || emptyReply) {
         callbacks.onEvent({
           type: "message" as const, sessionId: "", blocks, partial: false,
+          ...(emptyReply ? { details: { emptyReply: true } } : {}),
           // Pi 落盘时间戳——前端按此拆分/排序回合输出块(与磁盘逐条 assistant 对齐)
           timestamp: (msg as { timestamp?: number }).timestamp,
           // 回合完整消息携带 usage——每条回复的 token/缓存统计（前端挂消息渲染）
@@ -467,8 +471,13 @@ export function bridgeSessionEvents(
 
     case "agent_settled": {
       const last = callbacks.getSession()?.messages?.filter(message => message.role === "assistant").at(-1);
+      const cancelled = event.aborted || last?.stopReason === "aborted";
+      // Custom runtimes can bypass RequestRecovery. Check only at settlement,
+      // after all continuations, and never flag a tool call or a user stop.
+      const empty = !cancelled && last && isEmptyReply(last);
+      if (empty) callbacks.onEvent({ type: "error", sessionId: "", message: EMPTY_REPLY_MESSAGE, canRetry: true });
       callbacks.setPendingResult({ type: "turn_end", sessionId: "",
-        outcome: event.aborted || last?.stopReason === "aborted" ? "cancelled" : last?.stopReason === "error" ? "failed" : "completed" });
+        outcome: cancelled ? "cancelled" : empty || last?.stopReason === "error" ? "failed" : "completed" });
       break;
     }
     case "tool_execution_start": {
@@ -502,8 +511,7 @@ export function bridgeSessionEvents(
     }
 
     case "compaction_end": {
-      // 区分成败:成功(有 result)→ compacted;失败(带 errorMessage)→ error 提示——
-      // SDK 失败也发 compaction_end,若不区分前端会清蒙版显示"已整理完毕",失败伪装成成功
+      // 自动压缩全在后台进行：成功照常生成只读摘要卡；失败只记日志，不向用户弹错误。
       if (!event.aborted && !event.errorMessage && event.result) {
         const summary = event.result.summary;
         callbacks.onEvent({
@@ -512,12 +520,9 @@ export function bridgeSessionEvents(
           ...compactionCardFields(summary),
         });
       } else if (!event.aborted && event.errorMessage) {
-        callbacks.onEvent({
-          type: "error", sessionId: "",
-          message: event.errorMessage || "上下文压缩失败，请稍后重试", canRetry: true, operation: "compaction",
-        });
+        console.warn(`[compaction] ${event.reason} 整理未完成: ${event.errorMessage}`);
       }
-      // Every automatic/manual compaction must clear its UI lifetime, including cancellation.
+      // 所有自动压缩路径（含取消）都要结束压缩状态。
       callbacks.onEvent({ type: "compaction_finished", sessionId: "" });
       break;
     }

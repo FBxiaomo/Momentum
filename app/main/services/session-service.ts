@@ -28,7 +28,6 @@ import type { SessionForkResult } from "../../shared/session-fork";
 import type { SessionTitleResult } from "../../shared/session-title";
 import { generateSessionTitle, type TitleBackend } from "./session-title";
 import type { ContextEditEntry } from "@earendil-works/pi-coding-agent";
-import { CONVERSATION_SETTINGS_MESSAGE_TYPE, UI_DESIGN_MODE_ID } from "../../shared/collaboration";
 import { listPiSessions, getPiSessionDir, tryGetPiSessionDir } from "./pi-session";
 import { ensureSessionManagerClass, isEmptyDirShell } from "./pi-session-dir";
 import { getSessionDataHelpers, getSessionManagerClass, type AgentSession } from "./pi-sdk";
@@ -40,6 +39,7 @@ import { broadcast, broadcastDesktop } from "./ipc-broadcast";
 import { compactionSummaryNotice } from "../../shared/prompts";
 import { deleteSessionTodos } from "./session-todos";
 import { readSessionPreview, readSessionPreviews } from "./session-preview";
+import { readSessionListMetadata, toSessionListMetadata, type SessionListMetadata } from "./session-list-metadata";
 
 const DATA_DIR = emHome();
 const PINNED_PATH = path.join(DATA_DIR, "pinned-sessions.json");
@@ -49,12 +49,7 @@ const SESSION_TYPES_PATH = path.join(DATA_DIR, "session-types.json");
 
 // ── 类型 ────────────────────────────────────────────
 
-interface SessionListItem {
-  sessionId: string;
-  title: string;
-  createdAt: number;
-  updatedAt: number;
-  messageCount?: number;
+interface SessionListItem extends SessionListMetadata {
   lastMessage?: string;
   pinnedAt?: number;
   archivedAt?: number;
@@ -137,24 +132,21 @@ function getDesignSessionIds(): Set<string> {
   );
 }
 
-/** Pi SessionInfo → SessionListItem，保留原有接口兼容 */
 function toListItem(
-  info: { id: string; path: string; name?: string; created: Date; modified: Date; messageCount: number; firstMessage: string; allMessagesText: string },
+  metadata: SessionListMetadata,
   pinned: Record<string, number>,
   archived: Record<string, number>,
   titles: Record<string, string>,
   preview = "",
 ): SessionListItem {
+  const id = metadata.sessionId;
   return {
-    sessionId: info.id,
+    ...metadata,
     // SDK 写入失败时的标题回退记录必须优先于仍留在原生文件里的旧标题。
-    title: titles[info.id] || info.name || info.firstMessage?.slice(0, 30) || "新会话",
-    createdAt: info.created.getTime(),
-    updatedAt: info.modified.getTime(),
-    messageCount: info.messageCount,
+    title: titles[id] || metadata.title,
     lastMessage: preview,
-    pinnedAt: pinned[info.id] || undefined,
-    archivedAt: archived[info.id] || undefined,
+    pinnedAt: pinned[id] || undefined,
+    archivedAt: archived[id] || undefined,
   };
 }
 
@@ -172,8 +164,20 @@ function sortSessions(list: SessionListItem[]): SessionListItem[] {
 
 // ── 公开 API ─────────────────────────────────────────
 
-export async function listSessions(projectPath: string): Promise<SessionListItem[]> {
+export async function listSessions(
+  projectPath: string,
+  { includePreview = true }: { includePreview?: boolean } = {},
+): Promise<SessionListItem[]> {
   const resolved = path.resolve(resolveHome(projectPath));
+  if (!includePreview) {
+    const manager = await ensureSessionManagerClass();
+    const dir = getPiSessionDir(resolved);
+    const sessions = await readSessionListMetadata(dir, () => manager.list(resolved, dir));
+    const pinned = readPinned();
+    const archived = readArchived();
+    const titles = readTitles();
+    return sortSessions(sessions.map(session => toListItem(session, pinned, archived, titles)));
+  }
   const sessions = await listPiSessions(resolved);
   const previews = await readSessionPreviews(sessions);
   const pinned = readPinned();
@@ -181,7 +185,7 @@ export async function listSessions(projectPath: string): Promise<SessionListItem
   const titles = readTitles();
   return sortSessions(
     sessions
-      .map((s) => toListItem(s, pinned, archived, titles, previews.get(s.path)))
+      .map((s) => toListItem(toSessionListMetadata(s), pinned, archived, titles, previews.get(s.path)))
   );
 }
 
@@ -197,7 +201,7 @@ export async function listDesignSessions(projectPath: string): Promise<SessionLi
   return sortSessions(
     sessions
       .filter((s) => designIds.has(s.id))
-      .map((s) => toListItem(s, pinned, archived, titles, previews.get(s.path)))
+      .map((s) => toListItem(toSessionListMetadata(s), pinned, archived, titles, previews.get(s.path)))
   );
 }
 
@@ -288,8 +292,6 @@ export async function forkSession(
     model: originalCache?.model,
     thinkingLevel: originalCache?.thinkingLevel,
     memoryMode: originalCache?.memoryMode,
-    collaborationModeIds: originalCache?.collaborationModeIds ?? (isDesigner ? [UI_DESIGN_MODE_ID] : []),
-    collaborationModesLocked: true,
   });
   try {
     atomicWrite(file, transcript);
@@ -423,7 +425,8 @@ async function parseEntriesToMessages(mgr: { getEntries(): unknown[]; getLeafId(
         continue;
       }
       if (isHiddenMessage(custom)) continue;
-      if (custom.details?.kind === "summary" || custom.customType === "momentum_memory" || custom.customType === CONVERSATION_SETTINGS_MESSAGE_TYPE) continue;
+      // momentum_conversation_settings 是已移除的主对话设置更新消息，旧会话仍隐藏不显示。
+      if (custom.details?.kind === "summary" || custom.customType === "momentum_memory" || custom.customType === "momentum_conversation_settings") continue;
       messages.push({
         type: "user",
         uuid: entry.id,
@@ -505,7 +508,7 @@ export async function getSessionInfo(
   const pinned = readPinned();
   const archived = readArchived();
   const titles = readTitles();
-  return toListItem(info, pinned, archived, titles, await readSessionPreview(info.path));
+  return toListItem(toSessionListMetadata(info), pinned, archived, titles, await readSessionPreview(info.path));
 }
 
 /**

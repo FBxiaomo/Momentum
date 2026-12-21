@@ -1,18 +1,36 @@
 import {describe,expect,it} from "vitest";
-import {createChatTailMotion, showTailButton} from "./chat-tail-motion";
+import {chatBottomPadding,CHAT_DOCK_FADE_PX,CHAT_FOLLOW_THRESHOLD_PX,createChatTailMotion,showTailButton} from "./chat-tail-motion";
 
-describe("return to latest button", () => {
+describe("return to latest button (Kimi Code hysteresis)", () => {
   const viewport = { clientHeight: 600, scrollHeight: 1600, scrollTop: 1000 };
-  it("ignores wheel intent without displacement, short chats and small scrolls", () => {
-    expect(showTailButton(viewport, false)).toBe(false);
-    expect(showTailButton({ ...viewport, scrollHeight: 600, scrollTop: -120 }, true)).toBe(false);
-    expect(showTailButton({ ...viewport, scrollTop: 905 }, false)).toBe(false);
+  it("ignores zero-height viewports and negative scroll tops", () => {
     expect(showTailButton({ ...viewport, clientHeight: 0 }, false)).toBe(false);
+    expect(showTailButton({ ...viewport, clientHeight: 0 }, true)).toBe(false);
+    expect(showTailButton({ ...viewport, scrollHeight: 600, scrollTop: -120 }, true)).toBe(false);
   });
-  it("shows after a real scroll and stays visible until close to the bottom", () => {
-    expect(showTailButton({ ...viewport, scrollTop: 904 }, false)).toBe(true);
-    expect(showTailButton({ ...viewport, scrollTop: 975 }, true)).toBe(true);
-    expect(showTailButton({ ...viewport, scrollTop: 976 }, true)).toBe(false);
+  it("shows once the gap exceeds half the viewport", () => {
+    expect(showTailButton(viewport, false)).toBe(false);
+    expect(showTailButton({ ...viewport, scrollTop: 700 }, false)).toBe(false);
+    expect(showTailButton({ ...viewport, scrollTop: 699 }, false)).toBe(true);
+  });
+  it("hides within 80px of the bottom and keeps the previous state between thresholds", () => {
+    expect(showTailButton({ ...viewport, scrollTop: 919 }, true)).toBe(true);
+    expect(showTailButton({ ...viewport, scrollTop: 920 }, true)).toBe(false);
+    expect(showTailButton({ ...viewport, scrollTop: 919 }, false)).toBe(false);
+    expect(showTailButton({ ...viewport, scrollTop: 800 }, true)).toBe(true);
+    expect(showTailButton({ ...viewport, scrollTop: 800 }, false)).toBe(false);
+  });
+});
+
+describe("bottom spacing for the floating composer dock", () => {
+  it("adds the 48px fade to the measured dock height", () => {
+    expect(CHAT_DOCK_FADE_PX).toBe(48);
+    expect(chatBottomPadding(0)).toBe("48px");
+    expect(chatBottomPadding(132)).toBe("180px");
+    expect(chatBottomPadding(-10)).toBe("48px");
+  });
+  it("uses Kimi Code's 24px follow threshold", () => {
+    expect(CHAT_FOLLOW_THRESHOLD_PX).toBe(24);
   });
 });
 

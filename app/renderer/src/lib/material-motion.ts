@@ -77,13 +77,15 @@ export function motionTiming(element: HTMLElement) {
 }
 
 export function animateSharedAxis({
-  viewport, outgoing, incoming, direction, axis = "x", onSettled,
+  viewport, outgoing, incoming, direction, axis = "x", crossfade = true, onSettled,
 }: {
   viewport: HTMLElement;
   outgoing?: HTMLElement;
   incoming: HTMLElement;
   direction: 1 | -1;
   axis?: "x" | "y";
+  /** 面板本身不透明时关掉交叉淡入：只做方向位移，避免双层内容半透明重叠产生重影 */
+  crossfade?: boolean;
   onSettled?: () => void;
 }): (() => void) | undefined {
   if (!motionAllowed(incoming)) {
@@ -97,15 +99,26 @@ export function animateSharedAxis({
   if (outgoing) outgoing.dataset.axisOutgoing = "";
   incoming.dataset.axisIncoming = "";
 
-  // M3 Motion Physics：位移走 Default Spatial 弹簧，透明度走 Default Effects / Exit（严格零过冲）
+  // M3 Motion Physics：位移走 Default Spatial 弹簧；需要交叉时透明度走 Default Effects / Exit（严格零过冲）
   const animations = [
     incoming.animate([{ translate: translate(travel) }, { translate: translate(0) }], { ...motion.spatialDefault, fill: "both" }),
-    incoming.animate([{ opacity: 0 }, { opacity: 1 }], { ...motion.effectsDefault, fill: "both" }),
   ];
-  if (outgoing) {
+  if (crossfade) {
     animations.push(
-      outgoing.animate([{ translate: translate(0), opacity: 1 }, { translate: translate(-travel), opacity: 0 }], { ...motion.exit, fill: "both" }),
+      incoming.animate([{ opacity: 0 }, { opacity: 1 }], { ...motion.effectsDefault, fill: "both" }),
     );
+  }
+  if (outgoing) {
+    if (crossfade) {
+      animations.push(
+        outgoing.animate([{ translate: translate(0), opacity: 1 }, { translate: translate(-travel), opacity: 0 }], { ...motion.exit, fill: "both" }),
+      );
+    } else {
+      // 不透明面板：旧页保持不透明，由新页盖住；失败/中断时立即恢复原位
+      animations.push(
+        outgoing.animate([{ translate: translate(0) }, { translate: translate(-travel) }], { ...motion.spatialDefault, fill: "both" }),
+      );
+    }
   }
 
   let settled = false;

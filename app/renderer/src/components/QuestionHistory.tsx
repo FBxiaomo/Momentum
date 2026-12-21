@@ -85,6 +85,21 @@ export function QuestionHistory({ action, sessionId, messages, scrollContainer, 
     return result;
   }, [messages]);
 
+  // The drawer keeps the complete list. The edge rail is a navigation overview,
+  // so cap its DOM size for long sessions while retaining the original index.
+  const railQuestions = useMemo(() => {
+    if (questions.length <= 120) return questions.map((entry, idx) => ({ ...entry, idx }));
+    const selected = new Set<number>();
+    for (let i = 0; i < 120; i++) selected.add(Math.round(i * (questions.length - 1) / 119));
+    const current = questions.findIndex(({ msg }) => msg.id === activeId);
+    if (current >= 0) {
+      selected.add(current);
+      if (selected.size > 120) selected.delete(Math.round((current / Math.max(1, questions.length - 1)) * 119));
+    }
+    return [...selected].sort((a, b) => a - b).map(idx => ({ ...questions[idx]!, idx }));
+  }, [questions, activeId]);
+  const questionIndexById = useMemo(() => new Map(questions.map((entry, idx) => [entry.msg.id, idx])), [questions]);
+
   // 默认高亮最新一条用户提问；随消息列表变化同步兜底
   const latestId = questions.length > 0 ? questions[questions.length - 1]!.msg.id : null;
   useEffect(() => {
@@ -111,15 +126,17 @@ export function QuestionHistory({ action, sessionId, messages, scrollContainer, 
       const thresholdY = containerRect.top + containerRect.height * 0.35;
       let matched: number | null = null;
       let firstVisible: number | null = null;
-      for (const q of questions) {
-        const row = scrollContainer.querySelector<HTMLElement>(`[data-index="${q.messageIndex}"]`);
+      for (const row of scrollContainer.querySelectorAll<HTMLElement>("[data-reader-row]")) {
+        const id = Number(row.dataset.readerRow);
+        const questionIndex = questionIndexById.get(id);
+        if (questionIndex === undefined) continue;
         if (!row) continue;
         const rect = row.getBoundingClientRect();
         if (firstVisible === null && rect.bottom >= containerRect.top) {
-          firstVisible = q.msg.id;
+          firstVisible = questions[questionIndex]!.msg.id;
         }
         if (rect.top <= thresholdY) {
-          matched = q.msg.id;
+          matched = questions[questionIndex]!.msg.id;
         }
       }
       const next = matched ?? firstVisible;
@@ -137,7 +154,7 @@ export function QuestionHistory({ action, sessionId, messages, scrollContainer, 
       scrollContainer.removeEventListener("scroll", onScroll);
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [scrollContainer, questions]);
+  }, [scrollContainer, questions, questionIndexById]);
 
   // 最新在上（抽屉搜索列表）；有搜索词时按正文过滤（大小写不敏感）
   const list = useMemo(() => {
@@ -225,10 +242,10 @@ export function QuestionHistory({ action, sessionId, messages, scrollContainer, 
             <RoundedIcon name="search" size={13} />
           </button>
           <div className="qh-rail-ticks">
-            {questions.map(({ msg }, i) => {
-              const isCurrent = i === activeIdx;
-              const isHovered = hovered?.idx === i;
-              const dist = focusIdx >= 0 ? Math.abs(i - focusIdx) : 99;
+            {railQuestions.map(({ msg, idx }) => {
+              const isCurrent = idx === activeIdx;
+              const isHovered = hovered?.idx === idx;
+              const dist = focusIdx >= 0 ? Math.abs(idx - focusIdx) : 99;
               const tier = dist === 0 ? "0" : dist <= 3 ? "1" : "2";
               return (
                 <button
@@ -241,7 +258,7 @@ export function QuestionHistory({ action, sessionId, messages, scrollContainer, 
                   onMouseEnter={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     setHovered({
-                      idx: i,
+                       idx,
                       top: rect.top + rect.height / 2,
                       right: window.innerWidth - rect.left + 10,
                     });
@@ -249,13 +266,13 @@ export function QuestionHistory({ action, sessionId, messages, scrollContainer, 
                   onFocus={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     setHovered({
-                      idx: i,
+                       idx,
                       top: rect.top + rect.height / 2,
                       right: window.innerWidth - rect.left + 10,
                     });
                   }}
                   onBlur={() => setHovered(null)}
-                  onClick={() => handleJump(msg.id)}
+                   onClick={() => handleJump(msg.id)}
                 >
                   <span className="qh-tick-bar" aria-hidden="true" />
                 </button>

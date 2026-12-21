@@ -3,6 +3,7 @@ import { act, createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProviderForm, type ProviderFormHandle } from "./ProviderSettings";
+import { uiText } from "../../lib/i18n";
 
 const discover = vi.fn();
 const save = vi.fn();
@@ -40,7 +41,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("fetches on key blur, excludes existing IDs, applies missing limits and saves once", async () => {
+it("defaults a missing output limit to the known context cap and saves once", async () => {
   discover.mockResolvedValue({ models: [{ id: "a", name: "Duplicate" }, { id: "b", name: "Beta", contextWindow: 64000 }] });
   const key = host.querySelector<HTMLInputElement>('input[type="password"]')!;
   act(() => key.focus());
@@ -48,18 +49,68 @@ it("fetches on key blur, excludes existing IDs, applies missing limits and saves
   await act(async () => key.blur());
   expect(discover).toHaveBeenCalledOnce();
   expect(host.querySelectorAll(".catalog-import .catalog-line .catalog-name")).toHaveLength(1);
+  expect(host.querySelector(".catalog-import .catalog-line:last-child > small")?.textContent).toBe("64000");
   await click(".catalog-import .catalog-name");
-  expect(host.querySelector<HTMLButtonElement>(".catalog-import .btn-accent")!.disabled).toBe(true);
-  type(".catalog-limits input", "8192");
+  expect(host.querySelector<HTMLButtonElement>(".catalog-import .btn-accent")!.disabled).toBe(false);
+  expect(host.querySelector(".catalog-limits")).toBeNull();
+  expect(host.textContent).not.toContain(uiText("ui.ModelManager.maximumOutput"));
   await click(".catalog-import .btn-accent");
   await click(".catalog-line:last-child .catalog-name");
   await act(async () => { await form.current!.save(); });
   expect(save).toHaveBeenCalledWith(expect.objectContaining({
     model: "b", models: ["a", "b"], extraModels: [
       { id: "a", name: "First", contextWindow: 32000, maxTokens: 4000 },
-      { id: "b", name: "Beta", contextWindow: 64000, maxTokens: 8192 },
+      { id: "b", name: "Beta", contextWindow: 64000, maxTokens: 64000 },
     ],
   }));
+});
+
+it("adds models with unknown limits without extra inputs and shows defaults in the per-model editor", async () => {
+  discover.mockResolvedValue({ models: [{ id: "c", name: "Gamma" }] });
+  await click(".catalog-title button");
+  expect(host.querySelector(".catalog-import .catalog-line:last-child > small")).toBeNull();
+  await click(".catalog-import .catalog-name");
+  expect(host.querySelector<HTMLButtonElement>(".catalog-import .btn-accent")!.disabled).toBe(false);
+  expect(host.querySelector(".catalog-limits")).toBeNull();
+  expect(host.textContent).not.toContain(uiText("ui.ModelManager.contextWindow"));
+  expect(host.textContent).not.toContain(uiText("ui.ModelManager.maximumOutput"));
+  await click(".catalog-import .btn-accent");
+  expect(host.querySelector(".catalog-import")).toBeNull();
+  await click(".catalog-manager .catalog-line:last-child [data-tone=quiet]");
+  const limits = [...host.querySelectorAll(".catalog-editor button[aria-haspopup=listbox]")].map(button => button.textContent?.trim());
+  expect(limits).toEqual(["128K", "128K"]);
+  await act(async () => { await form.current!.save(); });
+  expect(save.mock.calls[0]?.[0].extraModels[1]).toMatchObject({ id: "c", name: "Gamma", contextWindow: 131072, maxTokens: 131072 });
+});
+
+it("shows searchable display names beside untouched IDs and saves both", async () => {
+  const id = "deepseek-v4.1-flash-1214";
+  const name = "DeepSeek V4.1 Flash 1214";
+  discover.mockResolvedValue({ models: [{ id, name: id, contextWindow: 64000, maxTokens: 8192 }] });
+  await click(".catalog-title button");
+  type(".catalog-import input[type=search]", "V4.1 Flash");
+  expect(host.querySelector(".catalog-import .catalog-name strong")?.textContent).toBe(id);
+  expect(host.querySelector(".catalog-import .catalog-name small")?.textContent).toBe(name);
+  await click(".catalog-import .catalog-name");
+  await click(".catalog-import .btn-accent");
+  await act(async () => { await form.current!.save(); });
+  expect(save.mock.calls[0]?.[0].extraModels[1]).toMatchObject({ id, name });
+});
+
+it("updates the manual suggestion without overwriting a custom name", async () => {
+  await click(".catalog-actions button");
+  const id = ".catalog-editor .grid > div:first-child input";
+  const name = ".catalog-editor .grid > div:nth-child(2) input";
+  for (const [raw, label] of [
+    ["claude-haiku-5.5", "Claude Haiku 5.5"], ["glm-5.3-flashx", "GLM 5.3 FlashX"],
+    ["kimi-k2.7-code", "Kimi K2.7 Code"], ["gpt-6-luna", "GPT 6 Luna"],
+  ] as const) {
+    type(id, raw);
+    expect(host.querySelector<HTMLInputElement>(name)?.placeholder).toBe(label);
+  }
+  type(name, "我的 GPT-6");
+  type(id, "gpt-6");
+  expect(host.querySelector<HTMLInputElement>(name)?.value).toBe("我的 GPT-6");
 });
 
 it("drops stale responses and never forwards a saved key to an edited URL", async () => {

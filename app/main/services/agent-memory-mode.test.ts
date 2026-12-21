@@ -20,13 +20,13 @@ it("keeps first-turn memory off across the temporary SDK identity and does not o
   const store=new Store(root);service=new AgentService(store);
   vi.spyOn(service,"getModel").mockResolvedValue(model);vi.spyOn(service,"buildExtraTools").mockResolvedValue({tools:[],canUseTool:async()=>({behavior:"allow"}),memoryInstalled:false});
   vi.spyOn(service,"launchPrompt").mockImplementation(()=>{});vi.spyOn(service,"ensureSessionModel").mockResolvedValue(undefined);
-  const first=await service.sendMessage(root,"first",null,"standard",{} as never,undefined,false,undefined,"off",undefined,undefined,[],"off");
+  const first=await service.sendMessage(root,"first",null,"standard",{} as never,undefined,undefined,"off",undefined,undefined,"off");
   expect(first.sessionId).toBe(session.sessionId);
   expect(cache.readCache(session.sessionId)?.memoryMode).toBe("off");
   store.saveSettings({...store.getSettings(),memory:{enabled:true,background:false}});
   expect(service.memory.canRecord(session.sessionId)).toBe(false);
   service.activeChats.clear();
-  await service.sendMessage(root,"resume",session.sessionId,"standard",{} as never,undefined,false,undefined,"off",undefined,undefined,[],"record");
+  await service.sendMessage(root,"resume",session.sessionId,"standard",{} as never,undefined,undefined,"off",undefined,undefined,"record");
   expect(cache.readCache(session.sessionId)?.memoryMode).toBe("off");
   expect(service.memory.canRecord(session.sessionId)).toBe(false);
 });

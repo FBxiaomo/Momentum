@@ -1,0 +1,130 @@
+﻿/* 实验室 · 新版页面
+   仅在「设置 → 实验室 → 新版页面」开启（html[data-labs-new-ui="true"]）时生效。
+   这里只调整表面几何与细描边；M3 弹簧 / 缓动 token 与所有既有动画保持不变。 */
+
+html[data-labs-new-ui="true"] {
+  --labs-radius-panel: 14px;
+  --labs-radius-overlay: 16px;
+  --labs-hairline: inset 0 0 0 0.5px rgb(0 0 0 / 12%);
+}
+
+html[data-labs-new-ui="true"][data-theme="dark"] {
+  --labs-hairline: inset 0 0 0 0.5px rgb(255 255 255 / 18%);
+}
+
+/* 圆角层级：控件 8/10px，大输入面板 14px，浮层 16px */
+html[data-labs-new-ui="true"] .input-card,
+html[data-labs-new-ui="true"] .creation-spotlight-card {
+  border-radius: var(--labs-radius-panel);
+}
+
+
+html[data-labs-new-ui="true"] .settings-panel-v3,
+html[data-labs-new-ui="true"] .creation-dialog,
+html[data-labs-new-ui="true"] .creation-dialog.creation-wizard,
+html[data-labs-new-ui="true"] .creation-preview-dialog,
+html[data-labs-new-ui="true"] .modal-card,
+html[data-labs-new-ui="true"] .output-window {
+  border-radius: var(--labs-radius-overlay);
+}
+
+/* 主操作（实心品牌色按钮）统一改为胶囊形；次级/工具按钮保持原圆角 */
+html[data-labs-new-ui="true"] .btn-accent,
+html[data-labs-new-ui="true"] .btn-raised,
+html[data-labs-new-ui="true"] .settings-action.btn-accent:active:not(:disabled),
+html[data-labs-new-ui="true"] .onboarding-page .settings-action.btn-accent,
+html[data-labs-new-ui="true"] .creation-welcome .creation-welcome-action {
+  border-radius: var(--radius-full);
+}
+
+/* 附件缩略图内侧 0.5px 描边：浅色底图在白卡片上仍有清晰边界 */
+html[data-labs-new-ui="true"] .composer-attachment::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: var(--labs-hairline);
+}
+
+/* 底部头像旁的状态词：动作发生时直接显示动作短句（界面字体），否则显示概括阶段（Sart Sans 光锥宋） */
+html[data-labs-new-ui="true"] .chat-live-status {
+  display: inline-grid;
+  align-items: center;
+  overflow: visible;
+  text-overflow: clip;
+  position: relative;
+  animation: none;
+}
+
+/* 擦除进度：0% 完全隐去，130% 完全显现；以注册属性驱动遮罩梯度平滑推进 */
+@property --live-wipe {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 130%;
+}
+
+/* 多层叠放：新词入场、旧词退场同时在位，文字切换时不会先挖空再出现。
+   入场从左向右擦出（不透明区留在左侧），同时由模糊渐清晰。 */
+html[data-labs-new-ui="true"] .chat-live-status-layer {
+  grid-area: 1 / 1;
+  display: block;
+  white-space: nowrap;
+  --live-wipe: 130%;
+  filter: blur(0);
+  mask-image: linear-gradient(90deg, #000 0%, #000 max(0%, calc(var(--live-wipe) - 22%)), transparent var(--live-wipe));
+  transition:
+    --live-wipe var(--md-spring-effects-slow-dur) var(--md-spring-effects-slow),
+    filter var(--md-spring-effects-slow-dur) var(--md-spring-effects-slow);
+}
+
+/* 概括阶段词（启动中 / 进行中）：光锥宋展示字形 */
+html[data-labs-new-ui="true"] .chat-live-status-layer[data-accent="serif"] {
+  font-family: "Sart Sans Lab", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
+  font-size: calc(15px * var(--chat-scale));
+  font-weight: 400;
+  line-height: var(--leading-normal);
+  letter-spacing: 0.12em;
+  color: var(--color-text-secondary);
+}
+
+/* 光锥宋的墨迹重心略高于行盒中心：字体真正加载成功时下移做视觉居中；试用版缺字回落到思源宋体时按宋体墨迹再微调 0.5px */
+html[data-labs-new-ui="true"][data-labs-status-font="sart"] .chat-live-status-layer {
+  position: relative;
+  inset-block-start: 0.133em;
+}
+
+/* 动作短句（正在查看文件 / 正在搜索网页等）：与阶段词共用 Sart Sans 字体栈，试用版缺字时回落到思源宋体/宋体 */
+html[data-labs-new-ui="true"] .chat-live-status-layer[data-accent="sans"] {
+  font-family: "Sart Sans Lab", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
+  font-size: calc(15px * var(--chat-scale));
+  font-weight: 400;
+  line-height: var(--leading-normal);
+  letter-spacing: 0.06em;
+  color: var(--color-text-secondary);
+}
+
+/* 动作短句的缺字由思源宋体补全，墨迹比光锥宋再低半像素，单独校正 */
+html[data-labs-new-ui="true"][data-labs-status-font="sart"] .chat-live-status-layer[data-accent="sans"] {
+  inset-block-start: 0.18em;
+}
+
+/* 首次出现与换词入场：擦除起点完全透明并带模糊，避免硬边突然出现 */
+@starting-style {
+  html[data-labs-new-ui="true"] .chat-live-status-layer {
+    --live-wipe: 0%;
+    filter: blur(0.4em);
+  }
+}
+
+/* 离场：遮罩方向翻转，从左侧开始向右擦除（不透明区移到右侧），同时逐渐模糊；
+   与入场同向推进，换词时新词在左、旧词在右自然接替。 */
+html[data-labs-new-ui="true"] .chat-live-status-layer[data-phase="exit"] {
+  --live-wipe: 0%;
+  filter: blur(0.4em);
+  mask-image: linear-gradient(270deg, #000 0%, #000 max(0%, calc(var(--live-wipe) - 22%)), transparent var(--live-wipe));
+  transition:
+    --live-wipe var(--md-motion-duration-exit) var(--md-motion-ease-exit),
+    filter var(--md-motion-duration-exit) var(--md-motion-ease-exit);
+}

@@ -14,12 +14,15 @@ export interface RecoveryUpdate {
 }
 export const requestScope = new AsyncLocalStorage<{
   priority: number;
+  subagent?: boolean;
   metrics?: TurnMetrics;
   routedModel?: Pick<Model<Api>, "contextWindow" | "inputLimits">;
   signal?: AbortSignal;
   onRetry?: () => void;
   // Only a foreground chat with a Stop button may outlive the provider retry budget during an outage.
   reconnectOnDisconnect?: boolean;
+  // Shared by the tool loop of one foreground prompt, never by another session.
+  chatReply?: { sessionId: string; retried: boolean };
   // 已预留预算的请求按单次派发计量。排队后需在真正外发前重验授权。
   singleAttempt?: boolean;
   // 调用方可进一步收紧供应商的重试次数，不能扩大供应商的限制。
@@ -112,10 +115,15 @@ export class ProviderQueue {
       policy.smart ? Math.max(state.openUntil, state.next) : 0);
   }
 
-  private first(now: number) {
+  private first(now: number, policy: RequestPolicy) {
     let winner: Ticket | undefined;
     let best = Infinity;
     for (const t of this.waiting) {
+      // A blocked background ticket must not occupy the reserved foreground lane.
+      const state = this.state(t.modelKey);
+      const cap = this.limit(policy, state);
+      if (state.probe || this.active >= cap || this.readyAt(policy, now, state) > now
+        || (t.priority >= 2 && this.activeLow >= Math.max(1, cap - 1))) continue;
       const rank = Math.max(0, t.priority - Math.floor((now - t.since) / 5000));
       if (rank < best) { winner = t; best = rank; }
     }
@@ -149,7 +157,7 @@ export class ProviderQueue {
           await Promise.resolve();
           continue;
         }
-        if (ready <= now && this.active < capacity && canUseSlot && !state.probe && this.first(now) === ticket) {
+        if (ready <= now && this.active < capacity && canUseSlot && !state.probe && this.first(now, policy) === ticket) {
           this.active++;
           this.starts.push(now);
           if (lowPriority) this.activeLow++;

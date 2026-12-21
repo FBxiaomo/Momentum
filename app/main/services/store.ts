@@ -71,8 +71,6 @@ export interface Settings {
   notificationSound?: NotificationSound;
   lastProjectId?: string;
   setupComplete?: boolean;
-  contextThreshold?: number;
-  autoCompactAtThreshold?: boolean;
   /** 全局聊天思考等级(仅作为新聊天会话的初始默认,不控制 agent/task) */
   chatThinkingLevel?: string;
   /** 全局默认权限模式(仅作为新聊天会话的初始默认,可临时切回) */
@@ -94,6 +92,8 @@ export interface Settings {
   uiFontScale?: number;
   /** 状态指示光效:输入卡片光效预设 */
   glowEffect?: import("../../shared/glow-effect").GlowEffect;
+  /** 实验室:新版页面(柔和圆角层级、胶囊主按钮、细描边) */
+  labsNewUi?: boolean;
   /** 光效颜色模式:单色(solid)/多色(multi) */
   glowColorMode?: "solid" | "multi";
   /** 光效单色(亮色模式) */
@@ -199,13 +199,8 @@ export function mergeGlowGroups(
 const EM_DEFAULTS = {
   setupComplete: false,
   defaultProjectDir: "~/MomentumProject",
-  contextThreshold: 75,
   sandboxDisabled: false,
 };
-
-function contextThreshold(value: unknown): number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 20 && value <= 90 ? value : EM_DEFAULTS.contextThreshold;
-}
 
 /**
  * 已下线功能在 em-settings.json 里的落盘残留。
@@ -223,6 +218,8 @@ const OBSOLETE_EM_FIELDS = [
   "chatFontSize", "chatListFontSize", "chatBubbleFontSize", "chatDetailFontSize",
   "glowThickness", "glowSpeed", "glowTailWidth", "glowTravel", "glowOrbitFade", "glowOrbitBlur",
   "maxGroupAgents", "groupForwardStrategy", "groupInjectMode", "maxForwardDepth", "groupPresets",
+  // 上下文压缩已改为固定策略：旧阈值与「先询问/自动」模式不再读取
+  "contextThreshold", "autoCompactAtThreshold", "session.compactThreshold", "session.autoCompactAtThreshold",
 ];
 
 /**
@@ -343,10 +340,12 @@ export class Store {
   updateProject(id: string, patch: { name?: string; path?: string }): Project | undefined {
     const projects = this.getProjects();
     const idx = projects.findIndex((p) => p.id === id);
-    if (idx === -1) return undefined;
-    projects[idx] = { ...projects[idx], ...patch, lastOpenedAt: new Date().toISOString() };
+    const current = idx === -1 ? undefined : projects[idx];
+    if (!current) return undefined;
+    const updated: Project = { ...current, ...patch, lastOpenedAt: new Date().toISOString() };
+    projects[idx] = updated;
     this.saveProjects(projects);
-    return projects[idx];
+    return updated;
   }
 
   getWebAccessSettings(): WebAccessSettings {
@@ -405,14 +404,6 @@ export class Store {
     return {};
   }
 
-  /** Read only the local conversation policy. A model lookup here would also load provider credentials. */
-  getAutoCompactThreshold(): number | undefined {
-    const data = this.readEmSettings();
-    if (getPath(data, EM_PATH.sessionAutoCompact) !== true) return undefined;
-    const pct = getPath(data, EM_PATH.sessionCompactThreshold) ?? data.contextThreshold;
-    return contextThreshold(pct);
-  }
-
   getSettings(): Settings {
     // 磁盘是分组结构：先按 SETTINGS_FIELDS 展平成内存键（含旧扁平结构兜底），再叠加原生配置投影。
     const emData: Record<string, unknown> = { ...flattenEmSettings(this.readEmSettings()), ...nativeViews.get(this.dataDir)?.() };
@@ -434,8 +425,6 @@ export class Store {
       notificationSound: readNotificationSound(emData.notificationSound),
       setupComplete: emData.setupComplete as boolean | undefined,
       lastProjectId: emData.lastProjectId as string | undefined,
-      contextThreshold: contextThreshold(emData.contextThreshold),
-      autoCompactAtThreshold: emData.autoCompactAtThreshold === true,
       sandboxDisabled: Boolean(emData.sandboxDisabled),
       chatThinkingLevel: (emData.chatThinkingLevel as string) ?? "medium",
       chatPermissionMode: normalizeStoredPermissionMode(emData.chatPermissionMode),
@@ -447,6 +436,7 @@ export class Store {
       chatFontScale: emData.chatFontScale as number | undefined,
       uiFontScale: (emData.uiFontScale as number) ?? 1,
       glowEffect: readGlowEffect(emData.glowEffect),
+      labsNewUi: emData.labsNewUi === true,
       glowColorMode: (emData.glowColorMode as "solid" | "multi") ?? "multi",
       glowColorLight: (emData.glowColorLight as string) || "#16a34a",
       glowColorDark: (emData.glowColorDark as string) || "#4ade80",
@@ -509,8 +499,9 @@ export class Store {
   private touchProject(id: string): void {
     const projects = this.getProjects();
     const idx = projects.findIndex((p) => p.id === id);
-    if (idx === -1) return;
-    projects[idx] = { ...projects[idx], lastOpenedAt: new Date().toISOString() };
+    const current = idx === -1 ? undefined : projects[idx];
+    if (!current) return;
+    projects[idx] = { ...current, lastOpenedAt: new Date().toISOString() };
     this.saveProjects(projects);
   }
 

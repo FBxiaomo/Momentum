@@ -17,6 +17,7 @@ export function useChatFileLinks(project: string, session: string | undefined, a
       const result = await window.electronAPI.file.openChatFileLink(project, path);
       if (click !== latest.current) return;
       if (result?.kind === "preview") preview(result.path, result.name, line);
+      else if (result?.kind === "error") toast(uiText(`chatFileLink.${result.reason}`));
       else if (!result) toast(uiText("chatFileLink.unavailable"));
     } catch {
       if (click === latest.current) toast(uiText("chatFileLink.unavailable"));

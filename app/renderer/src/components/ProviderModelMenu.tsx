@@ -100,17 +100,18 @@ export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelC
         else setPreview(undefined);
       }
     }}>
-      {provider && <button type="button" className="md-menu-item provider-switch" disabled={pending}
+      {provider && <button type="button" className="md-menu-item provider-switch" aria-disabled={pending || undefined}
         aria-label={directory ? uiText("common.back") : title + " · " + providerName}
-        title={directory ? uiText("common.back") : providerName} onClick={() => showDirectory(!directory)}>
+        title={directory ? uiText("common.back") : providerName}
+        onClick={() => { if (!pending) showDirectory(!directory); }}>
         {directory ? <Arrow direction="back" /> : <ProviderMark icon={providerIcon(provider)} />}
         <span className="truncate flex-1">{directory ? title : providerName}</span>
         <span className="provider-count">{directory ? providers.length : models.length}</span>
         {!directory && <Arrow direction="down" />}
       </button>}
       {(directory ? providers.length : models.length) > 7 && <input type="search" className="provider-search"
-        placeholder={search} aria-label={search} value={query} disabled={pending}
-        onChange={event => setQuery(event.target.value)} onKeyDown={event => {
+        placeholder={search} aria-label={search} value={query} readOnly={pending}
+        onChange={event => { if (!pending) setQuery(event.target.value); }} onKeyDown={event => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           event.preventDefault();
           const buttons = section.current?.querySelectorAll<HTMLButtonElement>(".model-thinking-list button");
@@ -119,7 +120,8 @@ export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelC
       <div key={directory ? "providers" : "models-" + provider?.id} className="model-thinking-list"
         role={directory ? "group" : "listbox"} onKeyDown={navigateMenu} aria-label={directory ? title : uiText("settings.providers")}>
         {rows.map(p => <button key={p.id} type="button" className="md-menu-item provider-row" title={providerDisplayName(p)}
-          aria-current={p.id === provider?.id} onClick={() => { setPreview(p.id); showDirectory(false); }}>
+          aria-current={p.id === provider?.id} aria-disabled={pending || undefined}
+          onClick={() => { if (pending) return; setPreview(p.id); showDirectory(false); }}>
           <ProviderMark icon={providerIcon(p)} />
           <span className="truncate flex-1">{providerDisplayName(p)}</span>
           {p.id === current && <span className="provider-current">{uiText("ui.ProviderSettings.current")}</span>}
@@ -128,7 +130,7 @@ export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelC
         </button>)}
         {options.map(id => {
           const selected = !browsing && id === chatModel;
-          return <button key={id} type="button" role="option" aria-selected={selected} disabled={pending}
+          return <button key={id} type="button" role="option" aria-selected={selected} aria-disabled={pending || undefined}
             title={names[id] ?? id} className="md-menu-item model-thinking-option" onClick={() => void select(id)}>
             <span className="truncate">{names[id] ?? id}</span>
             {selected && <svg className="shrink-0 text-accent" width="14" height="14" viewBox="0 0 24 24"

@@ -7,6 +7,7 @@ import { useTabStore } from "../stores/tab-store";
 import { useAskStore } from "../stores/ask-store";
 import { useChatStore } from "../stores/chat-store";
 import { useSettingsStore } from "../stores/settings-store";
+import { EMPTY_REPLY_MESSAGE } from "@shared/empty-reply";
 
 const sessionId = "idle-session";
 const row = { type: "user", uuid: "entry01", message: { content: "原始问题", timestamp: 1000 } };
@@ -69,6 +70,29 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+it("空回复只显示一次，点击继续沿用会话，不重发用户原文", async () => {
+  const sendMessage = vi.fn().mockResolvedValue({ sessionId, chatId: "resumed" });
+  Object.assign(window.electronAPI.agent, { sendMessage });
+  await render(true);
+  const emit = (event: Partial<StreamEvent>) => stream({ sessionId, ...event } as StreamEvent);
+  await act(async () => {
+    emit({ type: "turn_start" });
+    emit({ type: "message_start" });
+    emit({ type: "message", blocks: [], stopReason: "error", partial: false, details: { emptyReply: true } });
+    emit({ type: "error", message: EMPTY_REPLY_MESSAGE });
+    emit({ type: "turn_end", outcome: "failed" });
+  });
+  expect(history()!.at(-1)).toMatchObject({ emptyReply: true, turnOutcome: "failed" });
+  expect(host.textContent!.split(EMPTY_REPLY_MESSAGE)).toHaveLength(2);
+  const button = Array.from(host.querySelectorAll("button")).find(b => b.textContent === "继续");
+  expect(button).toBeTruthy();
+  await act(async () => button!.click());
+  expect(sendMessage).toHaveBeenCalledOnce();
+  expect(sendMessage).toHaveBeenCalledWith("/fixture", "", expect.objectContaining({ sessionId,
+    systemPayload: expect.objectContaining({ customType: "momentum_continuation" }) }));
+  expect(history()!.filter(m => m.role === "user")).toHaveLength(1);
 });
 
 it("后台冷恢复不请求历史，首次打开、回收、切回和跨端唤醒都读回记录", async () => {
@@ -208,6 +232,24 @@ it("回收后的历史连续为空时显示重试入口，重试成功后正常�
   await act(async () => retry!.click());
   expect(host.textContent).toContain("原始问题");
   expect(messages).toHaveBeenCalledTimes(6);
+});
+
+it("xMo 身份固定在会话底部，主助手消息不再带顶部身份行，滚动区按悬浮输入区留白", async () => {
+  messages.mockResolvedValueOnce([
+    row,
+    { type: "assistant", uuid: "answer01", message: { model: "m", content: [{ type: "text", text: "回答内容" }], stopReason: "stop" } },
+  ] as unknown as Array<typeof row>);
+  await render(true);
+  const identities = host.querySelectorAll(".msg-assistant-identity");
+  expect(identities).toHaveLength(1);
+  expect(identities[0]!.closest(".chat-live-identity")).toBeTruthy();
+  expect(identities[0]!.textContent).toBe("");
+  expect(host.querySelector(".chat-live-status")).toBeNull();
+  expect(identities[0]!.classList.contains("mint-live")).toBe(false);
+  const scroller = host.querySelector<HTMLElement>(".chat-messages")!;
+  expect(scroller.style.paddingBottom).toBe("148px");
+  expect(scroller.querySelector(".chat-composer-dock")).toBeNull();
+  expect(host.querySelector(".chat-composer-dock .input-card")).toBeTruthy();
 });
 
 it("关闭时清理重试计时与轻量订阅，迟到的请求不再写回", async () => {

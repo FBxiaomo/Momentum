@@ -93,3 +93,24 @@ it("does not make empty tool content when a whole block falls on a budget bounda
   expect(text).toMatch(/^文+.*shortened.*文+$/s);
   expect(Buffer.byteLength(text)).toBeLessThanOrEqual(4096);
 });
+
+it("budgets older uploads and screenshots only in the outgoing copy", () => {
+  const old: AgentMessage = { role: "user", content: [fauxText("path"), image(16000)], timestamp: 1 };
+  const current: AgentMessage = { role: "user", content: [image(12000)], timestamp: 2 };
+  const history = [old, ...pair("old", [image(16000)], "browser"), done(), current, ...pair("new", [image(11000)], "browser")];
+  const original = structuredClone(history);
+  const result = project(history, 1000000, 32768);
+  expect(result.stats.foldedImages).toBe(2);
+  expect(result.messages[0]).toMatchObject({ content: [fauxText("path"), { type: "text" }] });
+  expect(result.messages.slice(4)).toEqual(original.slice(4));
+  expect(history).toEqual(original);
+  expect(project(history).messages).toBe(history);
+});
+
+it("handles 38.8 MiB of history without a provider limit and keeps the newest screenshot", () => {
+  const history = [user("start"), ...pair("a", [image(30000000)], "browser"),
+    ...pair("b", [image(10700000)], "browser"), done(), user("continue")];
+  const result = project(history);
+  expect(result.stats.foldedImages).toBe(1);
+  expect(result.messages[4]).toBe(history[4]);
+});

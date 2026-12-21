@@ -176,7 +176,7 @@ export function buildChatPresentation(messages: readonly ChatMessage[], busy: bo
     }
     const terminal = (!last.stopReason || last.stopReason === "stop") && (last.turnOutcome === "completed" || (!last.streaming && last.stopReason === "stop"));
     const hasModelChange = indices.some(i => messages[i]!.entries?.some(entry => entry.kind === "model_change"));
-    if (!hasModelChange && !interrupted && ((last.turnOutcome && last.turnOutcome !== "completed") || !terminal)) return;
+    if (!last.emptyReply && !hasModelChange && !interrupted && ((last.turnOutcome && last.turnOutcome !== "completed") || !terminal)) return;
     if (indices.some(i => {
       const m = messages[i]!;
       return m.agentRole || m.forwarded || m.outOfContext || m.imageStripped;

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { nextQrKind, type QrKind } from "./qr-kind";
 import { formatPairCode } from "./pair-code";
+import { ChannelCard } from "./ChannelCard";
 
 type Status = Awaited<ReturnType<typeof window.electronAPI.mobileWeb.getStatus>>;
 type AppStatus = Awaited<ReturnType<typeof window.electronAPI.mobileTerminal.getStatus>>;
@@ -38,9 +39,9 @@ function message(error: unknown): string {
 
 /**
  * 工具箱「连接手机」面板：手机 App 与浏览器两条连接方式合一。
- * - App 二维码始终可生成（保持原有能力，不依赖 HTTP 开关）。
- * - 浏览器二维码需开启 HTTP 服务；默认展示它，避免手机相机扫到 momentum:// 自定义 scheme 无反应。
- * - 两张码各用一份独立 offer（服务端 token 一次性消费），一次只显示一张 220px 大图提高可扫性。
+ * - 默认只展示两张方式卡片，端口、地址、配对码等参数收进「高级设置」。
+ * - 点击「扫码连接」才按需开启对应通道并展示二维码（一次只显示一张 220px 大图）。
+ * - 二维码各用一份独立 offer（服务端 token 一次性消费），关闭即释放端口。
  */
 export function MobileTerminalSection(): JSX.Element {
   useUiLocale();
@@ -72,6 +73,9 @@ export function MobileTerminalSection(): JSX.Element {
   const [creating, setCreating] = useState(false);
   const [pairs, setPairs] = useState<QrPair | null>(null);
   const [qrKind, setQrKind] = useState<QrKind>("web");
+  const [showQr, setShowQr] = useState(false);
+  const [enabling, setEnabling] = useState<QrKind | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [host, setHost] = useState("");
   const [copied, setCopied] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -198,19 +202,63 @@ export function MobileTerminalSection(): JSX.Element {
     return () => window.clearInterval(timer);
   }, [pairs]);
 
-  // 首帧默认展示「当前开着的那条通道」的二维码：浏览器通道关着时不该先给一张空码
-  const defaultedQrKind = useRef(false);
-  useEffect(() => {
-    if (defaultedQrKind.current || !status || !appStatus) return;
-    defaultedQrKind.current = true;
-    if (!status.enabled && appStatus.enabled) setQrKind("app");
-  }, [status, appStatus]);
-
   const secondsLeft = useMemo(() => pairs ? Math.max(0, Math.ceil((pairs.expiresAt - now) / 1_000)) : 0, [pairs, now]);
 
   /** 两个开关共用同一条页签规则（见 qr-kind.ts）：打开即切过去，关掉正看着的那条才退走。 */
   const syncQrKindAfterToggle = (toggled: QrKind, enabled: boolean, otherEnabled: boolean): void => {
+    if (enabled) {
+      setQrKind(toggled);
+      setShowQr(true);
+      return;
+    }
     setQrKind((current) => nextQrKind(current, toggled, enabled, otherEnabled));
+    if (!otherEnabled) setShowQr(false);
+  };
+
+  /** 点击方式卡片：通道未开启时先开启，再展示二维码。 */
+  const openQr = async (kind: QrKind): Promise<void> => {
+    if (kind === "app" && !appStatus) return;
+    if (kind === "web" && !status) return;
+    setError("");
+    setQrKind(kind);
+    setShowQr(true);
+    if (kind === "app") {
+      if (!appStatus?.enabled) {
+        setEnabling("app");
+        try {
+          const next = await window.electronAPI.mobileTerminal.setEnabled(true);
+          applyAppStatus(next);
+          const web = status ?? await window.electronAPI.mobileWeb.getStatus();
+          await refreshOffers(web, hostRef.current, next.enabled);
+        } catch (e) {
+          setError(message(e));
+          setShowQr(false);
+          void loadStatus();
+        } finally {
+          setEnabling(null);
+        }
+      } else if (status) {
+        await refreshOffers(status, hostRef.current, appStatus.enabled);
+      }
+      return;
+    }
+    if (!status) return;
+    if (!status.enabled) {
+      setEnabling("web");
+      try {
+        const next = await window.electronAPI.mobileWeb.setEnabled(true);
+        applyStatus(next);
+        await refreshOffers(next, hostRef.current, appStatusRef.current?.enabled ?? false);
+      } catch (e) {
+        setError(message(e));
+        setShowQr(false);
+        void loadStatus();
+      } finally {
+        setEnabling(null);
+      }
+    } else {
+      await refreshOffers(status, hostRef.current, appStatusRef.current?.enabled ?? false);
+    }
   };
 
   const toggleEnabled = async () => {
@@ -280,6 +328,8 @@ export function MobileTerminalSection(): JSX.Element {
     void refreshOffers(status, hostRef.current, appStatusRef.current?.enabled ?? false);
   };
 
+  const closeQr = () => setShowQr(false);
+
   const copyLink = async () => {
     if (!pairs?.webUrl) return;
     try {
@@ -323,17 +373,19 @@ export function MobileTerminalSection(): JSX.Element {
     }
   };
 
+  const appEnabled = appStatus?.enabled ?? false;
+  const webEnabled = status?.enabled ?? false;
   // 通道关着就不展示它的码：留着上一轮的码，扫下去只会在 init 被 1008 拒掉，
   // 用户看到的却是「一张好好的二维码」。
-  const currentChannelEnabled = qrKind === "web" ? (status?.enabled ?? false) : (appStatus?.enabled ?? false);
+  const currentChannelEnabled = qrKind === "web" ? webEnabled : appEnabled;
   const currentQr = pairs && secondsLeft > 0 && currentChannelEnabled
     ? (qrKind === "web" ? pairs.webQr : pairs.appQr)
     : "";
   const blockedReason = !status ? uiText("ui.MobileWebTab.loading")
-    : qrKind === "web" && !status.enabled ? uiText("ui.MobileWebTab.needEnable")
-    : qrKind === "web" && !status.running ? uiText("ui.MobileWebTab.notRunning")
+    : qrKind === "web" && !webEnabled ? uiText("ui.MobileWebTab.needEnable")
+    : qrKind === "web" && !status.running ? uiText("ui.MobileWebTab.notReady")
     : qrKind === "web" && status.lanAddresses.length === 0 ? uiText("ui.MobileWebTab.noLan")
-    : qrKind === "app" && !appStatus?.enabled ? uiText("ui.MobileWebTab.needEnableApp")
+    : qrKind === "app" && !appEnabled ? uiText("ui.MobileWebTab.needEnableApp")
     : "";
   // 只表示「手上的码与当前配置不一致」：端口/地址变了却没重建。改端口后会自动重建，
   // 所以正常情况下它是 false——之前用独立的 portChanged 状态，导致码已经是新的还常驻提示刷新。
@@ -341,227 +393,312 @@ export function MobileTerminalSection(): JSX.Element {
     && (pairs.port !== status.port
       || pairs.appPort !== (appStatus?.port ?? 0)
       || pairs.host !== host);
+  const appStatusLabel = !appStatus
+    ? uiText("ui.MobileWebTab.loading")
+    : !appStatus.enabled
+      ? uiText("ui.MobileTerminalSection.channelOff")
+      : appStatus.running
+        ? `${uiText("ui.MobileWebTab.running")} · ${uiText("ui.MobileTerminalSection.devicesOnline", { v0: appStatus.online })}`
+        : uiText("ui.MobileWebTab.stopped");
+  const webStatusLabel = !status
+    ? uiText("ui.MobileWebTab.loading")
+    : !status.enabled
+      ? uiText("ui.MobileTerminalSection.channelOff")
+      : status.running
+        ? `${uiText("ui.MobileWebTab.running")} · ${uiText("ui.MobileWebTab.onlineWeb", { v0: status.onlineWebDevices })}`
+        : uiText("ui.MobileWebTab.stopped");
 
   return (
     <section className="shrink-0 space-y-2">
-      {/* 两条通道：端口与开关放在一起，各管各的（关掉即释放端口） */}
-      <div className="rounded-[var(--radius-lg)] border border-border bg-surface-alt px-3 py-2 space-y-2">
-        <div className="flex items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="text-xs text-text-primary">{uiText("ui.MobileTerminalSection.appChannel")}</div>
-            <div className="text-[length:var(--text-2xs)] text-text-muted mt-0.5 truncate">
-              {!appStatus
-                ? uiText("ui.MobileWebTab.loading")
-                : !appStatus.enabled
-                  ? uiText("ui.MobileTerminalSection.channelOff")
-                  : appStatus.running
-                    ? `${uiText("ui.MobileWebTab.running")} · ${uiText("ui.MobileTerminalSection.devicesOnline", { v0: appStatus.online })}`
-                    : uiText("ui.MobileWebTab.stopped")}
-            </div>
-          </div>
-          <input
-            className={`w-[64px] px-1.5 py-1 rounded-[var(--radius-lg)] bg-surface border text-center text-[length:var(--text-2xs)] tabular-nums shrink-0 ${appPortError ? "border-danger text-danger" : "border-border text-text-primary"}`}
-            inputMode="numeric"
-            aria-label={`${uiText("ui.MobileTerminalSection.appChannel")} ${uiText("ui.MobileWebTab.portLabel")}`}
-            value={appPortInput}
-            onChange={(e) => { setAppPortInput(e.target.value); setAppPortError(false); }}
-            onBlur={() => void applyPort("app")}
-            onKeyDown={(e) => { if (e.key === "Enter") void applyPort("app"); }}
-          />
-          <Toggle ariaLabel={uiText("ui.MobileTerminalSection.appChannel")} checked={appStatus?.enabled ?? false} onChange={() => void toggleAppEnabled()} disabled={!appStatus} />
-        </div>
-
-        <div className="h-px bg-divider" />
-
-        <div className="flex items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="text-xs text-text-primary">{uiText("ui.MobileTerminalSection.webChannel")}</div>
-            <div className="text-[length:var(--text-2xs)] text-text-muted mt-0.5 truncate">
-              {!status
-                ? uiText("ui.MobileWebTab.loading")
-                : !status.enabled
-                  ? uiText("ui.MobileTerminalSection.channelOff")
-                  : status.running
-                    ? `${uiText("ui.MobileWebTab.running")} · ${uiText("ui.MobileWebTab.onlineWeb", { v0: status.onlineWebDevices })}`
-                    : uiText("ui.MobileWebTab.stopped")}
-            </div>
-          </div>
-          <input
-            className={`w-[64px] px-1.5 py-1 rounded-[var(--radius-lg)] bg-surface border text-center text-[length:var(--text-2xs)] tabular-nums shrink-0 ${webPortError ? "border-danger text-danger" : "border-border text-text-primary"}`}
-            inputMode="numeric"
-            aria-label={`${uiText("ui.MobileTerminalSection.webChannel")} ${uiText("ui.MobileWebTab.portLabel")}`}
-            value={webPortInput}
-            onChange={(e) => { setWebPortInput(e.target.value); setWebPortError(false); }}
-            onBlur={() => void applyPort("web")}
-            onKeyDown={(e) => { if (e.key === "Enter") void applyPort("web"); }}
-          />
-          <Toggle ariaLabel={uiText("ui.MobileWebTab.enableLabel")} checked={status?.enabled ?? false} onChange={() => void toggleEnabled()} disabled={!status} />
-        </div>
+      {/* 两张方式卡片：默认只给名称、一句说明和一个操作 */}
+      <div className="space-y-2">
+        <ChannelCard
+          icon="phone"
+          title={uiText("ui.MobileTerminalSection.appChannel")}
+          description={uiText("ui.MobileTerminalSection.appDescription")}
+          status={appStatus?.online ? uiText("ui.MobileTerminalSection.connected") : appEnabled ? uiText("ui.MobileTerminalSection.enabled") : undefined}
+          statusTone={appStatus?.online ? "success" : "accent"}
+          trailing={(
+            <button
+              type="button"
+              className="text-[length:var(--text-2xs)] px-2.5 py-1 rounded-[var(--radius-lg)] btn-accent shrink-0"
+              disabled={!appStatus || enabling === "app"}
+              onClick={() => void openQr("app")}
+            >
+              {enabling === "app"
+                ? uiText("ui.MobileTerminalSection.starting")
+                : appEnabled
+                  ? uiText("ui.MobileTerminalSection.showQr")
+                  : uiText("ui.MobileTerminalSection.connectAction")}
+            </button>
+          )}
+        />
+        <ChannelCard
+          icon="browser"
+          title={uiText("ui.MobileTerminalSection.webChannel")}
+          description={uiText("ui.MobileTerminalSection.webDescription")}
+          status={status?.onlineWebDevices ? uiText("ui.MobileTerminalSection.connected") : webEnabled ? uiText("ui.MobileTerminalSection.enabled") : undefined}
+          statusTone={status?.onlineWebDevices ? "success" : "accent"}
+          trailing={(
+            <button
+              type="button"
+              className="text-[length:var(--text-2xs)] px-2.5 py-1 rounded-[var(--radius-lg)] btn-accent shrink-0"
+              disabled={!status || enabling === "web"}
+              onClick={() => void openQr("web")}
+            >
+              {enabling === "web"
+                ? uiText("ui.MobileTerminalSection.starting")
+                : webEnabled
+                  ? uiText("ui.MobileTerminalSection.showQr")
+                  : uiText("ui.MobileTerminalSection.connectAction")}
+            </button>
+          )}
+        />
       </div>
 
-      {(appPortError || webPortError) && (
-        <div className="text-[length:var(--text-11)] text-danger px-1">{uiText("ui.MobileWebTab.portInvalid")}</div>
-      )}
-
-      {status && (
-        <>
+      {/* 二维码：一次只显示当前方式的一张 220px 大图 */}
+      {showQr && status && (
+        <div className="rounded-[var(--radius-lg)] border border-border bg-surface px-3 py-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-text-primary">
+              {qrKind === "web" ? uiText("ui.MobileTerminalSection.webChannel") : uiText("ui.MobileTerminalSection.appChannel")}
+            </span>
+            <button
+              type="button"
+              className="text-[length:var(--text-2xs)] text-text-secondary hover:text-text-primary transition-colors"
+              onClick={closeQr}
+            >
+              {uiText("ui.MobileTerminalSection.closeQr")}
+            </button>
+          </div>
           {qrStale && (
-            <div className="rounded-[var(--radius-lg)] border border-accent/40 bg-accent-soft px-3 py-2 text-[length:var(--text-11)] text-text-secondary">
+            <div className="rounded-[var(--radius-lg)] bg-accent-soft px-2.5 py-1.5 text-[length:var(--text-11)] text-text-secondary">
               {uiText("ui.MobileWebTab.portChangedHint")}
             </div>
           )}
-
-          {/* 二维码：默认浏览器，一次只显示一张 220px 大图 */}
-          <div className="rounded-[var(--radius-lg)] border border-border bg-surface px-3 py-3 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1 shrink-0">
-                {(["web", "app"] as const).map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    className={`px-2 py-1 text-[length:var(--text-2xs)] rounded-[var(--radius-lg)] transition-colors ${qrKind === kind ? "bg-accent text-text-inverse" : "bg-surface-hover text-text-secondary"}`}
-                    onClick={() => setQrKind(kind)}
-                  >
-                    {kind === "web" ? uiText("ui.MobileWebTab.webQrTitle") : uiText("ui.MobileWebTab.appQrTitle")}
-                  </button>
-                ))}
+          {currentQr ? (
+            <>
+              <div className="flex flex-col items-center">
+                <img
+                  src={currentQr}
+                  alt={qrKind === "web" ? uiText("ui.MobileWebTab.qrAltWeb") : uiText("ui.MobileWebTab.qrAltApp")}
+                  className="w-[220px] h-[220px] rounded-md"
+                />
+                <div className="text-[length:var(--text-2xs)] text-text-secondary mt-2 text-center">
+                  {qrKind === "web" ? uiText("ui.MobileWebTab.webQrHint") : uiText("ui.MobileWebTab.appQrHint")}
+                </div>
+                <div className="text-[length:var(--text-2xs)] text-text-muted mt-0.5">
+                  {uiText("ui.MobileWebTab.expiresIn", { v0: secondsLeft })}
+                </div>
               </div>
               <button
                 type="button"
-                className="text-[length:var(--text-2xs)] px-2 py-1 rounded-[var(--radius-lg)] btn-accent shrink-0"
+                className="w-full px-2 py-1 text-[length:var(--text-2xs)] rounded-[var(--radius-lg)] bg-surface-hover text-text-secondary transition-colors disabled:opacity-50"
                 disabled={creating}
                 onClick={refreshNow}
               >
                 {creating ? uiText("ui.MobileWebTab.refreshing") : uiText("ui.MobileWebTab.refresh")}
               </button>
-            </div>
-
-            {status.lanAddresses.length > 1 && (
-              <div className="flex items-center gap-2">
-                <span className="text-[length:var(--text-2xs)] text-text-muted shrink-0">{uiText("ui.MobileWebTab.lanSelect")}</span>
-                <select
-                  className="flex-1 min-w-0 px-2 py-1 rounded-[var(--radius-lg)] bg-surface-alt border border-border text-text-primary text-[length:var(--text-2xs)]"
-                  value={host}
-                  onChange={(e) => changeHost(e.target.value)}
-                >
-                  {status.lanAddresses.map((address) => <option key={address} value={address}>{address}</option>)}
-                </select>
+            </>
+          ) : (
+            <div className="flex flex-col items-center gap-2 py-5">
+              <div className="text-[length:var(--text-2xs)] text-text-muted text-center">
+                {creating ? uiText("ui.MobileWebTab.refreshing") : blockedReason || uiText("ui.MobileWebTab.expired")}
               </div>
-            )}
+              {!creating && currentChannelEnabled && (
+                <button
+                  type="button"
+                  className="text-[length:var(--text-2xs)] px-2.5 py-1 rounded-[var(--radius-lg)] btn-accent"
+                  onClick={refreshNow}
+                >
+                  {uiText("ui.MobileWebTab.refresh")}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
-            {currentQr ? (
-              <>
-                <div className="flex flex-col items-center">
-                  <img
-                    src={currentQr}
-                    alt={qrKind === "web" ? uiText("ui.MobileWebTab.qrAltWeb") : uiText("ui.MobileWebTab.qrAltApp")}
-                    className="w-[220px] h-[220px] rounded-md"
+      {/* 已配对设备：只在有设备时出现 */}
+      {devices.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-medium text-text-secondary">{uiText("ui.MobileWebTab.devicesTitle")}</span>
+          </div>
+          {devices.map((device) => (
+            <div key={device.id} className="flex items-center gap-2.5 rounded-[var(--radius-lg)] border border-border bg-surface px-3 py-2.5">
+              <span className={`w-2 h-2 rounded-full ${device.online ? "bg-success" : "bg-text-muted/40"}`} />
+              <div className="min-w-0 flex-1">
+                {renaming?.id === device.id ? (
+                  <input
+                    autoFocus
+                    maxLength={40}
+                    value={renaming.value}
+                    onChange={(e) => setRenaming({ id: device.id, value: e.target.value })}
+                    onBlur={() => void commitRename()}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void commitRename();
+                      if (e.key === "Escape") setRenaming(null);
+                    }}
+                    className="w-full px-1.5 py-0.5 rounded-[var(--radius-lg)] bg-surface-alt border border-border text-text-primary text-xs"
                   />
-                  <div className="text-[length:var(--text-2xs)] text-text-secondary mt-2 text-center">
-                    {qrKind === "web" ? uiText("ui.MobileWebTab.webQrHint") : uiText("ui.MobileWebTab.appQrHint")}
+                ) : (
+                  <div className="text-xs text-text-primary truncate">
+                    {device.name}
+                    <span className="text-[length:var(--text-2xs)] text-text-muted ml-1.5">
+                      {device.id.startsWith("web-") ? uiText("ui.MobileWebTab.deviceBrowser") : uiText("ui.MobileWebTab.deviceApp")}
+                    </span>
                   </div>
-                  <div className="text-[length:var(--text-2xs)] text-text-muted mt-0.5">
-                    {uiText("ui.MobileWebTab.expiresIn", { v0: secondsLeft })}
-                  </div>
+                )}
+                <div className="text-[length:var(--text-2xs)] text-text-muted">
+                  {device.online ? uiText("ui.MobileWebTab.online") : uiText("ui.DevicePanel.offline", { v0: relativeTime(device.lastSeen) })}
                 </div>
-                {qrKind === "web" && pairs?.webCode && (
-                  <div className="space-y-1.5">
-                    {/* 明文码是给「相机扫不出 / 已经装到主屏」的人手输用的：
-                        只有二维码的话，用户得从一长串 URL 里抠出 10 位，等于没有这条路 */}
-                    <div className="text-[length:var(--text-2xs)] text-text-muted text-center">
-                      {uiText("ui.MobileWebTab.pairCodeLabel")}
-                    </div>
-                    <div className="font-mono text-lg tracking-[0.18em] text-text-primary text-center select-text tabular-nums">
+              </div>
+              <button
+                type="button"
+                className="text-[length:var(--text-2xs)] text-text-secondary hover:text-text-primary shrink-0 transition-colors"
+                onClick={() => setRenaming({ id: device.id, value: device.name })}
+              >
+                {uiText("ui.MobileWebTab.renameDevice")}
+              </button>
+              <button
+                type="button"
+                className="text-[length:var(--text-2xs)] text-text-secondary hover:text-danger shrink-0 transition-colors"
+                onClick={() => {
+                  void (async () => {
+                    const ok = await confirmDialog({
+                      title: uiText("ui.MobileWebTab.revokeTitle"),
+                      message: uiText("ui.MobileTerminalSection.unpair", { v0: device.name }),
+                      confirmText: uiText("ui.MobileWebTab.revoke"),
+                      danger: true,
+                    });
+                    if (!ok) return;
+                    await window.electronAPI.mobileTerminal.revoke(device.id);
+                    await loadDevices();
+                  })();
+                }}
+              >
+                {uiText("ui.MobileWebTab.revoke")}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 高级设置：端口、开关、扫码地址与手动配对码，默认收起 */}
+      <div>
+        <button
+          type="button"
+          className="w-full flex items-center justify-between px-1 py-1.5 rounded-[var(--radius-lg)] hover:bg-surface-hover transition-colors text-[length:var(--text-2xs)] text-text-secondary"
+          aria-expanded={advancedOpen}
+          onClick={() => setAdvancedOpen((v) => !v)}
+        >
+          <span>{uiText("ui.MobileTerminalSection.advanced")}</span>
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={`transition-transform duration-spatial-fast ease-spatial-fast ${advancedOpen ? "rotate-180" : ""}`}
+            aria-hidden="true"
+          >
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+        <div className="md-fold" inert={!advancedOpen}>
+          <div>
+            <div className="space-y-3 pt-1">
+              {/* 两条通道：端口与开关放在一起，各管各的（关掉即释放端口） */}
+              <div className="rounded-[var(--radius-lg)] border border-border bg-surface-alt px-3 py-2 space-y-2">
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs text-text-primary">{uiText("ui.MobileTerminalSection.appChannel")}</div>
+                    <div className="text-[length:var(--text-2xs)] text-text-muted mt-0.5 truncate">{appStatusLabel}</div>
+                  </div>
+                  <input
+                    className={`w-[64px] px-1.5 py-1 rounded-[var(--radius-lg)] bg-surface border text-center text-[length:var(--text-2xs)] tabular-nums shrink-0 ${appPortError ? "border-danger text-danger" : "border-border text-text-primary"}`}
+                    inputMode="numeric"
+                    aria-label={`${uiText("ui.MobileTerminalSection.appChannel")} ${uiText("ui.MobileWebTab.portLabel")}`}
+                    value={appPortInput}
+                    onChange={(e) => { setAppPortInput(e.target.value); setAppPortError(false); }}
+                    onBlur={() => void applyPort("app")}
+                    onKeyDown={(e) => { if (e.key === "Enter") void applyPort("app"); }}
+                  />
+                  <Toggle ariaLabel={uiText("ui.MobileTerminalSection.appChannel")} checked={appEnabled} onChange={() => void toggleAppEnabled()} disabled={!appStatus} />
+                </div>
+
+                <div className="h-px bg-divider" />
+
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs text-text-primary">{uiText("ui.MobileTerminalSection.webChannel")}</div>
+                    <div className="text-[length:var(--text-2xs)] text-text-muted mt-0.5 truncate">{webStatusLabel}</div>
+                  </div>
+                  <input
+                    className={`w-[64px] px-1.5 py-1 rounded-[var(--radius-lg)] bg-surface border text-center text-[length:var(--text-2xs)] tabular-nums shrink-0 ${webPortError ? "border-danger text-danger" : "border-border text-text-primary"}`}
+                    inputMode="numeric"
+                    aria-label={`${uiText("ui.MobileTerminalSection.webChannel")} ${uiText("ui.MobileWebTab.portLabel")}`}
+                    value={webPortInput}
+                    onChange={(e) => { setWebPortInput(e.target.value); setWebPortError(false); }}
+                    onBlur={() => void applyPort("web")}
+                    onKeyDown={(e) => { if (e.key === "Enter") void applyPort("web"); }}
+                  />
+                  <Toggle ariaLabel={uiText("ui.MobileWebTab.enableLabel")} checked={webEnabled} onChange={() => void toggleEnabled()} disabled={!status} />
+                </div>
+              </div>
+
+              {(appPortError || webPortError) && (
+                <div className="text-[length:var(--text-11)] text-danger px-1">{uiText("ui.MobileWebTab.portInvalid")}</div>
+              )}
+
+              {status && status.lanAddresses.length > 1 && (
+                <div className="flex items-center gap-2 px-1">
+                  <span className="text-[length:var(--text-2xs)] text-text-muted shrink-0">{uiText("ui.MobileWebTab.lanSelect")}</span>
+                  <select
+                    className="flex-1 min-w-0 px-2 py-1 rounded-[var(--radius-lg)] bg-surface-alt border border-border text-text-primary text-[length:var(--text-2xs)]"
+                    value={host}
+                    onChange={(e) => changeHost(e.target.value)}
+                  >
+                    {status.lanAddresses.map((address) => <option key={address} value={address}>{address}</option>)}
+                  </select>
+                </div>
+              )}
+
+              {pairs?.webCode && (
+                <div className="rounded-[var(--radius-lg)] border border-border bg-surface-alt px-3 py-2 space-y-1.5">
+                  <div className="text-[length:var(--text-2xs)] text-text-muted">{uiText("ui.MobileWebTab.pairCodeLabel")}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-mono text-lg tracking-[0.18em] text-text-primary select-text tabular-nums">
                       {formatPairCode(pairs.webCode)}
                     </div>
                     <button
                       type="button"
-                      className="w-full px-2 py-1 text-[length:var(--text-2xs)] rounded-[var(--radius-lg)] bg-surface-hover text-text-secondary"
+                      className="text-[length:var(--text-2xs)] px-2 py-1 rounded-[var(--radius-lg)] bg-surface-hover text-text-secondary shrink-0 transition-colors"
                       onClick={() => void copyLink()}
                     >
                       {copied ? uiText("ui.MobileWebTab.copied") : uiText("ui.MobileWebTab.copyLink")}
                     </button>
-                    <div className="text-[length:var(--text-2xs)] text-text-muted break-all">{pairs.webUrl}</div>
                   </div>
-                )}
-              </>
-            ) : (
-              <div className="text-[length:var(--text-11)] text-text-muted text-center py-6">
-                {creating ? uiText("ui.MobileWebTab.refreshing") : blockedReason || uiText("ui.MobileWebTab.expired")}
-              </div>
-            )}
-          </div>
-        </>
-      )}
-
-      {/* 已配对设备 */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <span className="text-xs font-medium text-text-secondary">{uiText("ui.MobileWebTab.devicesTitle")}</span>
-          {devices.some((d) => d.id.startsWith("web-")) && (
-            <button type="button" className="text-[length:var(--text-2xs)] text-text-secondary hover:text-danger" onClick={() => void revokeAllWeb()}>
-              {uiText("ui.MobileWebTab.revokeAll")}
-            </button>
-          )}
-        </div>
-        {devices.length === 0 && <div className="text-[length:var(--text-2xs)] text-text-muted px-1">{uiText("ui.MobileWebTab.noDevices")}</div>}
-        {devices.map((device) => (
-          <div key={device.id} className="flex items-center gap-2.5 rounded-[var(--radius-lg)] border border-border bg-surface px-3 py-2.5">
-            <span className={`w-2 h-2 rounded-full ${device.online ? "bg-success" : "bg-text-muted/40"}`} />
-            <div className="min-w-0 flex-1">
-              {renaming?.id === device.id ? (
-                <input
-                  autoFocus
-                  maxLength={40}
-                  value={renaming.value}
-                  onChange={(e) => setRenaming({ id: device.id, value: e.target.value })}
-                  onBlur={() => void commitRename()}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void commitRename();
-                    if (e.key === "Escape") setRenaming(null);
-                  }}
-                  className="w-full px-1.5 py-0.5 rounded-[var(--radius-lg)] bg-surface-alt border border-border text-text-primary text-xs"
-                />
-              ) : (
-                <div className="text-xs text-text-primary truncate">
-                  {device.name}
-                  <span className="text-[length:var(--text-2xs)] text-text-muted ml-1.5">
-                    {device.id.startsWith("web-") ? uiText("ui.MobileWebTab.deviceBrowser") : uiText("ui.MobileWebTab.deviceApp")}
-                  </span>
+                  <div className="text-[length:var(--text-11)] text-text-muted">{uiText("ui.MobileWebTab.pairCodeHint")}</div>
                 </div>
               )}
-              <div className="text-[length:var(--text-2xs)] text-text-muted">
-                {device.online ? uiText("ui.MobileWebTab.online") : uiText("ui.DevicePanel.offline", { v0: relativeTime(device.lastSeen) })}
-              </div>
+
+              {devices.some((d) => d.id.startsWith("web-")) && (
+                <button
+                  type="button"
+                  className="px-1 text-[length:var(--text-2xs)] text-text-secondary hover:text-danger transition-colors"
+                  onClick={() => void revokeAllWeb()}
+                >
+                  {uiText("ui.MobileWebTab.revokeAll")}
+                </button>
+              )}
             </div>
-            <button
-              type="button"
-              className="text-[length:var(--text-2xs)] text-text-secondary hover:text-text-primary shrink-0"
-              onClick={() => setRenaming({ id: device.id, value: device.name })}
-            >
-              {uiText("ui.MobileWebTab.renameDevice")}
-            </button>
-            <button
-              type="button"
-              className="text-[length:var(--text-2xs)] text-text-secondary hover:text-danger shrink-0"
-              onClick={() => {
-                void (async () => {
-                  const ok = await confirmDialog({
-                    title: uiText("ui.MobileWebTab.revokeTitle"),
-                    message: uiText("ui.MobileTerminalSection.unpair", { v0: device.name }),
-                    confirmText: uiText("ui.MobileWebTab.revoke"),
-                    danger: true,
-                  });
-                  if (!ok) return;
-                  await window.electronAPI.mobileTerminal.revoke(device.id);
-                  await loadDevices();
-                })();
-              }}
-            >
-              {uiText("ui.MobileWebTab.revoke")}
-            </button>
           </div>
-        ))}
+        </div>
       </div>
 
       {error && <div className="text-[length:var(--text-11)] text-danger px-1">{uiText("ui.MobileWebTab.actionFailed")}{appText(error)}</div>}

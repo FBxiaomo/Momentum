@@ -1,5 +1,4 @@
 import { getPromptDefaults } from "./system-prompt-manager";
-const MINT_DESIGN_BOOST = getPromptDefaults().modes.find(item => item.id === "ui-design")!.prompt;
 const DESIGNER_AGENT_PROMPT = getPromptDefaults().legacyDesigner;
 import fs from "node:fs";
 import os from "node:os";
@@ -28,14 +27,10 @@ it("routes enhanced Mint and the seeded Mint-D through the actual SDK skill loca
   saveProjectDesign(project, { styleId: "glass" }, "technical", path.resolve("resources"));
   const store = new Store(root);
   void AgentService;
-  const manager = await import("./system-prompt-manager");
-  const enhanced = manager.conversationPromptBlocks(["ui-design"])["协作模式"], standard = manager.conversationPromptBlocks([])["协作模式"];
-  expect(enhanced).toContain(MINT_DESIGN_BOOST);
-  expect(standard).not.toContain(MINT_DESIGN_BOOST);
   seedDefaults();
   const designer = getTemplate("mint-designer")!;
   expect(designer.prompt).toBe(DESIGNER_AGENT_PROMPT);
-  for (const systemPrompt of [enhanced, designer.prompt]) {
+  for (const systemPrompt of [designer.prompt]) {
     const session = await createPiSession({ cwd:project,agentDir:process.env.PI_CODING_AGENT_DIR!,store,systemPrompt,permissionMode:"standard",canUseTool:async()=>({behavior:"allow"}) });
     try {
       const skill = session.resourceLoader.getSkills().skills.find(skill=>skill.name==="ui-aesthetic");

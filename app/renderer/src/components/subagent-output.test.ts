@@ -8,6 +8,11 @@ import { useStatusStore } from "../stores/status-store";
 import type { ChatMessage } from "./chat-utils";
 import type { StreamEntry } from "./StreamPanel";
 vi.hoisted(()=>vi.stubGlobal("localStorage",{getItem:()=>null,setItem:()=>{},removeItem:()=>{}}));
+const viewState = vi.hoisted(() => ({ mode: "code" as "work" | "code" }));
+vi.mock("../stores/chat-view-mode", async importOriginal => {
+  const actual = await importOriginal<typeof import("../stores/chat-view-mode")>();
+  return { ...actual, useChatViewMode: (fixed?: "work" | "code") => fixed ?? viewState.mode };
+});
 vi.mock("../lib/diff-highlight",()=>({inferLang:()=>"TEXT",tokenizeLines:()=>[]}));
 let root:Root,container:HTMLDivElement;
 beforeEach(()=>{vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);vi.stubGlobal("matchMedia",()=>({matches:true}));useProcessDisclosure.setState({expanded:{}});container=document.createElement("div");document.body.append(container);root=createRoot(container);});
@@ -19,7 +24,7 @@ const initial:ChatMessage={id:1,role:"user",timestamp:1000,text:"work"};
 const render=(messages:ChatMessage[],running:boolean)=>act(async()=>root.render(createElement(SubagentTranscript,{messages,running,title:"Worker",sessionId:"subagent:test:0",activity:{tools:running?[{id:"b",name:"bash",args:{command:"npm test"}}]:[]}})));
 
 it("shows Work progress with file names, without raw commands, and replays only one final answer",async()=>{
-  vi.spyOn(window.localStorage, "getItem").mockImplementation(key => key === "momentum.chat-view-mode" ? "work" : null);
+  viewState.mode = "work";
   const read:StreamEntry={kind:"tool_use",id:"a",name:"read",input:{path:"PRIVATE_PATH/overview.md"},timestamp:0,collapsed:true};
   const result:StreamEntry={kind:"tool_result",toolUseId:"a",content:"PRIVATE_OUTPUT",timestamp:1,isError:false};
   const messages=[initial,ai(2,[text("checking","commentary"),read,result,text("ready"),tool("b","PRIVATE_COMMAND")],{streaming:true})];
@@ -35,7 +40,7 @@ it("shows Work progress with file names, without raw commands, and replays only 
     expect(container.textContent).toMatch(/checking.*overview.md.*ready/s);
     expect(container.textContent?.match(/finished/g)).toHaveLength(1);
     expect(container.innerHTML).not.toMatch(/PRIVATE_|npm test/);
-  } finally { vi.restoreAllMocks(); }
+  } finally { viewState.mode = "code"; }
 });
 
 it("shows the latest action once, opens its process and does not use the parent's status",async()=>{

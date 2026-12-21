@@ -10,6 +10,7 @@ import { useStatusStore } from "../../../stores/status-store";
 import { useCatId } from "../../../stores/mlin-launcher-layout";
 import { toast } from "../../ui/Toast";
 import { Modal } from "../../ui/Modal";
+import { RoundedIcon } from "../../ui/RoundedIcon";
 import "./cat-stage.css";
 
 export function CatStage({ sid, busy, waiting, active, model, popout = false }: {sid: string; busy: boolean; waiting: boolean; active: boolean; model?: string; popout?: boolean}) {
@@ -93,6 +94,10 @@ export function CatStage({ sid, busy, waiting, active, model, popout = false }: 
       </div>
     </div>
     {popout && <div className="mlin-cat-stage-tools">
+      <button type="button" className="mlin-stage-tool" title={uiText("activity.mlin")} aria-label={uiText("activity.mlin")}
+        onClick={() => { void window.electronAPI.window.openMlin(true).catch(() => toast(uiText("mlin.managed.openError"))); }}>
+        <RoundedIcon name="activity" size={17} />
+      </button>
       <button type="button" className="mlin-stage-tool mlin-stage-popout" title={uiText("ui.Mlin.openStandalone")} aria-label={uiText("ui.Mlin.openStandalone")}
         onClick={() => { void window.electronAPI?.window.openMlin().catch((e: unknown) => toast(appText(e instanceof Error ? e.message : String(e)))); }}>
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">

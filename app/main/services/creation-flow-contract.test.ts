@@ -19,7 +19,7 @@ it("routes prototype delegation through declared tools and explicitly carries de
   expect(prototype).not.toContain("Mint-D");
   expect(prototype).toMatch(/从当前工具清单选择实际可用角色/u);
   expect(prototype).toMatch(/省略 agent 使用标准执行者/u);
-  expect(prototype).toMatch(/协作模式不会自动复制给子代理/u);
+  expect(prototype).not.toMatch(/协作模式/u);
   expect(prototype).toMatch(/相关设计职责[\s\S]*明确写进子任务/u);
   expect(guide).not.toContain("主提示词「任务执行」");
 });

@@ -6,7 +6,6 @@ import type { SessionForkResult } from "../shared/session-fork";
 import type { SessionTitleResult } from "../shared/session-title";
 import type { SquadApi, SquadChange } from "../shared/squad";
 import type { TurnFileChangesApi } from "../shared/turn-file-changes";
-import type { ConversationConfig, MainChatProfile, CollaborationMode } from "../shared/collaboration";
 import type { TrayCloseRequest, TrayCloseResponse } from "../shared/window-tray";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { UpdateAction, UpdateCheckResult, UpdateSnapshot } from "../shared/app-update";
@@ -67,6 +66,18 @@ interface WechatStatusShape {
   projectId: string | null;
   accounts: Array<{ accountId: string; userId: string; savedAt: string }>;
 }
+
+// Consume a real mouse or keyboard activation for exactly the link that was clicked.
+// A rendered transcript or a programmatic .click() cannot launch a local application.
+let clickedFile: { path: string; event: MouseEvent } | undefined;
+window.addEventListener("click", event => {
+  if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
+  const link = event.target.closest<HTMLAnchorElement>('a.chat-file-link[data-chat-file-path][href="#"]');
+  const path = link?.dataset.chatFilePath;
+  if (!path) return;
+  clickedFile = { path, event };
+  setTimeout(() => { if (clickedFile?.event === event) clickedFile = undefined; }, 0);
+}, true);
 
 contextBridge.exposeInMainWorld("electronAPI", {
   performanceMetrics: {
@@ -167,8 +178,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   file: {
     chatDelivery: (project: string, path: string, action: import("../shared/project-deliveries").ChatDeliveryAction) =>
       ipcRenderer.invoke("file:chatDelivery", { project, path, action }),
-    openChatFileLink: (project: string, path: string): Promise<import("../shared/chat-file-link").ChatFileLinkResult> =>
-      ipcRenderer.invoke("file:openChatFileLink", { project, path }),
+    openChatFileLink: async (project: string, path: string): Promise<import("../shared/chat-file-link").ChatFileLinkResult> => {
+      if (clickedFile?.path !== path || !clickedFile.event.eventPhase) return { kind: "error", reason: "restricted" };
+      clickedFile = undefined;
+      return ipcRenderer.invoke("file:openChatFileLink", { project, path });
+    },
     readTree: (dirPath: string) => ipcRenderer.invoke("file:readTree", { dirPath }),
     previewDocument: (filePath: string) => ipcRenderer.invoke("file:previewDocument", { filePath }),
     readContent: (filePath: string, textOnly?: boolean) => ipcRenderer.invoke("file:readContent", { filePath, textOnly }),
@@ -263,7 +277,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     sessionMode: (sessionId: string, mode?: import("../shared/memory").MemoryMode) => ipcRenderer.invoke("memory:session-mode", { sessionId, mode }),
   } satisfies import("../shared/memory").MemoryApi,
   conv: {
-    list: (projectPath: string) => ipcRenderer.invoke("conv:list", { projectPath }),
+    list: (projectPath: string, options?: { includePreview?: boolean }) =>
+      ipcRenderer.invoke("conv:list", { projectPath, includePreview: options?.includePreview }),
     listDesign: (projectPath: string) => ipcRenderer.invoke("conv:listDesign", { projectPath }) as Promise<Array<{ sessionId: string; title: string; createdAt: number; updatedAt: number; pinnedAt?: number; archivedAt?: number }>>,
     get: (id: string, projectPath: string) => ipcRenderer.invoke("conv:get", { id, projectPath }),
     messages: (id: string, projectPath: string) => ipcRenderer.invoke("conv:messages", { id, projectPath }),
@@ -378,28 +393,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
       return () => ipcRenderer.removeListener("provider:authEvent", handler);
     },
   },
-  agentTemplates: {
-    list: () => ipcRenderer.invoke("agent-template:list"),
-    // 模板只有人设字段——子 Agent 的模型/思考等级一律跟随主会话（2026-09-16 拍板收敛到一处）
-    create: (input: { name: string; description: string; prompt: string; agentType?: string }) => ipcRenderer.invoke("agent-template:create", { input }),
-    update: (id: string, input: { name?: string; description?: string; prompt?: string; agentType?: string }, revision?: string) => ipcRenderer.invoke("agent-template:update", { id, input, revision }),
-    delete: (id: string, revision?: string) => ipcRenderer.invoke("agent-template:delete", { id, revision }),
-    restore: (id: string, revision?: string) => ipcRenderer.invoke("agent-template:restore", { id, revision }),
-  },
-  conversation: {
-    get: (): Promise<ConversationConfig> => ipcRenderer.invoke("conversation:config"),
-    getModes: (sessionId: string, legacyDesigner?: boolean, created?:boolean): Promise<string[]> => ipcRenderer.invoke("conversation:modes", { sessionId, legacyDesigner, created }),
-    saveMain: (input: MainChatProfile, revision?: string): Promise<ConversationConfig> => ipcRenderer.invoke("conversation:save-main", { input, revision }),
-    restoreMain: (revision?: string): Promise<ConversationConfig> => ipcRenderer.invoke("conversation:restore-main", { revision }),
-    saveMode: (input: Omit<CollaborationMode, "id" | "builtin"> & { id?: string }): Promise<ConversationConfig> => ipcRenderer.invoke("conversation:save-mode", { input }),
-    deleteMode: (id: string, revision?: string): Promise<ConversationConfig> => ipcRenderer.invoke("conversation:delete-mode", { id, revision }),
-    restoreMode: (id: string, revision?: string): Promise<ConversationConfig> => ipcRenderer.invoke("conversation:restore-mode", { id, revision }),
-    onChanged: (callback: (config: ConversationConfig) => void) => {
-      const listener = (_event: unknown, config: ConversationConfig) => callback(config);
-      ipcRenderer.on("conversation:changed", listener);
-      return () => ipcRenderer.removeListener("conversation:changed", listener);
-    },
-  },
   task: {
     read: (projectPath: string) => ipcRenderer.invoke("task:read", { projectPath }),
     getSubagentMessages: (sessionFile: string) =>
@@ -489,6 +482,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     openDir: () => ipcRenderer.invoke("upload:openDir"),
   },
   issue: {
+    onChanged: (callback: (data: { projectPath: string }) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, data: { projectPath: string }) => callback(data);
+      ipcRenderer.on("issue:changed", handler);
+      return () => ipcRenderer.removeListener("issue:changed", handler);
+    },
     list: (projectPath: string) => ipcRenderer.invoke("issue:list", { projectPath }),
     add: (projectPath: string, title: string, module: string) => ipcRenderer.invoke("issue:add", { projectPath, title, module }),
     setStatus: (projectPath: string, id: string, status: string) => ipcRenderer.invoke("issue:set-status", { projectPath, id, status }),
@@ -500,24 +498,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
     saveRunJson: (projectPath: string, runnables: unknown[]) => ipcRenderer.invoke("process:save-run-json", { projectPath, runnables }),
     askRepair: (projectPath: string, summary: string) => ipcRenderer.invoke("process:ask-repair", { projectPath, summary }) as Promise<boolean>,
     start: (projectPath: string, commandId: string, port?: number) => ipcRenderer.invoke("process:start", { projectPath, commandId, port }),
-    stop: (commandId: string) => ipcRenderer.invoke("process:stop", { commandId }),
+    stop: (commandId: string, projectPath: string) => ipcRenderer.invoke("process:stop", { commandId, projectPath }),
     restart: (projectPath: string, commandId: string) => ipcRenderer.invoke("process:restart", { projectPath, commandId }),
-    status: (commandId: string) => ipcRenderer.invoke("process:status", { commandId }),
-    runningIds: () => ipcRenderer.invoke("process:running-ids"),
+    status: (commandId: string, projectPath?: string) => ipcRenderer.invoke("process:status", { commandId, projectPath }),
+    runningIds: (projectPath?: string) => ipcRenderer.invoke("process:running-ids", { projectPath }),
     checkPort: (port: number) => ipcRenderer.invoke("process:checkPort", { port }),
     killPort: (port: number) => ipcRenderer.invoke("process:killPort", { port }),
-    onOutput: (callback: (data: { commandId: string; line: string; stream: string }) => void) => {
-      const handler = (_e: Electron.IpcRendererEvent, data: { commandId: string; line: string; stream: string }) => callback(data);
+    onOutput: (callback: (data: { projectPath: string; commandId: string; line: string; stream: string }) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, data: Parameters<typeof callback>[0]) => callback(data);
       ipcRenderer.on("process:output", handler);
       return () => ipcRenderer.removeListener("process:output", handler);
     },
-    onStatusChanged: (callback: (data: { commandId: string; running: boolean; ready?: boolean }) => void) => {
-      const handler = (_e: Electron.IpcRendererEvent, data: { commandId: string; running: boolean }) => callback(data);
+    onStatusChanged: (callback: (data: { projectPath: string; commandId: string; running: boolean; ready?: boolean }) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, data: Parameters<typeof callback>[0]) => callback(data);
       ipcRenderer.on("process:status-changed", handler);
       return () => ipcRenderer.removeListener("process:status-changed", handler);
     },
-    onRunJsonChanged: (callback: () => void) => {
-      const handler = () => callback();
+    onRunJsonChanged: (callback: (data: { projectPath: string }) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, data: { projectPath: string }) => callback(data);
       ipcRenderer.on("process:run-json-changed", handler);
       return () => ipcRenderer.removeListener("process:run-json-changed", handler);
     },
@@ -560,7 +558,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     nativeAiModels: () => ipcRenderer.invoke("agent:nativeAiModels"),
     runWorker: (projectPath: string, prompt: string) =>
       ipcRenderer.invoke("agent:runWorker", { projectPath, prompt }),
-    sendMessage: (projectPath: string, message: string, opts?: { sessionId?: string | null; permissionMode?: string; model?: string; provider?: string; isDesigner?: boolean; collaborationModeIds?: string[]; memoryMode?: import("../shared/memory").MemoryMode; images?: Array<{ type: "image"; data: string; mimeType: string }>; thinkingLevel?: string; systemPayload?: { customType: string; content: string; display: boolean; details: Record<string, unknown> }; tabId?: string }) =>
+    sendMessage: (projectPath: string, message: string, opts?: { sessionId?: string | null; permissionMode?: string; model?: string; provider?: string; memoryMode?: import("../shared/memory").MemoryMode; images?: Array<{ type: "image"; data: string; mimeType: string }>; thinkingLevel?: string; systemPayload?: { customType: string; content: string; display: boolean; details: Record<string, unknown> }; tabId?: string }) =>
       ipcRenderer.invoke("agent:sendMessage", { projectPath, message, ...opts }),
     steer: (sessionId: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>, tabId?: string) =>
       ipcRenderer.invoke("agent:steer", { sessionId, text, images, tabId }),
@@ -585,8 +583,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.on("agent:chat-queue", listener);
       return () => ipcRenderer.removeListener("agent:chat-queue", listener);
     },
-    compact: (sessionId: string, instructions?: string) =>
-      ipcRenderer.invoke("agent:compact", { sessionId, instructions }),
+    compact: (sessionId: string) =>
+      ipcRenderer.invoke("agent:compact", { sessionId }),
     activate: (sessionId: string, projectPath: string) =>
       ipcRenderer.invoke("agent:activate", { sessionId, projectPath }),
     setThinkingLevel: (sessionId: string, level: string) =>
@@ -695,11 +693,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
       const handler = (_event: Electron.IpcRendererEvent, data: { sessionId: string; tabId?: string; preparationId: string; state: "preparing" | "ready" | "failed" | "stopping" | "stopped"; error?: string }) => callback(data);
       ipcRenderer.on("agent:sandbox-preparation", handler);
       return () => ipcRenderer.removeListener("agent:sandbox-preparation", handler);
-    },
-    onContextSummarizing: (callback: (data: { chatId: string; sessionId?: string; type?: string }) => void) => {
-      const handler = (_event: Electron.IpcRendererEvent, data: { chatId: string; sessionId?: string; type?: string }) => callback(data);
-      ipcRenderer.on("agent:context-summarizing", handler);
-      return () => ipcRenderer.removeListener("agent:context-summarizing", handler);
     },
     onContextUsage: (callback: (data: { chatId: string; percentage: number | null; totalTokens: number; maxTokens: number }) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, data: { chatId: string; percentage: number; totalTokens: number; maxTokens: number }) => callback(data);

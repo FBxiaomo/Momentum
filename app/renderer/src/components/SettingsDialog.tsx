@@ -12,18 +12,18 @@ import { Workbench } from "./settings/Workbench";
 import { DataTab, GeneralTab, MaintenanceTab } from "./settings/GeneralTab";
 import { ProjectSettingsPage } from "./settings/ProjectSettingsPage";
 import { AppearanceTab } from "./settings/AppearanceTab";
+import { LabsTab } from "./settings/LabsTab";
 import { NotificationsTab } from "./settings/NotificationsTab";
 import { PluginsTab } from "./settings/PluginsTab";
-import { AgentTab } from "./settings/AgentTab";
 import { MemoryTab } from "./settings/MemoryTab";
 import { CapabilitiesTab, ConversationTab, ProvidersTab } from "./settings/ProvidersTab";
 import { AboutTab } from "./settings/AboutTab";
 import { useDiscardChanges } from "./settings/useDiscardChanges";
 
 const GROUPS = [
-  { label: "settings.navigation.preferences", pages: ["general", "appearance", "notifications"] },
+  { label: "settings.navigation.preferences", pages: ["general", "appearance", "notifications", "labs"] },
   { label: "settings.navigation.workspace", pages: ["project", "runs", "files"] },
-  { label: "settings.navigation.ai", pages: ["providers", "conversation", "agent", "memory", "capabilities", "plugins"] },
+  { label: "settings.navigation.ai", pages: ["providers", "conversation", "memory", "capabilities", "plugins"] },
   { label: "settings.navigation.system", pages: ["maintenance", "data", "about"] },
 ] as const;
 
@@ -74,7 +74,6 @@ function SettingsPanel({
   });
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [roleFooter, setRoleFooter] = useState<HTMLDivElement | null>(null);
   const loadFromElectron = useSettingsStore(state => state.loadFromElectron);
   const confirmDiscard = useDiscardChanges(dirty);
 
@@ -119,9 +118,9 @@ function SettingsPanel({
     general: () => <GeneralTab />,
     appearance: () => <AppearanceTab />,
     notifications: () => <NotificationsTab />,
+    labs: () => <LabsTab />,
     providers: () => <ProvidersTab onSavingChange={setSaving} onDirtyChange={setDirty} />,
     conversation: () => <ConversationTab />,
-    agent: () => <AgentTab onSavingChange={setSaving} onDirtyChange={setDirty} roleFooter={roleFooter} confirmDiscard={confirmDiscard} />,
     memory: () => <MemoryTab />,
     plugins: () => <PluginsTab projectPath={projectPath} />,
     maintenance: () => <MaintenanceTab environmentTarget={environmentTarget} />,
@@ -166,7 +165,7 @@ function SettingsPanel({
           <div className={`settings-body settings-page-body${hasNavigated ? " settings-page-enter" : ""}`} key={activeTab}>
             {pages[activeTab]()}
           </div>
-          <div className="settings-footer" ref={setRoleFooter} />
+          <div className="settings-footer" />
         </section>
       </div>
     </Modal>

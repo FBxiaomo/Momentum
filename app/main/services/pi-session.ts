@@ -34,6 +34,8 @@ import type { HumanAction } from "./background-shell/human-action";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
 import { getSettingsManager, getModelRuntime } from "./pi-init";
+import { readSessionTodos } from "./session-todos";
+import { appendLiveSessionTodos, AUTO_COMPACTION_FOCUS } from "./compaction-handoff";
 import { Store } from "./store";
 import { wrapToolWithPermission } from "./permission/wrap-tool";
 import type { CanUseToolOptions, PermissionResult } from "./permission/agent-permission-service";
@@ -49,7 +51,6 @@ import { safeProjectDesignSection } from "./project-design";
 import { trackRoutingSession } from "./auto-model-routing";
 import { loadProjectRuleFiles, completeForcedPrompt, ruleLoadingDiagnostic, withAgentDeliveryRules } from "./agent-context-rules";
 import type { AgentDeliveryMode } from "./agent-context-rules";
-import { conversationSettingsUpdate } from "./system-prompt-manager";
 import { startWindowsSessionPrewarm, stopWindowsSessionPrewarm } from "./sandbox/windows-session-prewarm";
 import { abandonWindowsDraftPrewarm, adoptWindowsDraftPrewarm, commitWindowsDraftPrewarm } from "./sandbox/windows-draft-prewarm";
 
@@ -106,8 +107,6 @@ export interface PiSessionOptions {
   /** 会话落盘目录（缺省 getPiSessionDir(cwd)）；子 Agent 传 subagents/ 子目录避免平级出现在列表 */
   sessionDir?: string;
   systemPrompt?: string;
-  /** 主对话设置按可见版本追加到消息尾部。 */
-  getConversationSettings?: () => Record<string, string>;
   getMemoryReference?: (prompt: string) => Promise<import("@earendil-works/pi-coding-agent").BeforeAgentStartEventResult["message"] | undefined>;
   /** 对话角色默认 conversation；后台任务与委派入口显式传 task，不按模板文字猜测。 */
   deliveryMode?: AgentDeliveryMode;
@@ -137,7 +136,7 @@ async function buildSession(
   opts: PiSessionOptions,
   sessionManager: SessionManager,
 ): Promise<AgentSession> {
-  const settingsMgr = await getSettingsManager(opts.cwd, opts.agentDir, opts.store);
+  const settingsMgr = await getSettingsManager(opts.cwd, opts.agentDir);
   const modelRuntime = await getModelRuntime(opts.store);
   // The physical stream owns retries. Never restart the agent loop or replay tools.
   // A settings reload replaces applied overrides. Keep this session-local rule across reloads.
@@ -145,6 +144,7 @@ async function buildSession(
   const DRL = await getDefaultResourceLoaderClass();
   const createTools = await getCreateCodingTools();
   const sdk = await import("@earendil-works/pi-coding-agent");
+  const compactSummary = sdk.compact;
   // 实时权限门（纵深防御）：主防线是 agent-service 的 withSessionCreationLock——切档提交与
   // 「创建+登记」串行化，提交不会落在 reload 中途。锁外路径或未来回归下，这里在创建期异步
   // 边界复核实时模式：standard 一旦正式提交，后续边界不再把扩展交给 loader / bindExtensions。
@@ -294,21 +294,36 @@ async function buildSession(
             finally { if (metrics) metrics.memoryLoadMs = (metrics.memoryLoadMs ?? 0) + elapsed(started); }
           }
         });
-        const getSettings = opts.getConversationSettings;
-        if (getSettings) {
-          let currentSettings: ReturnType<typeof getSettings> | undefined;
-          pi.on("before_agent_start", () => {
-            currentSettings = getSettings();
-            const message = conversationSettingsUpdate(currentSettings, sessionManager.buildSessionProjection().entries);
-            if (message) return { message };
-          });
-          // Overflow recovery continues this run without another before_agent_start.
-          pi.on("session_compact", async event => {
-            if (!event.willRetry || !currentSettings) return;
-            const message = conversationSettingsUpdate(currentSettings, sessionManager.buildSessionProjection().entries);
-            if (message) await pi.sendMessage(message, { deliverAs: "steer" });
-          });
-        }
+        // 自动压缩使用高保真交接摘要，并附带实时任务清单；失败时回退到 Pi 默认摘要。
+        pi.on("session_before_compact", async (event, ctx) => {
+          if (!ctx.model) return;
+          const auth = await ctx.modelRegistry.getApiKeyAndHeaders(ctx.model);
+          if (!auth.ok) return;
+          const headers = auth.headers
+            ? Object.fromEntries(Object.entries(auth.headers).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+            : undefined;
+          const focus = event.customInstructions?.trim()
+            ? `${AUTO_COMPACTION_FOCUS}\n\n${event.customInstructions.trim()}`
+            : AUTO_COMPACTION_FOCUS;
+          try {
+            const result = await compactSummary(
+              event.preparation,
+              ctx.model,
+              auth.apiKey,
+              headers,
+              focus,
+              event.signal,
+              ctx.thinkingLevel,
+              (model, context, options) => ctx.modelRegistry.streamSimple(model, context, options),
+              auth.env,
+            );
+            const todos = readSessionTodos(opts.cwd, sessionManager.getSessionId());
+            return { compaction: { ...result, summary: appendLiveSessionTodos(result.summary, todos) } };
+          } catch (error) {
+            console.warn("[compaction] 交接摘要生成失败，回退默认摘要:", error instanceof Error ? error.message : String(error));
+            return;
+          }
+        });
       },
     }],
     systemPromptOverride: base => {

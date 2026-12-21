@@ -11,6 +11,8 @@ export interface IssueItem {
 }
 
 interface IssueState {
+  projectPath: string;
+  loadError: boolean;
   issues: IssueItem[];
   load: (projectPath: string) => Promise<void>;
   add: (projectPath: string, title: string, module: string) => Promise<void>;
@@ -19,38 +21,48 @@ interface IssueState {
   remove: (projectPath: string, id: string) => Promise<void>;
 }
 
+let loadRequest = 0;
+
 export const useIssueStore = create<IssueState>((set, get) => ({
+  projectPath: "",
+  loadError: false,
   issues: [],
 
   load: async (projectPath) => {
-    if (!projectPath) { set({ issues: [] }); return; }
+    const request = ++loadRequest;
+    if (get().projectPath !== projectPath) set({ projectPath, issues: [], loadError: false });
+    if (!projectPath) return;
     try {
       const issues = await window.electronAPI.issue.list(projectPath);
-      set({ issues });
-    } catch { /* ignore */ }
+      if (request === loadRequest) set({ issues, loadError: false });
+    } catch (error) {
+      if (request !== loadRequest) return;
+      console.error("[issue] Could not read project issues", error);
+      set({ loadError: true });
+    }
   },
 
   add: async (projectPath, title, module) => {
     if (!projectPath) return;
     await window.electronAPI.issue.add(projectPath, title, module);
-    await get().load(projectPath);
+    if (get().projectPath === projectPath) await get().load(projectPath);
   },
 
   setStatus: async (projectPath, id, status) => {
     if (!projectPath) return;
     await window.electronAPI.issue.setStatus(projectPath, id, status);
-    await get().load(projectPath);
+    if (get().projectPath === projectPath) await get().load(projectPath);
   },
 
   update: async (projectPath, id, patch) => {
     if (!projectPath) return;
     await window.electronAPI.issue.update(projectPath, id, patch);
-    await get().load(projectPath);
+    if (get().projectPath === projectPath) await get().load(projectPath);
   },
 
   remove: async (projectPath, id) => {
     if (!projectPath) return;
     await window.electronAPI.issue.delete(projectPath, id);
-    await get().load(projectPath);
+    if (get().projectPath === projectPath) await get().load(projectPath);
   },
 }));

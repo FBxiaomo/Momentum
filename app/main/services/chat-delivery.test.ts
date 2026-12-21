@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { chatDelivery, openChatFileLink } from "./chat-delivery";
+import { chatDelivery, handleChatFileClick, openChatFileLink } from "./chat-delivery";
 import { FileService } from "./file-service";
 
 vi.mock("electron", () => ({ app: { getPath: () => os.tmpdir() } }));
@@ -11,11 +11,38 @@ const shell = { openPath: vi.fn(async (_file: string) => ""), showItemInFolder: 
 let base: string, root: string;
 beforeEach(() => {
   vi.clearAllMocks();
-  base = fs.mkdtempSync(path.join(os.tmpdir(), "delivery-"));
+  base = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "delivery-"));
   root = path.join(base, "project");
   fs.mkdirSync(path.join(root, "temp", "drafts"), { recursive: true });
 });
 afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
+
+it("opens an external HTML link once on the first click and rechecks every subsequent click", async () => {
+  const file = path.join(base, "语音胶囊 index.html");
+  fs.writeFileSync(file, "test");
+  const click = () => handleChatFileClick(root, file.replaceAll("\\", "/"), files, shell);
+  expect(await click()).toEqual({ kind: "opened" });
+  expect(shell.openPath).toHaveBeenCalledOnce();
+  expect(shell.showItemInFolder).not.toHaveBeenCalled();
+  expect(shell.openPath).toHaveBeenCalledWith(file);
+  fs.unlinkSync(file);
+  expect(await click()).toEqual({ kind: "error", reason: "missing" });
+  expect(shell.openPath).toHaveBeenCalledOnce();
+});
+
+it("blocks traversal and external aliases and only reveals scripts", async () => {
+  const click = (file: string) => handleChatFileClick(root, file, files, shell);
+  expect(await click("../outside.html")).toMatchObject({ reason: "restricted" });
+  expect(shell.showItemInFolder).not.toHaveBeenCalled();
+  const script = path.join(base, "run.cmd");
+  fs.writeFileSync(script, "");
+  expect(await click(script)).toEqual({ kind: "revealed" });
+  expect(shell.showItemInFolder).toHaveBeenCalledWith(script);
+  const alias = path.join(base, "alias.html");
+  fs.linkSync(script, alias);
+  expect(await click(alias)).toMatchObject({ reason: "restricted" });
+  expect(shell.openPath).not.toHaveBeenCalled();
+});
 
 it.each(["temp/drafts/交付 报告.md", "页面.html", "data.json"])("checks %s again for every action", async file => {
   const absolute = path.resolve(root, file);

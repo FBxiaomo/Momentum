@@ -1,6 +1,6 @@
 /** 执行模板使用统一提示配置；模板不决定模型、权限或主对话人格。 */
 import { randomUUID } from "node:crypto";
-import { getConfiguredTemplates, getConversationConfig, getPromptDefaults, initializePromptConfigurationForStartup, removeConfiguredTemplate, saveConfiguredTemplate } from "./system-prompt-manager";
+import { getConfiguredTemplates, getPromptDefaults, initializePromptConfigurationForStartup, removeConfiguredTemplate, saveConfiguredTemplate } from "./system-prompt-manager";
 
 export interface AgentTemplate {
   id: string;
@@ -20,8 +20,7 @@ export interface AgentTemplateInput {
 export const MINT_TEMPLATE_ID = "mint";
 const builtinIds = new Set(["mint", "mint-designer", "default-builder", "default-evaluator"]);
 export function listTemplates(): AgentTemplate[] {
-  const main = getConversationConfig().main;
-  return [{ id: "mint", name: main.nickname, description: "主会话助手", prompt: main.rules, agentType: "mint" }, ...getConfiguredTemplates()];
+  return getConfiguredTemplates();
 }
 export function getTemplate(id: string): AgentTemplate | undefined {
   if (id === "mint-designer") return { id, name: "UI 设计", description: "旧设计任务兼容", prompt: getPromptDefaults().legacyDesigner, agentType: "designer" };
@@ -35,7 +34,7 @@ export function createTemplate(input: AgentTemplateInput): AgentTemplate {
   return saveConfiguredTemplate(randomUUID(), { ...input, agentType: input.agentType ?? "custom" });
 }
 export function updateTemplate(id: string, input: Partial<AgentTemplateInput>, revision?: string): AgentTemplate {
-  if (id === "mint" || id === "mint-designer") throw new Error("请在主对话设置中修改");
+  if (id === "mint-designer") throw new Error("旧设计角色模板不可修改");
   const before = getTemplate(id);
   if (!before) throw new Error("模板不存在");
   return saveConfiguredTemplate(id, input, revision ?? before.revision);
@@ -45,7 +44,7 @@ export function deleteTemplate(id: string, revision?: string): void {
   removeConfiguredTemplate(id, false, revision);
 }
 export function restoreTemplate(id: string, revision?: string): AgentTemplate {
-  if (id === "mint" || id === "mint-designer") throw new Error("该模板不支持恢复");
+  if (id === "mint-designer") throw new Error("该模板不支持恢复");
   return removeConfiguredTemplate(id, true, revision)!;
 }
 /** 显式启动迁移；读取模板和配置接口本身保持只读。 */

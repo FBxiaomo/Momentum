@@ -32,7 +32,7 @@ import { resolveThinkingLevel } from "../../../shared/thinking-levels";
 import { PERMISSION_RULES_PROMPT } from "../prompt-sections";
 import { Store } from "../store";
 import { resolveHome } from "../../utils/paths";
-import { runTaskGraph, taskDependencies, mapWithConcurrencyLimit, type ParallelResult } from "./parallel";
+import { runTaskGraph, taskDependencies, MAX_ACTIVE_AGENTS, withinTarget, writeTargets, type ParallelResult } from "./parallel";
 import { ResultCollector, extractAssistantText } from "./collector";
 import { judgeSubagentTerminal } from "./terminal";
 import { subagentModelChoice, subagentThinkingLevel } from "./model-resolution";
@@ -52,7 +52,7 @@ import { MAX_OUTPUT_BYTES, MAX_OUTPUT_LINES } from "./types";
 
 // ── 配置 ────────────────────────────────────────────
 
-const DEFAULT_CONCURRENCY = 4;
+
 
 // ── 输出截断 ────────────────────────────────────────
 
@@ -81,6 +81,7 @@ export interface SubagentOptions {
   index: number;
   signal?: AbortSignal;
   readOnly?: boolean;
+  writePaths?: string[];
   outputSchema?: unknown;
   captureKnowledge?:(context:MemorySessionContext)=>Promise<void>;
   createKnowledgeTools?:(getContext:()=>MemorySessionContext)=>Promise<ToolDefinition[]>;
@@ -238,7 +239,19 @@ async function runSingleSubagent(opts: SubagentOptions): Promise<SingleResult> {
     if (opts.signal?.aborted) return { behavior: "deny" as const, message: opts.meter?.reason || "Task stopped" };
     const blocked = opts.readOnly && readonlyDenyReason(name, input);
     if (blocked) return { behavior: "deny" as const, message: blocked.detail };
+    const targets = opts.writePaths?.length && ["edit", "write"].includes(name.toLowerCase())
+      ? writeTargets(opts.cwd, opts.writePaths) : undefined;
+    const outside = (args: Record<string, unknown>) => {
+      if (!targets) return false;
+      const file = args.path ?? args.file_path;
+      if (typeof file !== "string") return true;
+      const [absolute] = writeTargets(opts.cwd, [file]);
+      return !targets.some(target => withinTarget(target, absolute!));
+    };
+    const denied = { behavior: "deny" as const, message: "超出委派写入范围，请报告主会话协调修改" };
+    if (outside(input)) return denied;
     const decision = await opts.canUseTool!(name, input, options);
+    if (decision.behavior === "allow" && decision.updatedInput && outside(decision.updatedInput)) return denied;
     return opts.signal?.aborted ? { behavior: "deny" as const, message: opts.meter?.reason || "Task stopped" } : decision;
   }) satisfies NonNullable<SubagentOptions["canUseTool"]> : opts.canUseTool;
   const extraTools = permission
@@ -506,8 +519,9 @@ async function executeAndCollect(
 
   try {
     if (!opts.signal?.aborted) await requestScope.run({
-      priority: 2, signal: opts.signal, onRetry: () => opts.meter?.retry(),
+      priority: 2, subagent: true, signal: opts.signal, onRetry: () => opts.meter?.retry(),
       update: state => {
+        progress.waitingFor = !state.finished && state.reason === "queue" ? "model" : undefined;
         if (state.finished || !state.attempt) progress.retryState = undefined;
         else {
           progress.retryState = { attempt: state.attempt, maxAttempts: state.maxAttempts,
@@ -619,7 +633,7 @@ export async function runSubagents(
   runtime: DelegationRuntime,
 ): Promise<void> {
   const startMs = Date.now();
-  const concurrency = runtime.concurrency ?? DEFAULT_CONCURRENCY;
+  const concurrency = runtime.concurrency ?? MAX_ACTIVE_AGENTS;
   // 目录分级（对齐 cc/omp）：<项目会话目录>/<主会话ID>/subagents/ —— 子会话归属清晰
   const sessionBase = getPiSessionDir(path.resolve(runtime.cwd));
   const sessionDir = path.join(
@@ -644,6 +658,7 @@ export async function runSubagents(
       // 单任务独立中止控制器(ProcessBar 单独停止);整体 abort 时 record.abort 会 abort 全部
       signal: record.taskAbortControllers[index]?.signal ?? record.abortController.signal,
       readOnly: task.readOnly,
+      writePaths: task.writePaths,
       outputSchema: task.outputSchema,
       onProgress: runtime.onProgress,
       delegationId: record.delegationId,
@@ -683,9 +698,12 @@ export async function runSubagents(
           aborted, error, output: "", stderr: error ?? "", durationMs: 0, truncated: false, tokens: 0, requests: 0 };
       }
       const handoff = input.map(prior => ({ taskId: prior.taskId, result: prior.output.slice(-2400) })).slice(0, 12);
-      const task = handoff.length
-        ? item.task + "\n\n前置任务结果（仅供核对）\n" + JSON.stringify(handoff)
+      const instruction = item.writePaths?.length && !item.readOnly
+        ? item.task + "\n\n仅可写入这些文件或目录（含脚本输出），需要更大范围时请报告给主会话：" + JSON.stringify(item.writePaths)
         : item.task;
+      const task = handoff.length
+        ? instruction + "\n\n前置任务结果（仅供核对）\n" + JSON.stringify(handoff)
+        : instruction;
       const store = desk(runtime.cwd);
       const meter = new Meter(store.load().budget);
       const started = Date.now();
@@ -719,10 +737,18 @@ export async function runSubagents(
         } catch (error) { console.warn("[workbench] log failed", error); }
       }
     };
-    parallelResult = runtime.durable || dependencies.some(items => items.length)
-      ? await runTaskGraph(runOpts, dependencies, concurrency, o => o.subagentOpts.readOnly === true,
-        r => r.exitCode === 0 && !r.aborted && !r.error && !r.retryFailure, execute, record.abortController.signal)
-      : await mapWithConcurrencyLimit(runOpts, concurrency, execute, record.abortController.signal);
+    parallelResult = await runTaskGraph<typeof runOpts[number], SingleResult>(
+      runOpts, dependencies, concurrency, o => o.subagentOpts.readOnly === true,
+      r => r.exitCode === 0 && !r.aborted && !r.error && !r.retryFailure, execute, record.abortController.signal, {
+        targets: o => writeTargets(runtime.cwd, record.tasks[o.subagentOpts.index]!.writePaths),
+        signal: index => runOpts[index]!.subagentOpts.signal,
+        waiting: (index, waitingFor) => {
+          const item = record.tasks[index]!;
+          runtime.onProgress?.({ index, id: record.delegationId, agent: item.agent ?? "coder",
+            status: "pending", waitingFor, task: item.task, description: item.description, prompt: item.prompt,
+            taskId: item.taskId, toolCount: 0, tokens: 0, requests: 0, cost: 0, durationMs: 0 });
+        },
+      });
   } catch (e) {
     // 单个子 Agent 抛异常(网络/会话创建失败等)会传播到这里——
     // 必须收尾委派,否则 completion 永不 resolve、统一通知丢失、卡片永久 running

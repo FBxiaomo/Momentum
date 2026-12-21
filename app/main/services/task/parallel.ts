@@ -1,3 +1,4 @@
+import path from "node:path";
 /**
  * 并发执行 — 从 omp 移植，纯 JS，零依赖
  */
@@ -132,27 +133,128 @@ export function taskDependencies(tasks: ReadonlyArray<{ taskId?: string; depends
   return dependencies;
 }
 
+
+export const MAX_ACTIVE_AGENTS = 8;
+type WaitReason = "dependency" | "conflict" | "capacity";
+interface Slot {
+  batch: symbol;
+  limit: number;
+  paths: string[];
+  start: () => void;
+  waiting: (reason: WaitReason) => void;
+}
+
+// Reservations are scheduling hints, never filesystem permissions.
+export function writeTargets(cwd: string, paths?: string[]): string[] {
+  return (paths?.length ? paths : ["."]).map(value => {
+    const absolute = path.resolve(cwd, value);
+    return process.platform === "win32" || process.platform === "darwin" ? absolute.toLowerCase() : absolute;
+  });
+}
+
+export function withinTarget(target: string, file: string): boolean {
+  return target === file || file.startsWith(target.endsWith(path.sep) ? target : target + path.sep);
+}
+
+function overlaps(a: string[], b: string[]) {
+  return a.some(x => b.some(y => withinTarget(x, y) || withinTarget(y, x)));
+}
+
+export class AgentPool {
+  private active = new Set<Slot>();
+  private queue = new Set<Slot>();
+  constructor(private capacity = MAX_ACTIVE_AGENTS) {}
+
+  acquire(batch: symbol, limit: number, paths: string[], signal: AbortSignal,
+    notify: (reason: WaitReason) => void): Promise<(() => void) | undefined> {
+    if (signal.aborted) return Promise.resolve(undefined);
+    return new Promise(resolve => {
+      let previous: WaitReason | undefined;
+      const cancel = () => { this.queue.delete(slot); resolve(undefined); };
+      const slot: Slot = {
+        batch, limit, paths,
+        waiting: reason => { if (reason !== previous) { previous = reason; notify(reason); } },
+        start: () => {
+          signal.removeEventListener("abort", cancel);
+          this.queue.delete(slot);
+          this.active.add(slot);
+          resolve(() => { this.active.delete(slot); this.drain(); });
+        },
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      this.queue.add(slot);
+      this.drain();
+    });
+  }
+
+  private drain() {
+    for (const slot of this.queue) {
+      const running = [...this.active];
+      if (running.some(other => overlaps(other.paths, slot.paths))) slot.waiting("conflict");
+      else if (running.length >= this.capacity || running.filter(other => other.batch === slot.batch).length >= slot.limit)
+        slot.waiting("capacity");
+      else slot.start();
+    }
+  }
+}
+
+const sharedPool = new AgentPool();
+
 export async function runTaskGraph<T, R>(
   tasks: T[], dependencies: number[][], concurrency: number,
   readOnly: (t: T) => boolean, succeeded: (r: R) => boolean,
   execute: (task: T, index: number, signal: AbortSignal, input: R[], blocked: boolean) => Promise<R>,
   signal: AbortSignal,
+  options: {
+    targets?: (task: T) => string[];
+    signal?: (index: number) => AbortSignal;
+    waiting?: (index: number, reason: WaitReason) => void;
+    pool?: AgentPool;
+  } = {},
 ): Promise<ParallelResult<R>> {
-  const remaining = new Set(tasks.keys());
   const results: (R | undefined)[] = new Array(tasks.length);
-  while (remaining.size && !signal.aborted) {
-    const ready = [...remaining].filter(index => dependencies[index]!.every(dep => !remaining.has(dep)));
-    if (!ready.length) throw Error("Invalid task dependency graph");
-    const readers = ready.filter(index => readOnly(tasks[index]!));
-    // A writing task and its acceptance phase own the workspace within this batch.
-    const group = readers.length ? readers : ready.slice(0, 1);
-    const stage = await mapWithConcurrencyLimit(group, concurrency, async (index, _, stageSignal) => {
-      const inputs = dependencies[index]!.map(dep => results[dep]);
-      const blocked = inputs.some(input => input === undefined || !succeeded(input));
-      results[index] = await execute(tasks[index]!, index, stageSignal, inputs.filter((x): x is R => x !== undefined), blocked);
-    }, signal);
-    group.forEach(index => remaining.delete(index));
-    if (stage.aborted) break;
+  const batch = Symbol();
+  const stop = new AbortController();
+  const group = AbortSignal.any([signal, stop.signal]);
+  const limit = normalizeConcurrencyLimit(concurrency) || MAX_ACTIVE_AGENTS;
+  const jobs = new Map<number, Promise<void>>();
+  const schedule = (index: number): Promise<void> => {
+    const existing = jobs.get(index);
+    if (existing) return existing;
+    const job = run(index);
+    jobs.set(index, job);
+    return job;
+  };
+  async function run(index: number) {
+    const task = tasks[index]!;
+    const individual = options.signal?.(index);
+    const child = individual ? AbortSignal.any([group, individual]) : group;
+    const deps = dependencies[index]!;
+    const waiting = (reason: WaitReason) => options.waiting?.(index, reason);
+    if (deps.length && !child.aborted) {
+      waiting("dependency");
+      const cancelled = promiseWithResolvers<void>();
+      const cancel = () => cancelled.resolve();
+      child.addEventListener("abort", cancel, { once: true });
+      try { await Promise.race([Promise.all(deps.map(schedule)), cancelled.promise]); }
+      finally { child.removeEventListener("abort", cancel); }
+    }
+    if (group.aborted) return;
+    const inputs = deps.map(dep => results[dep]);
+    const blocked = inputs.some(input => input === undefined || !succeeded(input));
+    const release = blocked ? undefined : await (options.pool ?? sharedPool).acquire(
+      batch, limit, readOnly(task) ? [] : options.targets?.(task) ?? writeTargets("."), child, waiting);
+    try {
+      if (!group.aborted) results[index] = await execute(task, index, child,
+        inputs.filter((x): x is R => x !== undefined), blocked);
+    } catch (error) {
+      stop.abort();
+      throw error;
+    } finally { release?.(); }
   }
+  // taskDependencies validates cycles before any reservation is made.
+  const all = tasks.map((_, index) => schedule(index));
+  try { await Promise.all(all); }
+  catch (error) { stop.abort(); await Promise.allSettled(all); throw error; }
   return { results, aborted: signal.aborted };
 }

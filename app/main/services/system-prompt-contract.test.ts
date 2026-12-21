@@ -47,12 +47,14 @@ describe("Mint 系统提示词 override 契约（纯替换架构）", () => {
     expect(PERMISSION_RULES_PROMPT).toContain("系统许可不等于用户授权");
   });
   it("Mint 身份在、Pi 默认身份句不在", () => {
-    expect(getPromptDefaults().main.personality).toContain("主对话助手");
+    const conversation = getAgentDeliveryRules("conversation");
+    expect(conversation).toContain("主对话助手");
+    expect(conversation).toContain("简单问题用短段落");
+    expect(conversation).not.toContain("项目经理 + 架构师");
     expect(MINT_SYSTEM_PROMPT).not.toContain("项目经理 + 架构师");
     expect(MINT_SYSTEM_PROMPT).not.toContain("You are an expert coding assistant operating inside pi");
   });
-  it("内置核心独立于可编辑补充及项目默认文件",()=>{
-    expect(getPromptDefaults().main.rules).toBe("");
+  it("内置核心独立于项目默认文件",()=>{
     for(const responsibility of ["理解当前目标","主对话默认亲自处理","用户实测反馈","## 记忆与经验","实际权限"])expect(AGENT_CORE).toContain(responsibility);
     expect(AGENT_CORE).toContain("不依赖项目是否采用EM的AGENTS.md");
     expect(AGENT_CORE).not.toContain("package.json");
@@ -120,13 +122,8 @@ describe("shared and role-specific constraints", () => {
     for (const phrase of ["是否 Git 仓库", "Playwright", "gcloud", "依赖缓存", "自动审查"]) expect(prompt).not.toContain(phrase);
   });
 
-  it("keeps visual craft and guidance separate from project-specific resource instructions", () => {
-    const modes = getPromptDefaults().modes;
-    const ui = modes.find(m => m.id === "ui-design")!.prompt;
-    for (const phrase of ["ui-aesthetic", "4.5:1", "键盘", "移动端重排", "禁止遍历", "视觉与功能分开验收"]) expect(ui).toContain(phrase);
-    expect(ui.split("保留用户已有修改，模板仅借结构，不覆盖已选视觉方向；改变方向通过 set_project_design。")).toHaveLength(2);
-    for (const phrase of ["showcase.html", ".momentum/design/templates/"]) expect(ui).not.toContain(phrase);
-    const guidance = modes.find(m => m.id === "domain-guidance")!.prompt;
-    for (const phrase of ["轻量邀请", "渐进", "先评估", "对照交付目标", "止损", "判断处境"]) expect(guidance).toContain(phrase);
+  it("keeps visual craft guidelines available to the legacy designer prompt", () => {
+    const designer = getPromptDefaults().legacyDesigner;
+    for (const phrase of ["ui-aesthetic", "4.5:1", "键盘", "移动端重排", "视觉与功能分开验收"]) expect(designer).toContain(phrase);
   });
 });

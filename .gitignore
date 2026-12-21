@@ -56,3 +56,6 @@ task.json
 # 编辑器临时输入与本地应用登记目录(含用户数据/任务数据),不入库
 .qoder-input-files/
 /Momentum/
+
+# Sart Sans（光锥宋）试用版仅限本机评估，协议禁止再分发与商用，不随仓库入库
+/app/renderer/public/fonts/sart-sans/

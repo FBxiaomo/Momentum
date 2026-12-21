@@ -3,6 +3,21 @@ import type { AgentSessionEvent } from "./pi-sdk";
 import { bridgeSessionEvents, createMessageEntryTracker } from "./event-bridge";
 
 describe("Pi settled and response metadata", () => {
+  it.each(["stop", "length"])("never announces a thinking-only %s as completed, even without a managed runtime", stopReason => {
+    const setPendingResult = vi.fn(), onEvent = vi.fn();
+    const message = { role: "assistant", stopReason, content: [{ type: "thinking", thinking: "draft" }] };
+    const callbacks = { setPendingResult, onEvent, getSession: () => ({ getLastAssistantText: () => "", messages: [message] }) };
+    bridgeSessionEvents({ type: "agent_settled", aborted: true }, callbacks);
+    expect(setPendingResult).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: "cancelled" }));
+    expect(onEvent).not.toHaveBeenCalled();
+    bridgeSessionEvents({ type: "agent_settled", aborted: false }, callbacks);
+    expect(setPendingResult).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: "failed" }));
+    expect(onEvent).toHaveBeenCalledOnce();
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "error", message: expect.stringContaining("未返回答复") }));
+    message.content.push({ type: "toolCall", thinking: "" });
+    bridgeSessionEvents({ type: "agent_settled", aborted: false }, callbacks);
+    expect(onEvent).toHaveBeenCalledOnce();
+  });
   it("does not end on a retried low-level run and distinguishes final cancellation", () => {
     const setPendingResult = vi.fn(), onEvent = vi.fn();
     const callbacks = { onEvent, setPendingResult, getSession: () => ({ getLastAssistantText: () => "", messages: [{ role: "assistant", stopReason: "error" }] }) };
@@ -18,13 +33,16 @@ describe("Pi settled and response metadata", () => {
     { type: "compaction_end", aborted: true },
     { type: "compaction_end", aborted: false, errorMessage: "failed" },
     { type: "compaction_end", aborted: false, result: { summary: "summary" } },
-  ])("ends the compaction UI lifetime for $aborted / $errorMessage", event => {
+  ])("ends the compaction UI lifetime without surfacing failures for $aborted / $errorMessage", event => {
     const onEvent = vi.fn();
-    bridgeSessionEvents(event as AgentSessionEvent, { onEvent, setPendingResult: vi.fn(), getSession: () => null });
-    expect(onEvent).toHaveBeenLastCalledWith(expect.objectContaining({ type: "compaction_finished" }));
-    const types = onEvent.mock.calls.map(([event]) => event.type);
-    expect(types.includes("compacted")).toBe("result" in event);
-    expect(types.includes("error")).toBe("errorMessage" in event);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      bridgeSessionEvents(event as AgentSessionEvent, { onEvent, setPendingResult: vi.fn(), getSession: () => null });
+      expect(onEvent).toHaveBeenLastCalledWith(expect.objectContaining({ type: "compaction_finished" }));
+      const types = onEvent.mock.calls.map(([event]) => event.type);
+      expect(types.includes("compacted")).toBe("result" in event);
+      expect(types.includes("error")).toBe(false);
+    } finally { warn.mockRestore(); }
   });
 
   it("preserves the physical model and zero response/tool durations", () => {

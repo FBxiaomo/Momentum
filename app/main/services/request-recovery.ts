@@ -1,3 +1,4 @@
+import { shrinkRequestImages } from "./image-request";
 import { net } from "electron";
 import { channel } from "node:diagnostics_channel";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -5,6 +6,8 @@ import { randomUUID } from "node:crypto";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Api, AssistantMessage, AssistantMessageEvent, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { classifyApiError } from "../../shared/api-errors";
+import { EMPTY_REPLY_MESSAGE, hasVisibleText, isEmptyReply } from "../../shared/empty-reply";
+import { chatReplyContext, recoveryEffort } from "./chat-reply";
 import { requestPolicy, type RecoveryReason, type RequestPolicy } from "../../shared/request-policy";
 import { pause, ProviderQueue, requestScope, retryAfter, type FailureScope, type Outcome, type RecoveryUpdate } from "./request-scheduler";
 import { activeToolMetrics, elapsed, modelError, writeMetric } from "./performance-metrics";
@@ -15,7 +18,7 @@ type Ai = typeof import("@earendil-works/pi-ai");
 type Stream = ReturnType<ModelRuntime["streamSimple"]>;
 type Controls = Pick<SimpleStreamOptions, "signal" | "maxRetries" | "onResponse" | "websocketConnectTimeoutMs" | "fetch" | "transport">;
 type Inputs = Controls & { reasoning?: unknown; sessionId?: string; maxTokens?: number; disableContinuation?: boolean };
-type Start = (options: Controls) => Stream;
+type Start = (options: Controls & Pick<SimpleStreamOptions, "reasoning">, chat?: "normal" | "recovery") => Stream;
 type ChatModel = Model<Api>;
 type Preferences = Record<string, { requestPolicy?: RequestPolicy }>;
 const managed = new WeakMap<ModelRuntime, Preferences>();
@@ -123,10 +126,11 @@ export function transportFailure(message = "") {
   return undefined;
 }
 
-/** One physical request. A failed stream is only replayable before any output or tool call. */
+/** A transport failure is only replayable before any output. A clean but empty
+ * completion has its own, stricter recovery path in the foreground scheduler. */
 async function attempt(transport: ModelTransport, model: ChatModel, start: Start, options: Inputs, signal: AbortSignal,
   deadline: number, emit: (event: AssistantMessageEvent) => void, onProgress: () => void,
-  onSlow?: (stage: RecoveryReason, elapsedSeconds: number) => void) {
+  onSlow?: (stage: RecoveryReason, elapsedSeconds: number) => void, recoveringReply = false) {
   const abort = new AbortController();
   const combined = AbortSignal.any([signal, abort.signal]);
   const began = performance.now();
@@ -141,7 +145,7 @@ async function attempt(transport: ModelTransport, model: ChatModel, start: Start
   const timing = () => {
     const totalMs = elapsed(began);
     return {
-      totalMs, connectMs: connectMs ?? (connectStarted === undefined ? null : totalMs - connectStarted),
+      actionable, totalMs, connectMs: connectMs ?? (connectStarted === undefined ? null : totalMs - connectStarted),
       sendStartMs, bodySentMs, wireHeadersMs, headersMs, firstTokenMs, timeoutStage, route: trace.route,
       requestBytes: requestBytes ?? body.requestBytes, requestEncoding: body.encoding, uncompressedBytes: body.uncompressedBytes,
       maxIdleMs: lastOutputMs === null ? null : Math.max(maxIdleMs ?? 0, totalMs - lastOutputMs),
@@ -149,6 +153,7 @@ async function attempt(transport: ModelTransport, model: ChatModel, start: Start
     };
   };
   let settled = false, status = 0, delay = 0, responded = false, output = false, retryAllowed = true;
+  let actionable = false;
   // Long prefills should remain visible without suggesting a second request was sent.
   let slow = false;
   const report = () => {
@@ -170,7 +175,8 @@ async function attempt(transport: ModelTransport, model: ChatModel, start: Start
   const arm = (phase: Phase, ms: number) => {
     if (settled || combined.aborted) return;
     clearTimeout(timer);
-    const budget = output ? Infinity : deadline - Date.now();
+    // A second thinking-only stream cannot keep its recovery window alive indefinitely.
+    const budget = (recoveringReply ? actionable : output) ? Infinity : deadline - Date.now();
     timer = setTimeout(() => {
       timeoutStage = budget < ms ? "budget" : phase;
       abort.abort();
@@ -215,6 +221,11 @@ async function attempt(transport: ModelTransport, model: ChatModel, start: Start
       }
       response();
       partial = event.partial;
+      if (!actionable && (event.type.startsWith("toolcall_") || (event.type === "text_delta" && hasVisibleText(event.delta))
+          || (event.type === "text_end" && hasVisibleText(event.content)))) {
+        actionable = true;
+        if (recoveringReply) onProgress();
+      }
       if (!output && (event.type === "start" || event.type === "text_start" || event.type === "thinking_start"
         || ("delta" in event && !event.delta) || ("content" in event && !event.content))) {
         if (!("delta" in event)) initial.push(event);
@@ -224,7 +235,7 @@ async function attempt(transport: ModelTransport, model: ChatModel, start: Start
         output = true;
         clearTimeout(slowTimer);
         firstTokenMs = elapsed(began);
-        onProgress();
+        if (!recoveringReply) onProgress();
         for (const pending of initial) emit(pending);
         initial.length = 0;
       }
@@ -283,12 +294,14 @@ export class RequestRecovery {
 
   reset() { this.queues.clear(); this.transport.clear(); }
 
-  stream(model: ChatModel, options: Inputs, start: Start): Stream {
+  stream(model: ChatModel, options: Inputs, start: Start, reduceImages?: (signal: AbortSignal) => Promise<boolean>): Stream {
     const stream = this.ai.createAssistantMessageEventStream();
     // Pi schedules one-token cache refreshes in the chat's async context.
     // Charge them to the same queue without retrying or changing the visible chat state.
     const warming = options.maxTokens === 1 && options.disableContinuation && options.maxRetries === 0;
     const scope = warming ? undefined : requestScope.getStore();
+    const reply = scope?.chatReply && options.sessionId === scope.chatReply.sessionId &&
+      !options.disableContinuation && !activeToolMetrics.getStore() ? scope.chatReply : undefined;
     // Auxiliary model work started by a tool belongs to its tool/review span.
     const metrics = activeToolMetrics.getStore() ? undefined : scope?.metrics;
     const requestId = metrics ? randomUUID() : undefined;
@@ -325,9 +338,24 @@ export class RequestRecovery {
       let networkRetries = 0, providerRetries = 0;
       let providerDeadline = Infinity;
       const budget = policy.recoverySeconds * 1000;
-      const queueDeadline = Date.now() + budget;
+      // Several long generations may precede a child. Keep cancellation and provider retry deadlines independent.
+      const queueDeadline = Date.now() + (scope?.subagent && !warming ? Math.max(budget, 15 * 60_000) : budget);
       let deadline = Infinity, retry = 0, visible = false, lastNotice = "", waitingSince = Date.now();
       let last: AssistantMessage | undefined;
+      let imageRetryAttempt = -1;
+      let recoveringReply = false;
+      let startedAt: number | undefined;
+      // The SDK appends a transcript row for every start. Keep both attempts in
+      // one row and let the retry's cumulative snapshots replace the first draft.
+      const emit = (event: AssistantMessageEvent) => {
+        if (event.type === "start") {
+          if (startedAt !== undefined) return;
+          startedAt = event.partial.timestamp;
+        }
+        if (recoveringReply && startedAt !== undefined && "partial" in event) {
+          stream.push({ ...event, partial: { ...event.partial, timestamp: startedAt } });
+        } else stream.push(event);
+      };
       let noticeTimer: ReturnType<typeof setTimeout> | undefined;
       const update = (event: RecoveryUpdate) => {
         try { scope?.update?.(event); } catch (error) { console.warn("[request] status update failed", error); }
@@ -341,7 +369,7 @@ export class RequestRecovery {
         visible = false;
       };
       const waiting = (ms: number, admission: "queue" | "cooldown" = "queue") => {
-        if (Date.now() - waitingSince < 2000) return;
+        if (retry === imageRetryAttempt || Date.now() - waitingSince < 2000) return;
         if (admission === "queue" && !reason) reason = "queue";
         if (admission === "cooldown" && !reason) reason = "rateLimit";
         const id = reason + "/" + retry + "/" + Math.ceil(ms / 1000);
@@ -359,24 +387,31 @@ export class RequestRecovery {
           const queuedAt = metrics ? performance.now() : 0;
           const admission = queue.enter(policy, priority, retry ? deadline : queueDeadline, signal, waiting, modelKey);
           const release = await (metrics ? admission.finally(() => { queueMs += elapsed(queuedAt); }) : admission);
-          if (visible || retry) waiting(0);
+          if (scope?.subagent && visible && reason === "queue") finish(true);
+          else if (visible || retry) waiting(0);
           let wait = 0;
           try {
             signal.throwIfAborted();
             if (retry && Date.now() >= deadline) return last!;
             if (retry) {
               scope?.onRetry?.();
-              if (!visible) noticeTimer = setTimeout(() => waiting(0), Math.max(0, waitingSince + 2000 - Date.now()));
+              if (!visible && retry !== imageRetryAttempt) noticeTimer = setTimeout(() => waiting(0), Math.max(0, waitingSince + 2000 - Date.now()));
             }
             scope?.beforeDispatch?.();
             signal.throwIfAborted();
             retryCount = retry;
-            const physical = await attempt(this.transport, model, start, options, signal, deadline, event => stream.push(event),
+            const effort = recoveringReply ? recoveryEffort(options.reasoning, this.ai.getSupportedThinkingLevels(model)) : undefined;
+            const dispatch: Start = reply ? next => start(effort ? { ...next, reasoning: effort } : next,
+              recoveringReply ? "recovery" : "normal") : start;
+            const physical = await attempt(this.transport, model, dispatch, options, signal, deadline, emit,
               () => finish(true), scope?.update ? (stage, elapsedSeconds) => {
                 visible = true;
                 update({ ...progress(), delayMs: 0, reason: stage, elapsedSeconds });
-              } : undefined);
-            const { result, output, status, delay, timeoutStage } = physical;
+              } : undefined, recoveringReply);
+            const { output, status, delay, timeoutStage } = physical;
+            const result = recoveringReply && startedAt !== undefined
+              ? { ...physical.result, timestamp: startedAt } : physical.result;
+            const empty = reply && isEmptyReply(result);
             if (metrics) {
               responseStatus = status;
               firstTokenMs = physical.firstTokenMs;
@@ -385,6 +420,7 @@ export class RequestRecovery {
               const interrupted = result.stopReason === "error" && output;
               writeMetric("model_attempt_metrics", {
                 sessionId: metrics.sessionId, turnId: metrics.turnId, requestId, attempt: retry + 1,
+                outputTokens: result.usage?.output, reasoningTokens: result.usage?.reasoning,
                 httpStatus: status || null, connectMs: physical.connectMs, headersMs: physical.headersMs,
                 sendStartMs: physical.sendStartMs, bodySentMs: physical.bodySentMs, wireHeadersMs: physical.wireHeadersMs,
                 requestBytes: physical.requestBytes, uncompressedBytes: physical.uncompressedBytes, requestEncoding: physical.requestEncoding,
@@ -392,7 +428,7 @@ export class RequestRecovery {
                 route: physical.route, localEndpoint: !remote, interrupted,
                 // Error bodies from a gateway can contain its own DNS/socket errors.
                 transportFailure: result.stopReason === "error" && !status && !output ? transportFailure(result.errorMessage) : undefined,
-                errorCode: result.stopReason === "error" || result.stopReason === "aborted"
+                errorCode: empty ? "MODEL_EMPTY_REPLY" : result.stopReason === "error" || result.stopReason === "aborted"
                   ? modelError(result.errorMessage, result.stopReason === "aborted", status) : undefined,
               });
               if (projection && metrics.reportRequest && metrics.requestId === requestId) {
@@ -409,6 +445,27 @@ export class RequestRecovery {
                   });
                 } catch { /* An unavailable stats view cannot change the request outcome. */ }
               }
+            }
+            if (reply && empty) {
+              if (signal.aborted) return failure(model, "Aborted", true, result);
+              last = failure(model, EMPTY_REPLY_MESSAGE, false, result);
+              if (reply.retried || physical.actionable || !physical.retryAllowed || scope?.singleAttempt ||
+                  providerRetries >= policy.retries || status >= 400) return last;
+              deadline = Math.min(providerDeadline, Date.now() + budget);
+              if (Date.now() + delay >= deadline) return last;
+              reply.retried = true;
+              recoveringReply = true;
+              reason = "emptyReply";
+              waitingSince = Date.now();
+              visible = true;
+              providerRetries++;
+              retry++;
+              queue.record(policy, "neutral", delay, modelKey, "model");
+              update({ ...progress(), reason, delayMs: delay });
+              continue;
+            }
+            if (recoveringReply && timeoutStage === "budget" && !physical.actionable && !signal.aborted) {
+              return failure(model, EMPTY_REPLY_MESSAGE, false, result);
             }
             if (result.stopReason !== "error" && result.stopReason !== "aborted") {
               if (!warming) queue.record(policy, "ok", 0, modelKey, "model");
@@ -428,7 +485,21 @@ export class RequestRecovery {
                 failureScope(message, status, model.id));
             }
             const partial = result.content.some(block => block.type === "text" ? block.text : block.type === "thinking" ? block.thinking : true);
-            if (warming || scope?.singleAttempt || !physical.retryAllowed || output || partial || (outcome === "neutral" && !rejectedEncoding) || signal.aborted
+            const oversized = status === 413 || (!status && classifyApiError(message).code === "request_too_large");
+            if (oversized && reduceImages && imageRetryAttempt < 0 && !warming && !recoveringReply && !scope?.singleAttempt
+                && physical.retryAllowed && !output && !partial && !physical.actionable && !signal.aborted
+                && providerRetries < policy.retries && Date.now() < deadline) {
+              if (!providerRetries) providerDeadline = Date.now() + budget;
+              if (!await reduceImages(signal).catch(() => false) || Date.now() >= providerDeadline) return result;
+              signal.throwIfAborted();
+              imageRetryAttempt = retry + 1;
+              deadline = providerDeadline;
+              providerRetries++;
+              retry++;
+              waitingSince = Date.now();
+              continue;
+            }
+            if (warming || recoveringReply || scope?.singleAttempt || !physical.retryAllowed || output || partial || (outcome === "neutral" && !rejectedEncoding) || signal.aborted
               || (!disconnected && providerRetries >= policy.retries)) return result;
             if (!retry) {
               if (visible) finish(false);
@@ -509,9 +580,28 @@ export async function installRequestRecovery(runtime: ModelRuntime, preferences:
   const recovery = new RequestRecovery(await import("@earendil-works/pi-ai"), id => requestPolicy(managed.get(runtime)?.[id]?.requestPolicy));
   const simple = runtime.streamSimple.bind(runtime);
   const raw = runtime.stream.bind(runtime);
-  runtime.streamSimple = (model, context, options) => model.api === "pi-virtual" ? simple(model, context, options)
-    : recovery.stream(model, options ?? {}, next => simple(model, context, { ...options, ...next }));
-  runtime.stream = (model, context, options) => recovery.stream(model, options ?? {}, next => raw(model, context, { ...options, ...next } as typeof options));
+  function imageRecovery(context: import("@earendil-works/pi-ai").Context) {
+    return {
+      get current() { return context; },
+      async reduce(signal: AbortSignal) {
+        const next = await shrinkRequestImages(context, signal);
+        if (next === context) return false;
+        context = next;
+        return true;
+      },
+    };
+  }
+  runtime.streamSimple = (model, context, options) => {
+    if (model.api === "pi-virtual") return simple(model, context, options);
+    const images = imageRecovery(context);
+    return recovery.stream(model, options ?? {}, (next, chat) =>
+      simple(model, chat ? chatReplyContext(images.current, chat === "recovery") : images.current, { ...options, ...next }), images.reduce);
+  };
+  runtime.stream = (model, context, options) => {
+    const images = imageRecovery(context);
+    return recovery.stream(model, options ?? {}, next =>
+      raw(model, images.current, { ...options, ...next } as typeof options), images.reduce);
+  };
   managed.set(runtime, preferences);
   if (revision) managedRevision.set(runtime, revision);
   recoveries.set(runtime, recovery);

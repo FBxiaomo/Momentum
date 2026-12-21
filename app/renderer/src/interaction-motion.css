@@ -1,4 +1,4 @@
-:is(.sb-tabs, .sb-seg-control, .creation-device-switch) { position: relative; isolation: isolate; }
+:is(.sb-tabs, .activity-center-tabs, .creation-device-switch) { position: relative; isolation: isolate; }
 .selection-indicator {
   position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none;
   border-radius: var(--radius-lg); background: var(--md-selected);
@@ -10,8 +10,8 @@
     width var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track),
     height var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track);
 }
-:is(.sb-tabs, .sb-seg-control, .creation-device-switch) > button { position: relative; z-index: 1; }
-:is(.sb-tabs, .sb-seg-control, .creation-device-switch):has(> .selection-indicator[data-positioned="true"])
+:is(.sb-tabs, .activity-center-tabs, .creation-device-switch) > button { position: relative; z-index: 1; }
+:is(.sb-tabs, .activity-center-tabs, .creation-device-switch):has(> .selection-indicator[data-positioned="true"])
   > button:is(.active, [aria-pressed="true"]) { background: transparent; box-shadow: none; }
 
 /* M3 开关控件（Toggle 组件）：轨道色用 Fast Effects，滑块位移与按压微延展用 Fast Spatial 弹簧 */
@@ -114,7 +114,8 @@
 /* 虚拟列表与尾部跟随已维护阅读位置，避免浏览器再做一次锚定。
    回看时重挂的历史行也不应重复滑入。 */
 .chat-messages { overflow-anchor: none; }
-.chat-messages .msg-in:is(.msg-ai-flow, .msg-assistant-identity) { animation: none; }
+/* 虚拟列表重挂 / 会话切回时历史消息不应重播入场动画（用户气泡此前会滑入淡入导致框体闪烁） */
+.chat-messages .msg-in:is(.msg-ai-flow, .msg-assistant-identity, .msg-in-user) { animation: none; }
 .chat-message-content {
   padding-left: max(0px, calc(var(--chat-content-inset) - var(--s8)));
   padding-right: max(0px, calc(var(--chat-content-inset-right) - var(--s8)));
@@ -281,9 +282,36 @@
 .chat-message-content .chat-flow-row > :is(.work-chat-disclosure,.work-chat-progress) {
   margin-inline: calc(min(var(--s8), var(--chat-content-inset)) + var(--s4)) calc(min(var(--s8), var(--chat-content-inset-right)) + var(--s4));
 }
+/* 底部 xMo 指示器：与 Kimi Code WorkingIndicator 对齐——头像 + 可选状态标签同一行 */
+.chat-live-identity {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: var(--s4) calc(var(--chat-content-inset-right) + var(--s4)) 10px calc(var(--chat-content-inset) + var(--s4));
+}
 .chat-live-identity > .msg-in.msg-assistant-identity {
-  padding-inline: calc(var(--chat-content-inset) + var(--s4)) calc(var(--chat-content-inset-right) + var(--s4));
-  margin-block: var(--s2);
+  gap: var(--s3);
+  min-width: 0;
+  padding-inline: 0;
+  margin-block: 0;
+}
+.chat-live-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-body);
+  font-weight: 400;
+  line-height: var(--leading-normal);
+  color: var(--color-text-muted);
+  animation: chat-live-breathe 1.6s ease-in-out infinite; /* motion-allow: continuous breathing loop */
+}
+@keyframes chat-live-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .55; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-live-status { animation: none; }
 }
 
 /* The current segment is one live status disclosure at the transcript tail. */

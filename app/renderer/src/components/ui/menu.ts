@@ -10,6 +10,8 @@ export function useAnchoredPanel(
   panel: RefObject<HTMLElement | null>,
   align: PanelAlign,
   preferAbove = false,
+  /** 锚点自身宽度做弹簧动画时传 false：避免每一帧重算浮层位置导致选定器框体抖动 */
+  observeAnchor = true,
 ): void {
   useLayoutEffect(() => {
     const trigger = anchor.current;
@@ -17,8 +19,10 @@ export function useAnchoredPanel(
     if (!open || !trigger || !popup) return;
     const listbox = popup.getAttribute("role") === "listbox";
     const limit = listbox ? 280 : Infinity;
-    const place = () => {
-      const rect = trigger.getBoundingClientRect();
+    // 锚点宽度做弹簧动画时冻结初始锚点矩形：内容区/滚动触发的重新定位都不会跟着宽度变化抖动
+    const frozenRect = observeAnchor ? null : trigger.getBoundingClientRect();
+    const place = (live = false) => {
+      const rect = frozenRect && !live ? frozenRect : trigger.getBoundingClientRect();
       const inset = 8;
       const gap = 6;
       const above = Math.max(0, rect.top - gap - inset);
@@ -41,23 +45,24 @@ export function useAnchoredPanel(
     };
     place();
     const unregister = registerOverlay(popup);
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
-    observer?.observe(trigger);
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => place());
+    if (observeAnchor) observer?.observe(trigger);
     observer?.observe(popup);
     const card = trigger.closest(".input-card");
     if (card) observer?.observe(card);
     const scroll = (event: Event) => {
       if (!(event.target instanceof Node && popup.contains(event.target))) place();
     };
-    window.addEventListener("resize", place);
+    const resize = () => place(true);
+    window.addEventListener("resize", resize);
     window.addEventListener("scroll", scroll, true);
     return () => {
       observer?.disconnect();
       unregister();
-      window.removeEventListener("resize", place);
+      window.removeEventListener("resize", resize);
       window.removeEventListener("scroll", scroll, true);
     };
-  }, [align, anchor, open, panel, preferAbove]);
+  }, [align, anchor, observeAnchor, open, panel, preferAbove]);
 }
 
 /** 菜单和选项列表共用方向键、首尾跳转，保留原生按钮的确认行为。 */

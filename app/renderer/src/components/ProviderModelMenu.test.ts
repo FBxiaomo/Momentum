@@ -81,3 +81,19 @@ it("shows the session's own model names and selection without changing global se
   expect(choose).toHaveBeenCalledWith("shared", "A", "A alias");
   expect(useSettingsStore.getState().apiProviders?.current).toBe("A");
 });
+
+it("keeps menu boxes from flashing while a model switch is pending", async () => {
+  let finish!: () => void;
+  choose.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  await click(".provider-switch");
+  await click(".provider-row:nth-child(2)");
+  await click('[role="option"]');
+  expect(host.querySelector(".model-thinking-section")?.getAttribute("aria-busy")).toBe("true");
+  // 待切换期间不能把整列 md-menu-item 置为 disabled，否则 opacity .45 会瞬间闪一下
+  expect(host.querySelectorAll(".md-menu-item:disabled")).toHaveLength(0);
+  expect(host.querySelector('[role="option"]')?.getAttribute("aria-disabled")).toBe("true");
+  await click('[role="option"]');
+  expect(choose).toHaveBeenCalledTimes(1);
+  await act(async () => { finish(); await Promise.resolve(); });
+  expect(host.querySelector('[role="option"]')?.getAttribute("aria-disabled")).toBeNull();
+});

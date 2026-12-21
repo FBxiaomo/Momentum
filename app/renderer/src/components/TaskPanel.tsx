@@ -4,9 +4,11 @@ import { useDelegationStore } from "../stores/delegation-store";
 
 interface TaskPanelProps {
   projectPath: string;
+  tasks: ProjectTask[];
+  loadError: boolean;
 }
 
-interface ProjectTask {
+export interface ProjectTask {
   id: string;
   title: string;
   description?: string;
@@ -74,37 +76,12 @@ function TaskRow({ task, runningExec }: { task: ProjectTask; runningExec?: { sta
 
 // ── Main Panel ──────────────────────────────────────
 
-export function TaskPanel({ projectPath }: TaskPanelProps): JSX.Element {
+export function TaskPanel({ projectPath, tasks, loadError }: TaskPanelProps): JSX.Element {
   useUiLocale();
-  const [tasks, setTasks] = useState<ProjectTask[]>([]);
-  const [loadError, setLoadError] = useState(false);
-  const taskExecutions = useDelegationStore((s) => s.taskExecutions);
+  const taskExecutions = useDelegationStore((s) => s.taskExecutions[projectPath]);
   const listRef = useRef<HTMLDivElement>(null);
   const scrollTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [userScrolled, setUserScrolled] = useState(false);
-
-  useEffect(() => {
-    if (!projectPath) return;
-    let request = 0;
-    const refresh = async () => {
-      const current = ++request;
-      try {
-        const { tasks } = await window.electronAPI.task.read(projectPath);
-        if (current !== request) return;
-        setTasks(tasks.filter((task) => !task.title.includes("{{")));
-        setLoadError(false);
-      } catch (error) {
-        if (current !== request) return;
-        console.error("[TaskPanel] Could not read task.json:", error);
-        setLoadError(true);
-      }
-    };
-    const off = window.electronAPI.agent.onTaskStatus(({ projectPath: eventPath }) => {
-      if (!eventPath || eventPath === projectPath) void refresh();
-    });
-    void refresh();
-    return () => { request++; off(); };
-  }, [projectPath]);
 
   useEffect(() => () => {
     if (scrollTimeout.current) clearTimeout(scrollTimeout.current);
@@ -142,7 +119,7 @@ export function TaskPanel({ projectPath }: TaskPanelProps): JSX.Element {
     <div className="h-full flex flex-col">
       {/* Header:标题 + 进度条 */}
       <div className="flex items-center gap-2 h-9 px-3 shrink-0">
-        <span className="text-[length:var(--text-11)] font-semibold tracking-[0.04em] uppercase text-text-secondary">{uiText("nav.tasks")}</span>
+        <span className="text-[length:var(--text-11)] font-semibold tracking-[0.04em] uppercase text-text-secondary">{uiText("activity.projectTasks")}</span>
         {tasks.length > 0 && (
           <span className="ml-auto text-[length:var(--text-2xs)] text-text-secondary tabular-nums">{doneCount}/{tasks.length} {uiText("ui.TaskPanel.completed")}</span>
         )}
@@ -154,10 +131,10 @@ export function TaskPanel({ projectPath }: TaskPanelProps): JSX.Element {
         <div ref={listRef} onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto space-y-1.5">
           {reversedTasks.length > 0 ? (
             reversedTasks.map((task) => (
-              <TaskRow key={task.id} task={task} runningExec={taskExecutions[task.id]} />
+              <TaskRow key={task.id} task={task} runningExec={taskExecutions?.[task.id]} />
             ))
           ) : !loadError && (
-            <div className="flex items-center justify-center flex-1 py-8 text-[length:var(--text-2xs)] text-text-secondary">{uiText("ui.TaskPanel.noTasks")}</div>
+            <div className="flex h-full items-center justify-center px-4 text-center text-[length:var(--text-11)] text-text-muted">{uiText("ui.TaskPanel.noTasks")}</div>
           )}
         </div>
       </div>

@@ -104,7 +104,10 @@ export async function createListAgentsTool(sessionId: string): Promise<ToolDefin
           const title = t.title || t.description || t.task.slice(0, 40);
           const currentTool = r.taskCurrentTools[i];
           const toolCount = r.taskToolCounts[i] ?? 0;
-          const extra = status === "running"
+          const waiting = r.taskWaits[i];
+          const extra = waiting ? " — " + ({
+            capacity: "等待执行名额", conflict: "等待写入范围释放", dependency: "等待前置任务", model: "等待模型名额",
+          })[waiting] : status === "running"
             ? (currentTool ? ` — 当前工具: ${currentTool}` : "") + (toolCount > 0 ? ` (已调 ${toolCount} 个工具)` : "")
             : "";
           lines.push(`  任务 ${i}: [${status}] ${title}${extra}`);
@@ -426,7 +429,7 @@ export function buildSystemPrompt(projectPath: string): string {
   if (isMlinWorkspace(projectPath)) {
     return [buildMlinSystemPromptSection(), "工作目录：" + projectPath, PERMISSION_RULES_PROMPT].join("\n\n");
   }
-  parts.push("你运行在 Momentum 桌面应用中。当前身份由主对话配置或任务调度提供；实际工具、权限与宿主事件以运行时为准。");
+  parts.push("你运行在 Momentum 桌面应用中。当前身份由任务调度或固定的主对话规则提供；实际工具、权限与宿主事件以运行时为准。");
   const env = buildProjectEnvSection(projectPath);
   if (env) parts.push(env);
   parts.push(PERMISSION_RULES_PROMPT);

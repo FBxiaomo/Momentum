@@ -2,15 +2,6 @@ import { useRef } from "react";
 import { uiText } from "../../lib/i18n";
 import { confirmDialog } from "../ui/ConfirmDialog";
 
-export function confirmRestoreDefaults(): Promise<boolean> {
-  return confirmDialog({
-    title: uiText("collaboration.restore"),
-    message: uiText("settings.restoreDefaultsHint"),
-    confirmText: uiText("collaboration.restore"),
-    danger: true,
-  });
-}
-
 export function useDiscardChanges(dirty: boolean): () => Promise<boolean> {
   const pending = useRef(false);
   return async () => {

@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { EMPTY_REPLY_MESSAGE } from "@shared/empty-reply";
 import { buildChatPresentation } from "./chat-turn-presentation";
 import { mapSessionMessages, type ChatMessage } from "./chat-utils";
 import type { StreamEntry } from "./StreamPanel";
@@ -12,6 +13,22 @@ const tool = (name = "write", input: unknown = { path: "temp/drafts/out.md" }, i
     { kind: "tool_result", toolUseId: "id", content: "private", isError, timestamp: 2 },
   ] });
 const rows = (...messages: ChatMessage[]) => buildChatPresentation([question, ...messages], false).deliveries;
+
+it("restores empty replies with one clear receipt, even after a recovered tool error", () => {
+  for (const message of [
+    { stopReason: "stop", content: [{ type: "thinking", thinking: "draft" }] },
+    { stopReason: "error", content: [], errorMessage: EMPTY_REPLY_MESSAGE },
+  ]) {
+    const [last] = mapSessionMessages([{ type: "assistant", message }]);
+    expect(last).toMatchObject({ emptyReply: true, turnOutcome: "failed" });
+    expect(rows(last!).get(1)).toEqual({ paths: [], receipt: "emptyReply" });
+    const result = rows(tool("read", {}, true), tool(), last!);
+    expect(result.size).toBe(1);
+    expect(result.get(3)).toEqual({ paths: ["temp/drafts/out.md"], receipt: "emptyReply" });
+    expect(rows({ ...last!, turnOutcome: "cancelled" }).size).toBe(0);
+    expect(rows(last!, { ...answer("已完成"), continuationOfTurnId: String(last!.id) }).size).toBe(0);
+  }
+});
 
 it.each([
   ["已生成：\x60D:\\project\\temp\\drafts\\系统提示词全文.md\x60（53 KB）", "D:\\project\\temp\\drafts\\系统提示词全文.md"],

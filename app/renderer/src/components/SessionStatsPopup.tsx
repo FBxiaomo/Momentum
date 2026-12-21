@@ -53,7 +53,9 @@ function Row({ label, value, title }: { label: string; value?: string; title?: s
   );
 }
 
-export function SessionStatsPopup({ sessionId, projectPath, onClose, onCompress }: { sessionId: string; projectPath: string; onClose: () => void; onCompress?: () => void }) {
+export function SessionStatsPopup({ sessionId, projectPath, onClose, onCompress, compactDisabled }: {
+  sessionId: string; projectPath: string; onClose: () => void; onCompress?: () => void; compactDisabled?: boolean;
+}) {
   useUiLocale();
   const [stats, setStats] = useState<SessionStats | null>(null);
   const sessionMessages = useChatStore(state => state.messagesBySession[sessionId]);
@@ -187,7 +189,7 @@ export function SessionStatsPopup({ sessionId, projectPath, onClose, onCompress 
         </div>
         {onCompress && (
           <div className="border-t border-border pt-3 mt-3 flex shrink-0 justify-end">
-            <button type="button" onClick={onCompress} className="update-install-btn">
+            <button type="button" onClick={onCompress} disabled={compactDisabled} className="update-install-btn">
               {uiText("ui.SessionStatsPopup.compactSession")}
             </button>
           </div>

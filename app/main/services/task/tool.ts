@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { taskDependencies } from "./parallel";
+import { MAX_ACTIVE_AGENTS, taskDependencies } from "./parallel";
 import type {MemorySessionContext} from "../memory/service";
 /**
  * task 工具 — Mint 的子 Agent 执行引擎
@@ -91,13 +91,20 @@ export function formatDelegationResult(result: BatchResult, stopSource?: TaskSto
   return parts.join("\n").trim() || "(无输出)";
 }
 
+const writePathsSchema = {
+  type: "array" as const, items: { type: "string" as const },
+  description: "该任务全部写入目标的具体文件或目录，含脚本输出。相对项目根目录或绝对路径，不支持通配符。独立任务分别声明以并行执行。",
+};
+const parseWritePaths = (input: unknown) => z.array(z.string().trim().min(1).max(4096)
+  .refine(value => !/[?*\0]/.test(value), "请提供具体文件或目录")).max(64).optional().parse(input);
+
 export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefinition> {
   const defineTool = await getDefineToolFn(true);
 
   // 动态生成 agent 参数描述:列出所有可用模板(id + 名称 + 描述),Mint 可见可选。
   // 这里**不特判任何业务角色**——某模板特有的调用要求由该模板自己在 description 里声明
   // （如 mint-designer 的"委派须写明起点"），随下面的清单一起带出。
-  const templates = listTemplates().filter(template => template.id !== "mint");
+  const templates = listTemplates();
   const agentDesc = templates.length > 0
     ? "可选 Agent 模板:\n" + templates.map((t) =>
         `  - ${t.id}: ${t.name}——${t.description}`).join("\n")
@@ -111,6 +118,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
       "创建一个独立的子 Agent 来完成指定任务。子 Agent 拥有独立的会话上下文和工具集，"
       + "发起后立即返回启动信息，子任务在后台执行，完成结果异步送回主会话，由 xMo 核实并汇总。"
       + "主要用途是**长任务的上下文隔离**：大量阅读、探索或实验的中间过程留在独立会话，返回有边界的结论与证据。"
+      + "并行开发时必须为每项任务声明互不重叠的 writePaths，包含所有写入和生成文件，公共文件交给主会话统一处理。只读任务显式传 readOnly=true。范围重叠或未声明时在项目内排队，依赖用 dependsOn。受理不代表同时开工。"
       + "也可用 tasks 数组**异步并行**搜集不同资料或探索互不依赖的方向，或对指定范围做**独立复核**。"
       + "子 Agent 看不到主对话历史，须在任务输入里补齐必要背景；深度为1，不再委派。模型与思考级别跟随主会话，task没有model/provider覆盖参数。启动信息不是完成，完成结果由异步通知提供，不重复派遣或空转轮询。"
       + "已有正式任务时传taskId关联；任务状态由宿主按结果回写，子Agent不直接编辑task.json。已完成委派后的临时复核不倒退原任务终态；需维护正式状态时使用实际状态入口和ui-sync技能的references/task-execution.md。"
@@ -125,6 +133,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
     parameters: {
       type: "object" as const,
       properties: {
+        writePaths: writePathsSchema,
         resumeId: { type: "string" as const, description: "在原会话继续中断的委派，单独传入检查点 ID。先核实已完成操作，禁止重复外部操作。" },
         verify: { type: "boolean" as const, description: "开发任务启用独立只读验收，未通过时最多修复一次并复验。关联 taskId 的可写任务自动启用。" },
         agent: {
@@ -156,6 +165,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
               prompt: { type: "string" as const },
               agent: { type: "string" as const },
               taskId: { type: "string" as const, description: "关联的 task.json 任务 id(完成/中止自动回写状态)" },
+              writePaths: writePathsSchema,
               dependsOn: { type: "array" as const, items: { type: "string" as const }, description: "同批次必须先完成的 taskId 列表。宿主自动交接成功结果。" },
               readOnly: { type: "boolean" as const, description: "这名 Agent 只读。父任务只读时禁止放宽。" },
               outputSchema: { type: "object" as const },
@@ -170,7 +180,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
         },
         concurrency: {
           type: "number" as const,
-          description: "批量模式的并发数，默认 4",
+          description: "批量并发上限，默认 8，所有委派共享 8 个名额",
         },
       },
     },
@@ -205,6 +215,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
             description: (t.description as string) || undefined,
             prompt: (t.prompt as string) || undefined,
             taskId: (t.taskId as string) || undefined,
+            writePaths: parseWritePaths(t.writePaths),
             readOnly: readOnly || t.readOnly === true,
             dependsOn: t.dependsOn === undefined ? undefined : z.array(z.string().min(1).max(128)).max(31).parse(t.dependsOn),
             outputSchema: (t.outputSchema as unknown) || undefined,
@@ -222,6 +233,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
           description: desc,
           prompt: (params.prompt as string) || undefined,
           taskId: (params.taskId as string) || undefined,
+          writePaths: parseWritePaths(params.writePaths),
           readOnly,
           outputSchema: (params.outputSchema as unknown) || undefined,
         });
@@ -247,7 +259,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
 
       // 委派创建即广播任务清单(全部任务,含并发排队中未启动的):
       // 前端进度卡片按此初始化全部行(pending),后续 progress 按 index 更新状态——
-      // 否则并发受限(默认 4)时初始只显示前 N 个,排队的任务要等启动才出现
+      // 否则并发受限时初始只显示前 N 个,排队的任务要等启动才出现
       broadcast("agent:delegation-init", {
         chatId: ctx.chatId,
         sessionId: record.parentSessionId,
@@ -278,6 +290,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
       const broadcastProgress = (progress: AgentProgress): void => {
         // 回写任务状态(AgentBar 列表按 running 过滤——停止后立即消失);
         // currentTool/toolCount 实时回写(list_agents 运行中显示"当前工具")
+        record.taskWaits[progress.index] = progress.status === "running" || progress.status === "pending" ? progress.waitingFor : undefined;
         setTaskStatus(record.delegationId, progress.index, progress.status, progress.currentTool, progress.toolCount);
         // 逐任务即时回写 task.json:任务一进入终态立即 done/failed,
         // 不等委派整体收尾(TaskPanel 单行即时变绿)
@@ -286,7 +299,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
           writeTaskStatus(ctx.cwd, progress.taskId, ok ? "done" : "failed");
         }
         // 任务离开 running(完成/中止/失败)→ 同步刷新 AgentBar 运行中列表
-        if (progress.status !== "running") broadcastCount();
+        if (progress.status !== "running" && progress.status !== "pending") broadcastCount();
         // 单任务被用户停止(非整体中止)→ 立即注入中止通知,不等委派收尾
         if (progress.status === "aborted" && !record.abortController.signal.aborted) {
           const key = `${progress.index}-aborted`;
@@ -328,7 +341,7 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
         cwd: ctx.cwd,
         agentDir: ctx.agentDir,
         store: ctx.store,
-        concurrency: typeof params.concurrency === "number" && Number.isFinite(params.concurrency) ? Math.min(8, Math.max(1, Math.trunc(params.concurrency))) : undefined,
+        concurrency: typeof params.concurrency === "number" && Number.isFinite(params.concurrency) ? Math.min(MAX_ACTIVE_AGENTS, Math.max(1, Math.trunc(params.concurrency))) : undefined,
         parentThinkingLevel: ctx.getParentThinkingLevel?.(),
         parentModel: parentModel?.model,
         parentProvider: parentModel?.provider,
@@ -356,9 +369,10 @@ export async function createTaskTool(ctx: TaskToolContext): Promise<ToolDefiniti
       record.completion.then(broadcastCount).catch(() => {});
 
       const n = tasks.length;
+      const waiting = record.taskWaits.filter(Boolean).length;
       return {
-        content: [{ type: "text" as const, text: `已启动 ${n} 个子 Agent 执行。委派 ID: ${record.delegationId}。本条仅为启动回执，不是完成证据；完成后结果将注入会话，再据结果核实任务。` }],
-        details: { phase: "accepted", delegationId: record.delegationId, taskCount: n, completionEvidence: false },
+        content: [{ type: "text" as const, text: `已受理 ${n} 个子任务，已启动后台调度，当前 ${waiting} 个等待，按依赖、写入范围和可用名额陆续执行。请勿把受理数当作运行数。委派 ID: ${record.delegationId}。本条仅为受理回执，不是完成证据；完成后结果将注入会话，再据结果核实任务。` }],
+        details: { phase: "accepted", delegationId: record.delegationId, taskCount: n, waitingCount: waiting, completionEvidence: false },
       };
     },
   });

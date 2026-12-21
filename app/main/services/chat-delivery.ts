@@ -7,12 +7,17 @@ import type { ChatFileLinkResult } from "../../shared/chat-file-link";
 import type { FileService } from "./file-service";
 
 /** The root is supplied by the owning window. Check the current file on every click. */
-function inspectWorkspaceFile(root: string, candidate: string, files: Pick<FileService, "isPathSafe">) {
+function validLocalPath(candidate: string) {
   // Reject URI schemes, UNC/device paths, NTFS streams, control/bidi characters and Windows aliases.
   const local = process.platform === "win32" ? candidate.replace(/^[a-z]:[\\/]/i, "") : candidate;
   if (/^[\\/]{2}/.test(candidate) || /^\\/.test(candidate)
     || /[:<>|"*?\p{Cc}\p{Cf}]/u.test(local) || local.split(/[\\/]/).some(part =>
-      part !== "." && (/[. ]$/.test(part) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(part)))) return null;
+      part !== "." && (/[. ]$/.test(part) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(part)))) return false;
+  return true;
+}
+
+function inspectWorkspaceFile(root: string, candidate: string, files: Pick<FileService, "isPathSafe">, reportErrors = false) {
+  if (!validLocalPath(candidate)) return null;
   const absolute = path.resolve(root, candidate);
   const relative = path.relative(root, absolute);
   if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) return null;
@@ -26,7 +31,10 @@ function inspectWorkspaceFile(root: string, candidate: string, files: Pick<FileS
       if (stat.isSymbolicLink()) return null;
     }
     if (!stat?.isFile() || stat.nlink > 1 || !files.isPathSafe(absolute, root)) return null;
-  } catch { return null; }
+  } catch (error) {
+    if (reportErrors) throw error;
+    return null;
+  }
   return { stat, file: { path: absolute, relative, name: path.basename(absolute), size: stat.size } };
 }
 
@@ -45,11 +53,43 @@ export async function chatDelivery(
   return file;
 }
 
+/** Only a foreground link click can request an external open. Never grant renderer read access. */
+export async function handleChatFileClick(
+  root: string, candidate: string,
+  files: Pick<FileService, "isPathSafe" | "readContent">,
+  shell: Pick<Electron.Shell, "openPath" | "showItemInFolder">,
+): Promise<ChatFileLinkResult> {
+  const restricted = { kind: "error", reason: "restricted" } as const;
+  if (!validLocalPath(candidate)) return restricted;
+  const absolute = path.resolve(root, candidate);
+  const relative = path.relative(root, absolute);
+  const external = relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative);
+  try {
+    if (!external) return openChatFileLink(root, candidate, files, shell, true) ?? restricted;
+    if (!path.isAbsolute(candidate) || (process.platform === "win32" && !/^[a-z]:[\\/]/i.test(candidate))) return restricted;
+    // Resolve the clicked file again on every open, including each parent directory.
+    const checked = inspectWorkspaceFile(path.parse(absolute).root, absolute, files, true);
+    if (!checked) return restricted;
+    if (!deliveryDocument.test(absolute)) {
+      shell.showItemInFolder(absolute);
+      return { kind: "revealed" };
+    }
+    if (process.platform !== "win32" && (checked.stat.mode & 0o111)) return restricted;
+    return await shell.openPath(absolute) ? { kind: "error", reason: "openFailed" } : { kind: "opened" };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "error", reason: "missing" };
+    if (code === "EPERM" || code === "EACCES") return { kind: "error", reason: "denied" };
+    return { kind: "error", reason: "openFailed" };
+  }
+}
+
 export function openChatFileLink(
   root: string, candidate: string,
   files: Pick<FileService, "isPathSafe" | "readContent">, shell: Pick<Electron.Shell, "showItemInFolder">,
+  reportErrors = false,
 ): ChatFileLinkResult {
-  const checked = inspectWorkspaceFile(root, candidate, files);
+  const checked = inspectWorkspaceFile(root, candidate, files, reportErrors);
   if (!checked) return null;
   const { path: absolute, name, size } = checked.file;
   try {

@@ -1,10 +1,11 @@
 import { deliveryDocument } from "@shared/project-deliveries";
+import { hasVisibleText } from "@shared/empty-reply";
 import type { ChatMessage } from "./chat-utils";
 import type { StreamEntry } from "./StreamPanel";
 
 export interface DeliveryRow {
   paths: string[];
-  receipt?: "noSummary" | "toolFailed" | "noResult";
+  receipt?: "noSummary" | "toolFailed" | "noResult" | "emptyReply";
 }
 
 const cue = /交付文件|文件[：:]|已(?:生成|导出|保存|写入|创建|复制|放到|放在)|文件(?:在|路径|位置|已)|下载|附件|deliver(?:ed|able)|generated|exported|saved|created|download|\bfile\s*:/i;
@@ -62,7 +63,7 @@ function toolPath(entry: Extract<StreamEntry, { kind: "tool_use" }>): string | u
 }
 
 function deliveryRow(messages: readonly ChatMessage[], indices: number[], finals: StreamEntry[], request = ""): DeliveryRow | undefined {
-  const visible = finals.some(e => e.kind === "text" && /[^\s\p{Cf}]/u.test(e.text));
+  const visible = finals.some(e => e.kind === "text" && hasVisibleText(e.text));
   const explicit = finals.flatMap(entry => {
     if (entry.kind !== "text") return [];
     if (!parsed.has(entry)) parsed.set(entry, answerPaths(entry.text));
@@ -125,6 +126,11 @@ export function collectDeliveries(
     request = next.text;
   }
   // Preserve successful file cards, but an internal request never needs a user-facing fallback receipt.
+  if (!unsettled && last.emptyReply && last.turnOutcome === "failed") {
+    const receipt = deliveryRow(messages, indices.slice(start), [], request);
+    rows.set(lastAi, { paths: receipt?.paths ?? [], receipt: "emptyReply" });
+    return;
+  }
   const resumed = indices.slice(start).some(i => messages[i]!.continuationOfTurnId || messages[i]!.silentContinuation);
   if (last.silentContinuation && start < indices.length) {
     const receipt = deliveryRow(messages, indices.slice(start), [], request);

@@ -11,7 +11,6 @@ const state=vi.hoisted(()=>({cache:new Map<string,Record<string,unknown>>(),crea
 vi.mock("electron",()=>({app:{isPackaged:false,getPath:()=>os.tmpdir()},BrowserWindow:{getAllWindows:()=>[]}}));
 vi.mock("./ipc-broadcast",()=>({broadcast:vi.fn(),broadcastEvent:()=>({sequence:1})}));
 vi.mock("./session-cache",()=>({readCache:(id:string)=>state.cache.get(id),writeCache:(id:string,value:Record<string,unknown>)=>state.cache.set(id,{...state.cache.get(id),...value}),deleteCache:(id:string)=>state.cache.delete(id)}));
-vi.mock("./system-prompt-manager",()=>({getConversationConfig:()=>({main:{nickname:"Fixture",userAddress:"",avatar:"",personality:"",rules:""},modes:[]}),conversationPromptBlocks:()=>({}),conversationSettingsUpdate:()=>undefined}));
 vi.mock("./pi-session",()=>({createPiSession:(...args:unknown[])=>state.created(...args),resumePiSession:(...args:unknown[])=>state.resumed(...args),listPiSessions:(...args:unknown[])=>state.listed(...args),disposePiSession:(...args:unknown[])=>state.disposed(...args)}));
 
 const fixtures:Array<{root:string;service:AgentService}>=[],releaseAll:Array<()=>void>=[];
@@ -35,7 +34,7 @@ function setup(){
  state.created.mockResolvedValue(session);state.disposed.mockResolvedValue(undefined);
  state.resumed.mockResolvedValue(session);state.listed.mockResolvedValue([{id:session.sessionId,path:path.join(root,"synthetic.jsonl")}]);
  const stopShells=vi.spyOn(backgroundShellRegistry,"stopAll").mockImplementation(()=>{});
- const send=()=>service.sendMessage(root,"MOCK_REQUEST",null,"standard",{} as never,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,()=>{});
+ const send=()=>service.sendMessage(root,"MOCK_REQUEST",null,"standard",{} as never,undefined,undefined,undefined,undefined,undefined,undefined,()=>{});
  return {root,service,internals,model,modelLookup,tools,bridge,session,stopShells,send};
 }
 

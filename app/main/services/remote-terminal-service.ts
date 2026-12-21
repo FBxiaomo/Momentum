@@ -182,7 +182,6 @@ const FORWARDED_APP_EVENTS = new Set([
   "agent:model-changed",
   "agent:thinking-level-changed",
   "agent:context-usage",
-  "agent:context-summarizing",
   "agent:chat-session",
   "agent:chat-closed",
   "agent:remote-settings-changed",

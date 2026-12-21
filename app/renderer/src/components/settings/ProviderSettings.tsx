@@ -17,6 +17,7 @@ import { toast } from "../ui/Toast";
 import { confirmDialog } from "../ui/ConfirmDialog";
 import "./provider-layout.css";
 import { ModelImport } from "./ModelImport";
+import { modelDisplayName } from "./model-display-name";
 import { ModelManager, type ModelEdits, type OfficialModelInfo } from "./ModelManager";
 import { ACCOUNT_LOGIN_HINTS, ProviderAccountAuth, useProviderAuthStatus } from "./ProviderAccountAuth";
 import { SelectionIndicator } from "../ui/SelectionIndicator";
@@ -207,7 +208,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
       }
       const known = new Set(availableModels);
       const fresh = result.models.filter(item => !known.has(item.id));
-      if (fresh.length) setFound(fresh);
+      if (fresh.length) setFound(fresh.map(item => ({ ...item, name: modelDisplayName(item.id, item.name) })));
       else setNotice(uiText(result.models.length ? "ui.catalog.known" : "ui.catalog.emptyResult"));
     } catch {
       if (request.current === token) setNotice(uiText("ui.catalog.network"));

@@ -87,14 +87,14 @@ it("keeps two SDK sessions on distinct endpoints for the same model id across sw
   }
 }, 60000);
 
-it("recovers from 429 and a disconnect after a tool without replaying it, and stops on 401", async () => {
+it("recovers from 429, disconnects and empty replies without replaying tools, and stops on 401 or a second empty reply", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "momentum-request-chat-"));
   vi.stubEnv("MOMENTUM_HOME", root);
   vi.stubEnv("PI_CODING_AGENT_DIR", path.join(root, "agent"));
   vi.resetModules();
   let service: import("./agent-service").AgentService | undefined;
   let calls = 0;
-  const requests: { messages: { role: string; tool_call_id?: string; content: unknown }[] }[] = [];
+  const requests: { reasoning_effort?: string; messages: { role: string; tool_call_id?: string; content: unknown }[] }[] = [];
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -103,14 +103,20 @@ it("recovers from 429 and a disconnect after a tool without replaying it, and st
     if (calls === 1) {
       res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "3" });
       res.end(JSON.stringify({ error: { message: "Rate limited" } }));
-    } else if (calls === 4) {
+    } else if (calls === 4 || calls === 7) {
       const delta = { role: "assistant", tool_calls: [{ index: 0, id: "read_once", type: "function",
         function: { name: "read", arguments: JSON.stringify({ path: "evidence.txt" }) } }] };
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       res.end("data: " + JSON.stringify({ id: "chat", choices: [{ index: 0, delta, finish_reason: "tool_calls" }] }) + "\n\ndata: [DONE]\n\n");
     } else if (calls === 5) {
       res.destroy();
-    } else if (calls === 2 || calls === 6) {
+    } else if (calls === 8 || calls === 10 || calls === 11) {
+      const delta = { role: "assistant", reasoning_content: "thinking-only" };
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end("data: " + JSON.stringify({ id: "chat", choices: [{ index: 0, delta, finish_reason: "stop" }],
+        usage: { prompt_tokens: 200, completion_tokens: 32000, completion_tokens_details: { reasoning_tokens: 32000 } },
+      }) + "\n\ndata: [DONE]\n\n");
+    } else if (calls === 2 || calls === 6 || calls === 9) {
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       res.end('data: {"id":"chat","choices":[{"index":0,"delta":{"role":"assistant","content":"recovered"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
     } else {
@@ -132,7 +138,7 @@ it("recovers from 429 and a disconnect after a tool without replaying it, and st
     const local = {
       id: "test-recovery", name: "Local", presetId: "custom", model: "chat", models: ["chat"], createdAt: 1,
       baseUrl: `http://127.0.0.1:${address.port}/v1`, apiType: "openai-completions", apiKey: "fixture",
-      extraModels: [{ id: "chat", name: "Chat", contextWindow: 64000, maxTokens: 4096 }],
+      extraModels: [{ id: "chat", name: "Chat", contextWindow: 128000, maxTokens: 32768, reasoning: true }],
       requestPolicy: requestPolicy({ retries: 1 }),
     };
     await config.saveProviders({ ...config.view().apiProviders, current: local.id, configs: { [local.id]: local } });
@@ -141,7 +147,7 @@ it("recovers from 429 and a disconnect after a tool without replaying it, and st
       .mockResolvedValue({ tools: [], memoryInstalled: false });
     const cwd = path.join(root, "project");
     const turn = async (text: string) => {
-      const { sessionId } = await service!.sendMessage(cwd, text, null, "readonly", undefined);
+      const { sessionId } = await service!.sendMessage(cwd, text, null, "readonly", undefined, undefined, undefined, "high");
       const events = () => service!.peekBufferedStream(sessionId) as PiChatEvent[];
       await vi.waitFor(() => expect(events().some(e => e.type === "turn_end")).toBe(true), { timeout: 15000 });
       return events();
@@ -169,12 +175,37 @@ it("recovers from 429 and a disconnect after a tool without replaying it, and st
         expect.objectContaining({ tool_call_id: "read_once", content: expect.stringContaining("retained-result") }),
       ]);
     }
+    const resumed = await turn("Read evidence.txt and report");
+    expect(resumed.filter(e => e.type === "tool_done" && e.toolName === "read")).toHaveLength(1);
+    expect(resumed.filter(e => e.type === "error")).toHaveLength(0);
+    expect(resumed.filter(e => e.type === "message_start")).toHaveLength(2);
+    expect(resumed).toContainEqual(expect.objectContaining({ type: "turn_end", outcome: "completed" }));
+    expect(resumed).toContainEqual(expect.objectContaining({ type: "retry_state", retryPhase: "start", retryReason: "emptyReply" }));
+    expect(requests[7]?.reasoning_effort).toBe("high");
+    expect(requests[8]?.reasoning_effort).toBe("medium");
+    expect(requests[8]?.messages.filter(m => m.role === "tool")).toEqual([
+      expect.objectContaining({ tool_call_id: "read_once", content: expect.stringContaining("retained-result") }),
+    ]);
+    expect(JSON.stringify(requests[8])).not.toContain("thinking-only");
+    expect(JSON.stringify(requests[8])).toContain("已有工具结果");
+    const session = service.findActiveChat(resumed[0]!.sessionId)!.session!;
+    expect(session.thinkingLevel).toBe("high");
+    expect(session.messages.filter(m => m.role === "assistant")).toHaveLength(2);
+    expect(JSON.stringify(session.messages)).not.toContain("thinking-only");
+    const exhausted = await turn("Answer directly");
+    expect(exhausted.filter(e => e.type === "error")).toHaveLength(1);
+    expect(exhausted.filter(e => e.type === "turn_end").map(e => e.outcome)).toEqual(["failed"]);
+    expect(exhausted).toContainEqual(expect.objectContaining({ type: "message", details: { emptyReply: true } }));
+    expect(calls).toBe(11);
     const { flushMetrics } = await import("./performance-metrics");
     await flushMetrics();
     const log = path.join(root, "metrics");
     const attempts = fs.readdirSync(log).flatMap(file => fs.readFileSync(path.join(log, file), "utf8")
       .trim().split("\n").map(line => JSON.parse(line))).filter(row => row.event === "model_attempt_metrics");
-    expect(attempts.map(a => a.httpStatus)).toEqual([429, 200, 401, 200, null, 200]);
+    expect(attempts.map(a => a.httpStatus)).toEqual([429, 200, 401, 200, null, 200, 200, 200, 200, 200, 200]);
+    const emptyAttempts = attempts.filter(a => a.errorCode === "MODEL_EMPTY_REPLY");
+    expect(emptyAttempts).toHaveLength(3);
+    expect(emptyAttempts[0]).toMatchObject({ outputTokens: 32000, reasoningTokens: 32000 });
     expect(attempts[4].requestId).toBe(attempts[5].requestId);
     expect(attempts[5]).toMatchObject({ attempt: 2, headersMs: expect.any(Number), firstTokenMs: expect.any(Number),
       totalMs: expect.any(Number), maxIdleMs: expect.any(Number) });

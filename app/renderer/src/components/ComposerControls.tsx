@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { ComposerPopover } from "./ui/ComposerPopover";
 import { navigateMenu } from "./ui/menu";
@@ -54,32 +55,29 @@ export function ComposerGlow({ active }: { active: boolean }) {
 /** 权限四档（主进程 PermissionMode 在渲染层的副本；档位定义见 permission/execution-context.ts） */
 export type PermissionMode = "readonly" | "standard" | "auto-review" | "full";
 
-/** 档位文案：下拉菜单展示每档边界，避免用户把“标准”与“完全访问”混为一谈。 */
-const PERMISSION_LABEL: Record<PermissionMode, { text: string; tip: string; description: string }> = {
+/** 档位文案：菜单只展示名称，完整说明在悬浮窗口中展示。 */
+const PERMISSION_LABEL: Record<PermissionMode, { text: string; description: string }> = {
   readonly: {
     get text() { return uiText("ui.ChatInput.readOnly"); },
-    get tip() { return uiText("ui.ChatInput.readOnlyInspectOrdinaryProjectContentExcluding"); },
-    get description() { return uiText("ui.ChatInput.readProjectContentWithoutCommandsChangesOr"); },
+    get description() { return uiText("ui.ChatInput.readOnlyInspectOrdinaryProjectContentExcluding"); },
   },
   standard: {
     get text() { return uiText("ui.ChatInput.standard"); },
-    get tip() { return uiText(window.electronAPI?.platform === "win32" ? "permission.windowsStandardExecution" : "ui.ChatInput.standardRunInTheOsSandboxWrites"); },
-    get description() { return uiText(window.electronAPI?.platform === "win32" ? "permission.windowsStandardExecution" : "ui.ChatInput.recommendedDevelopInsideTheOsSandbox"); },
+    get description() { return uiText(window.electronAPI?.platform === "win32" ? "permission.windowsStandardExecution" : "ui.ChatInput.standardRunInTheOsSandboxWrites"); },
   },
   full: {
     get text() { return uiText("ui.ChatInput.fullAccess"); },
-    get tip() { return uiText("ui.ChatInput.fullAccessNoSandboxOrWorkspaceRestriction"); },
-    get description() { return uiText("ui.ChatInput.noSandboxOrWorkspaceRestrictionForOrdinary"); },
+    get description() { return uiText("ui.ChatInput.fullAccessNoSandboxOrWorkspaceRestriction"); },
   },
   "auto-review": {
     get text() { return uiText("ui.ChatInput.autoReview"); },
-    get tip() { return uiText("ui.ChatInput.autoReviewTip"); },
-    get description() { return uiText("ui.ChatInput.autoReviewDescription"); },
+    get description() { return uiText("ui.ChatInput.autoReviewTip"); },
   },
 };
 
 // 菜单按“放宽顺序”排列：只读 → 标准 → 自动审查 → 完全访问。
 const PERMISSION_MODES: PermissionMode[] = ["readonly", "standard", "auto-review", "full"];
+const PERMISSION_DESCRIPTION_DELAY_MS = 400;
 
 function PermissionShieldIcon({ mode, className }: { mode: PermissionMode; className?: string }): JSX.Element {
   return (
@@ -101,19 +99,83 @@ function PermissionShieldIcon({ mode, className }: { mode: PermissionMode; class
   );
 }
 
-/** 输入栏权限选择器：与模型、附件菜单共用浮层定位。 */
+/** 输入栏权限选择器：菜单只列档位名称，完整说明以悬浮窗口显示在当前项右侧。 */
 export function PermissionModePicker({ value, onChange, disabled }: { value: PermissionMode; disabled?: boolean; onChange: (mode: PermissionMode) => void }): JSX.Element {
   useUiLocale();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const keyboardIntentRef = useRef(false);
   const [open, setOpen] = useState(false);
+  const [activeMode, setActiveMode] = useState<PermissionMode | null>(null);
   const panelId = useId();
+  const tooltipId = useId();
+  const activeDescription = open && !disabled && activeMode ? PERMISSION_LABEL[activeMode].description : null;
+
   useEffect(() => {
     if (open) panelRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
   }, [open]);
 
+  useEffect(() => () => {
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+  }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!open || !activeMode || !activeDescription) return;
+    const panel = panelRef.current;
+    const tooltip = tooltipRef.current;
+    if (!panel || !tooltip) return;
+    const place = () => {
+      const option = panel.querySelector<HTMLElement>(`[data-permission-mode="${activeMode}"]`);
+      const menu = panel.getBoundingClientRect();
+      const row = option?.getBoundingClientRect() ?? menu;
+      const width = tooltip.offsetWidth;
+      const height = tooltip.offsetHeight;
+      const gap = 10;
+      const inset = 8;
+      const right = menu.right + gap;
+      const leftSide = menu.left - gap - width;
+      const left = right + width <= window.innerWidth - inset ? right
+        : leftSide >= inset ? leftSide
+        : Math.max(inset, window.innerWidth - width - inset);
+      const centered = row.top + (row.height - height) / 2;
+      const top = Math.max(inset, Math.min(centered, window.innerHeight - height - inset));
+      tooltip.style.left = `${left}px`;
+      tooltip.style.top = `${top}px`;
+    };
+    place();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
+    observer?.observe(panel);
+    observer?.observe(tooltip);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [activeDescription, activeMode, open]);
+
   const current = PERMISSION_LABEL[value];
   const color = value === "full" ? "text-[var(--color-permission-on)]" : "text-text-secondary";
+  const clearHoverTimer = () => {
+    if (hoverTimerRef.current === null) return;
+    window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+  };
+  const resetActive = () => {
+    clearHoverTimer();
+    setActiveMode(null);
+  };
+  const scheduleHover = (mode: PermissionMode) => {
+    clearHoverTimer();
+    setActiveMode(null);
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      setActiveMode(mode);
+    }, PERMISSION_DESCRIPTION_DELAY_MS);
+  };
 
   return (
     <>
@@ -121,11 +183,14 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
         ref={triggerRef}
         disabled={disabled}
         type="button"
-        onClick={() => setOpen(current => !current)}
+        onPointerDown={() => { keyboardIntentRef.current = false; }}
+        onClick={() => { resetActive(); setOpen(current => !current); }}
         aria-controls={open ? panelId : undefined}
         onKeyDown={(event) => {
+          keyboardIntentRef.current = true;
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
+            resetActive();
             setOpen(true);
           }
         }}
@@ -146,13 +211,16 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
           id={panelId}
           aria-label={uiText("ui.ChatInput.choosePermissionMode")}
           className="permission-mode-menu"
-          onDismiss={reason => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); }}
+          onDismiss={reason => { setOpen(false); resetActive(); if (reason === "escape") triggerRef.current?.focus(); }}
           onKeyDown={event => {
             if (event.key === "Tab") {
               setOpen(false);
+              resetActive();
               triggerRef.current?.focus();
               return;
             }
+            keyboardIntentRef.current = true;
+            clearHoverTimer();
             navigateMenu(event);
           }}
         >
@@ -166,20 +234,35 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
                 type="button"
                 role="menuitemradio"
                 aria-checked={selected}
+                aria-describedby={activeMode === mode ? tooltipId : undefined}
+                data-permission-mode={mode}
                 className={`md-menu-item permission-mode-option ${mode === "full" ? "is-full" : ""}`}
-                onClick={() => { onChange(mode); setOpen(false); triggerRef.current?.focus(); }}
+                onPointerEnter={() => {
+                  keyboardIntentRef.current = false;
+                  scheduleHover(mode);
+                }}
+                onPointerLeave={() => {
+                  clearHoverTimer();
+                  setActiveMode(current => current === mode ? null : current);
+                }}
+                onFocus={() => {
+                  if (!keyboardIntentRef.current) return;
+                  clearHoverTimer();
+                  setActiveMode(mode);
+                }}
+                onClick={() => { onChange(mode); setOpen(false); resetActive(); triggerRef.current?.focus(); }}
               >
                 <span className={`permission-mode-option-icon ${mode === "full" ? "text-[var(--color-permission-on)]" : "text-text-secondary"}`}><PermissionShieldIcon mode={mode} /></span>
-                <span className="min-w-0 flex-1 text-left">
-                  <span className="permission-mode-option-title">{item.text}</span>
-                  <span className="permission-mode-option-description">{item.description}</span>
-                </span>
-                {selected && <svg className="shrink-0 text-accent" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-label={uiText("ui.ChatInput.selected")}><path d="m5 12 4 4L19 6" /></svg>}
+                <span className="permission-mode-option-title">{item.text}</span>
+                {selected && <svg className="permission-mode-option-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-label={uiText("ui.ChatInput.selected")}><path d="m5 12 4 4L19 6" /></svg>}
               </button>
             );
           })}
-
         </ComposerPopover>
+      )}
+      {open && !disabled && activeDescription && createPortal(
+        <div ref={tooltipRef} role="tooltip" id={tooltipId} className="md-tip permission-mode-tip">{activeDescription}</div>,
+        document.body,
       )}
     </>
   );

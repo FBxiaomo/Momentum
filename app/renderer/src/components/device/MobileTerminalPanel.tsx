@@ -2,6 +2,7 @@ import { uiText, useUiLocale } from "../../lib/i18n";
 import { useEffect, useRef } from "react";
 import { MobileTerminalSection } from "./MobileTerminalSection";
 import { WechatChannelSection } from "./WechatChannelSection";
+import { DialogCloseButton } from "../ui/DialogCloseButton";
 
 /**
  * 连接手机悬浮浮层(内嵌 absolute 覆盖主界面):
@@ -41,9 +42,14 @@ export function MobileTerminalPanel({ open, onClose }: MobileTerminalPanelProps)
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 pt-3 pb-1">
-          <span className="text-sm font-medium text-text-primary">{uiText("ui.MobileTerminalPanel.connectPhone")}</span>
-          <button type="button" className="text-text-secondary hover:text-text-primary transition-colors text-sm px-1" onClick={onClose}>✕</button>
+        <div className="flex items-start justify-between gap-2 pl-4 pr-2 pt-3 pb-2 shrink-0">
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-text-primary">{uiText("ui.MobileTerminalPanel.connectPhone")}</div>
+            <div className="text-[length:var(--text-2xs)] text-text-muted mt-1 leading-relaxed">
+              {uiText("ui.MobileTerminalPanel.subtitle")}
+            </div>
+          </div>
+          <DialogCloseButton onClick={onClose} />
         </div>
 
         <div className="flex-1 overflow-y-auto px-3 pt-1 pb-6 space-y-4 flex flex-col">

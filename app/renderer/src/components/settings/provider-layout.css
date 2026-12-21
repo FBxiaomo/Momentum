@@ -52,6 +52,8 @@
 .catalog-name { flex: 1; min-width: 0; text-align: left; padding: 4px 0; cursor: pointer; }
 .catalog-name > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .catalog-name strong { font-weight: 500; }
+.catalog-import .catalog-name { display: flex; justify-content: space-between; gap: 10px; }
+.catalog-import .catalog-name small { font-size: inherit; text-align: right; }
 .catalog-line[data-selected] .catalog-name { position: relative; padding-left: 21px; }
 .catalog-line[data-selected] .catalog-name::before {
   position: absolute; content: ""; inset-inline-start: 0; top: calc(50% - 7px);

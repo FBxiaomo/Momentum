@@ -151,3 +151,24 @@ describe("subagent lifecycle integration", () => {
     expect(mocks.dispose).toHaveBeenCalledTimes(1);
   });
 });
+
+it("checks declared child write targets before and after parent permissions", async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "agent-scope-"));
+  try {
+    const parent = vi.fn(async (_name: string, input: Record<string, unknown>) => ({
+      behavior: "allow" as const,
+      updatedInput: input.path === "skin/redirect" ? { path: "sibling" } : input,
+    }));
+    const session = { sessionId: "child", model: { id: "fixture" }, subscribe: () => () => {},
+      abort: vi.fn(async () => {}), prompt: vi.fn(async () => {}) };
+    mocks.create.mockResolvedValueOnce(session);
+    const record = createDelegation("parent", [{ task: "one skin", writePaths: ["skin"] }]);
+    await runSubagents(record, { cwd, agentDir: cwd, store: {} as Store, canUseTool: parent });
+    const check = mocks.create.mock.lastCall![0].canUseTool;
+    expect((await check("write", { path: "skin/main.ts" }, {})).behavior).toBe("allow");
+    expect((await check("edit", { path: "skin/../skin-alt/main.ts" }, {})).behavior).toBe("deny");
+    expect((await check("write", { path: "skin/redirect" }, {})).behavior).toBe("deny");
+    expect((await check("read", { path: "common" }, {})).behavior).toBe("allow");
+    expect(parent).toHaveBeenCalledTimes(3);
+  } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+});

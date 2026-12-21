@@ -26,15 +26,16 @@ it("does not surface a previous approval link as actionable unless the same shel
   expect(activeWorkHumanActions(events,shells.map(task=>({...task,status:"stopping"})),"here").size).toBe(0);
 });
 
-it("keeps the private Mlin presentation on Code when the global Work / Code setting changes",async()=>{
+it("keeps project and Mlin presentations on Code while Work is offline, even with a stored Work preference",async()=>{
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   const host=document.createElement("div");document.body.append(host);const root=createRoot(host);
   function View(){const project=useChatViewMode(),mlin=useChatViewMode("code");return createElement("p",null,project+"/"+mlin);}
   try{
-    await act(async()=>{setChatViewMode("code");root.render(createElement(View));});
+    localStorage.setItem("momentum.chat-view-mode","work");
+    await act(async()=>{root.render(createElement(View));});
     expect(host.textContent).toBe("code/code");
     await act(async()=>setChatViewMode("work"));
-    expect(host.textContent).toBe("work/code");
+    expect(host.textContent).toBe("code/code");
     await act(async()=>setChatViewMode("code"));
     expect(host.textContent).toBe("code/code");
   }finally{await act(async()=>root.unmount());host.remove();localStorage.removeItem("momentum.chat-view-mode");vi.unstubAllGlobals();}

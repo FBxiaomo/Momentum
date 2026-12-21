@@ -13,6 +13,7 @@ import { SidebarSessionLoadingDots } from "./SidebarSessionLoadingDots";
 import { SessionAutoNameItem, useNamingSessions } from "./SessionAutoNameItem";
 import { delegateToSquad, squadDeletionNotice } from "./squad/state";
 import { SQUAD_TASKS_ENABLED } from "./squad/availability";
+import { prefetchSessionHistory } from "../lib/session-history-cache";
 
 export interface ProjectTreeItem {
   id: string;
@@ -43,6 +44,8 @@ const PINNED_PROJECTS_STORAGE_KEY = "momentum-pinned-projects";
 const PROJECT_ORDER_STORAGE_KEY = "momentum-project-order";
 const LONG_PRESS_DRAG_MS = 260;
 const LONG_PRESS_MOVE_CANCEL_PX = 6;
+// 会话列表按项目缓存：面板重挂载时首帧直接显示已有会话，异步刷新结果到达后再覆盖
+const sessionListCache = new Map<string, SessionEntry[]>();
 
 function loadPinnedProjects(): Set<string> {
   try {
@@ -115,7 +118,11 @@ export function ProjectTreePanel({
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [expandedAllSessions, setExpandedAllSessions] = useState<Set<string>>(() => new Set());
-  const [sessionsByProject, setSessionsByProject] = useState<Record<string, SessionEntry[]>>({});
+  const [sessionsByProject, setSessionsByProject] = useState<Record<string, SessionEntry[]>>(() => {
+    const cached: Record<string, SessionEntry[]> = {};
+    for (const [projectId, rows] of sessionListCache) cached[projectId] = rows;
+    return cached;
+  });
   const runningSessions = useTabStore((state) => state.runningSessions);
   const namingSessions = useNamingSessions();
 
@@ -144,9 +151,9 @@ export function ProjectTreePanel({
   const hoverTimerRef = useRef<number | null>(null);
 
   // A send may race an older sidebar read. Replay only changes made while it was in flight.
-  const pendingLists = useRef(new Map<string, SessionActivity[]>());
+  const pendingLists = useRef(new Map<string, { path: string; changes: SessionActivity[] }>());
   useEffect(() => sessionListActions.onActivity(event => {
-    pendingLists.current.get(event.projectId)?.push(event);
+    pendingLists.current.get(event.projectId)?.changes.push(event);
     setSessionsByProject(prev => {
       const rows = prev[event.projectId] ?? [];
       const next = applySessionActivity(rows, event);
@@ -154,26 +161,37 @@ export function ProjectTreePanel({
     });
   }), []);
 
+  useEffect(() => {
+    for (const [projectId, rows] of Object.entries(sessionsByProject)) sessionListCache.set(projectId, rows);
+  }, [sessionsByProject]);
+
   const loadProjectSessions = useCallback(async (project: ProjectTreeItem) => {
     if (!project.path || project.exists === false) {
       pendingLists.current.delete(project.id);
       setSessionsByProject((prev) => ({ ...prev, [project.id]: [] }));
       return;
     }
-    const changes: SessionActivity[] = [];
-    pendingLists.current.set(project.id, changes);
+    // 同一项目只保留一个在途请求，避免提前加载与展开后的刷新互相丢弃结果
+    if (pendingLists.current.get(project.id)?.path === project.path) return;
+    const request = { path: project.path, changes: [] as SessionActivity[] };
+    pendingLists.current.set(project.id, request);
     try {
-      const list = await window.electronAPI.conv.list(project.path);
-      if (pendingLists.current.get(project.id) !== changes) return;
-      const rows = changes.reduce<SessionEntry[]>(applySessionActivity, list);
+      const list = await window.electronAPI.conv.list(project.path, { includePreview: false });
+      if (pendingLists.current.get(project.id) !== request) return;
+      const rows = request.changes.reduce<SessionEntry[]>(applySessionActivity, list);
       setSessionsByProject((prev) => ({ ...prev, [project.id]: rows }));
     } catch {
-      if (pendingLists.current.get(project.id) !== changes) return;
+      if (pendingLists.current.get(project.id) !== request) return;
       setSessionsByProject((prev) => ({ ...prev, [project.id]: prev[project.id] ?? [] }));
     } finally {
-      if (pendingLists.current.get(project.id) === changes) pendingLists.current.delete(project.id);
+      if (pendingLists.current.get(project.id) === request) pendingLists.current.delete(project.id);
     }
   }, []);
+
+  const ensureProjectSessions = useCallback((project: ProjectTreeItem) => {
+    if (sessionListCache.has(project.id) || pendingLists.current.has(project.id)) return;
+    void loadProjectSessions(project);
+  }, [loadProjectSessions]);
 
   const loadProjects = useCallback(async () => {
     try {
@@ -229,16 +247,21 @@ export function ProjectTreePanel({
     });
   }, [activeProjectId]);
 
-  // 为所有已展开项目（或搜索时为全部项目）加载会话列表
+  // 项目列表刷新时重查当前目标；展开和搜索只增加新出现的目标。
   const normalizedQuery = searchQuery.trim().toLowerCase();
+  const previousTargets = useRef<{ projects: ProjectTreeItem[]; ids: Set<string> } | undefined>(undefined);
   useEffect(() => {
     const targets = normalizedQuery
       ? projects
       : projects.filter((p) => expandedIds.has(p.id));
-    targets.forEach((project) => {
-      void loadProjectSessions(project);
-    });
-  }, [projects, expandedIds, normalizedQuery, refreshKey, loadProjectSessions]);
+    const previous = previousTargets.current;
+    previousTargets.current = { projects, ids: new Set(targets.map(project => project.id)) };
+    for (const project of targets) {
+      if (previous?.projects !== projects || !previous.ids.has(project.id)) {
+        void loadProjectSessions(project);
+      }
+    }
+  }, [projects, expandedIds, normalizedQuery, loadProjectSessions]);
 
   // 接入全局会话列表刷新与标题就地更新广播
   useEffect(() => {
@@ -343,17 +366,23 @@ export function ProjectTreePanel({
     });
   }, []);
 
+  const handleToggleProject = useCallback((project: ProjectTreeItem) => {
+    if (suppressClickRef.current) return;
+    toggleExpand(project.id);
+  }, [toggleExpand]);
+
   const handleProjectHoverStart = useCallback((project: ProjectTreeItem, el: HTMLElement) => {
     if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
     const rect = el.getBoundingClientRect();
     hoverTimerRef.current = window.setTimeout(() => {
+      ensureProjectSessions(project);
       setHoverCard({
         project,
         top: Math.min(rect.top, window.innerHeight - 130),
         left: rect.right + 8,
       });
     }, 320);
-  }, []);
+  }, [ensureProjectSessions]);
 
   const handleProjectHoverEnd = useCallback(() => {
     if (hoverTimerRef.current !== null) {
@@ -464,6 +493,7 @@ export function ProjectTreePanel({
     if (!ok) return;
     try {
       await window.electronAPI.project.delete(project.id);
+      sessionListCache.delete(project.id);
       setPinnedProjectIds((prev) => {
         if (!prev.has(project.id)) return prev;
         const next = new Set(prev);
@@ -696,10 +726,7 @@ export function ProjectTreePanel({
                     type="button"
                     className="pt-project-main"
                     aria-expanded={isExpanded}
-                    onClick={() => {
-                      if (suppressClickRef.current) return;
-                      toggleExpand(project.id);
-                    }}
+                    onClick={() => handleToggleProject(project)}
                   >
                     <RoundedIcon name={isExpanded ? "folderOpen" : "folder"} className="pt-folder-icon" />
                     <span className="pt-project-name">{project.name}</span>
@@ -747,7 +774,7 @@ export function ProjectTreePanel({
                 <div className="md-fold pt-sessions-fold" inert={!isExpanded} aria-hidden={!isExpanded}>
                   <div className="pt-sessions-fold-inner">
                     <div className="pt-sessions">
-                      {visibleSessions.length === 0 ? (
+                      {sessionsByProject[project.id] === undefined ? null : visibleSessions.length === 0 ? (
                         <div className="pt-session-empty">{uiText("ui.ProjectTree.noSessions")}</div>
                       ) : (
                         visibleSessions.map((session) => {
@@ -782,6 +809,8 @@ export function ProjectTreePanel({
                               aria-label={isNaming ? title + " · " + uiText("ui.SessionHistory.naming")
                                 : isRunning ? uiText("ui.ProjectTree.runningSession", { title }) : undefined}
                               onClick={() => onSelectSession(project.id, project.path, session.sessionId)}
+                              onPointerEnter={() => prefetchSessionHistory(session.sessionId, project.path)}
+                              onFocus={() => prefetchSessionHistory(session.sessionId, project.path)}
                               onContextMenu={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();

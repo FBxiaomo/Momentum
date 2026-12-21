@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 /** 委派任务 UI 态（与 AgentProgress 对应,裁剪为渲染所需字段） */
 export interface DelegationTaskUi {
+  waitingFor?: DelegationProgressEvent["progress"]["waitingFor"];
   index: number;
   agent: string;
   /** 完整任务内容(模板prompt + ## 任务: desc + 详细指令) */
@@ -82,13 +83,16 @@ export function DelegationProgress({ delegations }: { delegations: DelegationUiS
 
   // 全批完成 = 所有委派都结束(任一委派仍在跑 → 整卡保持「执行中」)
   const finished = delegations.every((d) => d.finished);
+  const active = delegations.filter(d => !d.finished).flatMap(d => d.tasks);
+  const running = active.filter(t => t.status === "running" && !t.waitingFor).length;
+  const waiting = active.filter(t => t.status === "pending" || (t.status === "running" && t.waitingFor)).length;
   const done = tasks.filter((t) => t.status === "completed").length;
   const failed = tasks.filter((t) => t.status === "failed").length;
   // 中止与失败分开计数：主动停止 ≠ 执行报错。逐委派汇总——中止 = 明确 aborted + 该委派
   // 结束时仍未跑完的 running 残留（被 stop_agent 中断时任务来不及回写 aborted 就会停在这个状态）
   const aborted = delegations.reduce((sum, d) => sum
     + d.tasks.filter((t) => t.status === "aborted").length
-    + (d.finished ? d.tasks.filter((t) => t.status === "running").length : 0), 0);
+    + (d.finished ? d.tasks.filter((t) => t.status === "running" || t.status === "pending").length : 0), 0);
 
   // 计时:每秒刷新已耗时(执行中实时走动,完成后定格总耗时)
   // 批计时起点 = 最早委派的 startedAt(新委派并入不重置起点);旧数据/HMR 残留缺字段兜底当前时间
@@ -120,7 +124,7 @@ export function DelegationProgress({ delegations }: { delegations: DelegationUiS
             <>{uiText("ui.DelegationProgress.delegationComplete")}{done} {uiText("ui.DelegationProgress.succeeded")}
               {failed > 0 && uiText("ui.DelegationProgress.failed", { v0: failed })}
               {aborted > 0 && uiText("ui.DelegationProgress.aborted", { v0: aborted })}</>
-          ) : uiText("ui.DelegationProgress.delegatedAgentsRunning")}
+          ) : uiText("ui.DelegationProgress.counts", { v0: running, v1: waiting })}
         </span>
         <span className="ml-auto flex items-center gap-1 text-text-secondary tabular-nums whitespace-nowrap">
           <RoundedIcon name="clock" size={13} />
@@ -131,7 +135,7 @@ export function DelegationProgress({ delegations }: { delegations: DelegationUiS
       <div className="py-1">
         {/* key 含 delegationId:不同委派的 index 均为 0/1/2,跨批次合并到同一张卡后必须唯一 */}
         {delegations.map((d) => d.tasks.map((t) => (
-          <TitleRow key={`${d.delegationId}-${t.index}`} task={d.finished && t.status === "running" ? { ...t, status: "aborted" } : t} />
+          <TitleRow key={`${d.delegationId}-${t.index}`} task={d.finished && (t.status === "running" || t.status === "pending") ? { ...t, status: "aborted" } : t} />
         )))}
       </div>
     </div>
@@ -151,10 +155,18 @@ function TitleRow({ task }: { task: DelegationTaskUi }): JSX.Element {
         className="subagent-disclosure flex w-full items-center gap-2 px-3 py-1.5 rounded-[var(--radius-lg)] cursor-pointer text-left"
         onClick={() => setExpanded(!expanded)}
       >
-        <StatusIcon status={task.status} />
+        <StatusIcon status={task.status === "running" && task.waitingFor ? "pending" : task.status} />
         <span className={`flex-1 min-w-0 truncate font-medium ${task.status === "completed" ? "text-text-secondary" : "text-text-primary"}`}>
           {title}
         </span>
+        {(task.status === "pending" || (task.status === "running" && task.waitingFor)) && (
+          <span className="shrink-0 text-xs text-text-secondary">
+            {task.waitingFor === "model" ? uiText("ui.DelegationProgress.model")
+              : task.waitingFor === "conflict" ? uiText("ui.DelegationProgress.conflict")
+              : task.waitingFor === "dependency" ? uiText("ui.DelegationProgress.dependency")
+              : uiText("ui.DelegationProgress.capacity")}
+          </span>
+        )}
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
           className={`w-3 h-3 shrink-0 text-text-muted transition-transform duration-spatial-fast ease-spatial-fast ${expanded ? "rotate-180" : ""}`}>
           <path d="M4 6l4 4 4-4" />

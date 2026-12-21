@@ -1,4 +1,5 @@
 import type { RecoveryReason } from "@shared/request-policy";
+import { EMPTY_REPLY_MESSAGE, isEmptyReply } from "@shared/empty-reply";
 import { isHiddenMessage, isLegacyTaskResumePrompt, readContinuationModelChange } from "@shared/continuation";
 import { toolActivity } from "./tool-activity";
 import { responsePhase, type ResponsePhase } from "@shared/response-phase";
@@ -71,6 +72,7 @@ export interface ChatMessage {
   fromHistory?: boolean;
   stopReason?: string;
   turnOutcome?: "completed" | "cancelled" | "failed";
+  emptyReply?: boolean;
   silentContinuation?: boolean;
   continuationOfTurnId?: string;
   /** View-only fields, never written to the session. */
@@ -193,7 +195,7 @@ function responseMetadata(value: unknown): { durationMs?: number; provider?: str
   return { durationMs: m.durationMs, provider: m.provider, model: m.model, stopReason: m.stopReason };
 }
 
-type SessionHistoryRow = { type: string; uuid?: string; message: unknown; out_of_context?: boolean; image_stripped?: boolean };
+export type SessionHistoryRow = { type: string; uuid?: string; message: unknown; out_of_context?: boolean; image_stripped?: boolean };
 
 export function mapSessionMessages(msgs: SessionHistoryRow[], restoring = false): ChatMessage[] {
   let nextId = 0;
@@ -276,7 +278,12 @@ export function mapSessionMessages(msgs: SessionHistoryRow[], restoring = false)
             entries.push({ kind: "tool_result", toolUseId: b.tool_use_id || "", name: (b as { name?: string }).name, content: String(b.content ?? ""), isError: !!b.is_error, timestamp: ts, source: "chat" });
           }
         }
-        if (entries.length === 0) {
+        const reply = m.message as { stopReason?: string; errorMessage?: string; content?: unknown };
+        // Keep the original entry (including a genuinely empty error) on reload.
+        // Older silent continuations have no blocks and retain their existing grouping.
+        const emptyReply = reply.stopReason === "error" && reply.errorMessage === EMPTY_REPLY_MESSAGE
+          || (entries.length > 0 && isEmptyReply(reply));
+        if (entries.length === 0 && !emptyReply) {
           const stopReason = (m.message as { stopReason?: string }).stopReason;
           const previous = mapped.at(-1);
           if (continued && previous?.role === "ai" && stopReason === "stop") previous.silentContinuation = true;
@@ -294,6 +301,7 @@ export function mapSessionMessages(msgs: SessionHistoryRow[], restoring = false)
         mapped.push({
           id, role: "ai", entries, timestamp: ts, keyId: uuid ? `d-${uuid}-${id}` : undefined, entryId: uuid, fromHistory: true,
           ...responseMetadata(m.message),
+          ...(emptyReply ? { emptyReply: true, turnOutcome: "failed" as const } : {}),
           ...(continuationOfTurnId ? { continuationOfTurnId } : {}),
           usage: u ? { inputTokens: u.input ?? 0, outputTokens: u.output ?? 0, cacheReadTokens: u.cacheRead ?? 0, cacheWriteTokens: u.cacheWrite ?? 0 } : undefined,
           // 被「单条移出上下文」摘掉的历史回答：标记 + 恢复入口（同 user 分支）
@@ -464,6 +472,7 @@ export function contextEditAction(msg: ChatMessage): "drop" | "restore" | undefi
 }
 
 const retryReasons: Record<RecoveryReason, string> = {
+  emptyReply: "ui.retry.emptyReply",
   queue: "ui.retry.queue",
   sendingRequest: "ui.retry.sendingRequest",
   requestSent: "ui.retry.requestSent",
@@ -479,15 +488,27 @@ const retryReasons: Record<RecoveryReason, string> = {
   timeout: "ui.retry.timeout",
 };
 
+const slowStages = new Set<RecoveryReason>(["waitingHeaders", "waitingOutput", "sendingRequest", "requestSent"]);
+
+/** 「已等待」耗时：不足 1 分钟只说秒，满 1 分钟换算成「X 分 Y 秒」。 */
+export function waitDurationText(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  if (total < 60) return uiText("ui.retry.waitSeconds", { v0: total });
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  return rest > 0 ? uiText("ui.retry.waitMinutesSeconds", { v0: minutes, v1: rest }) : uiText("ui.retry.waitMinutes", { v0: minutes });
+}
+
 export function retryStatusText(attempt: number, maxAttempts: number, delayMs: number, reason?: RecoveryReason, elapsedSeconds?: number): string {
+  if (reason === "emptyReply") return uiText(retryReasons.emptyReply);
   if (reason === "queue") {
     const queue = uiText(retryReasons.queue);
     const seconds = Math.ceil(delayMs / 1000);
     return seconds > 0 ? uiText("ui.chat-utils.inAboutSeconds", { v0: queue, v1: seconds }) : queue;
   }
-  if (reason === "waitingHeaders" || reason === "waitingOutput" || reason === "sendingRequest" || reason === "requestSent") {
+  if (reason && slowStages.has(reason)) {
     const stage = uiText(retryReasons[reason]);
-    return elapsedSeconds ? uiText("ui.retry.elapsed", { v0: stage, v1: elapsedSeconds }) : stage;
+    return elapsedSeconds ? uiText("ui.retry.elapsed", { v0: stage, v1: waitDurationText(elapsedSeconds) }) : stage;
   }
   if (attempt <= 0) return uiText("ui.chat-utils.connecting");
   const count = maxAttempts > 0 ? uiText("ui.chat-utils.retrying", { v0: attempt, v1: maxAttempts })

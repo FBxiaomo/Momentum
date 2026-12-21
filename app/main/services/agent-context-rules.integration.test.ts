@@ -2,7 +2,7 @@ import {getCurrentSystemPrompt, getCurrentTools} from "@earendil-works/pi-ai";
 import { syncPermissionTools, toolAvailable } from "./permission/tool-availability";
 import {markProjectRuleChanged} from "./project-rule-files";
 import { getPromptDefaults } from "./system-prompt-manager";
-const MINT_SYSTEM_PROMPT = getPromptDefaults().main.rules;
+const MINT_SYSTEM_PROMPT = "";
 const BUILDER_AGENT_PROMPT = getPromptDefaults().templates.find(item => item.id === "default-builder")!.prompt;
 const EVALUATOR_AGENT_PROMPT = getPromptDefaults().templates.find(item => item.id === "default-evaluator")!.prompt;
 const DESIGNER_AGENT_PROMPT = getPromptDefaults().legacyDesigner;
@@ -57,10 +57,9 @@ async function setup(files: Record<string, string> = {}) {
   } };
 }
 
-it("compacts at the selected threshold after resume and delivers the next prompt with the summary", async () => {
+it("compacts automatically at the fixed threshold after resume and delivers the next prompt with the summary", async () => {
   const env = await setup();
-  const { store, model } = env.opts;
-  store.saveSettings({ ...store.getSettings(), contextThreshold: 25, autoCompactAtThreshold: true });
+  const { model } = env.opts;
   const requests: string[] = [];
   env.faux.setResponses([0, 1, 2, 3].map(() => ctx => {
     const request = JSON.stringify(ctx.messages);
@@ -70,7 +69,7 @@ it("compacts at the selected threshold after resume and delivers the next prompt
   const initial = await env.create("fixture");
   await initial.prompt("start");
   const manager = initial.sessionManager;
-  const used = Math.ceil(model.contextWindow * 0.25);
+  const used = Math.floor(model.contextWindow * 0.8) + 1;
   for (let i = 0; i < 8; i++) {
     manager.appendMessage({ role: "user", content: "step-" + i + " " + "x".repeat(16000), timestamp: Date.now() });
     const message = fauxAssistantMessage("completed-" + i);
@@ -78,6 +77,12 @@ it("compacts at the selected threshold after resume and delivers the next prompt
       usage: { ...message.usage, input: used, totalTokens: used } });
   }
   const resumeSessionFile = initial.sessionFile!;
+  const todoDir = path.join(env.cwd, ".momentum", "session-todos");
+  fs.mkdirSync(todoDir, { recursive: true });
+  fs.writeFileSync(path.join(todoDir, `${manager.getSessionId()}.json`), JSON.stringify({
+    sessionId: manager.getSessionId(), updatedAt: Date.now(),
+    todos: [{ content: "完成交接验证", status: "in_progress", waiting: true }, { content: "复查结论", status: "pending" }],
+  }));
   await disposePiSession(initial);
   const before = fs.readFileSync(resumeSessionFile);
   const resumed = await resumePiSession({ ...env.opts, resumeSessionFile, systemPrompt: "fixture" });
@@ -86,6 +91,9 @@ it("compacts at the selected threshold after resume and delivers the next prompt
   const compactions = resumed.sessionManager.getBranch().filter(entry => entry.type === "compaction");
   expect(compactions).toHaveLength(1);
   expect(compactions[0].summary).toContain("summary-marker");
+  expect(compactions[0].summary).toContain("## 当前任务清单（实时）");
+  expect(compactions[0].summary).toContain("- [~] 完成交接验证（等待用户输入）");
+  expect(requests.some(request => request.includes("same language the conversation"))).toBe(true);
   expect(requests.at(-1)).toContain("summary-marker");
   expect(requests.at(-1)).toContain("after-checkpoint");
   expect(requests.at(-1)).not.toContain("step-0 ");
@@ -148,7 +156,7 @@ it("folds old results on the wire and rebuilds the same prefix from untouched se
     manager.appendMessage(fauxAssistantMessage(fauxToolCall(name, name === "read" ? { path: "a.ts" } : { command: "Get-ChildItem" },
       { id }), { stopReason: "toolUse" }));
     manager.appendMessage({ role: "toolResult", toolName: name, toolCallId: id, isError: i === 1,
-      content: [{ type: "text", text: name + "x".repeat(38000) + "end" }], timestamp: Date.now() });
+      content: [{ type: "text", text: name + "x".repeat(34000) + "end" }], timestamp: Date.now() });
     manager.appendMessage(fauxAssistantMessage("decision " + i));
   }
   const resumeSessionFile = session.sessionFile!;
@@ -166,7 +174,7 @@ it("folds old results on the wire and rebuilds the same prefix from untouched se
     }
     await resumed.prompt(prompt);
     expect(resumed.messages.filter(m => m.role === "toolResult" && m.content[0]?.type === "text" &&
-      m.content[0].text.length > 38000)).toHaveLength(11);
+      m.content[0].text.length > 34000)).toHaveLength(11);
     await disposePiSession(resumed);
   }
   expect(requests).toHaveLength(3);
@@ -179,11 +187,12 @@ it("folds old results on the wire and rebuilds the same prefix from untouched se
     ? m.content.flatMap(b => b.type === "toolCall" ? [b.id] : []) : []));
   expect(results).toHaveLength(11);
   expect(results[1]).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("folded") }] });
-  expect(results.at(-1)?.content).toEqual([{ type: "text", text: "read" + "x".repeat(38000) + "end" }]);
+  expect(results.at(-1)?.content).toEqual([{ type: "text", text: "read" + "x".repeat(34000) + "end" }]);
   expect(JSON.stringify(projected)).toContain("Original requirement: preserve all edits");
   const projectedTokens = projected.reduce((sum, message) => sum + estimateTokens(message), 0);
   console.info("Long session SDK token estimates", { rawTokens, projectedTokens });
-  expect(projectedTokens).toBeLessThan(rawTokens * 0.55);
+  // 固定自动压缩阈值（80%）早于旧的默认预留区，夹具落在阈值以下后仍须证明折叠明显缩小了请求体。
+  expect(projectedTokens).toBeLessThan(rawTokens * 0.6);
 });
 
 describe("permission-aware Pi tool declarations", () => {

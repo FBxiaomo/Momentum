@@ -61,6 +61,10 @@ const processes = new Map<string, ProcessInfo>(); // key = run_command
 const stoppingProcesses = new Set<ProcessInfo>();
 const MAX_LOG = 500;
 
+function ownsProcess(info: ProcessInfo, projectPath: string): boolean {
+  return resolve(info.projectPath) === resolve(resolveHome(projectPath));
+}
+
 /** 补全 PATH 并清洗 AI 供应商/引擎内部凭据，避免运行面板子进程继承主进程密钥 */
 function buildEnv(): NodeJS.ProcessEnv {
   const extra = process.platform === "win32"
@@ -75,15 +79,15 @@ function buildEnv(): NodeJS.ProcessEnv {
   return { ...base, PATH: [...extra, existingPath].filter(Boolean).join(sep) };
 }
 
-function broadcast(commandId: string, line: string, stream: "stdout" | "stderr"): void {
+function broadcast(projectPath: string, commandId: string, line: string, stream: "stdout" | "stderr"): void {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send("process:output", { commandId, line, stream });
+    if (!win.isDestroyed()) win.webContents.send("process:output", { projectPath, commandId, line, stream });
   }
 }
 
-function broadcastStatus(commandId: string, running: boolean, ready?: boolean): void {
+function broadcastStatus(projectPath: string, commandId: string, running: boolean, ready?: boolean): void {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send("process:status-changed", { commandId, running, ready });
+    if (!win.isDestroyed()) win.webContents.send("process:status-changed", { projectPath, commandId, running, ready });
   }
 }
 
@@ -210,10 +214,11 @@ export async function closeRunJsonWatchers(matches: (directory: string) => boole
   await Promise.all(closing);
 }
 
-/** 启动进程 */
-export function startProcess(projectPath: string, commandId: string, port?: number, beforeStart?: (directory: string) => void): void {
+/** 保留按命令去重的约定。其他项目已在运行同名命令时返回 false，调用方不应打开日志。 */
+export function startProcess(projectPath: string, commandId: string, port?: number, beforeStart?: (directory: string) => void): boolean {
   const resolved = resolveHome(projectPath);
-  if (processes.has(commandId)) return;
+  const existing = processes.get(commandId);
+  if (existing) return ownsProcess(existing, projectPath);
 
   const config = getCommandConfig(projectPath, commandId);
   const run_command = commandId;
@@ -239,12 +244,12 @@ export function startProcess(projectPath: string, commandId: string, port?: numb
   const info: ProcessInfo = { proc, projectPath: resolved, cwd, pid: proc.pid ?? -1, run_command, output: [] };
   processes.set(commandId, info);
   // 启动成功即广播真实状态（此前只广播 false，前端 true 全靠自行 set + 拉取，事件错序时无自愈）
-  broadcastStatus(commandId, true);
+  broadcastStatus(projectPath, commandId, true);
 
   const pushLog = (line: string, stream: "stdout" | "stderr") => {
     info.output.push(line);
     if (info.output.length > MAX_LOG) info.output.shift();
-    broadcast(commandId, line, stream);
+    broadcast(projectPath, commandId, line, stream);
   };
 
   // 服务就绪探测：进程在跑 ≠ 服务已起——配置了 url 则轮询 HTTP 2xx/3xx（就绪停；
@@ -269,7 +274,7 @@ export function startProcess(projectPath: string, commandId: string, port?: numb
             info.readyNotified = true;
             pushLog(`[服务已就绪: ${url}]`, "stdout");
           }
-          broadcastStatus(commandId, true, true);
+          broadcastStatus(projectPath, commandId, true, true);
         }
       });
       req.on("timeout", () => req.destroy());
@@ -293,23 +298,23 @@ export function startProcess(projectPath: string, commandId: string, port?: numb
     // bash 退出 ≠ 进程组死亡：detached 组内子进程（如 vite）可能仍在运行——
     // 探测组存活，存活则保留状态（停止按钮仍可 kill 整组），挂轮询直到真正死亡
     if (isGroupAlive(info.pid)) {
-      broadcast(commandId, "[shell 已退出，进程仍在运行，持续监控]", "stdout");
+      broadcast(projectPath, commandId, "[shell 已退出，进程仍在运行，持续监控]", "stdout");
       info.monitorTimer = setInterval(() => {
         if (isGroupAlive(info.pid)) return;
         clearInterval(info.monitorTimer);
         if (processes.get(commandId) === info) {
           processes.delete(commandId);
           if (info.readyTimer) clearInterval(info.readyTimer);
-          broadcast(commandId, "[进程已退出]", "stdout");
-          broadcastStatus(commandId, false);
+          broadcast(projectPath, commandId, "[进程已退出]", "stdout");
+          broadcastStatus(projectPath, commandId, false);
         }
       }, 3000);
       return;
     }
     processes.delete(commandId);
     if (info.readyTimer) clearInterval(info.readyTimer);
-    broadcast(commandId, "[进程已退出]", "stdout");
-    broadcastStatus(commandId, false);
+    broadcast(projectPath, commandId, "[进程已退出]", "stdout");
+    broadcastStatus(projectPath, commandId, false);
   });
   proc.on("error", (err) => {
     pushLog(`[启动失败] ${err.message}`, "stderr");
@@ -317,16 +322,17 @@ export function startProcess(projectPath: string, commandId: string, port?: numb
     if (processes.get(commandId) === info) {
       processes.delete(commandId);
       if (info.readyTimer) clearInterval(info.readyTimer);
-      broadcastStatus(commandId, false);
+      broadcastStatus(projectPath, commandId, false);
     }
   });
+  return true;
 }
 
 /** 安装依赖（一次性命令，输出广播到同一 commandId 日志） */
 /** 停止进程（杀整树 + 销毁日志） */
-export function stopProcess(commandId: string): void {
+export function stopProcess(commandId: string, projectPath?: string): void {
   const info = processes.get(commandId);
-  if (!info) return;
+  if (!info || (projectPath !== undefined && !ownsProcess(info, projectPath))) return;
   if (info.monitorTimer) clearInterval(info.monitorTimer);
   if (info.readyTimer) clearInterval(info.readyTimer);
   // The UI can show "stopped" immediately, but deletion must wait for the process to release its cwd.
@@ -351,7 +357,7 @@ export function stopProcess(commandId: string): void {
   } catch { settled(); }
   processes.delete(commandId);
   // 停止即广播真实状态（前端 stop 自身 set false 与之幂等）
-  broadcastStatus(commandId, false);
+  broadcastStatus(projectPath ?? info.projectPath, commandId, false);
 }
 
 /**
@@ -384,9 +390,10 @@ export function stopAllProcesses(signal: NodeJS.Signals = "SIGTERM", pids: reado
 /** 重启：停旧进程 → 等旧进程组退出（防端口未释放，最多 5s）→ 启新进程。
  *  async 保证 IPC resolve 时新进程已就位——此前 setTimeout 500ms 窗口内
  *  前端 loadStatus 拉到空 Map 返回 false，覆盖 true 导致重启后状态丢失 */
-export async function restartProcess(projectPath: string, commandId: string, beforeStart?: (directory: string) => void): Promise<void> {
+export async function restartProcess(projectPath: string, commandId: string, beforeStart?: (directory: string) => void): Promise<boolean> {
   const old = processes.get(commandId);
-  stopProcess(commandId);
+  if (old && !ownsProcess(old, projectPath)) return false;
+  stopProcess(commandId, projectPath);
   if (old && process.platform !== "win32") {
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline && isGroupAlive(old.pid)) {
@@ -394,19 +401,22 @@ export async function restartProcess(projectPath: string, commandId: string, bef
     }
   }
   beforeStart?.(projectPath);
-  startProcess(projectPath, commandId, undefined, beforeStart);
+  return startProcess(projectPath, commandId, undefined, beforeStart);
 }
 
 /** 获取单条命令状态 */
-export function getStatus(commandId: string): ProcessStatus {
+export function getStatus(commandId: string, projectPath?: string): ProcessStatus {
   const info = processes.get(commandId);
-  if (!info) return { running: false, output: [] };
+  if (!info || (projectPath !== undefined && !ownsProcess(info, projectPath))) {
+    return { running: false, output: [] };
+  }
   return { running: true, pid: info.pid, run_command: info.run_command, output: [...info.output], ready: info.ready };
 }
 
-/** 获取所有运行中命令的 commandId */
-export function getRunningIds(): string[] {
-  return Array.from(processes.keys());
+/** 活动入口只需当前项目的进程 ID，无需拉取各命令的日志。 */
+export function getRunningIds(projectPath?: string): string[] {
+  if (projectPath === undefined) return Array.from(processes.keys());
+  return [...processes].filter(([, info]) => ownsProcess(info, projectPath)).map(([id]) => id);
 }
 
 export function hasRunningProjectProcess(matches: (directory: string) => boolean): boolean {

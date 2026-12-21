@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ BrowserWindow: { getAllWindows: () => [] } }));
 
-import { detectRunnable, getStatus, saveRunJson, startProcess, stopProcess } from "./process-service";
+import { detectRunnable, getRunningIds, getStatus, restartProcess, saveRunJson, startProcess, stopProcess } from "./process-service";
 
 let project: string;
 let runJson: string;
@@ -95,6 +95,30 @@ describe("detectRunnable", () => {
   it("缺少 run.json 时返回空列表", () => {
     expect(detectRunnable(project)).toEqual([]);
   });
+});
+
+it("scopes activity to the process owner even when another project defines the same command", async () => {
+  const command = `"${process.execPath}" -e "process.exit(0)"`;
+  const other = join(project, "other");
+  mkdirSync(join(other, ".momentum"), { recursive: true });
+  const runnable = { id: command, platform: "nodejs", label: "Fixture", run_command: command };
+  saveRunJson(project, [runnable]);
+  saveRunJson(other, [runnable]);
+  startProcess(project, command);
+  try {
+    expect(getRunningIds()).toContain(command);
+    expect(getRunningIds(project + "/.")).toEqual([command]);
+    expect(getRunningIds(other)).toEqual([]);
+    expect(getStatus(command, project).running).toBe(true);
+    expect(getStatus(command, other)).toEqual({ running: false, output: [] });
+    expect(startProcess(other, command)).toBe(false);
+    stopProcess(command, other);
+    expect(await restartProcess(other, command)).toBe(false);
+    expect(getStatus(command, project).running).toBe(true);
+    await vi.waitFor(() => expect(getRunningIds(project)).toEqual([]), { timeout: 4000 });
+  } finally {
+    stopProcess(command);
+  }
 });
 
 it.skipIf(process.platform !== "win32")("启动带引号的 Windows 命令时保留带空格的参数", async () => {
