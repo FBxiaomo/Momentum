@@ -12,6 +12,7 @@ import { generateBot } from "./services/mlin-bot";
 import { botRequest } from "../shared/mlin-bot";
 import { getActiveModel, getModelRuntime } from "./services/pi-init";
 import type { ProjectDelivery, ProjectDeliveryPage } from "../shared/project-deliveries";
+import { IS_LITE } from "../shared/edition";
 import { renderChatDiagram } from "./services/chat-diagram";
 import { createChatHtmlPreview, releaseChatHtmlPreview } from "./services/chat-html-preview";
 import { desk } from "./services/workbench";
@@ -159,6 +160,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   });
   ipcMain.handle("chat-diagram:render", (event, input: unknown) => {
     if (event.senderFrame !== event.sender.mainFrame) throw new Error("预览仅可由主界面打开");
+    if (IS_LITE) throw new Error("Diagram rendering requires Momentum.");
     return renderChatDiagram(expectPayload(z.string().max(32000), input));
   });
   ipcMain.handle("chat-html-preview:open", (event, input: unknown) => {
@@ -1178,7 +1180,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     }
     await environment.probe();
   };
-  setTimeout(() => { void prepareRuntime(0); }, 1500);
+  if (!IS_LITE) setTimeout(() => { void prepareRuntime(0); }, 1500);
 
   // appearance:* — 渲染层上报「当前生效主题」（单一真相源：theme-store 设置 data-theme 的同一处）
   // 主进程据此切换 macOS Dock 图标；其它平台在 applyDockIcon 内安全跳过
@@ -1654,15 +1656,17 @@ const filePath = p.join(projectPath, "task.json");
   // 配对与设备列表一律复用上面的 mobile-terminal:*，不重造；浏览器设备 deviceId 以 web- 开头。
   ipcMain.handle("mobile-web:get-status", () => mobileWebController.getStatus());
   // 无参：生成独立配对 offer 并登记短码表，只回 {code, expiresAt} 给二维码用。
-  ipcMain.handle("mobile-web:create-pair-link", () => mobileWebController.createPairLink());
-  ipcMain.handle("mobile-web:set-enabled", guard(
-    z.object({ enabled: z.boolean() }).loose(),
-    ({ enabled }) => mobileWebController.setEnabled(enabled),
-  ));
-  ipcMain.handle("mobile-web:set-port", guard(
-    z.object({ port: z.number().int().min(MOBILE_WEB_MIN_PORT).max(MOBILE_WEB_MAX_PORT) }).loose(),
-    ({ port }) => mobileWebController.setPort(port),
-  ));
+  if (!IS_LITE) {
+    ipcMain.handle("mobile-web:create-pair-link", () => mobileWebController.createPairLink());
+    ipcMain.handle("mobile-web:set-enabled", guard(
+      z.object({ enabled: z.boolean() }).loose(),
+      ({ enabled }) => mobileWebController.setEnabled(enabled),
+    ));
+    ipcMain.handle("mobile-web:set-port", guard(
+      z.object({ port: z.number().int().min(MOBILE_WEB_MIN_PORT).max(MOBILE_WEB_MAX_PORT) }).loose(),
+      ({ port }) => mobileWebController.setPort(port),
+    ));
+  }
 
   // 启动时:已配对设备自动连接（保持常驻心跳）
   net.startKeepalive();

@@ -17,6 +17,7 @@ import { inferLang, tokenizeLines } from "../lib/diff-highlight";
 import { MARKDOWN_PROSE_CLASS, renderMarkdownToHtml } from "../lib/markdown";
 import { measureChatMarkdown } from "../lib/render-metrics";
 import { ChatDiagram } from "./ChatDiagram";
+import { IS_LITE } from "@shared/edition";
 import { ChatHtmlPreview } from "./ChatHtmlPreview";
 import { PlainFenceBlock } from "./PlainFenceBlock";
 import { fadeTailChars, splitTailText, TAIL_FADE_CHARS } from "../lib/tail-fade";
@@ -370,7 +371,7 @@ const CodeBlock = memo(function CodeBlock({ language, children, preview, diagram
           <span className="text-text-muted tabular-nums">{uiText("workChat.codeLines", { count: lines })}</span>
         </button> : <span className="text-text-muted tracking-wider" style={{ fontSize: "var(--text-caption)" }}>{language || "TEXT"}</span>}
         <div className="flex items-center gap-3" style={{ fontSize: "var(--text-caption)" }}>
-          {preview && <button type="button" className="text-accent hover:underline" onClick={() => openHtml ? openHtml(children) : setPreviewing(true)}>{uiText("chatHtmlPreview.open")}</button>}
+          {!IS_LITE && preview && <button type="button" className="text-accent hover:underline" onClick={() => openHtml ? openHtml(children) : setPreviewing(true)}>{uiText("chatHtmlPreview.open")}</button>}
           <button type="button" onClick={handleCopy} className="text-text-secondary hover:text-text-primary transition-colors">
             {copied ? uiText("common.copied") : uiText("common.copy")}
           </button>
@@ -379,7 +380,7 @@ const CodeBlock = memo(function CodeBlock({ language, children, preview, diagram
       {diagram && <ChatDiagram key={children} source={children} />}
       {diagram && <details className="border-t border-border"><summary className="cursor-pointer px-3 py-1 text-xs text-text-secondary">{uiText("diagram.source")}</summary>{code}</details>}
       {!diagram && (!foldable || expanded) && code}
-      {previewing && preview && <ChatHtmlPreview html={children} onClose={() => setPreviewing(false)} />}
+      {!IS_LITE && previewing && preview && <ChatHtmlPreview html={children} onClose={() => setPreviewing(false)} />}
     </div>
   );
 });
@@ -404,7 +405,7 @@ function splitMarkdownParts(text: string, streaming: boolean): MdRawPart[] {
     parts.push({
       start:match.index, type: "code",
       lang,
-      diagram: match[1]?.toLowerCase() === "mermaid",
+      diagram: !IS_LITE && match[1]?.toLowerCase() === "mermaid",
       preview: match[1]?.toLowerCase() === "html" && /\n[ \t]*$/.test(match[2]!),
       // Keep content whitespace in text excerpts; only remove the newline that introduces the closing fence.
       content: isPlainFence(lang) ? raw.replace(/\r?\n$/, "") : raw.replace(/^\n+/, "").replace(/\n+$/, ""),

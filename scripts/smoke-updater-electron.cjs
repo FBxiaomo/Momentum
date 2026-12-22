@@ -13,8 +13,7 @@ const modal = '[role="dialog"][aria-labelledby]:has([role="region"] h3)';
 const labels = {
   later: ["Remind me later", "稍后提醒"],
   skip: ["Skip this version", "跳过此版本"],
-  download: ["Update now", "立即更新"],
-  install: ["Restart and install now", "立即重启并安装"],
+  showFile: ["Show downloaded file", "查看已下载文件"],
   check: ["Check for updates", "检查更新"],
   settings: ["Settings", "环境设置", "设置"],
   about: ["About & updates", "关于与更新", "关于"],
@@ -92,11 +91,13 @@ async function runElectron(phase, reportDir) {
       assert.equal(await query(modal, "?.querySelector('ul li strong')?.textContent"), "Faster");
       assert.equal(await query(modal, "?.querySelector('pre code')?.textContent.trim()"), "npm run dev");
       assert.equal(await query(modal, "?.querySelectorAll('[href], img, iframe, script').length"), 0);
+      if (phase === "skip") await until("download finished", () => js('window.electronAPI.app.getUpdateState().then(state => state.offer?.status === "downloaded")'));
       await press(phase);
       await until("closed modal", async () => !await hasModal());
+      if (phase === "later") await until("background download finished", () => js('window.electronAPI.app.getUpdateState().then(state => state.offer?.status === "downloaded")'));
       return;
     }
-    if (phase === "download" || phase === "redirect") {
+    if (phase === "download" || phase === "redirect" || phase === "corrupt") {
       if (phase === "download") {
         await sleep(5_500);
         assert.equal(await hasModal(), false, "a skipped release must stay hidden after restarting Electron");
@@ -104,9 +105,8 @@ async function runElectron(phase, reportDir) {
       await settings();
       await press("check");
       await until("manually reopened release", hasModal);
-      await press("download");
-      if (phase === "redirect") {
-        await until("blocked installer redirect", () => hasText("downloadFailed"));
+      if (phase === "redirect" || phase === "corrupt") {
+        await until("rejected asset", () => hasText("downloadFailed"));
         await win.loadFile(path.join(process.env.MOMENTUM_HOME, "untrusted.html"));
         assert.equal(await js("window.electronAPI.app.checkUpdate()"), "disabled");
         assert.equal(await js("window.electronAPI.app.getUpdateState().then(state => state.offer)"), null);
@@ -117,14 +117,14 @@ async function runElectron(phase, reportDir) {
         const percent = Number(bar?.getAttribute('aria-valuenow'));
         return percent > 0 && percent < 100 && bar.parentElement.innerText.includes('MB/s');
       })()`));
-      await until("restart action", () => js(`${JSON.stringify(labels.install)}.some(label =>
+      await until("downloaded file action", () => js(`${JSON.stringify(labels.showFile)}.some(label =>
         [...document.querySelectorAll("button")].some(button => button.textContent.trim() === label))`));
       if (reportDir) {
         await sleep(180);
         fs.writeFileSync(path.join(reportDir, "update-ready.png"), (await win.webContents.capturePage()).toPNG());
       }
-      await press("install");
-      await until("simulated installer completion", async () => !await hasModal());
+      await press("showFile");
+      assert.equal(await hasModal(), true);
       assert.equal(win.isDestroyed(), false);
       return;
     }
@@ -154,19 +154,19 @@ async function runParent() {
   fs.writeFileSync(path.join(root, "agent", "mcp.json"), JSON.stringify({ mcpServers: {} }));
   fs.writeFileSync(path.join(root, "untrusted.html"), "<!doctype html><title>Untrusted fixture</title>");
   const bytes = Buffer.alloc(768 * 1024, 86);
-  const sha512 = createHash("sha512").update(bytes).digest("base64");
-  const exe = "Momentum-windows-x64.exe";
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const lite = process.env.MOMENTUM_EDITION === "lite";
+  const product = lite ? "Momentum-Lite" : "Momentum";
+  const exe = `${product}-windows-x64.exe`;
   const releasePath = `/FBxiaomo/Momentum/releases/download/${fixtureTag}`;
   const asset = (name, size) => ({
-    name, size, state: "uploaded", browser_download_url: `https://github.com${releasePath}/${name}`,
+    name, size, state: "uploaded", digest: `sha256:${sha256}`, browser_download_url: `https://github.com${releasePath}/${name}`,
   });
-  const manifest = `version: ${fixtureTag.slice(1)}\nfiles:\n  - url: ${exe}\n    size: ${bytes.length}\n    sha512: ${sha512}\n`;
   const body = "### Fixes\n\n- **Faster** startup\n\n```sh\nnpm run dev\n```\n\n[Read more](https://example.invalid)\n\n<a href='custom:action'>raw link</a><img src='https://example.invalid/image'>";
   const notes = { tag_name: fixtureTag, draft: false, prerelease: false, published_at: "2026-12-16T12:00:00Z",
-    body, assets: [asset("latest.yml", Buffer.byteLength(manifest)), asset(exe, bytes.length)] };
+    body, assets: [asset(exe, bytes.length), ...(lite ? [asset("Momentum-windows-x64.exe", bytes.length)] : [])] };
   let phase;
   let apiCount = 0;
-  let manifests = 0;
   let downloads = 0;
   let unexpectedRequests = 0;
   const server = http.createServer((req, res) => {
@@ -178,17 +178,18 @@ async function runParent() {
         return;
       }
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(phase === "manual-status" ? [] : [notes]));
-    } else if (url.pathname === `${releasePath}/latest.yml`) {
-      manifests++;
-      if (phase === "redirect") res.writeHead(302, { location: "/unexpected" }).end();
-      else res.end(manifest);
     } else if (url.pathname === `${releasePath}/${exe}`) {
       downloads++;
+      if (phase === "redirect") {
+        res.writeHead(302, { location: "/unexpected" }).end();
+        return;
+      }
+      const payload = phase === "corrupt" ? Buffer.alloc(bytes.length, 99) : bytes;
       res.writeHead(200, { "content-length": bytes.length });
       let offset = 0;
       const timer = setInterval(() => {
         const next = Math.min(offset + 32 * 1024, bytes.length);
-        res.write(bytes.subarray(offset, next));
+        res.write(payload.subarray(offset, next));
         offset = next;
         if (offset === bytes.length) res.end();
       }, 70);
@@ -201,8 +202,9 @@ async function runParent() {
   try {
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     const mockUrl = `http://127.0.0.1:${server.address().port}`;
-    for (phase of ["later", "skip", "download", "redirect", "manual-status", "disabled"]) {
+    for (phase of ["later", "skip", "download", "redirect", "corrupt", "manual-status", "disabled"]) {
       apiCount = 0;
+      downloads = 0;
       await new Promise((resolve, reject) => {
         const child = spawn(electron, [__filename], {
           cwd: repo, stdio: "inherit", windowsHide: true,
@@ -214,14 +216,26 @@ async function runParent() {
         child.once("error", reject);
         child.once("exit", (code, signal) => code === 0 ? resolve() : reject(new Error(`${phase}: Electron exited with ${code ?? signal}`)));
       });
-      if (phase === "later" || phase === "skip") assert.deepEqual([apiCount, manifests, downloads], [1, 0, 0]);
-      if (phase === "skip") assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "electron", "update-mock-skips.json"), "utf8")), [fixtureTag.slice(1)]);
-      if (phase === "download") assert.deepEqual([apiCount, manifests, downloads], [2, 1, 1]);
-      if (phase === "redirect") assert.deepEqual([manifests, downloads, unexpectedRequests], [2, 1, 0]);
+      const filesDir = path.join(root, "electron", "update-mock-downloads");
+      const downloaded = path.join(filesDir, `${product}-90.10.0-windows-x64.exe`);
+      if (phase === "later" || phase === "download") {
+        assert.deepEqual(fs.readFileSync(downloaded), bytes);
+        if (process.platform === "win32") assert.match(fs.readFileSync(`${downloaded}:Zone.Identifier`, "utf8"), /ZoneId=3/);
+        assert.deepEqual([apiCount, downloads], phase === "later" ? [1, 1] : [2, 1]);
+      }
+      if (phase === "skip") {
+        assert.deepEqual([apiCount, downloads], [1, 0]);
+        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "electron", "update-mock-skips.json"), "utf8")), [fixtureTag.slice(1)]);
+      }
+      if (phase === "skip" || phase === "download") fs.unlinkSync(downloaded);
+      if (phase === "redirect" || phase === "corrupt") {
+        assert.deepEqual([downloads, unexpectedRequests], [1, 0]);
+        assert.deepEqual(fs.readdirSync(filesDir), []);
+      }
       if (phase === "manual-status") assert.equal(apiCount, 2);
       if (phase === "disabled") assert.equal(apiCount, 0);
     }
-    console.log("Passed: six isolated Electron launches, including a streamed, checksum-verified mock download and blocked redirect.");
+    console.log("Passed: seven isolated Electron launches, including a streamed, checksum-verified mock download and blocked redirect.");
   } finally {
     server.closeAllConnections();
     server.close();

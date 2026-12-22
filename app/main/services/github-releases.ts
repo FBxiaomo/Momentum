@@ -1,5 +1,4 @@
 import { gt, prerelease, valid } from "semver";
-import { parseDocument } from "yaml";
 import type { UpdateRelease } from "../../shared/app-update";
 
 const REPOSITORY = "FBxiaomo/Momentum";
@@ -7,15 +6,11 @@ const REPO_URL = `https://github.com/${REPOSITORY}/releases`;
 export const RELEASES_API = `https://api.github.com/repos/${REPOSITORY}/releases?per_page=100`;
 const REQUEST_TIMEOUT_MS = 9_000;
 const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SHA512 = /^[A-Za-z0-9+/]{86}==$/;
 
 export interface GitHubRelease extends UpdateRelease {
   tag: string;
   assets: Map<string, number>;
-}
-
-export function releasePage(tag: string): string {
-  return `${REPO_URL}/tag/${encodeURIComponent(tag)}`;
+  digests: Map<string, string>;
 }
 
 export function releaseAsset(tag: string, name: string): string {
@@ -29,7 +24,7 @@ export function isReleaseAssetCdn(value: string): boolean {
   const url = URL.parse(value);
   return !!url && !url.username && !url.password && (
     url.origin === "https://release-assets.githubusercontent.com" || url.origin === "https://objects.githubusercontent.com"
-  ) && /^\/(?:github-production-release-asset-|github-production-repository-file-)/.test(url.pathname);
+  ) && /^\/(?:github-production-release-asset|github-production-repository-file)(?:-[a-z0-9]+)?\//.test(url.pathname);
 }
 
 export function parseReleaseList(data: unknown, installed: string, allowPrerelease: boolean): GitHubRelease | null {
@@ -43,16 +38,22 @@ export function parseReleaseList(data: unknown, installed: string, allowPrerelea
     if (!version || !gt(version, current) || (latest && !gt(version, latest.version))) continue;
     if (!allowPrerelease && (item.prerelease || prerelease(version))) continue;
     const assets = new Map<string, number>();
+    const digests = new Map<string, string>();
     for (const asset of Array.isArray(item.assets) ? item.assets : []) {
       if (!asset || typeof asset.name !== "string" || !ASSET_NAME.test(asset.name)) continue;
       if (asset.state !== "uploaded" || !Number.isSafeInteger(asset.size) || asset.size <= 0) continue;
-      if (asset.browser_download_url === releaseAsset(tag, asset.name)) assets.set(asset.name, asset.size);
+      if (asset.browser_download_url !== releaseAsset(tag, asset.name)) continue;
+      assets.set(asset.name, asset.size);
+      if (typeof asset.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(asset.digest)) {
+        digests.set(asset.name, asset.digest.slice(7));
+      }
     }
     const date = typeof item.published_at === "string" ? Date.parse(item.published_at) : NaN;
     latest = {
       version,
       tag,
       assets,
+      digests,
       notes: typeof item.body === "string" ? item.body.slice(0, 64_000) : "",
       publishedAt: Number.isFinite(date) ? new Date(date).toISOString() : null,
     };
@@ -97,35 +98,30 @@ export async function fetchGitHubRelease(fetch: UpdateFetch, url: string, instal
   return parseReleaseList(JSON.parse(body), installed, allowPrerelease);
 }
 
-export interface InstallerAsset {
-  name: string;
-  manifest: string;
-  size: number;
-}
-
-export function selectInstaller(release: GitHubRelease, platform: NodeJS.Platform, arch: string): InstallerAsset | null {
-  if (platform !== "win32" && platform !== "darwin") return null;
-  const mac = platform === "darwin";
-  if (arch !== "arm64" && arch !== "x64" && !(platform === "win32" && arch === "ia32")) return null;
-  const name = mac ? `Momentum-macOS-${arch}.zip` : `Momentum-windows-${arch}.exe`;
-  const channel = prerelease(release.version)?.[0];
-  const manifests = ["latest", ...(typeof channel === "string" && ASSET_NAME.test(channel) ? [channel] : [])]
-    .map(label => `${label}${mac ? "-mac" : ""}.yml`);
-  const manifest = manifests.find(file => release.assets.has(file));
-  const size = release.assets.get(name);
-  return manifest && size ? { name, manifest, size } : null;
-}
-
-export function readInstallerChecksum(text: string, version: string, asset: InstallerAsset): string {
-  const document = parseDocument(text);
-  if (document.errors.length) throw new Error("Invalid update manifest");
-  const info = document.toJS({ maxAliasCount: 0 });
-  const entry = Array.isArray(info?.files) && info.files.find(
-    (file: unknown) => !!file && typeof file === "object" && "url" in file && file.url === asset.name,
-  );
-  if (info?.version !== version || !entry || typeof entry.sha512 !== "string" || !SHA512.test(entry.sha512)
-    || (entry.size !== undefined && entry.size !== asset.size)) {
-    throw new Error("Update manifest does not match the pinned release asset");
+export function selectDownload(
+  release: GitHubRelease,
+  platform: NodeJS.Platform,
+  arch: string,
+  { portable = false, appImage = false, lite = false } = {},
+): { name: string; size: number; sha256: string } | null {
+  const product = lite ? "Momentum-Lite" : "Momentum";
+  let name: string;
+  switch (platform) {
+    case "win32":
+      name = `${product}-windows-${arch}.${portable ? "zip" : "exe"}`;
+      break;
+    case "darwin":
+      name = `${product}-macOS-${arch}.dmg`;
+      break;
+    case "linux":
+      name = appImage
+        ? `${product}-linux-${arch === "x64" ? "x86_64" : arch}.AppImage`
+        : `${product}-linux-${arch}.tar.gz`;
+      break;
+    default:
+      return null;
   }
-  return entry.sha512;
+  const size = release.assets.get(name);
+  const sha256 = release.digests.get(name);
+  return size && sha256 ? { name, size, sha256 } : null;
 }

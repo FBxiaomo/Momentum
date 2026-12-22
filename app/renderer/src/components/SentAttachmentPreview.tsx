@@ -3,6 +3,7 @@ import type { AttachmentPreview } from "@shared/attachment-preview";
 import type { AttachItem } from "./chat-utils";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { Modal } from "./ui/Modal";
+import { IS_LITE } from "@shared/edition";
 import { ChatHtmlPreviewFrame } from "./ChatHtmlPreview";
 
 export function SentAttachmentPreview({ file, onClose }: { file: AttachItem; onClose: () => void }) {
@@ -40,7 +41,7 @@ export function SentAttachmentPreview({ file, onClose }: { file: AttachItem; onC
           {!preview && <p role="status">{uiText("attachmentPreview.loading")}</p>}
           {preview?.kind === "unavailable" && <p role="status">{uiText(`attachmentPreview.${preview.reason}`)}</p>}
           {preview?.kind === "image" && <img src={preview.dataUrl} alt={file.name} className="mx-auto max-h-[68vh] max-w-full object-contain" />}
-          {preview?.kind === "text" && (interactive && canPreviewHtml ? <ChatHtmlPreviewFrame html={preview.text} /> : <>
+          {preview?.kind === "text" && (!IS_LITE && interactive && canPreviewHtml ? <ChatHtmlPreviewFrame html={preview.text} /> : <>
             <pre className="whitespace-pre-wrap break-words font-mono text-sm">{preview.text || uiText("attachmentPreview.empty")}</pre>
             {preview.truncated && <p className="mt-3 text-sm text-text-muted">{uiText("attachmentPreview.truncated")}</p>}
           </>)}

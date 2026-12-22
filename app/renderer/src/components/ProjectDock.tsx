@@ -1,4 +1,5 @@
 import { forwardRef, lazy, Suspense, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { IS_LITE } from "@shared/edition";
 import type { AttachmentPreview } from "@shared/attachment-preview";
 import { isProjectDocument } from "@shared/file-read";
 import { isImagePath } from "@shared/image-files";
@@ -10,6 +11,7 @@ import { RoundedIcon } from "./ui/RoundedIcon";
 import { ProjectDeliveries } from "./ProjectDeliveries";
 import { ChatHtmlPreviewFrame } from "./ChatHtmlPreview";
 import { CreateProjectFile, DockFiles } from "./DockFiles";
+import { LiteWindowsTools } from "./LiteWindowsTools";
 import { ProjectTerminal } from "./ProjectTerminal";
 import "./project-dock.css";
 
@@ -293,7 +295,9 @@ export const ProjectDock = forwardRef<ProjectDockHandle, Props>(function Project
           </div>
           {creating && <CreateProjectFile project={project} content={snippet} onCancel={() => setCreating(false)}
             onCreated={(path, name) => { setSnippet(undefined); openFile(path, name, true); }} />}
-          {visible && page === "deliveries" && <div className="dock-html"><ChatHtmlPreviewFrame html={snippet} /></div>}
+          {visible && page === "deliveries" && (IS_LITE
+            ? <pre className="dock-scroll p-4 whitespace-pre-wrap">{snippet}</pre>
+            : <div className="dock-html"><ChatHtmlPreviewFrame html={snippet} /></div>)}
         </>}
         <div className="dock-page" hidden={snippet !== undefined}>
         <ProjectDeliveries project={project} active={visible && page === "deliveries" && snippet === undefined} onFile={openFile} onHtml={preview}
@@ -308,7 +312,7 @@ export const ProjectDock = forwardRef<ProjectDockHandle, Props>(function Project
           if (!mounted.has(documentId(file))) return null;
           const active = current === file && editing && visible;
           return <div key={JSON.stringify([file.project, file.path, file.revision])} className="dock-buffer" hidden={!editing || current !== file}>
-            {isProjectDocument(file.path) ? <DocumentPreview path={file.path} /> : isImagePath(file.path) && !file.source
+            {!IS_LITE && isProjectDocument(file.path) ? <DocumentPreview path={file.path} /> : isImagePath(file.path) && !file.source
               ? <Picture {...file} onSource={() => update(file, { source: true })} />
               : <Suspense fallback={<p className="dock-empty">{uiText("ui.EditorPanel.loading")}</p>}>
                 <Editor fileName={file.name} filePath={file.path} revealLine={file.revealLine}
@@ -318,6 +322,7 @@ export const ProjectDock = forwardRef<ProjectDockHandle, Props>(function Project
         })}
       </div>
       {visited.has("terminal") && project && <div key={project + ":terminal"} className="dock-page" hidden={page !== "terminal"}>
+        {IS_LITE && <LiteWindowsTools terminal />}
         <ProjectTerminal project={project} active={visible && page === "terminal"} onRunning={setRunning} />
       </div>}
     </div>

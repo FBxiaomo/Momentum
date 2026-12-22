@@ -258,6 +258,11 @@ interface ElectronAPI {
   chatDiagram: { render(source: string): Promise<{ svg: string; summary: string }> };
   memory: import("../shared/memory").MemoryApi;
   platform: string;
+  liteComponents: {
+    status(): Promise<import("../shared/lite-component").LiteComponentStatus>;
+    install(): Promise<import("../shared/lite-component").LiteComponentStatus>;
+    remove(): Promise<import("../shared/lite-component").LiteComponentStatus>;
+  };
   piExtension: {
     list: (projectPath?: string) => Promise<Array<{ id: string; name: string; path: string; scope: "user" | "project"; source: string; origin: "pi" | "em"; enabledInPi: boolean; approved: boolean; fingerprint: string; status: "ready" | "pending" | "disabled" | "missing" | "error"; error?: string; tools?: number; commands?: number }>>;
     approve: (id: string, fingerprint: string, enabled: boolean, projectPath?: string) => Promise<Array<{ id: string; name: string; path: string; scope: "user" | "project"; source: string; origin: "pi" | "em"; enabledInPi: boolean; approved: boolean; fingerprint: string; status: "ready" | "pending" | "disabled" | "missing" | "error"; error?: string; tools?: number; commands?: number }>>;

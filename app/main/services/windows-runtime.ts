@@ -1,4 +1,6 @@
 import { app } from "electron";
+import { IS_LITE } from "../../shared/edition";
+import { liteWindowsInstalled, liteWindowsRoot, LITE_WINDOWS_HINT } from "./lite-windows-paths";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -370,16 +372,20 @@ export class WindowsRuntimeService {
 let service: WindowsRuntimeService | undefined;
 function runtime(): WindowsRuntimeService {
   if (!service) {
-    const resources = app?.isPackaged ? path.join(getResourcesDir(), "windows-runtime")
+    const resources = IS_LITE ? path.join(liteWindowsRoot(), "windows-runtime") : app?.isPackaged ? path.join(getResourcesDir(), "windows-runtime")
       : path.resolve(getResourcesDir(), "..", "temp", "runtime-resources", "windows", process.arch);
-    service = new WindowsRuntimeService({ arch: process.arch, dataRoot: path.join(emHome(), "runtime-tools"), resources, manifest: runtimeManifest, run });
+    service = new WindowsRuntimeService({ arch: process.arch, dataRoot: IS_LITE ? liteWindowsRoot() : path.join(emHome(), "runtime-tools"), resources, manifest: runtimeManifest, run });
   }
   return service;
 }
 export function probeWindowsRuntime(): Promise<WindowsRuntimeProbe> { return runtime().probe(); }
-export function ensureWindowsRuntime(options?: PrepareOptions): Promise<WindowsRuntimePaths> { return runtime().ensure(options); }
+export function ensureWindowsRuntime(options?: PrepareOptions): Promise<WindowsRuntimePaths> {
+  if (IS_LITE && !liteWindowsInstalled()) return Promise.reject(new Error(LITE_WINDOWS_HINT));
+  return runtime().ensure(options);
+}
 /** 命令链路用：只加入正在进行的准备，不新建（见 WindowsRuntimeService.join 的说明） */
 export function joinWindowsRuntime(options?: PrepareOptions): Promise<WindowsRuntimePaths | undefined> {
+  if (IS_LITE) return liteWindowsInstalled() ? runtime().ensure(options) : Promise.reject(new Error(LITE_WINDOWS_HINT));
   return runtime().join(options);
 }
 export function resetWindowsRuntimeProbe(): void { service?.reset(); }

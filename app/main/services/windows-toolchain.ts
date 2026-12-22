@@ -1,6 +1,8 @@
 import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
+import { IS_LITE } from "../../shared/edition";
+import { liteWindowsInstalled, liteWindowsRoot } from "./lite-windows-paths";
 import { getResourcesDir } from "../utils/paths";
 import { mergeWindowsPath, normalizeWindowsPath } from "./permission/env-sanitizer";
 
@@ -19,7 +21,9 @@ export function windowsToolchainAt(root: string) {
 
 export function bundledWindowsToolchain(workspaceRealPath?: string): ReturnType<typeof windowsToolchainAt> | undefined {
   if (process.platform !== "win32" || !app) return undefined;
-  const root = app.isPackaged ? path.join(getResourcesDir(), "windows-toolchain")
+  if (IS_LITE && !liteWindowsInstalled()) return undefined;
+  const root = IS_LITE ? path.join(liteWindowsRoot(), "windows-toolchain")
+    : app.isPackaged ? path.join(getResourcesDir(), "windows-toolchain")
     : path.resolve(getResourcesDir(), "..", "temp", "runtime-resources", "windows", process.arch, "toolchain");
   if (!app.isPackaged) {
     // A beforePack build inside the writable project cannot be a trusted tool root.

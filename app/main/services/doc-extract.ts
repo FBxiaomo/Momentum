@@ -13,6 +13,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { extname, basename } from "node:path";
 import os from "node:os";
+import { IS_LITE } from "../../shared/edition";
 import type * as ExcelJSType from "exceljs";
 
 const execFileAsync = promisify(execFile);
@@ -196,6 +197,7 @@ export async function extractDocumentText(filePath: string): Promise<DocExtractR
   // 内容签名优先（描述声称"按内容自动检测"），扩展名兜底
   const format = sniffDocFormat(filePath, ext) ?? DOC_FORMATS[ext] ?? null;
   if (!format) return null;
+  if (IS_LITE) return { ok: false, message: "Advanced document preview requires Momentum." };
   // 解析前大小上限：拒绝超大文件（xlsx 更严——解析不可信电子表格的已知 CVE 面）
   const capBytes = format === "xlsx" ? MAX_XLSX_BYTES : MAX_DOC_BYTES;
   try {

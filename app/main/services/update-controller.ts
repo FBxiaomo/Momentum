@@ -8,10 +8,8 @@ interface UpdateControllerOptions {
   autoOwner: () => number | undefined;
   skipped: (version: string) => boolean;
   rememberSkip: (version: string) => void;
-  canDownload: (release: GitHubRelease) => Promise<boolean>;
-  download: (release: GitHubRelease, onProgress: (progress: UpdateProgress) => void) => Promise<boolean>;
-  install: () => void | Promise<void>;
-  openRelease: (tag: string) => Promise<void>;
+  download: (release: GitHubRelease, onProgress: (progress: UpdateProgress) => void) => Promise<void>;
+  showFile: () => boolean;
   changed: () => void;
 }
 
@@ -20,7 +18,6 @@ export class UpdateController {
   private release: GitHubRelease | null = null;
   private owner: number | undefined;
   private pending: { owner?: number; result: Promise<UpdateCheckResult> } | undefined;
-  private opening = false;
 
   constructor(private readonly options: UpdateControllerOptions) {}
 
@@ -29,7 +26,7 @@ export class UpdateController {
   }
 
   get busy(): boolean {
-    return this.offer?.status === "downloading" || this.offer?.status === "installing";
+    return this.offer?.status === "downloading";
   }
 
   check(owner?: number): Promise<UpdateCheckResult> {
@@ -53,25 +50,25 @@ export class UpdateController {
   private async lookup(): Promise<UpdateCheckResult> {
     try {
       const release = await this.options.lookup();
-      const canDownload = release ? await this.options.canDownload(release) : false;
       const owner = this.pending?.owner;
       if (!release || (owner === undefined && this.options.skipped(release.version))) {
         if (owner !== undefined) this.reset();
         return "current";
       }
       if (this.busy || this.offer?.status === "downloaded") return "available";
-      if (this.release?.tag !== release.tag || !this.offer) {
+      const newOffer = this.release?.tag !== release.tag || !this.offer;
+      if (newOffer || owner !== undefined) {
         const { version, notes, publishedAt } = release;
         this.offer = {
           release: { version, notes, publishedAt },
           currentVersion: this.options.currentVersion,
-          method: canDownload ? "installer" : "browser",
           status: "available",
         };
       }
       this.release = release;
-      this.owner = owner ?? this.options.autoOwner();
-      this.options.changed();
+      this.owner = this.pending?.owner ?? this.options.autoOwner();
+      if (newOffer || owner !== undefined) void this.download(release);
+      else this.options.changed();
       return "available";
     } catch {
       return "failed";
@@ -80,14 +77,13 @@ export class UpdateController {
 
   async act(owner: number, version: string, action: UpdateAction): Promise<boolean> {
     if (this.owner !== owner || !this.offer || !this.release || this.release.version !== version) return false;
-    const { status, method } = this.offer;
-    if (status === "installing") return false;
+    const { status } = this.offer;
     if (action === "later") {
       this.owner = undefined;
       this.options.changed();
       return true;
     }
-    if (action === "skip" && (status === "available" || status === "error")) {
+    if (action === "skip" && status !== "downloading") {
       try {
         this.options.rememberSkip(this.release.version);
       } catch {
@@ -96,35 +92,15 @@ export class UpdateController {
       this.reset();
       return true;
     }
-    if (action === "open-release" && (method === "browser" || status === "error") && !this.opening) {
-      this.opening = true;
-      try {
-        await this.options.openRelease(this.release.tag);
-        return true;
-      } catch {
-        if (this.offer?.release.version === version && !this.busy) this.set({ status: "error", errorPhase: "browser" });
-        return false;
-      } finally {
-        this.opening = false;
-      }
+    if (action === "show-file" && status === "downloaded") {
+      if (this.options.showFile()) return true;
+      this.set({ status: "error" });
+      return false;
     }
-    if (action === "download" && method === "installer" && (status === "available" || status === "error")) {
-      return this.download(this.release);
-    }
-    if (action === "install" && method === "installer" && status === "downloaded") {
-      this.set({ status: "installing" });
-      try {
-        await this.options.install();
-        return true;
-      } catch {
-        this.installFailed();
-      }
+    if (action === "download" && status === "error") {
+      return (await this.check(owner)) === "available";
     }
     return false;
-  }
-
-  installFailed(): void {
-    if (this.offer?.status === "installing") this.set({ status: "error", errorPhase: "install", method: "browser" });
   }
 
   reset(): void {
@@ -134,19 +110,15 @@ export class UpdateController {
     this.options.changed();
   }
 
-  private async download(release: GitHubRelease): Promise<boolean> {
-    this.set({ status: "downloading", errorPhase: undefined, progress: { percent: 0, bytesPerSecond: 0 } });
+  private async download(release: GitHubRelease): Promise<void> {
+    this.set({ status: "downloading", progress: { percent: 0, bytesPerSecond: 0 } });
     try {
-      const ready = await this.options.download(release, progress => {
+      await this.options.download(release, progress => {
         if (this.offer?.status === "downloading") this.set({ progress });
       });
-      this.set(ready
-        ? { status: "downloaded", progress: undefined }
-        : { status: "available", method: "browser", progress: undefined });
-      return true;
+      this.set({ status: "downloaded", progress: undefined });
     } catch {
-      this.set({ status: "error", errorPhase: "download", progress: undefined });
-      return false;
+      this.set({ status: "error", progress: undefined });
     }
   }
 

@@ -1,3 +1,5 @@
+import { IS_LITE } from "@shared/edition";
+import { LiteWindowsTools } from "../LiteWindowsTools";
 import { useTranslation } from "react-i18next";
 import "../../lib/i18n";
 import { useEffect, useId, useRef, useState } from "react";
@@ -184,7 +186,7 @@ export function GeneralTab(): JSX.Element {
 }
 
 export function MaintenanceTab({ environmentTarget }: { environmentTarget?: string }): JSX.Element {
-  return <EnvPanel focusId={environmentTarget} />;
+  return <div className="space-y-4">{IS_LITE && <LiteWindowsTools />}<EnvPanel focusId={environmentTarget} /></div>;
 }
 
 export function DataTab(): JSX.Element {

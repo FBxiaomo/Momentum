@@ -1,3 +1,4 @@
+import { IS_LITE, PRODUCT_NAME } from "@shared/edition";
 import { resetOnboardingProgress } from "../../lib/onboarding-progress";
 import type { UpdateCheckResult } from "@shared/app-update";
 import { useTranslation } from "react-i18next";
@@ -42,7 +43,7 @@ export function AboutTab(): JSX.Element {
       {/* 应用图标与 Dock 共用亮暗主题素材。 */}
       <img src={isDark ? "./appicon-dark.png" : "./appicon-light.png"} className="w-20 h-20 mb-2" />
       <div className="text-center">
-        <h2 className="text-2xl font-bold text-text-primary">Momentum</h2>
+        <h2 className="text-2xl font-bold text-text-primary">{PRODUCT_NAME}</h2>
         <p className="text-sm text-text-secondary mt-1">{t("about.tagline")}</p>
       </div>
 
@@ -54,6 +55,9 @@ export function AboutTab(): JSX.Element {
             {t("about.checkUpdates")}
           </button>
         </div>
+        <a href="https://github.com/FBxiaomo/Momentum/releases" target="_blank" rel="noopener noreferrer" className="text-accent text-xs hover:underline">
+          {t("about.previousVersions")}
+        </a>
         <div aria-live="polite" className="text-xs text-text-secondary">
           {result === "checking" && t("about.checking")}
           {result === "current" && t("about.latest")}
@@ -97,13 +101,13 @@ export function AboutTab(): JSX.Element {
         <span>Pi Agent SDK</span>
       </div>
 
-      <button
+      {!IS_LITE && <button
         type="button"
         className="settings-action"
         onClick={handleRerunOnboarding}
       >
         {t("about.rerunOnboarding")}
-      </button>
+      </button>}
     </div>
   );
 }

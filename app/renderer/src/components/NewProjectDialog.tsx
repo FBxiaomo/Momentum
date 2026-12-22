@@ -6,6 +6,7 @@ import { uiText, useUiLocale } from "../lib/i18n";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { buildFeatureRecommendPrompt, buildInitTriggerPrompt, buildInitInstruction, systemMessage } from "../../../shared/prompts";
 import type { SystemMessagePayload } from "../../../shared/prompts";
+import { IS_LITE } from "@shared/edition";
 import { StepNavigation, Step1Form, Step2Form, Step3Form, Step4Form } from "./new-project/StepComponents";
 import { ALL_STEPS, DEFAULT_DATA, SCENE_OPTIONS, TARGET_OPTIONS, UI_STYLE_OPTIONS, type ProjectFormData, type FeatureItem } from "./new-project/ProjectFormTypes";
 import { useMintChat } from "./new-project/useMintChat";
@@ -50,7 +51,7 @@ function buildContext(data: ProjectFormData, step?: number): string {
   }
 
   // Step 3+: UI style
-  if ((!step || step >= 3) && data.targets.some((target) => target !== "cli")) {
+  if (!IS_LITE && (!step || step >= 3) && data.targets.some((target) => target !== "cli")) {
     const uiLabel = UI_STYLE_OPTIONS.find((o) => o.value === data.uiStyle)?.label || data.uiStyle;
     push(`UI 风格「${uiLabel || "未指定"}」`);
     const designContext = visualSpecPrompt(createVisualSpec(visualSelection(data)));
@@ -82,7 +83,7 @@ interface NewProjectDialogProps {
 export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps): JSX.Element {
   useUiLocale();
   const [draft] = useState(() => parseProjectDraft(sessionStorage.getItem(PROJECT_DRAFT_KEY)));
-  const [currentStep, setCurrentStep] = useState(() => Math.min(draft?.step ?? 0, draft?.data.targets.every((target) => target === "cli") ? 2 : 3));
+  const [currentStep, setCurrentStep] = useState(() => Math.min(draft?.step ?? 0, IS_LITE || draft?.data.targets.every((target) => target === "cli") ? 2 : 3));
   const [data, setData] = useState<ProjectFormData>(() => draft?.data ?? { ...freshCreationData(), dir: useSettingsStore.getState().defaultProjectDir || DEFAULT_DATA.dir });
   const [initializing, setInitializing] = useState(false);
   const [stepTransitioning, setStepTransitioning] = useState(false);
@@ -160,7 +161,7 @@ export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps):
   }, [previewDirName, data.dir, data.name, continuingCreation, pendingCreation]);
 
   const hasUi = data.targets.some((target) => target !== "cli");
-  const visibleSteps = hasUi ? ALL_STEPS : ALL_STEPS.filter((step) => step.number !== 3);
+  const visibleSteps = !IS_LITE && hasUi ? ALL_STEPS : ALL_STEPS.filter((step) => step.number !== 3);
   const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (createError) bodyRef.current?.querySelector<HTMLElement>(".creation-wizard-pane:not([hidden])")?.scrollTo({ top: 0 }); }, [createError]);
 
@@ -259,7 +260,7 @@ export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps):
       // 这里只按 产品形态 / 部署 / AI / 存储 四个维度生成技术规范 platformSpec
       const profile = projectProfile(data);
       // 初始化/重试时同步宿主仍拥有的项目规则，后续按项目规则的既有流程加载。
-      const creationRevision=await saveProjectProfile(project.path, [profile.platformSpec, profile.initSteps, ...deliveryContext(data)].join("\n"), hasUi ? visualSelection(data) : undefined);
+      const creationRevision=await saveProjectProfile(project.path, [profile.platformSpec, profile.initSteps, ...deliveryContext(data)].join("\n"), !IS_LITE && hasUi ? visualSelection(data) : undefined);
       const initPrompt = buildInitTriggerPrompt(project.path, buildContext(data), buildInitInstruction(profile), data.targets, profile);
       await launchSession(project, initPrompt, systemMessage("project-created", initPrompt),creationRevision);
     } catch (e: unknown) {

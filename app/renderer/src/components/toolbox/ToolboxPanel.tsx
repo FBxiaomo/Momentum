@@ -1,3 +1,4 @@
+import { IS_LITE } from "@shared/edition";
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { useEffect, useRef } from "react";
 import { useDeviceStore } from "../../stores/device-store";
@@ -83,7 +84,7 @@ export function ToolboxPanel({ open, onClose, onOpenMigrationPanel, onOpenMobile
             <span className="block text-[length:var(--text-2xs)] text-text-muted leading-tight">{uiText("ui.ToolboxPanel.transferSessionsAndProjectsBetweenDevices")}</span>
           </span>
         </button>
-        <button
+        {!IS_LITE && <button
           type="button"
           className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[var(--radius-lg)] hover:bg-surface-hover transition-colors text-left"
           onClick={() => { onClose(); onOpenMobilePanel(); }}
@@ -98,7 +99,7 @@ export function ToolboxPanel({ open, onClose, onOpenMigrationPanel, onOpenMobile
             </span>
             <span className="block text-[length:var(--text-2xs)] text-text-muted leading-tight">{uiText("ui.ToolboxPanel.pairYourPhoneToViewConversations")}</span>
           </span>
-        </button>
+        </button>}
       </div>
     </div>
   );

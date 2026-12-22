@@ -1,6 +1,6 @@
 {
   "name": "momentum",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "AI 项目工作台 — 基于 Pi Agent Core 的智能编程助手，让不懂技术的人也能构建软件",
   "private": true,
   "license": "MIT",
@@ -15,9 +15,10 @@
     "dev:isolated": "MOMENTUM_HOME=$HOME/.momentum-dev npm run dev",
     "dev:renderer": "node node_modules/vite/bin/vite.js --config app/renderer/vite.config.ts",
     "dev:electron": "npm run build:main && npm run build:preload && node node_modules/electron/cli.js .",
-    "build": "npm run build:mobile-web && npm run build:renderer && npm run build:main && npm run build:preload && electron-builder",
-    "build:mac": "npm run build:mobile-web && npm run build:renderer && npm run build:main && npm run build:preload && electron-builder --mac && rm -rf dist-electron/mac* dist-electron/*.zip*",
-    "build:linux": "npm run build:mobile-web && npm run build:renderer && npm run build:main && npm run build:preload && electron-builder --linux",
+    "build": "npm run build:mobile-web && npm run build:renderer && npm run build:main && npm run build:preload && electron-builder --publish never",
+    "build:mac": "npm run build:mobile-web && npm run build:renderer && npm run build:main && npm run build:preload && electron-builder --mac --publish never && rm -rf dist-electron/mac* dist-electron/*.zip*",
+    "build:linux": "npm run build:mobile-web && npm run build:renderer && npm run build:main && npm run build:preload && electron-builder --linux --publish never",
+    "build:lite": "node scripts/build-lite.cjs",
     "build:ci": "npm run build:mobile-web && npm run build:renderer && npm run build:main && npm run build:preload && electron-builder --publish never",
     "postinstall": "node scripts/patch-pi-config.cjs && node scripts/patch-sandbox-runtime.cjs && node scripts/patch-pi-mcp.cjs",
     "build:mobile-web": "npm --prefix resources/em-mobile-web run build",
@@ -52,7 +53,6 @@
     "bonjour-service": "^1.4.4",
     "cross-spawn": "7.1.2",
     "diff": "8.0.4",
-    "electron-updater": "^6.8.9",
     "exceljs": "^4.4.0",
     "html2canvas": "1.4.1",
     "i18next": "26.4.2",
@@ -131,7 +131,6 @@
       "node_modules/@anthropic-ai/**/*",
       "node_modules/@earendil-works/**/*",
       "node_modules/@oh-my-pi/**/*",
-      "node_modules/electron-updater/**/*",
       "node_modules/archiver/**/*",
       "node_modules/unzipper/**/*",
       "!**/*.map",
@@ -226,7 +225,8 @@
           "filter": [
             "**/*",
             "!.bin/**",
-            "!.package-lock.json"
+            "!.package-lock.json",
+            "!**/*.pdb"
           ]
         },
         {

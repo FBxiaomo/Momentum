@@ -28,7 +28,6 @@ const EXTERNALS = [
   "@earendil-works/pi-ai/compat",
   "@earendil-works/pi-mcp",
   "@earendil-works/pi-codemode",
-  "electron-updater",
   "@aws-sdk/*",
   "archiver",
   "unzipper",
@@ -68,6 +67,7 @@ function mainOptions(overrides = {}) {
     // 提示词含大量中文：默认 ASCII 转义会膨胀约 110KB。Node 原生读取 UTF-8，
     // 保留中文原字节即可降到 1MiB 提示线内，也保留未压缩产物的可读堆栈。
     charset: "utf8",
+    define: { __MOMENTUM_LITE__: String(process.env.MOMENTUM_EDITION === "lite") },
     outfile: path.join(ROOT, "app/main/dist/main.cjs"),
     external: EXTERNALS,
     ...overrides,
@@ -80,6 +80,7 @@ function preloadOptions(overrides = {}) {
     bundle: true, platform: "node", format: "cjs",
     outfile: path.join(ROOT, "app/preload/dist/preload.cjs"),
     external: ["electron"],
+    define: { __MOMENTUM_LITE__: String(process.env.MOMENTUM_EDITION === "lite") },
     ...overrides,
   };
 }
@@ -113,6 +114,7 @@ function windowsSandboxWorkerOptions(overrides = {}) {
     entryPoints: [path.join(ROOT, "app/main/services/sandbox/windows-sandbox-worker.ts")],
     bundle: true, platform: "node", format: "cjs",
     outfile: path.join(ROOT, "app/main/dist/windows-sandbox-worker.cjs"),
+    define: { __MOMENTUM_LITE__: String(process.env.MOMENTUM_EDITION === "lite") },
     external: EXTERNALS,
     ...overrides,
   };
@@ -214,7 +216,7 @@ if (require.main === module) {
       esbuild.build(windowsSandboxWorkerOptions({ logLevel: "info", metafile: true })),
       esbuild.build(memoryProbeWorkerOptions({ logLevel: "info", metafile: true })),
       esbuild.build(memoryWorkerOptions({ logLevel: "info", metafile: true })),
-      esbuild.build(chatDiagramWorkerOptions({ logLevel: "info", metafile: true })),
+      ...(process.env.MOMENTUM_EDITION === "lite" ? [] : [esbuild.build(chatDiagramWorkerOptions({ logLevel: "info", metafile: true }))]),
     ]).then(reportBundle).catch((e) => {
       console.error("[build] 构建失败:", e.message);
       process.exit(1);

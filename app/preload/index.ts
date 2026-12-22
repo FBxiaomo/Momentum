@@ -134,6 +134,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     close: (url: string) => ipcRenderer.invoke("chat-html-preview:close", url) as Promise<void>,
   },
   platform: process.platform,
+  liteComponents: {
+    status: () => ipcRenderer.invoke("lite-components:status"),
+    install: () => ipcRenderer.invoke("lite-components:install"),
+    remove: () => ipcRenderer.invoke("lite-components:remove"),
+  },
   performanceProfile: initialPerformanceProfile,
   window: {
     openProject: (projectId: string, sessionId?: string, init?: boolean) => ipcRenderer.invoke("window:open-project", { projectId, sessionId, init }),

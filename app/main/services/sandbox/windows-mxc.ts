@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
 import type { MxcRequest } from "@anthropic-ai/sandbox-runtime";
+import { IS_LITE } from "../../../shared/edition";
+import { liteWindowsRoot, liteWindowsInstalled, LITE_WINDOWS_HINT } from "../lite-windows-paths";
 import { getResourcesDir } from "../../utils/paths";
 import { createExecutionContext, type ExecutionContext } from "../permission/execution-context";
 import { windowsToolchainAt } from "../windows-toolchain";
@@ -40,7 +42,8 @@ class Launcher {
 
   constructor(private signal: AbortSignal, onFirstOutput: () => void) {
     signal.throwIfAborted();
-    const sdkRoot = app?.isPackaged ? path.join(getResourcesDir(), "windows-mxc")
+    if (IS_LITE && !liteWindowsInstalled()) throw new Error(LITE_WINDOWS_HINT);
+    const sdkRoot = IS_LITE ? path.join(liteWindowsRoot(), "windows-mxc") : app?.isPackaged ? path.join(getResourcesDir(), "windows-mxc")
       : path.resolve(getResourcesDir(), "..", "temp", "runtime-resources", "windows", process.arch, "mxc-sdk");
     const bundledNode = path.join(path.dirname(sdkRoot), "toolchain", "node", "node.exe");
     const child = this.child = fork(path.join(__dirname, "windows-mxc-worker.cjs"), [sdkRoot], {
@@ -200,6 +203,7 @@ foreach ($name in @('node.exe','npm.cmd','git.exe')) {
 export async function checkWindowsMxc(): Promise<{
   ok: boolean; reason?: string; shellVersion?: string; toolsVersion?: string; toolsReason?: string;
 }> {
+  if (IS_LITE && !liteWindowsInstalled()) return { ok: false, reason: LITE_WINDOWS_HINT };
   let root: string | undefined;
   try {
     root = await fsp.mkdtemp(path.join(os.tmpdir(), "momentum-windows-check-"));
@@ -250,6 +254,7 @@ export async function resetWindowsMxc(): Promise<void> {
 export async function startWindowsMxc(
   context: ExecutionContext, target: WindowsInvocation, env: NodeJS.ProcessEnv, cwd: string, commandId: string, signal?: AbortSignal, guard?: () => void,
 ): Promise<WindowsSandboxChild> {
+  if (IS_LITE && !liteWindowsInstalled()) throw new Error(LITE_WINDOWS_HINT);
   const started = performance.now();
   const metrics = activeToolMetrics.getStore();
   let spawnAt: number | undefined;

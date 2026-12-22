@@ -3,12 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configureUpdateProxy, loadSkippedVersions, mockUpdateOrigin, saveSkippedVersion } from "./auto-updater";
-import { fetchUpdateText, isReleaseAssetCdn, parseReleaseList, readInstallerChecksum, releasePage, selectInstaller } from "./github-releases";
+import { fetchUpdateText, isReleaseAssetCdn, parseReleaseList, selectDownload } from "./github-releases";
 import { UpdateController } from "./update-controller";
 
 const { proxy } = vi.hoisted(() => ({ proxy: vi.fn<() => string | undefined>() }));
 vi.mock("electron", () => ({}));
-vi.mock("electron-updater", () => ({ autoUpdater: {}, NsisUpdater: class {}, Provider: class {} }));
 vi.mock("./system-proxy", () => ({ currentSystemProxy: proxy }));
 
 const repo = "https://github.com/FBxiaomo/Momentum/releases";
@@ -26,10 +25,8 @@ function fixture(overrides: Partial<ConstructorParameters<typeof UpdateControlle
     autoOwner: () => 11,
     skipped: vi.fn(() => false),
     rememberSkip: vi.fn(),
-    canDownload: vi.fn(async () => true),
-    download: vi.fn(async () => true),
-    install: vi.fn(),
-    openRelease: vi.fn(async () => {}),
+    download: vi.fn(async () => {}),
+    showFile: vi.fn(() => true),
     changed: vi.fn(),
   };
   return { state: new UpdateController({ ...options, ...overrides }), ...options };
@@ -53,36 +50,27 @@ describe("GitHub Release metadata", () => {
     expect(parseReleaseList(entries, "1.3.0", true)?.version).toBe("3.0.0");
   });
 
-  it("pins the release page and accepts only official assets for the selected tag and architecture", () => {
-    const asset = (name: string, browser_download_url: string) => ({ name, browser_download_url, state: "uploaded", size: 128 });
+  it("ignores digest metadata for assets from a different repository or release tag", () => {
+    const asset = (name: string, browser_download_url: string) => ({
+      name, browser_download_url, state: "uploaded", size: 128, digest: "sha256:" + "a".repeat(64),
+    });
     const data = tag("v2.0.0", { html_url: "https://elsewhere.invalid", assets: [
-      asset("latest.yml", `${repo}/download/v2.0.0/latest.yml`),
       asset("Momentum-windows-x64.exe", "https://github.com/Other/Momentum/releases/download/v2.0.0/Momentum-windows-x64.exe"),
       asset("Momentum-windows-arm64.exe", `${repo}/download/v2.0.0/Momentum-windows-arm64.exe`),
       asset("Momentum-windows-ia32.exe", `${repo}/download/v3.0.0/Momentum-windows-ia32.exe`),
-    ]});
+    ] });
     const found = parseReleaseList([data], "1.3.0", false)!;
-    expect(releasePage(found.tag)).toBe(`${repo}/tag/v2.0.0`);
-    expect(selectInstaller(found, "win32", "x64")).toBeNull();
-    expect(selectInstaller(found, "win32", "ia32")).toBeNull();
-    expect(selectInstaller(found, "win32", "arm64")).toMatchObject({ name: "Momentum-windows-arm64.exe" });
-    expect(selectInstaller(found, "linux", "arm64")).toBeNull();
-  });
-
-  it("requires a matching manifest version, exact relative asset filename, checksum and size", () => {
-    const asset = { name: "Momentum-windows-x64.exe", manifest: "latest.yml", size: 128 };
-    const sha512 = Buffer.alloc(64).toString("base64");
-    const manifest = `version: 2.0.0\nfiles:\n  - url: ${asset.name}\n    sha512: ${sha512}\n    size: 128\n`;
-    expect(readInstallerChecksum(manifest, "2.0.0", asset)).toBe(sha512);
-    expect(() => readInstallerChecksum(manifest, "2.0.1", asset)).toThrow();
-    expect(() => readInstallerChecksum(manifest.replace(asset.name, "//elsewhere.invalid/" + asset.name), "2.0.0", asset)).toThrow();
-    expect(() => readInstallerChecksum(manifest.replace("128", "129"), "2.0.0", asset)).toThrow();
+    expect(selectDownload(found, "win32", "x64")).toBeNull();
+    expect(selectDownload(found, "win32", "ia32")).toBeNull();
+    expect(selectDownload(found, "win32", "arm64")?.name).toBe("Momentum-windows-arm64.exe");
   });
 
   it("allows only exact GitHub release CDN origins and never enables the loopback fixture in packaged builds", () => {
-    const cdn = "https://release-assets.githubusercontent.com/github-production-release-asset-123/id";
+    const cdn = "https://release-assets.githubusercontent.com/github-production-release-asset/123/id";
     expect(isReleaseAssetCdn(cdn)).toBe(true);
-    for (const bad of [cdn.replace(".com", ".com.invalid"), cdn.replace("https:", "http:"), cdn.replace(".com/", ".com:8080/"), "file:///C:/file.exe"]) {
+    expect(isReleaseAssetCdn(cdn.replace("asset/123", "asset-2e65be/123"))).toBe(true);
+    for (const bad of [cdn.replace(".com", ".com.invalid"), cdn.replace("https:", "http:"), cdn.replace(".com/", ".com:8080/"),
+      cdn.replace("release-asset", "unrelated"), "file:///C:/file.exe"]) {
       expect(isReleaseAssetCdn(bad)).toBe(false);
     }
     expect(mockUpdateOrigin(false, "http://127.0.0.1:8099")).toBe("http://127.0.0.1:8099");
@@ -139,41 +127,47 @@ describe("Update prompting and consent", () => {
     }
   });
 
-  it("coalesces startup/manual checks and downloads only for the consenting window/version", async () => {
-    const { state, lookup, download, install } = fixture();
+  it("coalesces checks, downloads automatically and reveals the file only to the owning window", async () => {
+    const { state, lookup, download, showFile } = fixture();
     await Promise.all([state.check(), state.check(12)]);
     expect(lookup).toHaveBeenCalledOnce();
+    expect(download).toHaveBeenCalledOnce();
     expect(state.snapshot(11).visible).toBe(false);
-    expect(download).not.toHaveBeenCalled();
-    expect(await state.act(11, "2.0.0", "download")).toBe(false);
-    expect(await state.act(12, "3.0.0", "download")).toBe(false);
-    expect(await state.act(12, "2.0.0", "install")).toBe(false);
-    expect(await state.act(12, "2.0.0", "download")).toBe(true);
     expect(state.snapshot(12).offer?.status).toBe("downloaded");
-    expect(install).not.toHaveBeenCalled();
-    expect(await state.act(12, "2.0.0", "install")).toBe(true);
-    expect(install).toHaveBeenCalledOnce();
+    expect(await state.act(11, "2.0.0", "show-file")).toBe(false);
+    expect(await state.act(12, "3.0.0", "show-file")).toBe(false);
+    expect(await state.act(12, "2.0.0", "show-file")).toBe(true);
+    expect(showFile).toHaveBeenCalledOnce();
   });
 
-  it("labels failures after consent as download errors and lets the user open the selected release", async () => {
-    const { state, openRelease } = fixture({ download: async () => { throw new Error("socket hang up"); } });
+  it("retries a failed download inside the app using fresh release metadata", async () => {
+    const download = vi.fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("socket hang up"))
+      .mockResolvedValueOnce(undefined);
+    const { state, lookup } = fixture({ download });
     await state.check();
-    expect(await state.act(11, "2.0.0", "download")).toBe(false);
-    expect(state.snapshot(11).offer).toMatchObject({ status: "error", errorPhase: "download" });
-    expect(await state.act(11, "2.0.0", "open-release")).toBe(true);
-    expect(openRelease).toHaveBeenCalledWith("v2.0.0");
+    expect(state.snapshot(11).offer?.status).toBe("error");
+    expect(await state.act(11, "2.0.0", "download")).toBe(true);
+    expect(state.snapshot(11).offer?.status).toBe("downloaded");
+    expect(lookup).toHaveBeenCalledTimes(2);
   });
 
-  it("offers the browser for unsupported packages or a failed signature check", async () => {
-    for (const options of [{ canDownload: async () => false }, { download: async () => false }]) {
-      const { state, openRelease, install } = fixture(options);
-      await state.check();
-      await state.act(11, "2.0.0", "download");
-      expect(state.snapshot(11).offer?.method).toBe("browser");
-      expect(await state.act(11, "2.0.0", "install")).toBe(false);
-      expect(install).not.toHaveBeenCalled();
-      expect(await state.act(11, "2.0.0", "open-release")).toBe(true);
-      expect(openRelease).toHaveBeenCalledWith("v2.0.0");
-    }
+  it("matches the operating system and package type and requires a GitHub SHA-256 digest", () => {
+    const names = [
+      "Momentum-windows-x64.exe", "Momentum-windows-x64.zip", "Momentum-macOS-arm64.dmg",
+      "Momentum-linux-x64.tar.gz", "Momentum-linux-x86_64.AppImage",
+    ];
+    const assets = names.map(name => ({
+      name, browser_download_url: `${repo}/download/v2.0.0/${name}`,
+      state: "uploaded", size: 128, digest: "sha256:" + "a".repeat(64),
+    }));
+    const found = parseReleaseList([tag("v2.0.0", { assets })], "1.3.0", false)!;
+    expect(selectDownload(found, "win32", "x64")?.name).toBe(names[0]);
+    expect(selectDownload(found, "win32", "x64", { portable: true })?.name).toBe(names[1]);
+    expect(selectDownload(found, "darwin", "arm64")?.name).toBe(names[2]);
+    expect(selectDownload(found, "linux", "x64")?.name).toBe(names[3]);
+    expect(selectDownload(found, "linux", "x64", { appImage: true })?.name).toBe(names[4]);
+    const withoutDigest = parseReleaseList([tag("v2.0.0", { assets: [{ ...assets[0], digest: null }] })], "1.3.0", false)!;
+    expect(selectDownload(withoutDigest, "win32", "x64")).toBeNull();
   });
 });

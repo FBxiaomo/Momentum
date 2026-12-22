@@ -19,25 +19,23 @@ function UpdateDialog({ offer }: { offer: UpdateOffer }): JSX.Element {
   const { t, i18n } = useTranslation();
   const titleId = useId();
   const notesId = useId();
-  const { currentVersion, release, status, method, progress, errorPhase } = offer;
+  const { currentVersion, release, status, progress } = offer;
   const html = useMemo(() => renderMarkdownToHtml(release.notes, { textOnly: true, links: false }), [release.notes]);
   const date = release.publishedAt
     ? new Intl.DateTimeFormat(i18n.resolvedLanguage, { dateStyle: "medium" }).format(new Date(release.publishedAt))
     : null;
   const downloading = status === "downloading";
-  const installing = status === "installing";
   const ready = status === "downloaded";
-  const browser = method === "browser";
   const percent = Math.round(progress?.percent ?? 0);
   const speed = (progress?.bytesPerSecond ?? 0) / 1024 / 1024;
   const act = (action: UpdateAction) => {
     void window.electronAPI.app.updateAction(release.version, action).then(ok => {
-      if (!ok && action === "skip") toast(t("about.updateActionFailed"));
+      if (!ok && (action === "skip" || action === "download")) toast(t("about.updateActionFailed"));
     }).catch(() => toast(t("about.updateActionFailed")));
   };
-  const close = () => { if (!installing) act("later"); };
-  const primaryAction = browser ? "open-release" : ready ? "install" : "download";
-  const primaryLabel = browser ? "about.releaseDownloads" : ready ? "about.installAndRestart" : errorPhase === "download" ? "about.retryDownload" : "about.updateNow";
+  const close = () => act("later");
+  const primaryAction = ready ? "show-file" : "download";
+  const primaryLabel = ready ? "about.showUpdateFile" : "about.retryDownload";
 
   return (
     <Modal tier="modal" onClose={close} overlayClose={false} overlayClassName="bg-black/40 modal-overlay px-4 py-6">
@@ -53,7 +51,7 @@ function UpdateDialog({ offer }: { offer: UpdateOffer }): JSX.Element {
               {date && <time dateTime={release.publishedAt ?? undefined}>{date}</time>}
             </div>
           </div>
-          <DialogCloseButton disabled={installing} onClick={close} />
+          <DialogCloseButton onClick={close} />
         </header>
         <div
           className="selectable min-h-0 overflow-y-auto overscroll-contain bg-surface-alt mx-6 px-4 py-3 rounded-[var(--radius-lg)]"
@@ -78,19 +76,13 @@ function UpdateDialog({ offer }: { offer: UpdateOffer }): JSX.Element {
             </div>
           )}
           {ready && <p role="status">{t("about.updateReady")}</p>}
-          {installing && <p role="status">{t("about.preparingInstall")}</p>}
-          {errorPhase === "download" && <p role="status">{t("about.downloadFailed")}</p>}
-          {errorPhase === "install" && <p role="status">{t("about.installFailed")}</p>}
-          {errorPhase === "browser" && <p role="status">{t("about.updateActionFailed")}</p>}
-          {browser && !errorPhase && <p>{t("about.manualInstall")}</p>}
+          {status === "error" && <p role="status">{t("about.downloadFailed")}</p>}
         </div>
         <footer className="shrink-0 flex flex-wrap items-center justify-end gap-2 px-6 py-4">
-          {(status === "available" || status === "error") &&
+          {!downloading &&
             <button type="button" className={`mr-auto ${secondaryClass}`} onClick={() => act("skip")}>{t("about.skipVersion")}</button>}
-          {!browser && (errorPhase === "download" || errorPhase === "browser") &&
-            <button type="button" className={secondaryClass} onClick={() => act("open-release")}>{t("about.releaseDownloads")}</button>}
-          {!installing && <button type="button" className={secondaryClass} onClick={close}>{t("about.remindLater")}</button>}
-          {!downloading && !installing &&
+          <button type="button" className={secondaryClass} onClick={close}>{t("about.remindLater")}</button>
+          {!downloading &&
             <button type="button" className={`btn-accent font-medium ${actionClass}`} onClick={() => act(primaryAction)}>{t(primaryLabel)}</button>}
         </footer>
       </section>

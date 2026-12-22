@@ -12,10 +12,8 @@ export interface UpdateProgress {
 export interface UpdateOffer {
   release: UpdateRelease;
   currentVersion: string;
-  method: "installer" | "browser";
-  status: "available" | "downloading" | "downloaded" | "installing" | "error";
+  status: "available" | "downloading" | "downloaded" | "error";
   progress?: UpdateProgress;
-  errorPhase?: "download" | "install" | "browser";
 }
 
 export interface UpdateSnapshot {
@@ -24,4 +22,4 @@ export interface UpdateSnapshot {
 }
 
 export type UpdateCheckResult = "available" | "current" | "failed" | "disabled";
-export type UpdateAction = "later" | "skip" | "download" | "install" | "open-release";
+export type UpdateAction = "later" | "skip" | "download" | "show-file";

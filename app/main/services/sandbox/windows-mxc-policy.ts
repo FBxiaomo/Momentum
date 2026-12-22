@@ -2,6 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { buildExecutionPolicy, canonicalPolicyPath, isWithin } from "../permission/access-policy";
+import { IS_LITE } from "../../../shared/edition";
+import { emHome } from "../../utils/paths";
+import { liteWindowsRoot } from "../lite-windows-paths";
 import { ensureDevelopmentRuntime } from "../permission/development-runtime";
 import { normalizeWindowsPath } from "../permission/env-sanitizer";
 import type { ExecutionContext } from "../permission/execution-context";
@@ -71,13 +74,21 @@ export function prepareWindowsMxcPolicy({ context, target, env, cwd }: WindowsMx
   const writeRoots = [context.workspaceRealPath, context.runtimeRoot]
     .map(root => fs.realpathSync.native(root));
   if (writeRoots.some(root => root === path.win32.parse(root).root)) throw new Error("标准模式不能把整个磁盘设为可写。");
+  const toolsRoot = dirIfPresent(context.windowsToolchainRoot, actualCwd);
+  const managedTools = canonicalPolicyPath(path.join(emHome(), "runtime-tools"), actualCwd);
+  const liteTools = IS_LITE && toolsRoot === canonicalPolicyPath(path.join(liteWindowsRoot(), "windows-toolchain"), actualCwd);
+  if (liteTools && writeRoots.some(root => isWithin(root, managedTools) || isWithin(managedTools, root))) {
+    throw new Error("项目或开发运行区与 Momentum 安装资源目录重叠。");
+  }
+  // PSEC uses one deny list for reads and writes. Its write grants never cover the
+  // component directory, and the only read grant inside runtime-tools is the installed toolchain.
   const denied = [...(config.filesystem.denyRead ?? []), ...(config.filesystem.denyWrite ?? [])]
-    .map(file => windowsDenyPath(typeof file === "string" ? file : file.path, actualCwd));
+    .map(file => windowsDenyPath(typeof file === "string" ? file : file.path, actualCwd))
+    .filter(file => !(liteTools && file === managedTools));
   // The current project runtime intentionally lives beneath the common runtime-root deny.
   if (denied.some(file => isWithin(file, context.workspaceRealPath))) throw new Error("项目目录与受保护的系统或应用目录重叠。");
   const hostProfileRoots = [os.homedir(), process.env.APPDATA, process.env.LOCALAPPDATA].map(file => file && canonicalPolicyPath(file, actualCwd));
   const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
-  const toolsRoot = dirIfPresent(context.windowsToolchainRoot, actualCwd);
   const installation = context.packagedInstallRoot && canonicalPolicyPath(context.packagedInstallRoot, actualCwd);
   for (const protectedRoot of [installation, toolsRoot]) {
     if (protectedRoot && writeRoots.some(root => isWithin(root, protectedRoot) || isWithin(protectedRoot, root))) {
@@ -90,6 +101,7 @@ export function prepareWindowsMxcPolicy({ context, target, env, cwd }: WindowsMx
       && dir !== path.win32.parse(dir).root
       && !hostProfileRoots.some(root => root && isWithin(dir, root))
       && !denied.some(file => isWithin(file, dir))
+      && (!liteTools || !isWithin(managedTools, dir) || isWithin(toolsRoot, dir))
       && !writeRoots.some(root => isWithin(root, dir)));
   // A per-user NSIS install may live under AppData. Grant only its bundled tools subtree.
   const readRoots = [...new Set([...pathReads, ...(toolsRoot ? [toolsRoot] : [])])];

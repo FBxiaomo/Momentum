@@ -6,6 +6,7 @@ import { ProjectFileContext, ProjectHtmlContext, openStandaloneFile } from "../c
 import { DialogCloseButton } from "../components/ui/DialogCloseButton";
 import { RoundedIcon } from "../components/ui/RoundedIcon";
 import { appText,uiText, useUiLocale } from "../lib/i18n";
+import { IS_LITE } from "@shared/edition";
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { Sidebar } from "../components/Sidebar";
@@ -467,7 +468,7 @@ export function ProjectPage(): JSX.Element {
 
   const openRegisteredProject = useCallback((id: string) => {
     setShowOpenProject(false);
-    if (projectId && projectId !== id) {
+    if (!IS_LITE && projectId && projectId !== id) {
       setWindowChoiceTarget({ id });
     } else {
       navigate(`/project/${id}`);
@@ -1173,7 +1174,7 @@ export function ProjectPage(): JSX.Element {
             onClose={() => setShowNewProject(false)}
             onCreated={(project, sessionId) => {
               setShowNewProject(false);
-              if (projectId && projectId !== project.id) {
+              if (!IS_LITE && projectId && projectId !== project.id) {
                 setWindowChoiceTarget({ id: project.id, sid: sessionId, init: !!sessionId });
               } else {
                 const params = new URLSearchParams();
