@@ -1,42 +1,53 @@
-// The event bus, remote clients and recovery buffer always keep canonical snapshots.
-// This codec is used only between the desktop main process and one preload.
+// Only the desktop IPC wire uses deltas. Recovery, remote clients and chat
+// consumers continue to see complete canonical snapshots.
 type Block = { type: string; text?: string; phase?: string };
 export interface DesktopFrame {
   sessionId: string; chatId?: string; timestamp?: number; type: string;
   blocks?: Block[]; partial?: boolean;
   appendFrom?: number; baseFrame?: number; frame?: number;
 }
-type Snapshot = { text: string; serial: number; count: number; chat?: string; stamp?: number; kind: string };
+type TextBlock = Block & { text: string };
+type TextRun = { type: string; text: string };
+type Snapshot = { runs: TextRun[]; serial: number; count: number; chat?: string; stamp?: number };
+const MAX_CHARS = 256 * 1024, MAX_BLOCKS = 64, MAX_BASES = 12, MAX_DELTAS = 24;
+
+function textBlocks(e: DesktopFrame): e is Omit<DesktopFrame, "blocks"> & { blocks: TextBlock[] } {
+  return e.type === "message" && !!e.partial && !!e.blocks?.length && e.blocks.length <= MAX_BLOCKS
+    && e.blocks.every(b => (b.type === "text" || b.type === "thinking") && typeof b.text === "string");
+}
 
 export function desktopCodec() {
   const bases = new Map<string, Snapshot>();
   let serial = 0;
-  function remember(e: DesktopFrame, text: string, frame: number, count: number) {
+  function remember(e: DesktopFrame, blocks: TextBlock[], frame: number, count: number) {
     bases.delete(e.sessionId);
-    // Bound stationary streams even when a renderer disappears mid-turn.
-    if (text.length > 256 * 1024) return;
-    if (bases.size >= 12) bases.delete(bases.keys().next().value!);
-    bases.set(e.sessionId, { text, serial: frame, count, chat: e.chatId, stamp: e.timestamp, kind: e.blocks![0]!.type });
+    // Keep primitive snapshots only (never a caller's mutable block array or tool args).
+    if (blocks.reduce((n, b) => n + b.text.length, 0) > MAX_CHARS) return;
+    if (bases.size >= MAX_BASES) bases.delete(bases.keys().next().value!);
+    bases.set(e.sessionId, { runs: blocks.map(({ type, text }) => ({ type, text })),
+      serial: frame, count, chat: e.chatId, stamp: e.timestamp });
   }
   return {
     clear() { bases.clear(); },
     encode(e: DesktopFrame): DesktopFrame {
-      const block = e.blocks?.[0];
-      const text = block?.text;
-      if (e.type !== "message" || !e.partial || !text || e.blocks?.length !== 1 ||
-          (block.type !== "text" && block.type !== "thinking")) {
+      if (!textBlocks(e)) {
         bases.delete(e.sessionId);
         return e;
       }
       const base = bases.get(e.sessionId);
       const frame = ++serial;
-      if (base && base.count < 24 && base.chat === e.chatId && base.stamp === e.timestamp &&
-          base.kind === block.type && text.startsWith(base.text)) {
-        remember(e, text, frame, base.count + 1);
-        return { ...e, frame, baseFrame: base.serial, appendFrom: base.text.length,
-          blocks: [{ ...block, text: text.slice(base.text.length) }] };
+      const last = e.blocks.length - 1;
+      // Earlier text/analysis blocks are usually settled. Preserve all metadata on
+      // every frame, but do not transmit those strings again to each desktop window.
+      if (base && base.count < MAX_DELTAS && base.chat === e.chatId && base.stamp === e.timestamp &&
+          base.runs.length === e.blocks.length && e.blocks.every((b, i) =>
+            b.type === base.runs[i]!.type && (i === last ? b.text.startsWith(base.runs[i]!.text) : b.text === base.runs[i]!.text))) {
+        const appendFrom = base.runs[last]!.text.length;
+        remember(e, e.blocks, frame, base.count + 1);
+        return { ...e, frame, baseFrame: base.serial, appendFrom,
+          blocks: e.blocks.map((b, i) => ({ ...b, text: i === last ? b.text.slice(appendFrom) : "" })) };
       }
-      remember(e, text, frame, 0);
+      remember(e, e.blocks, frame, 0);
       return { ...e, frame };
     },
     decode(e: DesktopFrame): DesktopFrame | undefined {
@@ -45,16 +56,18 @@ export function desktopCodec() {
         bases.delete(e.sessionId);
         return e;
       }
-      const block = e.blocks?.[0];
-      if (!block || typeof block.text !== "string") return;
-      let text = block.text;
+      if (!textBlocks(e)) return;
+      let blocks = e.blocks;
       if (baseFrame !== undefined) {
         const base = bases.get(e.sessionId);
-        if (!base || base.serial !== baseFrame || base.text.length !== appendFrom) return;
-        text = base.text + text;
-        snapshot.blocks = [{ ...block, text }];
+        const last = blocks.length - 1;
+        if (!base || base.serial !== baseFrame || base.chat !== e.chatId || base.stamp !== e.timestamp ||
+            base.runs.length !== blocks.length || base.runs[last]!.text.length !== appendFrom ||
+            !blocks.every((b, i) => b.type === base.runs[i]!.type && (i === last || !b.text))) return;
+        blocks = blocks.map((b, i) => ({ ...b, text: base.runs[i]!.text + b.text }));
+        snapshot.blocks = blocks;
       }
-      remember(snapshot, text, frame, 0);
+      remember(snapshot, blocks, frame, 0);
       return snapshot;
     },
   };

@@ -166,3 +166,37 @@ it("实验室新版页面按 labs.newUi 分组落盘并可读回", () => {
   expect(new Store(dir).getSettings().labsNewUi).toBe(false);
   expect(JSON.parse(fs.readFileSync(file, "utf8")).labs.newUi).toBe(false);
 });
+
+it("实验室岁时彩蛋按 labs.seasonalMoments 独立落盘并兼容损坏配置回退", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-labs-seasonal-")); dirs.push(dir);
+  const store = new Store(dir);
+  const file = path.join(dir, "em-settings.json");
+  expect(store.getSettings().labsSeasonalMoments?.enabled).toBe(false);
+  expect(store.getSettings().labsNewUi).toBe(false);
+
+  store.saveSettings({
+    ...store.getSettings(),
+    labsSeasonalMoments: {
+      enabled: true,
+      mode: "pinned",
+      pinnedSceneId: "intl-christmas",
+      richness: "rich",
+      categories: { "solar-term": true, "cn-festival": false, "intl-festival": true, "fun-anniversary": true },
+      reducedMotion: "reduce",
+      firstEnabledDate: "2026-12-24",
+    },
+  });
+  const disk = JSON.parse(fs.readFileSync(file, "utf8"));
+  expect(disk.labs.seasonalMoments.enabled).toBe(true);
+  expect(disk.labs.seasonalMoments.pinnedSceneId).toBe("intl-christmas");
+  expect(disk.labs.newUi).toBe(false);
+
+  // 写入损坏配置后读取应安全回退默认值
+  disk.labs.seasonalMoments = { enabled: "yes", mode: "pinned", pinnedSceneId: "BAD ID!!", richness: 123 };
+  fs.writeFileSync(file, JSON.stringify(disk), "utf8");
+  const recovered = new Store(dir).getSettings().labsSeasonalMoments;
+  expect(recovered?.enabled).toBe(false);
+  expect(recovered?.mode).toBe("auto");
+  expect(recovered?.pinnedSceneId).toBeNull();
+  expect(recovered?.richness).toBe("standard");
+});

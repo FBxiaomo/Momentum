@@ -3,7 +3,6 @@ import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { SquadMember, SquadModel, SquadTeam, SquadUsage } from "../../../shared/squad-team";
 import { requestScope } from "../request-scheduler";
-import { AUTO_MODEL_ID } from "../../../shared/native-ai";
 
 type Runtime = Pick<ModelRuntime, "getModels" | "getPhysicalModel" | "hasConfiguredAuth" | "isUsingSubscription" | "streamSimple">;
 export interface SquadBackend {
@@ -19,7 +18,7 @@ function priced(model: Model<Api>, subscription: boolean) {
     [rate.cacheRead, rate.cacheWrite].every(value => Number.isFinite(value) && value >= 0));
 }
 function publicModel(runtime: Runtime, model: Model<Api>): SquadModel | undefined {
-  if (model.api === "pi-virtual" || model.id === AUTO_MODEL_ID || !runtime.hasConfiguredAuth(model.provider) ||
+  if (model.api === "pi-virtual" || !runtime.hasConfiguredAuth(model.provider) ||
     !model.input.includes("text") || !URL.canParse(model.baseUrl)) return;
   const url = new URL(model.baseUrl);
   if (!["https:", "http:"].includes(url.protocol)) return;

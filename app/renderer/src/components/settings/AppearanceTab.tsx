@@ -1,7 +1,6 @@
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { useSettingsStore } from "../../stores/settings-store";
 import { useThemeStore } from "../../stores/theme-store";
-import { Toggle } from "../ui/Toggle";
 import { DiscreteSlider } from "../ui/ThinkingEffortSlider";
 import { SelectionIndicator } from "../ui/SelectionIndicator";
 
@@ -34,9 +33,6 @@ export function AppearanceTab(): JSX.Element {
   const setPerformanceMode = useSettingsStore((s) => s.setPerformanceMode);
   const uiFontScale = useSettingsStore((s) => s.uiFontScale);
   const setUiFontScale = useSettingsStore((s) => s.setUiFontScale);
-  // 输入卡片光效配置
-  const glowEffect = useSettingsStore((s) => s.glowEffect);
-  const setGlowEffect = useSettingsStore((s) => s.setGlowEffect);
   const statusTextStyle = useSettingsStore((s) => s.statusTextStyle);
   const setStatusTextStyle = useSettingsStore((s) => s.setStatusTextStyle);
 
@@ -100,16 +96,6 @@ export function AppearanceTab(): JSX.Element {
         </p>
       </figure>
       <section>
-        <div className="settings-row">
-          <div className="settings-row-copy">
-            <h3 className="settings-row-label">{uiText("ui.AppearanceTab.inputCardEffect")}</h3>
-            <p className="settings-row-description">{uiText("ui.AppearanceTab.inputCardEffectHint")}</p>
-          </div>
-          <div className="settings-row-control">
-            <Toggle checked={glowEffect !== "off"} ariaLabel={uiText("ui.AppearanceTab.inputCardEffect")}
-              onChange={enabled => setGlowEffect(enabled ? "subtle" : "off")} />
-          </div>
-        </div>
         <div className="settings-row">
           <div className="settings-row-copy">
             <h3 id="settings-status-text" className="settings-row-label">{uiText("ui.AppearanceTab.statusTextColor")}</h3>

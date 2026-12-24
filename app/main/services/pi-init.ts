@@ -3,7 +3,6 @@ import { Store } from "./store";
 import { getSettingsManagerClass } from "./pi-sdk";
 import { getNativeConfig } from "./native-config";
 import type { Model } from "@earendil-works/pi-ai";
-import { requestScope } from "./request-scheduler";
 import { applyAutoCompactionPolicy } from "./compaction-policy";
 
 export async function getModelRuntime(store: Store) {
@@ -24,7 +23,7 @@ export async function getSettingsManager(cwd: string, agentDir: string) {
   mgr.getCompactionSettings = model => {
     const settings = defaults(model);
     const selected = model as Partial<Model<string>> | undefined;
-    const window = selected?.api === "pi-virtual" ? requestScope.getStore()?.routedModel?.contextWindow : selected?.contextWindow;
+    const window = selected?.contextWindow;
     return applyAutoCompactionPolicy(settings, window);
   };
   return mgr;

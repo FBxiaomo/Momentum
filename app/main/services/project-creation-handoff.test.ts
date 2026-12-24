@@ -9,7 +9,7 @@ const state=vi.hoisted(()=>({cache:new Map<string,Record<string,unknown>>(),crea
 vi.mock("electron",()=>({app:{isPackaged:false,getPath:()=>os.tmpdir()},BrowserWindow:{getAllWindows:()=>[]}}));
 vi.mock("./session-cache",()=>({readCache:(id:string)=>state.cache.get(id),writeCache:(id:string,value:Record<string,unknown>)=>state.cache.set(id,{...state.cache.get(id),...value}),deleteCache:(id:string)=>state.cache.delete(id)}));
 vi.mock("./ipc-broadcast",()=>({broadcast:(...args:unknown[])=>state.broadcast(...args),broadcastEvent:()=>({sequence:1})}));
-vi.mock("./pi-session",()=>({createPiSession:(...args:unknown[])=>state.created(...args),resumePiSession:()=>{throw new Error("No real session is permitted");},listPiSessions:async()=>[],disposePiSession:(...args:unknown[])=>state.disposed(...args)}));
+vi.mock("./pi-session",()=>({createPiSession:(...args:unknown[])=>state.created(...args),resumePiSession:()=>{throw new Error("No real session is permitted");},findPiSessionFile:async()=>undefined,disposePiSession:(...args:unknown[])=>state.disposed(...args)}));
 const fixtures:Array<{root:string;service:AgentService}>=[];
 afterEach(async()=>{for(const fixture of fixtures.splice(0)){await fixture.service.shutdown();fs.rmSync(fixture.root,{recursive:true,force:true});}vi.unstubAllEnvs();vi.restoreAllMocks();state.cache.clear();state.created.mockReset();state.disposed.mockReset();state.broadcast.mockReset();});
 async function setup(){

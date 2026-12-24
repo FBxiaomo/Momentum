@@ -17,6 +17,7 @@ const sizeKey = "momentum.mlin.launcher.size";
 const positionKey = "momentum.mlin.launcher.position";
 const hiddenKey = "momentum.mlin.launcher.hide-character";
 const styleKey = "momentum.mlin.launcher.style";
+const dockKey = "momentum.mlin.launcher.dock-composer";
 const changed = "momentum:mlin-launcher-layout";
 
 
@@ -25,15 +26,19 @@ interface LauncherLayout {
   hidden: boolean;
   position: LauncherPosition | null;
   style: PetId;
+  /** 停靠在会话输入框上沿；false 时使用 position 自由摆放 */
+  docked: boolean;
 }
 
 function readLayout(): LauncherLayout {
   let size: number = launcherSize.default;
   let hidden = false;
   let style: PetId = DEFAULT_BOT;
+  let docked = true;
   try {
     hidden = localStorage.getItem(hiddenKey) === "true";
     style = readCat();
+    docked = localStorage.getItem(dockKey) !== "false";
     const storedSize = Number(localStorage.getItem(sizeKey));
     if (Number.isInteger(storedSize) && storedSize >= launcherSize.min && storedSize <= launcherSize.max) {
       size = storedSize;
@@ -41,10 +46,11 @@ function readLayout(): LauncherLayout {
     const position = JSON.parse(localStorage.getItem(positionKey) ?? "null") as LauncherPosition | null;
     // 位置以 0~1 的比例保存，窗口缩放后仍能落在可视区内
     if (position && [position.x, position.y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1)) {
-      return { size, hidden, position, style };
+      return { size, hidden, position, style, docked };
     }
+    return { size, hidden, position: null, style, docked };
   } catch { /* 存储不可用或内容损坏时退回默认位置 */ }
-  return { size, hidden, position: null, style };
+  return { size, hidden, position: null, style, docked };
 }
 
 export function useMlinLauncherLayout(): LauncherLayout {
@@ -52,7 +58,7 @@ export function useMlinLauncherLayout(): LauncherLayout {
   useEffect(() => {
     const refresh = () => setLayout(readLayout());
     const storageChanged = (event: StorageEvent) => {
-      if (event.key === sizeKey || event.key === positionKey || event.key === hiddenKey || event.key === styleKey || event.key === botKey || event.key === null) {
+      if (event.key === sizeKey || event.key === positionKey || event.key === hiddenKey || event.key === styleKey || event.key === dockKey || event.key === botKey || event.key === null) {
         refresh();
       }
     };
@@ -76,6 +82,12 @@ export function setLauncherSize(size: number): void {
 export function saveLauncherPosition(position: LauncherPosition | null): void {
   if (position) localStorage.setItem(positionKey, JSON.stringify(position));
   else localStorage.removeItem(positionKey);
+  window.dispatchEvent(new Event(changed));
+}
+
+export function setCharacterDocked(docked: boolean): void {
+  if (docked) localStorage.removeItem(dockKey);
+  else localStorage.setItem(dockKey, "false");
   window.dispatchEvent(new Event(changed));
 }
 

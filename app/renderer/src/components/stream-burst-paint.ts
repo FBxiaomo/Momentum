@@ -1,7 +1,8 @@
 let segmenter: Intl.Segmenter | undefined;
 
 const frameMs = 1000 / 60;
-const maxWindowMs = 112;
+// Cover slower packet cadences without creating a playback queue.
+const maxWindowMs = 150;
 
 /** 适应消息抵达间隔，不让高频快照堆积成队列。 */
 export function packetWindow(previous: number, interval: number): number {
@@ -22,14 +23,24 @@ export function planProseBurst(previous: string, target: string, now: number, wi
   const n = target.length - previous.length;
   if (!previous || n < 2 || n > 256 || !target.startsWith(previous) || typeof Intl.Segmenter !== "function") return;
   const delta = target.slice(previous.length);
-  if (/[\n\r`*_[\]\\|<>#~&]/u.test(delta)) return;
+  if (/[`*_[\]\\|<>#~&]/u.test(delta)) return;
+  // Never reveal half a list marker, an indented code block or a setext heading.
+  const lineBreak = /[\r\n]/.test(delta);
+  if (lineBreak || previous.endsWith("\n")) {
+    const lines = previous.endsWith("\n") ? "\n" + delta : delta;
+    if (/[\r\n](?:[ \t+=-]|\d{1,9}[.)](?:\s|$))/.test(lines)) return;
+  }
   if (previous.includes("```") && (previous.match(/```/g)?.length ?? 0) % 2) return;
   segmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
   const boundaries: number[] = [];
   for (const { index, segment } of segmenter.segment(delta)) {
+    // Attach whitespace to the next visible character. A paragraph break on
+    // its own consumes a frame and can move the viewport before text arrives.
+    if (/^\s+$/.test(segment)) continue;
     boundaries.push(previous.length + index + segment.length);
   }
   if (boundaries.length < 2) return;
+  boundaries[boundaries.length - 1] = target.length;
   return { target, start: now, duration: Math.min(maxWindowMs, windowMs, boundaries.length * 30), boundaries };
 }
 

@@ -2,8 +2,8 @@
 export const CHAT_JUMP_HIDE_DISTANCE = 80;
 // 与 Kimi Code 的 followThreshold 一致：距底 24px 内向下滚回即恢复跟随。
 export const CHAT_FOLLOW_THRESHOLD_PX = 24;
-// 悬浮输入区上方的渐隐过渡高度；内容底部留白 = 输入区高度 + 该值。
-export const CHAT_DOCK_FADE_PX = 48;
+// 输入区占用独立布局空间；滚动区底部仅留渐隐过渡的高度。
+export const CHAT_DOCK_FADE_PX = 54;
 
 export function showTailButton(el: Pick<HTMLElement, "scrollHeight" | "clientHeight" | "scrollTop">, visible: boolean) {
   if (!(el.clientHeight > 0)) return false;
@@ -11,10 +11,6 @@ export function showTailButton(el: Pick<HTMLElement, "scrollHeight" | "clientHei
   if (gap > el.clientHeight / 2) return true;
   if (gap <= CHAT_JUMP_HIDE_DISTANCE) return false;
   return visible;
-}
-
-export function chatBottomPadding(dockHeight: number): string {
-  return `${Math.max(0, dockHeight) + CHAT_DOCK_FADE_PX}px`;
 }
 
 export interface ChatTailDriver {

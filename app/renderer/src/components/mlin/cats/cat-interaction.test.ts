@@ -94,6 +94,77 @@ it("routes main-window activity to Mlin's private task window without duplicatin
   }
 });
 
+it("keeps the floating companion context menu pet-only and toggles composer docking", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  localStorage.removeItem("momentum.mlin.launcher.dock-composer");
+  localStorage.removeItem("momentum.mlin.launcher.hide-character");
+  try {
+    await act(async () => root.render(createElement(MlinLauncher, {
+      name: "Mlin", active: false, unread: 0, onOpenInMainWindow: vi.fn(),
+    })));
+    const floating = document.querySelector<HTMLButtonElement>(".mlin-floating-companion")!;
+    expect(floating.dataset.docked).toBe("true");
+    await act(async () => floating.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    const labels = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).map(el => el.textContent);
+    expect(labels()).toHaveLength(3);
+    expect(labels().join(" ")).not.toMatch(/主窗口|独立窗口|新主会话/);
+    await act(async () => document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[0]!.click());
+    expect(localStorage.getItem("momentum.mlin.launcher.dock-composer")).toBe("false");
+    expect(document.querySelector<HTMLButtonElement>(".mlin-floating-companion")!.dataset.docked).toBeUndefined();
+    await act(async () => document.querySelector<HTMLButtonElement>(".mlin-floating-companion")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    await act(async () => document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[1]!.click());
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close"], [aria-label="关闭"]')?.click());
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    localStorage.removeItem("momentum.mlin.launcher.dock-composer");
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("restores a hidden pet from the visible sidebar button after remount, preserving its free position", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const open = vi.fn();
+  const launcher = createElement(MlinLauncher, { name: "Mlin", active: false, unread: 2, onOpenInMainWindow: open });
+  const pet = () => document.querySelector<HTMLButtonElement>(".mlin-floating-companion");
+  const restore = () => host.querySelector<HTMLButtonElement>(".mlin-restore");
+  const choose = async (index: number) => {
+    await act(async () => { pet()!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })); });
+    await act(async () => document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[index]!.click());
+  };
+  const prefix = "momentum.mlin.launcher.";
+  localStorage.setItem(prefix + "dock-composer", "false");
+  localStorage.setItem(prefix + "position", JSON.stringify({ x: .25, y: .5 }));
+  try {
+    await act(async () => root.render(launcher));
+    expect(restore()).toBeNull();
+    await choose(2);
+    expect(pet()).toBeNull();
+    expect(restore()).toBeTruthy();
+    await act(async () => root.render(null));
+    await act(async () => root.render(launcher));
+    await act(async () => restore()!.click());
+    expect(open).not.toHaveBeenCalled();
+    expect(restore()).toBeNull();
+    expect(pet()?.style.left).toBe("25%");
+    await choose(0);
+    expect(pet()?.dataset.docked).toBe("true");
+    await choose(0);
+    expect(pet()?.style.top).toBe("50%");
+  } finally {
+    await act(async () => root.unmount());
+    for (const key of ["position", "dock-composer", "hide-character"]) localStorage.removeItem(prefix + key);
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps Mai's sidebar outline independent of the selected companion and its gestures", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.body.appendChild(document.createElement("div"));
@@ -105,8 +176,10 @@ it("keeps Mai's sidebar outline independent of the selected companion and its ge
     await act(async () => button!.click());
   };
   try {
+    localStorage.removeItem("momentum.mlin.launcher.dock-composer");
+    localStorage.setItem("momentum.mlin.launcher.dock-composer", "false");
     const launcher = createElement(MlinLauncher, {
-      name: "Mlin", active: false, unread: 0, onOpenInMainWindow: open, onOpenSettings: vi.fn(), onResetPrimary: vi.fn(),
+      name: "Mlin", active: false, unread: 0, onOpenInMainWindow: open,
     });
     await act(async () => root.render(launcher));
     const icon = host.querySelector(".mlin-sidebar-pet svg")!;
@@ -158,6 +231,7 @@ it("keeps Mai's sidebar outline independent of the selected companion and its ge
   } finally {
     await act(async () => root.unmount());
     localStorage.removeItem("momentum.mlin.launcher.style");
+    localStorage.removeItem("momentum.mlin.launcher.dock-composer");
     host.remove();
     vi.unstubAllGlobals();
   }

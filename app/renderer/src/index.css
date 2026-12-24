@@ -322,7 +322,6 @@ html[data-chat-width="wide"] .main-area {
   --shadow-menu: 0 12px 40px rgba(0,0,0,0.16);
   --msg-agent-shadow: 0 1px 4px rgba(0,0,0,0.07),0 0 0 1px rgba(0,0,0,0.03);
   --color-chat-surface: #f5f5f5;
-  --chat-edge-shade: rgb(230 230 230 / 62%);
   --color-chat-text: #212121;
   /* 浅紫描边让气泡轮廓在浅色画布上保持清晰。 */
   --msg-user-bg: #eae1f5;
@@ -533,7 +532,6 @@ html[data-chat-width="wide"] .main-area {
   --shadow-menu: 0 12px 40px rgba(0,0,0,0.5);
   --msg-agent-shadow: 0 1px 4px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.04);
   --color-chat-surface: #181818;
-  --chat-edge-shade: rgb(11 11 11 / 62%);
   --color-chat-text: #ededed;
   --msg-user-bg: #2c2638;
   --msg-user-shadow: inset 0 1px 0 rgb(231 216 255 / 6%), 0 2px 8px -3px rgb(0 0 0 / 36%);
@@ -1580,67 +1578,40 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 128px; }
   transition: none;
 }
 
-/* 会话顶部与底部的渐隐遮罩（保持文字笔画清晰，向边界平滑淡出，避让右侧滚动条） */
+/* 会话上下沿只降低可见度，不模糊字形。高度与 CHAT_DOCK_FADE_PX 对齐，末行能滚出渐隐区。 */
+.chat-workspace {
+  --chat-edge-fade-size: 54px;
+  --chat-edge-fade-stops: #000 0%, rgb(0 0 0 / 95%) 12%, rgb(0 0 0 / 76%) 32%,
+    rgb(0 0 0 / 41%) 55%, rgb(0 0 0 / 12%) 79%, transparent 100%;
+}
 .chat-top-blur-mask,
-.chat-bottom-blur-mask {
+.chat-bottom-blur-mask,
+.chat-composer-dock::before {
   position: absolute;
   left: 0;
   right: 10px;
-  height: 44px;
+  height: var(--chat-edge-fade-size);
   pointer-events: none;
-  z-index: 12;
+  background: var(--color-content);
+  mask-image: linear-gradient(to top, var(--chat-edge-fade-stops));
 }
 .chat-top-blur-mask {
   top: 0;
-  background: linear-gradient(
-    to bottom,
-    var(--color-content) 0%,
-    color-mix(in oklab, var(--color-content) 86%, transparent) 24%,
-    color-mix(in oklab, var(--color-content) 48%, transparent) 58%,
-    color-mix(in oklab, var(--color-content) 14%, transparent) 84%,
-    transparent 100%
-  );
+  z-index: 12;
+  /* 复用会话原背景，保留 Mlin 伙伴身后的天空渐变，不对正文采样。 */
+  background: inherit;
+  mask-image: linear-gradient(to bottom, var(--chat-edge-fade-stops));
 }
-.chat-bottom-blur-mask {
-  bottom: 100%;
-  /* 低于输入框容器（z-10），让输入框上沿的微光平滑融入背景 */
-  z-index: 1;
-  background: linear-gradient(
-    to top,
-    var(--color-content) 0%,
-    color-mix(in oklab, var(--color-content) 86%, transparent) 24%,
-    color-mix(in oklab, var(--color-content) 48%, transparent) 58%,
-    color-mix(in oklab, var(--color-content) 14%, transparent) 84%,
-    transparent 100%
-  );
-}
-/* 底部悬浮输入区（对齐 Kimi Code chat-dock）：绝对定位在会话滚动区底部，
-   上方 48px 渐隐过渡到底色，容器本身不拦截指针，输入卡片与回底气泡各自可交互。 */
+.chat-bottom-blur-mask { bottom: 100%; z-index: 1; }
+.chat-workspace[data-squad-chat] > .chat-messages { padding-bottom: var(--chat-edge-fade-size); }
+/* 输入区真实占位，渐隐只向上延伸，不占用末张卡片或输入控件的位置。 */
 .chat-composer-dock {
-  position: absolute;
-  inset: auto 0 0;
+  position: relative;
+  flex-shrink: 0;
   z-index: 10;
   pointer-events: none;
 }
-.chat-composer-dock::before {
-  --dock-fade: 48px;
-  --dock-veil: 72px;
-  content: "";
-  position: absolute;
-  top: calc(-1 * var(--dock-fade));
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--color-content) 0%, transparent),
-    color-mix(in srgb, var(--color-content) 30%, transparent) 21px,
-    color-mix(in srgb, var(--color-content) 70%, transparent) 45px,
-    var(--color-content) var(--dock-veil)
-  );
-}
+.chat-composer-dock::before { content: ""; bottom: 100%; }
 .chat-composer-dock > * { pointer-events: auto; }
 
 /* ── DSH 风格右侧条形历史输入导航（QuestionHistory）── */
@@ -1680,43 +1651,6 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 128px; }
 .chat-workspace[data-mlin-chat] {
   & > .chat-messages { isolation: isolate; }
   & > .chat-top-blur-mask { z-index: 3; }
-}
-:is(.project-chat-column[data-project-tools] .chat-workspace, .chat-workspace[data-mlin-chat], .chat-workspace[data-squad-chat]) {
-  & > .chat-top-blur-mask {
-    right: 0;
-    height: calc(var(--workspace-toolbar-height) + var(--s8));
-    /* 明暗独立于模糊半径，渐变尾部放缓，避免出现横向色带。 */
-    background: linear-gradient(to bottom,
-      var(--chat-edge-shade),
-      color-mix(in srgb, var(--chat-edge-shade) 66%, transparent) 28%,
-      color-mix(in srgb, var(--chat-edge-shade) 23%, transparent) 60%,
-      color-mix(in srgb, var(--chat-edge-shade) 4%, transparent) 84%,
-      transparent);
-  }
-  /* 两层分别采样正文，较大的模糊半径只覆盖顶边，下面逐渐还原字形。 */
-  & > .chat-top-blur-mask::before,
-  & > .chat-top-blur-mask::after {
-    content: "";
-    position: absolute;
-    inset: 0 8px 0 0; /* 渐暗铺满，模糊避开滚动条 */
-  }
-  & > .chat-top-blur-mask::before {
-    backdrop-filter: blur(3px);
-    mask-image: linear-gradient(to bottom,
-      black, rgb(0 0 0 / 94%) 21%, rgb(0 0 0 / 68%) 40%,
-      rgb(0 0 0 / 32%) 58%, rgb(0 0 0 / 9%) 76%, rgb(0 0 0 / 2%) 90%, transparent);
-  }
-  & > .chat-top-blur-mask::after {
-    height: 72%;
-    backdrop-filter: blur(12px);
-    mask-image: linear-gradient(to bottom,
-      black, rgb(0 0 0 / 90%) 18%, rgb(0 0 0 / 55%) 40%,
-      rgb(0 0 0 / 21%) 61%, rgb(0 0 0 / 4%) 82%, transparent);
-  }
-  @media (prefers-reduced-transparency: reduce) {
-    & > .chat-top-blur-mask::before { backdrop-filter: none; background: var(--color-content); }
-    & > .chat-top-blur-mask::after { content: none; }
-  }
 }
 .qh-rail .qh-rail-search[hidden] { display: none; }
 .qh-rail {
@@ -1892,49 +1826,6 @@ html[data-platform="win32"] .tabbar-v3 { padding-right: 128px; }
      +10px: 卡片视觉上移(原 --s4=16px);ChatPanel 的 FLIP 落点改为动态读实际值,不再硬编码 16px */
   position: relative; flex-shrink: 0;
   margin: 0 var(--chat-content-inset-right) calc(var(--s4) + 10px) var(--chat-content-inset);
-}
-/* The only moving layer is a narrow strip along the top edge. No border or focus ring. */
-.composer-glow {
-  position: absolute;
-  pointer-events: none;
-  inset: 0 0 auto;
-  margin-inline: auto;
-  width: min(52%, 360px);
-  height: 1px;
-  opacity: 0;
-  transition: opacity var(--md-spring-effects-default-dur) var(--md-spring-effects-default);
-}
-.composer-glow[data-active="true"] { opacity: 1; }
-.composer-glow::before, .composer-glow::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent, var(--mom-brand-violet) 38%,
-    color-mix(in srgb, var(--mom-brand-violet) 30%, var(--mom-brand-rose)) 64%, transparent);
-}
-.composer-glow::before { opacity: .55; }
-.composer-glow::after {
-  inset-block: -2px;
-  filter: blur(5px);
-  opacity: .18;
-}
-@media (prefers-reduced-motion: no-preference) {
-  /* A bright highlight flows across the full 1px line, keeping both tips and the halo still. */
-  .composer-glow::before {
-    opacity: 1;
-    mask-image: linear-gradient(90deg, rgb(0 0 0 / 22%) 41%, #fff 50%, rgb(0 0 0 / 22%) 59%);
-    mask-size: 200% 100%;
-    mask-repeat: no-repeat;
-    animation: composer-flow 2.2s linear infinite paused; /* motion-allow: continuous flowing light */
-  }
-  .composer-glow[data-active="true"]::before { animation-play-state: running; }
-  @keyframes composer-flow {
-    from { mask-position: 100% 0; }
-    to { mask-position: 0% 0; }
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .composer-glow { transition: none; }
 }
 .input-top { display: flex; flex-direction: column; }
 .input-top-attaches { padding: var(--s3) var(--s4) 0; }
@@ -3174,11 +3065,11 @@ select.input {
 }
 
 /* Momentum「B · 切隙」品牌色思考动效（柔雾红紫 + 顺势停靠 54% + 无感退火回纯色） */
-.momentum-mark, .composer-glow, .send-btn {
+.momentum-mark, .send-btn {
   --mom-brand-violet: #7e5bef;
   --mom-brand-rose: #df5a74;
 }
-[data-theme="dark"] :is(.momentum-mark, .composer-glow, .send-btn) {
+[data-theme="dark"] :is(.momentum-mark, .send-btn) {
   --mom-brand-violet: #a78bfa;
   --mom-brand-rose: #f472b6;
 }
@@ -3874,17 +3765,12 @@ body:has(:is([class*="z-dialog"], [class*="z-modal"]):not([class*="pointer-event
   backdrop-filter: none;
   will-change: auto;
 }
-:root[data-perf-tier="lite"] .chat-top-blur-mask::before {
-  backdrop-filter: none;
-  background: var(--color-content);
-}
 :root[data-perf-tier="lite"] .momentum-hero-ambient--violet,
 :root[data-perf-tier="lite"] .momentum-hero-ambient--rose,
 :root[data-perf-tier="lite"] .momentum-hero-bloom,
 :root[data-perf-tier="lite"] .momentum-hero-orbit,
 :root[data-perf-tier="lite"] .splash-glow::before,
 :root[data-perf-tier="lite"] .status-glyph-shimmer,
-:root[data-perf-tier="lite"] .composer-glow::before,
 :root[data-perf-tier="lite"] .effort-slider-max-ring,
 :root[data-perf-tier="lite"] .new-msg-bubble-wave,
 :root[data-perf-tier="lite"] .environment-progress::after,

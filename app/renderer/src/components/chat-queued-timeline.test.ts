@@ -12,7 +12,7 @@ import { ToastHost } from "./ui/Toast";
 
 
 
-it.each(["queue", "continue", "switch settled", "cross provider", "late run events", "resume tool", "resume in background", "stop before dispatch", "resume task", "new message", "switch tabs", "reload", "restart", "switch failure", "task checkpoint"] as const)(
+it.each(["queue", "continue", "switch settled", "cross provider", "late run events", "resume tool", "resume in background", "stop before dispatch", "resume task", "new message", "switch tabs", "reload", "restart", "switch failure", "task checkpoint", "draft model switch"] as const)(
   "keeps the chat timeline consistent on %s", async scenario => {
   const sessionId = "queued-timeline-session";
   const chatId = "queued-timeline-chat";
@@ -48,7 +48,7 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
   const crossProvider = scenario === "cross provider";
   const targetProvider = crossProvider ? "other" : "provider";
   const settled = scenario === "switch settled" || crossProvider || scenario === "late run events";
-  const initialSend = scenario === "continue" || scenario === "restart" || settled;
+  const initialSend = scenario === "continue" || scenario === "restart" || scenario === "draft model switch" || settled;
   const initialEntry = { type: "user", uuid: "first", message: { content: "Initial prompt", timestamp: baseTime + 1 } };
   let restartHistory: Array<{ type: string; uuid?: string; message: unknown; hidden?: boolean }> | undefined;
   let modelChanged!: (event: { sessionId: string; provider: string; model: string }) => void;
@@ -136,6 +136,26 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
   try {
     await act(async () => root.render(createElement(Fragment, null,
       createElement(ChatPanel, { projectPath: "D:\\example", projectId: "example", sessionId }), createElement(ToastHost))));
+    if (scenario === "draft model switch") {
+      let confirm!: () => void;
+      setModel.mockImplementationOnce(() => new Promise<void>(resolve => { confirm = resolve; }));
+      await type("Send this draft");
+      for (const model of ["Model A", "Model B"]) {
+        await click(".model-thinking-trigger");
+        await click(`[role="option"][title="${model}"]`);
+        expect(document.activeElement).toBe(host.querySelector("textarea.chat-input"));
+        expect(document.querySelector(".model-thinking-popover")).toBeNull();
+      }
+      await act(async () => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+      expect(sendMessage).not.toHaveBeenCalled();
+      await act(async () => confirm());
+      expect(sendMessage).toHaveBeenCalledOnce();
+      expect(sendMessage.mock.calls[0]?.[1]).toBe("Send this draft");
+      expect(sendMessage.mock.calls[0]?.[2]).toMatchObject({ model: "b", provider: "provider" });
+      return;
+    }
     if (initialSend) {
       await type("Initial prompt");
       await click(".composer-send-group .send-btn");
@@ -378,15 +398,16 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
         const step = modelStep()!;
         expect(host.querySelectorAll(".execution-model-change")).toHaveLength(1);
         expect(step.textContent).toBe("切换模型：Model A (中) → Model B (高)");
-        expect(step.closest(".execution-process-viewport")).toBeTruthy();
+        expect(step.closest(".execution-process")).toBeTruthy();
         expect(step.querySelector("button, details")).toBeNull();
         expect(host.querySelector("[data-model-switch-notice]")).toBeNull();
         return step;
       };
       if (withSteps) {
-        const beforeResponse = checkStep();
+        expect(modelStep()).toBeNull();
         await click('.execution-live-process button[aria-expanded="false"]');
-        expect(beforeResponse.closest(".execution-process-viewport")?.hasAttribute("hidden")).toBe(false);
+        const beforeResponse = checkStep();
+        expect(beforeResponse.closest(".execution-live-groups")).toBeTruthy();
         await act(async () => {
           emit({ type: "message", timestamp: baseTime + 3, stopReason: "toolUse",
             blocks: [{ type: "thinking", thinking: "After continue" }, { type: "tool_use", id: "todo2", name: "todo_write", input: {} }] });

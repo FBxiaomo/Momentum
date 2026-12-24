@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {chatBottomPadding,CHAT_DOCK_FADE_PX,CHAT_FOLLOW_THRESHOLD_PX,createChatTailMotion,showTailButton} from "./chat-tail-motion";
+import {CHAT_DOCK_FADE_PX,CHAT_FOLLOW_THRESHOLD_PX,createChatTailMotion,showTailButton} from "./chat-tail-motion";
 
 describe("return to latest button (Kimi Code hysteresis)", () => {
   const viewport = { clientHeight: 600, scrollHeight: 1600, scrollTop: 1000 };
@@ -22,12 +22,9 @@ describe("return to latest button (Kimi Code hysteresis)", () => {
   });
 });
 
-describe("bottom spacing for the floating composer dock", () => {
-  it("adds the 48px fade to the measured dock height", () => {
-    expect(CHAT_DOCK_FADE_PX).toBe(48);
-    expect(chatBottomPadding(0)).toBe("48px");
-    expect(chatBottomPadding(132)).toBe("180px");
-    expect(chatBottomPadding(-10)).toBe("48px");
+describe("bottom fade spacing for the in-flow composer", () => {
+  it("reserves only the 54px visual fade", () => {
+    expect(CHAT_DOCK_FADE_PX).toBe(54);
   });
   it("uses Kimi Code's 24px follow threshold", () => {
     expect(CHAT_FOLLOW_THRESHOLD_PX).toBe(24);

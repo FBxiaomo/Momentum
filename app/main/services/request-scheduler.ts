@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { RecoveryReason, RequestPolicy } from "../../shared/request-policy";
 import type { TurnMetrics } from "./performance-metrics";
-import type { Api, Model } from "@earendil-works/pi-ai";
 
 export interface RecoveryUpdate {
   attempt: number;
@@ -16,7 +15,6 @@ export const requestScope = new AsyncLocalStorage<{
   priority: number;
   subagent?: boolean;
   metrics?: TurnMetrics;
-  routedModel?: Pick<Model<Api>, "contextWindow" | "inputLimits">;
   signal?: AbortSignal;
   onRetry?: () => void;
   // Only a foreground chat with a Stop button may outlive the provider retry budget during an outage.
@@ -80,6 +78,31 @@ export class ProviderQueue {
   private active = 0;
   private activeLow = 0;
   private waiting = new Set<Ticket>();
+  // Capacity changes are events, not a 100 ms polling clock. A version also
+  // covers synchronous changes inside an observer before it subscribes.
+  private revision = 0;
+  private listeners = new Set<() => void>();
+
+  private changed() {
+    this.revision++;
+    for (const wake of this.listeners) wake();
+  }
+
+  private waitForChange(revision: number, ms: number, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    if (revision !== this.revision) return Promise.resolve();
+    return new Promise(resolve => {
+      const wake = () => {
+        clearTimeout(timer);
+        this.listeners.delete(wake);
+        signal.removeEventListener("abort", wake);
+        resolve(); // Re-enter through the normal abort, deadline and admission checks.
+      };
+      const timer = setTimeout(wake, ms);
+      this.listeners.add(wake);
+      signal.addEventListener("abort", wake, { once: true });
+    });
+  }
   private starts: number[] = [];
   private accountCooldown = 0;
   private account = newHealth();
@@ -138,6 +161,7 @@ export class ProviderQueue {
     try {
       for (;;) {
         signal.throwIfAborted();
+        const revision = this.revision;
         const now = Date.now();
         const state = this.state(modelKey);
         const ready = this.readyAt(policy, now, state);
@@ -163,17 +187,24 @@ export class ProviderQueue {
           if (lowPriority) this.activeLow++;
           if (probing) state.probe = true;
           if (policy.smart) state.next = now + state.pacing;
+          let released = false;
           return () => {
+            if (released) return;
+            released = true;
             this.active--;
             if (lowPriority) this.activeLow--;
             if (probing) state.probe = false;
+            this.changed();
           };
         }
         if (now >= deadline) throw new Error("本地排队超时，尚未发送请求");
         waiting(Math.max(0, ready - now), ready > now ? "cooldown" : "queue");
-        await pause(Math.min(deadline - now, ready > now ? Math.min(ready - now, 500) : 100), signal);
+        // The 1s heartbeat updates recovery/countdown UI only; real slot changes
+        // wake waiters immediately. Honour cooldown and deadline exactly.
+        await this.waitForChange(revision,
+          Math.min(deadline - now, ready > now ? ready - now : Infinity, 1000), signal);
       }
-    } finally { this.waiting.delete(ticket); }
+    } finally { this.waiting.delete(ticket); this.changed(); }
   }
 
   record(policy: RequestPolicy, outcome: Outcome, serverDelay = 0, modelKey = "", scope: FailureScope = "account") {
@@ -183,6 +214,8 @@ export class ProviderQueue {
       if (scope === "account") this.accountCooldown = Math.max(this.accountCooldown, now + serverDelay);
       else state.cooldown = Math.max(state.cooldown, now + serverDelay);
     }
+    // A record may also adjust capacity without a release (including probes).
+    this.changed();
     if (!policy.smart || outcome === "neutral") return;
     if (outcome === "ok") {
       if (state.openUntil > now) return;

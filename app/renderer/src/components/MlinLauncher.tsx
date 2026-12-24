@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { uiText, appText, useUiLocale } from "../lib/i18n";
+import { appText, uiText, useUiLocale } from "../lib/i18n";
 import { ContextMenu, type ContextMenuData } from "./ContextMenu";
 import { MlinAvatar } from "./MlinAvatar";
 import { MAI_OUTLINE } from "./mlin/cats/art/mai";
 import { useMlinLauncherDrag } from "./useMlinLauncherDrag";
-import { setCharacterHidden, useMlinLauncherLayout } from "../stores/mlin-launcher-layout";
+import { setCharacterDocked, setCharacterHidden, useMlinLauncherLayout } from "../stores/mlin-launcher-layout";
 import { toast } from "./ui/Toast";
-import { companionGestures, gestureDuration, type PetGesture } from "./mlin/cats/cat-state";
+import { companionGestures, gestureDuration, isDog, type PetGesture } from "./mlin/cats/cat-state";
+import { MlinAppearanceModal } from "./mlin/MlinAppearanceModal";
+import { SeasonalDockOverlay } from "./mlin/seasonal/scenes/SeasonalDockOverlay";
 import "./mlin.css";
 
 interface MlinLauncherProps {
@@ -18,15 +20,15 @@ interface MlinLauncherProps {
   /** 未读消息数（0 不显示徽标） */
   unread: number;
   onOpenInMainWindow: () => void;
-  onOpenSettings: () => void;
-  onResetPrimary: () => void;
+  onOpenSettings?: () => void;
+  onResetPrimary?: () => void;
 }
 
 /**
- * Mlin 入口：侧栏三行动作中的一行 + 可拖拽的悬浮伙伴。
+ * Mlin 入口：侧栏三行动作中的一行 + 悬浮伙伴。
  *
- * 头像、未读徽标、悬浮伙伴位置/显隐持久化、
- * 右键菜单（设置 / 新建主会话 / 隐藏伙伴）。悬浮伙伴挂在 body 上（不随侧栏滚动与折叠消失）。
+ * 悬浮伙伴默认停靠在会话输入框上沿；切到自由位置后可拖动并持久化。
+ * 右键菜单只保留形象本身的操作（位置切换、形象设置、显隐）。
  */
 export function MlinLauncher({
   name,
@@ -39,11 +41,15 @@ export function MlinLauncher({
   useUiLocale();
   const layout = useMlinLauncherLayout();
   const [contextMenu, setContextMenu] = useState<ContextMenuData | null>(null);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const launcher = useRef<HTMLButtonElement>(null);
-  const floating = useRef<HTMLButtonElement>(null);
+  const companionRef = useRef<HTMLButtonElement>(null);
+  const [companionHovered, setCompanionHovered] = useState(false);
+  const [companionFocused, setCompanionFocused] = useState(false);
+  const visible = !layout.hidden && !active;
   const drag = useMlinLauncherDrag(
     layout.position,
-    !layout.hidden && !active,
+    visible && !layout.docked,
     () => toast(uiText("ui.Mlin.layoutSaveFailed")),
   );
 
@@ -66,33 +72,55 @@ export function MlinLauncher({
   const rowLabel = unread > 0 ? `${name} · ${uiText("ui.Mlin.unread", { v0: unread })}` : name;
 
   const floatingBadge = unread > 0 ? (
-    <svg className="mlin-floating-unread" viewBox="0 0 32 32" aria-hidden="true">
-      <circle cx="16" cy="14" r="13" />
-      <path d="M11 23h10l-4.3 6a.85.85 0 0 1-1.4 0z" />
-      <text x="16" y="14" textAnchor="middle" dominantBaseline="central">{unreadLabel}</text>
-    </svg>
+    <span
+      className="mlin-floating-unread"
+      title={rowLabel}
+      onPointerDown={e => e.stopPropagation()}
+      onClick={e => {
+        e.stopPropagation();
+        onOpenInMainWindow();
+      }}
+    >
+      {unreadLabel}
+    </span>
   ) : null;
 
-  const report = useCallback((error: unknown) => {
-    toast(appText(error instanceof Error ? error.message : String(error)));
+  const restore = useCallback(() => {
+    try {
+      setCharacterHidden(false);
+      launcher.current?.focus({ preventScroll: true });
+    } catch { toast(uiText("ui.Mlin.layoutSaveFailed")); }
   }, []);
 
-  const openChat = useCallback(() => {
-    void window.electronAPI?.window?.openMlin?.().catch(report);
-  }, [report]);
-
   const showMenu = useCallback((
-    button: HTMLButtonElement | null,
     x: number,
     y: number,
+    pet: boolean,
   ) => {
-    const items: ContextMenuData["items"] = [
-      { label: uiText("ui.Mlin.openInMainWindow"), onClick: onOpenInMainWindow },
-      { label: uiText("ui.Mlin.openStandalone"), onClick: openChat },
-      { label: uiText("ui.Mlin.settingsTitle"), onClick: onOpenSettings },
-      { label: uiText("ui.Mlin.newPrimary"), onClick: onResetPrimary },
-    ];
-    if (button === floating.current) {
+    const items: ContextMenuData["items"] = [];
+    if (pet && !layout.hidden) {
+      items.push({
+        label: layout.docked ? uiText("ui.Mlin.undockFromComposer") : uiText("ui.Mlin.dockToComposer"),
+        onClick: () => {
+          try { setCharacterDocked(!layout.docked); }
+          catch { toast(uiText("ui.Mlin.layoutSaveFailed")); }
+        },
+      });
+    } else if (!pet) {
+      items.push({ label: uiText("ui.Mlin.openStandalone"), onClick: () => {
+        void window.electronAPI?.window?.openMlin?.().catch(error => toast(appText(error instanceof Error ? error.message : String(error))));
+      } });
+      if (onOpenSettings) items.push({ label: uiText("ui.Mlin.settingsTitle"), onClick: onOpenSettings });
+      if (onResetPrimary) items.push({ label: uiText("ui.Mlin.newPrimary"), onClick: onResetPrimary });
+    }
+    if (layout.hidden) {
+      items.push({
+        label: uiText("ui.Mlin.showCompanion"),
+        onClick: restore,
+      });
+    }
+    if (pet) items.push({ label: uiText("ui.Mlin.petSettings"), onClick: () => setAppearanceOpen(true) });
+    if (pet && !layout.hidden) {
       items.push({
         label: uiText("ui.Mlin.hideCompanion"),
         onClick: () => {
@@ -106,25 +134,29 @@ export function MlinLauncher({
       });
     }
     setContextMenu({ x, y, items });
-  }, [onOpenInMainWindow, openChat, onOpenSettings, onResetPrimary]);
+  }, [layout.docked, layout.hidden, onOpenSettings, onResetPrimary, restore]);
 
-  function onContextMenu(event: MouseEvent<HTMLButtonElement>) {
+  function onContextMenu(event: MouseEvent<HTMLButtonElement>, pet: boolean) {
     event.preventDefault();
-    showMenu(event.currentTarget, event.clientX, event.clientY);
+    showMenu(event.clientX, event.clientY, pet);
   }
 
-  function onContextKey(event: KeyboardEvent<HTMLButtonElement>) {
+  function onContextKey(event: KeyboardEvent<HTMLButtonElement>, pet: boolean) {
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       event.preventDefault();
-      showMenu(event.currentTarget, 0, 0);
+      const rect = event.currentTarget.getBoundingClientRect();
+      showMenu(rect.left, rect.bottom, pet);
     }
   }
+
+  const hint = layout.docked ? "ui.Mlin.dockedHint" : "ui.Mlin.floatingHint";
 
   return (
     <>
       <div className="sb-action mlin-launcher" data-active={active || undefined}>
         <button type="button" className="sb-action-icon mlin-sidebar-pet" aria-label={touchMai}
-          title={touchMai} onClick={() => setWink(n => n + 1)} onContextMenu={onContextMenu} onKeyDown={onContextKey}>
+          title={touchMai} onClick={() => setWink(n => n + 1)}
+          onContextMenu={e => onContextMenu(e, true)} onKeyDown={e => onContextKey(e, true)}>
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 256 256" fill="none" stroke="currentColor" strokeWidth="16" strokeLinecap="round" strokeLinejoin="round">
             <path d={MAI_OUTLINE} />
             <g fill="currentColor" stroke="none">
@@ -143,30 +175,43 @@ export function MlinLauncher({
           title={uiText("ui.Mlin.launcherHint", { v0: name })}
           aria-haspopup="menu"
           onClick={onOpenInMainWindow}
-          onContextMenu={onContextMenu}
-          onKeyDown={onContextKey}
+          onContextMenu={e => onContextMenu(e, false)}
+          onKeyDown={e => onContextKey(e, false)}
         >
           <span className="sb-action-label">{name}</span>
           {unread > 0 && <span className="mlin-unread" aria-hidden="true">{unreadLabel}</span>}
         </button>
+        {layout.hidden && (
+          <button type="button" className="mlin-restore" onClick={restore}
+            title={uiText("ui.Mlin.showCompanion")}>
+            {uiText("ui.Mlin.restorePet")}
+          </button>
+        )}
       </div>
 
-      {!layout.hidden && !active && createPortal(
+      {visible && createPortal(
         <div className="mlin-dock" ref={drag.area}>
           <button
-            ref={floating}
+            ref={companionRef}
             type="button"
             className="mlin-floating-companion"
-            style={drag.style}
-            data-dragging={drag.dragging || undefined}
-            data-settling={drag.settling || undefined}
-            {...drag.handlers}
-            aria-label={uiText("ui.Mlin.floatingHint", { v0: rowLabel })}
-            title={uiText("ui.Mlin.floatingHint", { v0: name })}
+            style={layout.docked ? undefined : drag.style}
+            data-docked={layout.docked || undefined}
+            data-dog={isDog(layout.style) || undefined}
+            data-dragging={(!layout.docked && drag.dragging) || undefined}
+            data-settling={(!layout.docked && drag.settling) || undefined}
+            {...(layout.docked ? {} : drag.handlers)}
+            aria-label={uiText(hint, { v0: rowLabel })}
+            title={uiText(hint, { v0: name })}
+            data-paused={!!contextMenu || appearanceOpen || !!interaction || undefined}
             aria-haspopup="menu"
             onClick={interact}
-            onContextMenu={onContextMenu}
-            onKeyDown={onContextKey}
+            onPointerEnter={() => setCompanionHovered(true)}
+            onPointerLeave={() => setCompanionHovered(false)}
+            onFocus={() => setCompanionFocused(true)}
+            onBlur={() => setCompanionFocused(false)}
+            onContextMenu={e => onContextMenu(e, true)}
+            onKeyDown={e => onContextKey(e, true)}
           >
             <MlinAvatar
               size={layout.size}
@@ -180,7 +225,18 @@ export function MlinLauncher({
         document.body,
       )}
 
-      <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
+      {contextMenu && createPortal(
+        <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />,
+        document.body,
+      )}
+      <SeasonalDockOverlay
+        active={visible && layout.docked}
+        paused={!!contextMenu || appearanceOpen || !!interaction || companionHovered || companionFocused}
+        companionSize={layout.size}
+        companionStyle={layout.style}
+        companionRef={companionRef}
+      />
+      <MlinAppearanceModal open={appearanceOpen} onClose={() => setAppearanceOpen(false)} />
     </>
   );
 }

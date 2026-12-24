@@ -7,7 +7,6 @@ import { randomUUID } from "node:crypto";
 import { BrowserWindow } from "electron";
 import type { UserMessage } from "@earendil-works/pi-ai";
 import type { SessionMessageEntry } from "@earendil-works/pi-coding-agent";
-import { AUTO_MODEL_ID } from "../../shared/native-ai";
 import {
   systemMessage,
   SYSTEM_MESSAGE_LABELS,
@@ -25,7 +24,7 @@ import { creationSessionReady, finishCreationOwnership, releaseCreationOwnership
 import { resolvePerformanceProfile } from "../../shared/performance-profile";
 import { waitForAbortSettlement, settleSessionIdle } from "./abort-settlement";
 import { getNativeConfig } from "./native-config";
-import { createPiSession, resumePiSession, listPiSessions, disposePiSession, steerWithReceipt } from "./pi-session";
+import { createPiSession, resumePiSession, findPiSessionFile, disposePiSession, steerWithReceipt } from "./pi-session";
 import { createWithPermissionGate, withSessionCreationLock } from "./session-permission-gate";
 import { waitForSessionPermissionTransition } from "./session-permission-transition";
 import { syncPermissionTools, toolAvailable } from "./permission/tool-availability";
@@ -819,17 +818,16 @@ export class AgentService {
         const createSessionWithMode = async (modeForCreation: string | undefined): Promise<AgentSession> => {
           this.assertAcceptingWork();
           if (resumeSessionId) {
-            const sessions = await listPiSessions(resolvedPath);
+            const sessionFile = await findPiSessionFile(resolvedPath, resumeSessionId);
             this.assertAcceptingWork();
-            const info = sessions.find((s) => s.id === resumeSessionId);
-            if (info) {
+            if (sessionFile) {
               return resumePiSession({
                 cwd: resolvedPath,
                 agentDir: this.getAgentDir(),
                 model: piModel ?? undefined,
                 thinkingLevel: thinkingLevel as Parameters<typeof resumePiSession>[0]["thinkingLevel"],
                 store: this.store,
-                resumeSessionFile: info.path,
+                resumeSessionFile: sessionFile,
                 systemPrompt: this.buildSystemPrompt(resolvedPath),
                 getMemoryReference: prompt => this.memory.reference(this.memoryContext(resumeSessionId, resolvedPath), prompt),
                 deliveryMode: "conversation",
@@ -851,7 +849,7 @@ export class AgentService {
               });
             }
             if (systemPayload?.customType === continuation.customType) throw new Error("找不到要接续的会话");
-            console.warn(`[agent] resume NOT found: ${resumeSessionId} (共 ${sessions.length} 个会话)——将新建会话`);
+            console.warn(`[agent] resume NOT found: ${resumeSessionId}——将新建会话`);
           }
           return createPiSession({
             cwd: resolvedPath,
@@ -1067,10 +1065,6 @@ export class AgentService {
     const chat = this.findActiveChat(sessionId);
     if (chat) events.push(...(this.streamBuffer.get(chat.chatId) ?? []));
     return events;
-  }
-
-  hasActiveAutomaticRun(): boolean {
-    return [...this.activeChats.values()].some(chat => chat.session?.model?.api === "pi-virtual" && chat.session.model.id === AUTO_MODEL_ID && this.activePromptSessions.has(chat.sessionId));
   }
 
   async refreshActiveSessionsModel(): Promise<void> {
@@ -1598,10 +1592,9 @@ export class AgentService {
   }
 
   private async activateSessionInner(sessionId: string, projectPath: string): Promise<string | null> {
-    const sessions = await listPiSessions(projectPath);
+    const sessionFile = await findPiSessionFile(projectPath, sessionId);
     this.assertAcceptingWork();
-    const info = sessions.find((s) => s.id === sessionId);
-    if (!info) {
+    if (!sessionFile) {
       console.warn(`[agent] 按需激活失败:未找到会话 ${sessionId}（${projectPath}）`);
       return null;
     }
@@ -1615,7 +1608,7 @@ export class AgentService {
       agentDir: this.getAgentDir(),
       model: piModel ?? undefined,
       store: this.store,
-      resumeSessionFile: info.path,
+      resumeSessionFile: sessionFile,
       deliveryMode: "conversation",
       permissionMode: "standard",
       onExtensionError: (error) => broadcast("pi-extension:error", error),

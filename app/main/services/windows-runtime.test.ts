@@ -3,7 +3,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import source from "../../shared/windows-runtime.json";
-import { WindowsRuntimeService, windowsRuntimeEnvironment } from "./windows-runtime";
+import { WindowsRuntimeService, windowsRuntimeEnvironment, probeSystemGit } from "./windows-runtime";
 vi.mock("electron", () => ({ app: { isPackaged: false } }));
 let root: string;
 let service: WindowsRuntimeService;
@@ -53,6 +53,26 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const oldRuntime = () => { const paths = service.paths(); fs.mkdirSync(paths.root, { recursive: true }); fs.writeFileSync(path.join(paths.root, "old-copy"), "preserve"); return paths; };
 const assertNoStage = () => expect(fs.readdirSync(path.join(root, "owned/git")).some(name => name.includes(".staging-"))).toBe(false);
+
+describe.runIf(process.platform === "win32")("Lite system Git", () => {
+  it("finds a custom Git cmd directory without Bash on PATH and rejects a broken shell", async () => {
+    const paths = await service.ensure();
+    const env = { Path: `;"${path.dirname(paths.git)}";` };
+    run.mockClear();
+    expect(await probeSystemGit(env, run)).toMatchObject({ status: "ready", paths });
+    expect(run.mock.calls.map(call => call[0])).toEqual([paths.git, paths.bash]);
+    failBash = true;
+    expect((await probeSystemGit(env, run)).status).toBe("broken");
+    fs.unlinkSync(paths.bash);
+    expect((await probeSystemGit(env, run)).status).toBe("missing");
+  });
+
+  it.runIf(process.env.MOMENTUM_TEST_SYSTEM_GIT === "1")("executes the local Git and Bash checks", async () => {
+    const result = await probeSystemGit(process.env);
+    console.info(result);
+    expect(result.status).toBe("ready");
+  });
+});
 
 describe("bundled Windows runtime lifecycle", () => {
   it("publishes the same verified tree after a transient Windows rename error", async () => {

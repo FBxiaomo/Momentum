@@ -34,6 +34,7 @@ import type { HumanAction } from "./background-shell/human-action";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
 import { getSettingsManager, getModelRuntime } from "./pi-init";
+import { findListedSessionFile } from "./session-file-lookup";
 import { readSessionTodos } from "./session-todos";
 import { appendLiveSessionTodos, AUTO_COMPACTION_FOCUS } from "./compaction-handoff";
 import { Store } from "./store";
@@ -48,13 +49,11 @@ import { elapsed } from "./performance-metrics";
 import { bindPermissionTools, syncPermissionTools } from "./permission/tool-availability";
 import { createMcpSessionExtensions, disposeMcpSession } from "./mcp-runtime";
 import { safeProjectDesignSection } from "./project-design";
-import { trackRoutingSession } from "./auto-model-routing";
 import { loadProjectRuleFiles, completeForcedPrompt, ruleLoadingDiagnostic, withAgentDeliveryRules } from "./agent-context-rules";
 import type { AgentDeliveryMode } from "./agent-context-rules";
 import { startWindowsSessionPrewarm, stopWindowsSessionPrewarm } from "./sandbox/windows-session-prewarm";
 import { abandonWindowsDraftPrewarm, adoptWindowsDraftPrewarm, commitWindowsDraftPrewarm } from "./sandbox/windows-draft-prewarm";
 
-const routingReleases = new WeakMap<AgentSession, () => void>();
 const observedSteering = new WeakSet<AgentSession["agent"]>();
 const steeringReceipt = new AsyncLocalStorage<{
   agent: AgentSession["agent"];
@@ -374,8 +373,7 @@ async function buildSession(
     try {
       const context = transformContext ? await transformContext(messages, signal) : messages;
       const model = session.model;
-      const limits = model?.api === "pi-virtual" ? requestScope.getStore()?.routedModel ?? model : model;
-      const projection = projectModelContext(context, limits, sdk.estimateTokens);
+      const projection = projectModelContext(context, model, sdk.estimateTokens);
       if (metrics) metrics.projection = projection.stats;
       return projection.messages;
     } finally {
@@ -383,7 +381,6 @@ async function buildSession(
     }
   };
   if (opts.canUseTool) bindPermissionTools(session, liveMode);
-  routingReleases.set(session, trackRoutingSession(modelRuntime, session));
   // reload 期间切档的兜底：工厂已在 reload 中执行（单个 await 内无法抢占），但不再把
   // 扩展事件与 UI 绑定进会话；调用方（agent-service 的创建门禁）会弃用此会话按收紧后的模式重建。
   try {
@@ -442,6 +439,12 @@ async function buildSessionWithDraft(opts: PiSessionOptions, sessionManager: Ses
 }
 
 
+export async function findPiSessionFile(cwd: string, id: string) {
+  const SM = await ensureSessionManagerClass();
+  const dir = getPiSessionDir(cwd);
+  return findListedSessionFile(dir, cwd, id, () => SM.list(cwd, dir));
+}
+
 export async function listPiSessions(cwd: string) {
   const SM = await ensureSessionManagerClass();
   const sessionDir = getPiSessionDir(cwd);
@@ -474,8 +477,6 @@ export function disposePiSession(session: AgentSession): Promise<void> {
       console.error("[pi-extension] session_shutdown failed:", error);
     } finally {
       if (timeout) clearTimeout(timeout);
-      routingReleases.get(session)?.();
-      routingReleases.delete(session);
       session.dispose();
     }
   })();

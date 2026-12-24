@@ -48,9 +48,13 @@ html[data-labs-new-ui="true"] .composer-attachment::after {
   box-shadow: var(--labs-hairline);
 }
 
-/* 底部头像旁的状态词：动作发生时直接显示动作短句（界面字体），否则显示概括阶段（Sart Sans 光锥宋） */
+/* 底部头像旁的状态文字沿用朱雀仿宋，在新版界面下启用换词动效。 */
 html[data-labs-new-ui="true"] .chat-live-status {
+  font-size: calc(13px * var(--chat-scale));
+  color: var(--color-text-secondary);
   display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 100%;
   align-items: center;
   overflow: visible;
   text-overflow: clip;
@@ -70,6 +74,9 @@ html[data-labs-new-ui="true"] .chat-live-status {
 html[data-labs-new-ui="true"] .chat-live-status-layer {
   grid-area: 1 / 1;
   display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   --live-wipe: 130%;
   filter: blur(0);
@@ -79,35 +86,12 @@ html[data-labs-new-ui="true"] .chat-live-status-layer {
     filter var(--md-spring-effects-slow-dur) var(--md-spring-effects-slow);
 }
 
-/* 概括阶段词（启动中 / 进行中）：光锥宋展示字形 */
 html[data-labs-new-ui="true"] .chat-live-status-layer[data-accent="serif"] {
-  font-family: "Sart Sans Lab", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
-  font-size: calc(15px * var(--chat-scale));
-  font-weight: 400;
-  line-height: var(--leading-normal);
   letter-spacing: 0.12em;
-  color: var(--color-text-secondary);
 }
 
-/* 光锥宋的墨迹重心略高于行盒中心：字体真正加载成功时下移做视觉居中；试用版缺字回落到思源宋体时按宋体墨迹再微调 0.5px */
-html[data-labs-new-ui="true"][data-labs-status-font="sart"] .chat-live-status-layer {
-  position: relative;
-  inset-block-start: 0.133em;
-}
-
-/* 动作短句（正在查看文件 / 正在搜索网页等）：与阶段词共用 Sart Sans 字体栈，试用版缺字时回落到思源宋体/宋体 */
 html[data-labs-new-ui="true"] .chat-live-status-layer[data-accent="sans"] {
-  font-family: "Sart Sans Lab", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
-  font-size: calc(15px * var(--chat-scale));
-  font-weight: 400;
-  line-height: var(--leading-normal);
   letter-spacing: 0.06em;
-  color: var(--color-text-secondary);
-}
-
-/* 动作短句的缺字由思源宋体补全，墨迹比光锥宋再低半像素，单独校正 */
-html[data-labs-new-ui="true"][data-labs-status-font="sart"] .chat-live-status-layer[data-accent="sans"] {
-  inset-block-start: 0.18em;
 }
 
 /* 首次出现与换词入场：擦除起点完全透明并带模糊，避免硬边突然出现 */

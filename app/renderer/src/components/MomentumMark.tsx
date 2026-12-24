@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { ActivityMark } from "./ActivityMark";
 import type { MarkAction } from "./activity-motion";
 import { ARROW_FULL_POINTS, FOOT_POINTS, SHOULDER_POINTS } from "./momentum-geometry";
 import { motionAllowed } from "../lib/material-motion";
+import { attachIdleMark } from "./idle-mark-motion";
+import "./idle-mark-motion.css";
 
 // Momentum「B · 切隙」标志在 60×60 坐标系中的精确多边形与光滑贝塞尔飞行轨迹
 const ARROW_SHAFT_OUT_POINTS = "27,42 43,18 65,-11 73,-5 47,25 34,44";
@@ -87,6 +89,8 @@ export interface MomentumMarkProps {
   /** 是否处于思考活跃态；从 true 变为 false 时自动执行「顺势停靠 54% → 无感退火回纯色」收尾动画 */
   animated?: boolean;
   action?: MarkAction;
+  /** Opt in only for the visible conversation avatar, not other brand marks. */
+  idleMotion?: boolean;
   className?: string;
   style?: CSSProperties;
   /** 传 label 时作为有语义图标（role=img），否则视为装饰（aria-hidden） */
@@ -103,6 +107,7 @@ export function MomentumMark({
   size = 14,
   animated = false,
   action,
+  idleMotion = false,
   className,
   style,
   label,
@@ -262,6 +267,14 @@ export function MomentumMark({
     loopAnimsRef.current = [];
   }, []);
 
+  // Start only after the existing flight has fully docked and cooled.
+  // Layout cleanup removes the idle pose before a real working state paints.
+  const idleEnabled = idleMotion && !animated && !action && !flying;
+  useLayoutEffect(() => {
+    if (!idleEnabled || !svgRef.current) return;
+    return attachIdleMark(svgRef.current);
+  }, [idleEnabled]);
+
   // Keep the original flight mounted until it reaches its 54% dock and cools.
   if (action && !animated && !flying) return <ActivityMark action={action} size={size} />;
 
@@ -315,6 +328,24 @@ export function MomentumMark({
           <polygon points={ARROW_SHAFT_OUT_POINTS} fill="#fff" />
           <rect x="-16" y="-20" width="96" height="92" fill={`url(#${exitGradId})`} />
         </mask>
+      {idleMotion && <>
+        <linearGradient id={`mom-idle-glint-${uid}`} gradientUnits="userSpaceOnUse" x1="0" y1="54" x2="33" y2="6">
+          <stop offset="0%" stopColor="var(--mom-brand-violet)" stopOpacity="0"/>
+          <stop offset="48%" stopColor="var(--mom-brand-violet)" stopOpacity=".68"/>
+          <stop offset="62%" stopColor="var(--mom-brand-rose)" stopOpacity=".8"/>
+          <stop offset="100%" stopColor="var(--mom-brand-rose)" stopOpacity="0"/>
+        </linearGradient>
+        <radialGradient id={`mom-idle-halo-${uid}`}>
+          <stop stopColor="var(--mom-brand-rose)" stopOpacity=".35"/>
+          <stop offset="60%" stopColor="var(--mom-brand-violet)" stopOpacity=".13"/>
+          <stop offset="100%" stopColor="var(--mom-brand-violet)" stopOpacity="0"/>
+        </radialGradient>
+        <clipPath id={`mom-idle-clip-${uid}`}>
+          <polygon points={SHOULDER_POINTS}/>
+          <polygon points={ARROW_FULL_POINTS}/>
+          <polygon points={FOOT_POINTS}/>
+        </clipPath>
+      </>}
       </defs>
 
       {/* 层1：思考态柔雾红紫动态飞行层 */}
@@ -351,9 +382,21 @@ export function MomentumMark({
 
       {/* 层3：最终纯正单色原形 */}
       <g className="mom-dock-mono" fill="currentColor">
-        <polygon points={SHOULDER_POINTS} />
-        <polygon points={ARROW_FULL_POINTS} />
-        <polygon points={FOOT_POINTS} />
+        <g className="mom-idle-whole">
+          <polygon points={SHOULDER_POINTS} />
+          <polygon className="mom-idle-arrow" points={ARROW_FULL_POINTS} />
+          <polygon className="mom-idle-foot" points={FOOT_POINTS} />
+          {idleMotion && <>
+            <g className="mom-idle-pulse">
+              <circle cx="47" cy="20" r="15" fill={`url(#mom-idle-halo-${uid})`}/>
+              <polygon points={ARROW_FULL_POINTS} fill="var(--mom-brand-violet)" opacity=".67"/>
+              <path d="M37 10H57L53 31" fill="none" stroke="var(--mom-brand-rose)" strokeWidth="1.05" opacity=".65"/>
+            </g>
+            <g clipPath={`url(#mom-idle-clip-${uid})`}>
+              <rect className="mom-idle-sheen" x="-22" y="-3" width="83" height="66" fill={`url(#mom-idle-glint-${uid})`}/>
+            </g>
+          </>}
+        </g>
       </g>
     </svg>
   );

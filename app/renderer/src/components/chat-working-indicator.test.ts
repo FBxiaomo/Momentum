@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StatusSignal } from "../stores/status-store";
 import type { ChatMessage } from "./chat-utils";
-import { turnHasOutput, workingIndicatorLabel, workingIndicatorDetail } from "./chat-working-indicator";
+import { turnHasOutput, workingIndicatorLabel, workingIndicatorDetail as indicatorPresentation } from "./chat-working-indicator";
 import { uiI18n, uiText } from "../lib/i18n";
 
 const user = (over: Partial<ChatMessage> = {}): ChatMessage => ({ id: 1, role: "user", timestamp: 1, text: "问题", ...over });
@@ -10,6 +10,8 @@ const signal = (id: string, text: string, seq: number): StatusSignal => ({ id, t
 const toolSignal = (name: string, args: Record<string, unknown> = {}, seq = 1, id = "tool:1"): StatusSignal =>
   ({ id, text: "", seq, tool: { name, args } });
 const base = { busy: true, hasOutput: false } as const;
+const workingIndicatorDetail = (input: Parameters<typeof indicatorPresentation>[0]) =>
+  indicatorPresentation(input)?.text ?? "";
 
 describe("workingIndicatorLabel（对齐 Kimi WorkingIndicator）", () => {
   it("空闲、已停止、压缩中不显示标签", () => {
@@ -74,13 +76,14 @@ describe("workingIndicatorLabel（实验室新版页面）", () => {
 
 describe("workingIndicatorDetail（实验室动作短句）", () => {
   it("工具动作映射为易读的进行时短句", () => {
-    expect(workingIndicatorDetail({ signals: [toolSignal("read", { path: "a.ts" })] })).toBe("正在查看文件");
-    expect(workingIndicatorDetail({ signals: [toolSignal("edit", { path: "a.ts" })] })).toBe("正在修改文件");
-    expect(workingIndicatorDetail({ signals: [toolSignal("grep", { pattern: "x" })] })).toBe("正在搜索文件");
-    expect(workingIndicatorDetail({ signals: [toolSignal("web_search", { query: "m3" })] })).toBe("正在搜索网页");
-    expect(workingIndicatorDetail({ signals: [toolSignal("bash", { command: "npm test" })] })).toBe("正在运行命令");
-    expect(workingIndicatorDetail({ signals: [toolSignal("ls", { path: "." })] })).toBe("正在浏览目录");
-    expect(workingIndicatorDetail({ signals: [toolSignal("task", { description: "复核" })] })).toBe("正在委派任务");
+    expect(workingIndicatorDetail({ signals: [toolSignal("read", { path: "a.ts" })] })).toBe("正在读取 a.ts");
+    expect(workingIndicatorDetail({ signals: [toolSignal("edit", { path: "a.ts" })] })).toBe("正在编辑 a.ts");
+    expect(workingIndicatorDetail({ signals: [toolSignal("grep", { pattern: "x" })] })).toBe("正在搜索 . 中的“x”");
+    expect(workingIndicatorDetail({ signals: [toolSignal("web_search", { query: "m3" })] })).toBe("正在搜索网页 m3");
+    expect(workingIndicatorDetail({ signals: [toolSignal("bash", { command: "npm test" })] })).toBe("正在运行命令 npm test");
+    expect(workingIndicatorDetail({ signals: [toolSignal("ls", { path: "." })] })).toBe("正在列出文件 .");
+    expect(workingIndicatorDetail({ signals: [toolSignal("task", { description: "复核" })] })).toBe("正在委派任务 复核");
+    expect(workingIndicatorDetail({ signals: [toolSignal("generate_image", { output_path: "assets/hero" })] })).toBe("正在处理图片 hero");
   });
 
   it("取最新的工具信号，嵌套子工具动作覆盖父工具", () => {
@@ -88,11 +91,34 @@ describe("workingIndicatorDetail（实验室动作短句）", () => {
       toolSignal("task", { description: "复核" }, 1, "tool:1"),
       toolSignal("web_search", { query: "m3" }, 2, "tool:1/nested"),
     ];
-    expect(workingIndicatorDetail({ signals })).toBe("正在搜索网页");
+    expect(workingIndicatorDetail({ signals })).toBe("正在搜索网页 m3");
+  });
+
+  it("并行工具显示真实数量和最新活动，结束后回到剩余活动", () => {
+    const parent = toolSignal("task", {}, 3, "tool:1");
+    const nested = toolSignal("read", { path: "src/a.ts" }, 2, "tool:1/child");
+    const shell = toolSignal("bash", { command: "npm test" }, 4, "tool:2");
+    expect(workingIndicatorDetail({ signals: [parent, nested, shell] })).toBe("2 项并行 · 正在运行命令 npm test");
+    expect(workingIndicatorDetail({ signals: [parent, nested] })).toBe("正在读取 a.ts");
+  });
+
+  it("命令与路径悬停保留原始参数，缺失参数时回退通用状态", () => {
+    const command = "Get-ChildItem\n-Force";
+    expect(indicatorPresentation({ signals: [toolSignal("powershell", { command })] })).toEqual({
+      text: "正在运行命令 Get-ChildItem -Force", fullText: "正在运行命令 " + command,
+    });
+    expect(indicatorPresentation({ signals: [toolSignal("read", { path: "src/a.ts" })] })).toEqual({
+      text: "正在读取 a.ts", fullText: "正在读取 src/a.ts",
+    });
+    expect(workingIndicatorDetail({ signals: [toolSignal("bash")] })).toBe("正在运行命令");
+    expect(workingIndicatorDetail({ signals: [toolSignal("read", { path: " " })] })).toBe("正在查看文件");
+    expect(workingIndicatorDetail({ signals: [toolSignal("web_search", { query: 42 })] })).toBe("正在搜索网页");
+    expect(workingIndicatorDetail({ signals: [toolSignal("grep", { pattern: " " })] })).toBe("正在搜索文件");
+    expect(workingIndicatorDetail({ signals: [toolSignal("bash", { command: "\n " })] })).toBe("正在运行命令");
   });
 
   it("记忆与经验工具用正在加具体动作", () => {
-    expect(workingIndicatorDetail({ signals: [toolSignal("memory", { action: "search", query: "偏好" })] })).toBe("正在搜索记忆");
+    expect(workingIndicatorDetail({ signals: [toolSignal("memory", { action: "search", query: "偏好" })] })).toBe("正在搜索记忆 偏好");
     expect(workingIndicatorDetail({ signals: [toolSignal("learn", {})] })).toBe("正在保存经验");
   });
 
@@ -119,8 +145,8 @@ describe("workingIndicatorDetail（实验室动作短句）", () => {
     const original = uiI18n.language;
     try {
       await uiI18n.changeLanguage("en");
-      expect(workingIndicatorDetail({ signals: [toolSignal("read", { path: "a.ts" })] })).toBe("Viewing files");
-      expect(workingIndicatorDetail({ signals: [toolSignal("web_search", { query: "m3" })] })).toBe("Searching the web");
+      expect(workingIndicatorDetail({ signals: [toolSignal("read", { path: "a.ts" })] })).toBe("Reading a.ts");
+      expect(workingIndicatorDetail({ signals: [toolSignal("web_search", { query: "m3" })] })).toBe("Searching the web m3");
       expect(workingIndicatorDetail({ signals: [signal("request", uiText("ui.ChatPanel.thinking"), 1)] })).toBe("Thinking");
     } finally { await uiI18n.changeLanguage(original); }
   });

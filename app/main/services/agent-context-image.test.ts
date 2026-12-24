@@ -22,7 +22,7 @@ vi.mock("./pi-session", () => ({
   createPiSession: vi.fn(),
   resumePiSession: vi.fn(),
   disposePiSession: vi.fn(),
-  listPiSessions: async () => [],
+  findPiSessionFile: async () => undefined,
 }));
 
 function create(): AgentService {

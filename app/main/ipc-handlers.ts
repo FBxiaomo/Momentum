@@ -25,9 +25,9 @@ import { undoRecordedChanges, getTurnFileChangeDetails, listTurnFileChanges } fr
 import { chatDelivery, handleChatFileClick } from "./services/chat-delivery";
 import { isSafeSessionId } from "../shared/session-id";
 import { saveCreationProjectAssets } from "./services/project-design";
-import { parseNativeAiSettings } from "../shared/native-ai";
 import { saveUiLanguage, getUiLanguageState, t } from "./services/ui-language";
 import { isUiLanguage } from "../shared/i18n/locale";
+import { normalizeSeasonalMoments } from "../shared/seasonal-moments";
 import { BrowserWindow, ipcMain, dialog, app, shell, clipboard } from "electron";
 import p from "path";
 import fs from "fs";
@@ -1231,21 +1231,18 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
       return state;
     }
     const config = await getNativeConfig(store);
-    if (key === "nativeAi") {
-      const next = parseNativeAiSettings(value);
-      if (JSON.stringify(next.autoRouting) !== JSON.stringify(store.getSettings().nativeAi?.autoRouting) && agentService.hasActiveAutomaticRun()) {
-        throw new Error("Wait until the automatic-model run finishes before changing routing");
-      }
-      await config.setNativeAi(next, () => {
-        if (agentService.hasActiveAutomaticRun()) throw new Error("Wait until the automatic-model run finishes before changing routing");
-      });
-    }
+    if (key === "nativeAi") await config.setNativeAi(value);
     else if (key === "apiProviders") await config.saveProviders(value);
     else if (key === "chatThinkingLevel") await config.setThinkingLevel(value);
     else if (key === "model") await config.setDefaultModel(z.string().min(1).parse(value));
     else if (key === "mobileConnectionGuideDismissed") {
       const settings = store.getSettings();
       settings.mobileConnectionGuideDismissed = z.boolean().parse(value);
+      store.saveSettings(settings);
+    }
+    else if (key === "labsSeasonalMoments") {
+      const settings = store.getSettings();
+      settings.labsSeasonalMoments = normalizeSeasonalMoments(value);
       store.saveSettings(settings);
     }
     else {

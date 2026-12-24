@@ -90,8 +90,7 @@ export const BUDGET_OPTIONS = [
 export const ALL_STEPS = [
   { number: 1, get title() { return uiText("ui.ProjectFormTypes.basicInformation"); }, get desc() { return uiText("ui.ProjectFormTypes.nameDescriptionUseCaseAndUsers"); } },
   { number: 2, get title() { return uiText("ui.ProjectFormTypes.features"); }, get desc() { return uiText("ui.ProjectFormTypes.coreFeaturesMintCanSuggestThem"); } },
-  { number: 3, get title() { return uiText("ui.ProjectFormTypes.uiStyle"); }, get desc() { return uiText("ui.ProjectFormTypes.chooseAVisualStyleOrAskMint"); } },
-  { number: 4, get title() { return uiText("ui.ProjectFormTypes.delivery"); }, get desc() { return uiText("ui.ProjectFormTypes.completenessDeploymentAiAndCost"); } },
+  { number: 3, get title() { return uiText("ui.ProjectFormTypes.appearanceAndDelivery"); }, get desc() { return uiText("ui.ProjectFormTypes.appearanceAndDeliveryHint"); } },
 ];
 
 export const DEFAULT_DATA: ProjectFormData = {

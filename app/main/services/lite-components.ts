@@ -10,12 +10,13 @@ import { emHome } from "../utils/paths";
 import { configureUpdateProxy, downloadAsset } from "./auto-updater";
 import { fetchUpdateText, isReleaseAssetCdn, parseReleaseList, releaseAsset, type UpdateFetch } from "./github-releases";
 import { liteWindowsInstalled, liteWindowsRoot, LITE_WINDOWS_REVISION } from "./lite-windows-paths";
-import { resetWindowsRuntimeProbe } from "./windows-runtime";
+import { ensureWindowsRuntime, preparedWindowsRuntime, probeWindowsRuntime, resetWindowsRuntimeProbe } from "./windows-runtime";
 import { shutdownWindowsExecutionWorkers } from "./sandbox/windows-execution-manager";
 
 let pending: Promise<void> | undefined;
 let downloadBytes: number | undefined;
 let percent: number | undefined;
+let usage: Promise<number> | undefined;
 const ARCHIVE_ROOTS = new Set(["windows-runtime", "windows-toolchain", "windows-mxc"]);
 
 async function freeSpace(root: string): Promise<number> {
@@ -35,9 +36,15 @@ async function diskUsage(directory: string): Promise<number> {
 
 async function snapshot(): Promise<LiteComponentStatus> {
   const installed = liteWindowsInstalled();
+  const systemRuntime = !installed && !pending && (!!preparedWindowsRuntime() || (await probeWindowsRuntime()).status === "ready");
+  if (!installed) usage = undefined;
+  if (installed && !pending && !usage) {
+    usage = diskUsage(liteWindowsRoot()).catch(() => { usage = undefined; return 0; });
+  }
   return {
+    systemRuntime,
     installed, freeBytes: await freeSpace(emHome()), downloadBytes, percent, busy: !!pending,
-    installedBytes: installed ? await diskUsage(liteWindowsRoot()) : 0,
+    installedBytes: installed && !pending ? await usage ?? 0 : 0,
   };
 }
 
@@ -106,7 +113,10 @@ async function trustedParent(): Promise<string> {
 }
 
 async function install(): Promise<void> {
-  if (liteWindowsInstalled()) return;
+  if (liteWindowsInstalled()) {
+    await ensureWindowsRuntime();
+    return;
+  }
   const root = liteWindowsRoot();
   const parent = await trustedParent();
   const asset = await archiveInfo();
@@ -127,6 +137,7 @@ async function install(): Promise<void> {
     await fsp.rm(root, { force: true, recursive: true });
     await fsp.rename(destination, root);
     resetWindowsRuntimeProbe();
+    await ensureWindowsRuntime();
   } finally {
     await fsp.rm(stage, { force: true, recursive: true });
   }
@@ -136,12 +147,13 @@ export function registerLiteComponents(...rendererEntries: string[]): void {
   if (!IS_LITE || process.platform !== "win32") return;
   const guard = (event: IpcMainInvokeEvent) => {
     const frame = event.senderFrame;
-    if (!frame || frame !== event.sender.mainFrame || !rendererEntries.includes(frame.url.split("#")[0]!)) {
+    if (!frame || frame !== event.sender.mainFrame || !rendererEntries.some(entry => new URL(entry).href === frame.url.split("#")[0])) {
       throw new Error("Unauthorized component request");
     }
   };
   const run = async (action: () => Promise<void>) => {
     if (pending) throw new Error("liteComponents.busy");
+    usage = undefined;
     pending = action();
     try { await pending; } finally { pending = undefined; percent = undefined; }
     return snapshot();

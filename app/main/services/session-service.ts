@@ -28,7 +28,7 @@ import type { SessionForkResult } from "../../shared/session-fork";
 import type { SessionTitleResult } from "../../shared/session-title";
 import { generateSessionTitle, type TitleBackend } from "./session-title";
 import type { ContextEditEntry } from "@earendil-works/pi-coding-agent";
-import { listPiSessions, getPiSessionDir, tryGetPiSessionDir } from "./pi-session";
+import { listPiSessions, findPiSessionFile, getPiSessionDir, tryGetPiSessionDir } from "./pi-session";
 import { ensureSessionManagerClass, isEmptyDirShell } from "./pi-session-dir";
 import { getSessionDataHelpers, getSessionManagerClass, type AgentSession } from "./pi-sdk";
 import { normalizePermissionMode } from "./permission/execution-context";
@@ -210,12 +210,11 @@ export async function getSessionMessages(
   projectPath: string,
 ): Promise<SessionMessage[]> {
   const resolved = path.resolve(resolveHome(projectPath));
-  const sessions = await listPiSessions(resolved);
-  const info = sessions.find((s) => s.id === sessionId);
-  if (!info) return [];
+  const file = await findPiSessionFile(resolved, sessionId);
+  if (!file) return [];
   try {
     const SM = await getSessionManagerClass();
-    const mgr = SM.open(info.path, getPiSessionDir(resolved), resolved);
+    const mgr = SM.open(file, getPiSessionDir(resolved), resolved);
     // includeToolResult: 主会话历史也带工具结果(前端 mapSessionMessages 按 toolCallId 关联显示)
     return parseEntriesToMessages(mgr, sessionId, true);
   } catch {
@@ -227,10 +226,10 @@ export async function getSessionMessages(
 export async function openProjectSessionManager(sessionId: string, projectPath: string) {
   if (!isSafeSessionId(sessionId)) return;
   const resolved = path.resolve(resolveHome(projectPath));
-  const info = (await listPiSessions(resolved)).find(session => session.id === sessionId);
-  if (!info || !lstatSync(info.path, { throwIfNoEntry: false })?.isFile()) return;
+  const file = await findPiSessionFile(resolved, sessionId);
+  if (!file || !lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
   const Manager = await ensureSessionManagerClass();
-  return Manager.open(info.path, getPiSessionDir(resolved), resolved);
+  return Manager.open(file, getPiSessionDir(resolved), resolved);
 }
 
 /** 从磁盘快照派生独立会话，旧格式迁移也只在内存中进行。 */

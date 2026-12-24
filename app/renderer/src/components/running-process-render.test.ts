@@ -33,13 +33,24 @@ async function render(entries: StreamEntry[]): Promise<void> {
   await act(async () => root.render(createElement(RunningAssistantContent, { slices, sessionId: "s", messageId: "1", toolInputs: new Map(), streaming: true })));
 }
 
+const groupControls = () => [...container.querySelectorAll<HTMLButtonElement>(".execution-process-group > button")];
+
+async function openProcessSummaries(): Promise<void> {
+  await act(async () => {
+    for (const summary of container.querySelectorAll<HTMLButtonElement>('[data-process-summary="inline"][aria-expanded="false"]')) {
+      summary.click();
+    }
+  });
+}
+
 it("keeps a failed step closed until inspected and respects closing it again", async () => {
   const entries: StreamEntry[] = [
     {kind:"tool_use", id:"a", name:"bash", input:{command:"npm test"}, collapsed:true, timestamp:0},
     {kind:"tool_result", toolUseId:"a", content:"private failure details", isError:true, timestamp:1},
   ];
   await render(entries);
-  const control = () => container.querySelector<HTMLButtonElement>(".execution-process-toggle")!;
+  await openProcessSummaries();
+  const control = () => groupControls()[0]!;
   expect(control().dataset.state).toBe("failed");
   expect(control().getAttribute("aria-expanded")).toBe("false");
   expect(container.textContent).not.toContain("private failure details");
@@ -58,36 +69,37 @@ it("renders each conclusion between separate process controls and retains expans
     { kind: "text", text: "Second conclusion", timestamp: 3 },
   ];
   await render(entries);
-  const controls = () => [...container.querySelectorAll<HTMLButtonElement>(".execution-process-toggle")];
+  await openProcessSummaries();
+  const controls = groupControls;
   expect(controls()).toHaveLength(2);
   expect(controls().every(control => control.getAttribute("aria-expanded") === "false")).toBe(true);
   expect(container.textContent).toMatch(/思考过程.*First conclusion.*思考过程.*Second conclusion/s);
   expect(container.textContent).not.toContain("reasoning");
   await act(async () => controls()[0]!.click());
   expect(controls()[0]!.getAttribute("aria-expanded")).toBe("true");
-  expect(container.querySelector<HTMLDivElement>(".execution-process-viewport")?.hidden).toBe(false);
+  expect(container.querySelector(".execution-process-detail")).not.toBeNull();
   expect(container.textContent).toContain("first reasoning");
   expect(container.querySelector(".execution-process-record")).toBeNull();
-  expect(container.querySelector(".execution-process-toggle svg path")?.getAttribute("d")).toBe("M12 18V5");
+  expect(controls()[0]!.querySelector("svg path")?.getAttribute("d")).toBe("M12 18V5");
   await render([...entries.slice(0, -1), { ...entries.at(-1)!, text: "Second conclusion grows" } as StreamEntry]);
   expect(controls()[0]!.getAttribute("aria-expanded")).toBe("true");
   expect(controls()[1]!.getAttribute("aria-expanded")).toBe("false");
   expect(container.textContent).toContain("Second conclusion grows");
 });
 
-it("summarizes thoughts and tools between prose, without putting another thinking toggle inside its details", async () => {
+it("keeps opened reasoning readable as a separate control when tool activity arrives", async () => {
   const thought: StreamEntry = {kind:"thinking",text:"mixed reasoning",timestamp:0};
   const call: StreamEntry = {kind:"tool_use",id:"read",name:"read",input:{path:"/project/file.ts"},timestamp:1,collapsed:true};
   const result: StreamEntry = {kind:"tool_result",toolUseId:"read",content:"file",isError:false,timestamp:2};
   await render([thought]);
-  await act(async()=>container.querySelector<HTMLButtonElement>(".execution-process-toggle")!.click());
+  await openProcessSummaries();
+  await act(async()=>groupControls()[0]!.click());
   expect(container.textContent).toContain("mixed reasoning");
   // New tool activity grows the same segment; an opened thought remains readable.
   await render([thought,call,result]);
-  expect(container.querySelector(".execution-process-toggle")?.textContent).toContain("思考过程、读取文件");
-  expect(container.querySelectorAll(".execution-process-toggle")).toHaveLength(1);
-  expect(container.querySelectorAll(".execution-process-record")).toHaveLength(2);
-  expect(container.querySelector<HTMLDetailsElement>(".execution-process-record")?.open).toBe(true);
+  const controls = groupControls();
+  expect(controls.map(control => control.textContent)).toEqual(["思考过程", "已读取 file.ts"]);
+  expect(controls.map(control => control.getAttribute("aria-expanded"))).toEqual(["true", "false"]);
   expect(container.textContent).toContain("mixed reasoning");
   expect(container.querySelector(".execution-process-detail button")).toBeNull();
 });
@@ -95,11 +107,12 @@ it("summarizes thoughts and tools between prose, without putting another thinkin
 it("renders a nested failure's own arguments, error and duration instead of a pending parent card",async()=>{
   const entry: StreamEntry={kind:"tool_use",id:"outer",name:"codemode",input:{},timestamp:0,collapsed:true,durationMs:900,nestedCalls:{complete:true,calls:[{id:"child",name:"bash",arguments:{command:"npm test"},status:"error",durationMs:7,error:"child-specific-error"}]}};
   await render([entry]);
-  await act(async()=>container.querySelector<HTMLButtonElement>(".execution-process-toggle")!.click());
-  const child=container.querySelector<HTMLDetailsElement>('[data-depth="1"]')!;
-  expect(child.open).toBe(false);
-  await act(async()=>{child.open=true;child.dispatchEvent(new Event("toggle"));});
-  const detail=child.querySelector('[data-nested-tool-details]')!;
+  await openProcessSummaries();
+  await act(async()=>groupControls()[0]!.click());
+  const child=container.querySelector<HTMLButtonElement>('[data-depth="1"] > button')!;
+  expect(child.getAttribute("aria-expanded")).toBe("false");
+  await act(async()=>child.click());
+  const detail=child.parentElement!.querySelector('[data-nested-tool-details]')!;
   expect(detail.getAttribute("data-state")).toBe("failed");
   expect(detail.textContent).toContain("child-specific-error");
   expect(detail.textContent).toContain("7 ms");
@@ -110,9 +123,10 @@ it("renders a nested failure's own arguments, error and duration instead of a pe
 
 it("updates cached process labels when the UI language changes",async()=>{
   await render([{kind:"tool_use",id:"read",name:"read",input:{path:"/file.ts"},timestamp:0,collapsed:true}]);
-  expect(container.querySelector(".execution-process-toggle")?.textContent).toContain("读取文件");
+  await openProcessSummaries();
+  expect(groupControls()[0]?.textContent).toContain("正在读取 file.ts");
   try {
     await act(async()=>{await uiI18n.changeLanguage("en");});
-    expect(container.querySelector(".execution-process-toggle")?.textContent).toContain("read files");
+    expect(groupControls()[0]?.textContent).toContain("Reading file.ts");
   } finally { await act(async()=>{await uiI18n.changeLanguage("zh-CN");}); }
 });

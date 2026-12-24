@@ -286,9 +286,9 @@ export function Sidebar({
                 name={mlinStatus?.config.name || "Mlin"}
                 active={mlinActive}
                 unread={mlinUnread}
+                onOpenSettings={onOpenMlinSettings}
+                onResetPrimary={onResetMlinPrimary}
                 onOpenInMainWindow={() => { onOpenMlin(); if (narrowViewport) setCollapsed(true); }}
-                onOpenSettings={() => onOpenMlinSettings?.()}
-                onResetPrimary={() => onResetMlinPrimary?.()}
               />
             )}
             {onOpenSquad && <button type="button" className="sb-action" aria-current={squadActive ? "page" : undefined}

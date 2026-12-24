@@ -14,6 +14,7 @@ export interface TurnPresentation {
   durationMs?: number;
   active?: boolean;
   interrupted?: boolean;
+  failed?: boolean;
   /** Interrupted/no-final executions retain their original interleaved presentation. */
   preserveSegments?: boolean;
   hasModelChange?: boolean;
@@ -88,8 +89,17 @@ function presentationGroups(messages: readonly ChatMessage[], busy: boolean, res
 }
 
 /** A finished model/tool step alone is not an authoritative conclusion. */
-function selectFinalEntries(messages: readonly ChatMessage[], indices: number[], lastAi: number, interrupted: boolean): Map<number, StreamEntry[]> {
+function selectFinalEntries(messages: readonly ChatMessage[], indices: number[], lastAi: number, interrupted: boolean, failed: boolean): Map<number, StreamEntry[]> {
   const result = new Map<number, StreamEntry[]>();
+  if (failed) {
+    // 已公开的正文和错误留在原位置，工具、输出和思考收进可回看的执行过程。
+    for (const index of indices) {
+      const entries = messages[index]!.entries ?? [];
+      const visible = entries.filter(entry => entry.kind === "text" || entry.kind === "error");
+      if (visible.length) result.set(index, visible.length === entries.length ? entries : visible);
+    }
+    return result;
+  }
   const last = messages[lastAi]!;
   const terminal = (!last.stopReason || last.stopReason === 'stop') &&
     (last.turnOutcome === 'completed' || (!last.streaming && last.stopReason === 'stop'));
@@ -166,7 +176,8 @@ export function buildChatPresentation(messages: readonly ChatMessage[], busy: bo
     const restoredInterruption = !active && last.fromHistory && !last.turnOutcome &&
       (last.stopReason === "aborted" || last.stopReason === "toolUse" || last.stopReason === "pending");
     const interrupted = !!restoredInterruption || (last.turnOutcome ? last.turnOutcome === "cancelled" : last.stopReason === "aborted");
-    const finalEntries = active ? new Map<number, StreamEntry[]>() : selectFinalEntries(messages, indices, lastAi, interrupted);
+    const failed = last.turnOutcome === "failed" || (!last.turnOutcome && last.stopReason === "error");
+    const finalEntries = active ? new Map<number, StreamEntry[]>() : selectFinalEntries(messages, indices, lastAi, interrupted, failed);
     for (const [index, entries] of finalEntries) finalAnswerEntries.set(index, entries);
     collectDeliveries(deliveries, messages, indices, userStart?.text, finalEntries, active || interrupted);
     if (active) {
@@ -176,7 +187,7 @@ export function buildChatPresentation(messages: readonly ChatMessage[], busy: bo
     }
     const terminal = (!last.stopReason || last.stopReason === "stop") && (last.turnOutcome === "completed" || (!last.streaming && last.stopReason === "stop"));
     const hasModelChange = indices.some(i => messages[i]!.entries?.some(entry => entry.kind === "model_change"));
-    if (!last.emptyReply && !hasModelChange && !interrupted && ((last.turnOutcome && last.turnOutcome !== "completed") || !terminal)) return;
+    if (!last.emptyReply && !failed && !hasModelChange && !interrupted && !terminal) return;
     if (indices.some(i => {
       const m = messages[i]!;
       return m.agentRole || m.forwarded || m.outOfContext || m.imageStripped;
@@ -184,8 +195,9 @@ export function buildChatPresentation(messages: readonly ChatMessage[], busy: bo
     if (!indices.some(i => messages[i]!.customType || (messages[i]!.entries ?? []).some(e => !finalEntries.get(i)?.includes(e)))) return;
     // Missing tool results stay explicit as unfinished records inside the replay.
     const turn = { key: String(messages[first]!.continuationDisplayId ?? messages[first]!.id), first, last: indices.at(-1)!, indices, finalEntries, durationMs, interrupted,
+      ...(failed ? { failed: true } : {}),
       ...(hasModelChange ? { hasModelChange } : {}),
-      preserveSegments: !restoredInterruption && finalEntries.size === 0 &&
+      preserveSegments: !failed && !restoredInterruption && finalEntries.size === 0 &&
         (!hasModelChange || indices.some(i => messages[i]!.entries?.some(entry => entry.kind === "text"))) };
     for (const i of indices) result.set(i, turn);
   };
@@ -220,7 +232,7 @@ export function hasMlinReplay(messages: readonly ChatMessage[], turn: TurnPresen
   if (turn.active) return false;
   if (turn.preserveSegments) return false;
   if (turn.hasModelChange) return true;
-  if (turn.interrupted) return true;
+  if (turn.interrupted || turn.failed) return true;
   return turn.indices.some(index => {
     const row = messages[index]!;
     const final = turn.finalEntries.get(index);
@@ -230,7 +242,7 @@ export function hasMlinReplay(messages: readonly ChatMessage[], turn: TurnPresen
 
 /** 只延续本次刚刚显示过的公开说明，历史轮次和失败步骤仍默认收起。 */
 export function retainVisibleProgress(messages: readonly ChatMessage[], turn: TurnPresentation): boolean {
-  if (turn.active || turn.interrupted || turn.preserveSegments || !turn.finalEntries.size) return false;
+  if (turn.active || turn.interrupted || turn.failed || turn.preserveSegments || !turn.finalEntries.size) return false;
   let prose = false;
   for (const index of turn.indices) {
     for (const entry of messages[index]?.entries ?? []) {

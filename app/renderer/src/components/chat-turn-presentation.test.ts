@@ -104,9 +104,27 @@ describe("completed turn presentation", () => {
     expect(turns.get(3)?.active).toBe(true);
     expect(turns.get(3)?.finalEntries.size).toBe(0);
   });
-  it("does not fold uncertain legacy or failed turns", () => {
+  it("does not fold uncertain legacy turns", () => {
     expect(buildTurnPresentations([ai(1, [text("checking")]), ai(2, [text("answer")], { stopReason: undefined })], false).size).toBe(0);
-    expect(buildTurnPresentations([ai(1, [text("checking")]), ai(2, [text("answer")], { turnOutcome: "failed" })], false).size).toBe(0);
+  });
+  it.each<Partial<ChatMessage>>([{ turnOutcome: "failed" }, { stopReason: "error", fromHistory: true }])(
+    "folds failed tools while retaining visible output (%j)", (outcome) => {
+      const commentary = text("checking", "commentary");
+      const call: StreamEntry = { kind: "tool_use", id: "read", name: "read", input: {}, collapsed: true, timestamp: 0 };
+      const partial = text("partial answer", "final_answer");
+      const error: StreamEntry = { kind: "error", data: "connection lost", timestamp: 1 };
+      const messages = [question, ai(2, [commentary, call]), ai(3, [partial, error], outcome)];
+      const turn = buildTurnPresentations(messages, outcome.turnOutcome === "failed").get(1)!;
+      expect(turn).toMatchObject({ failed: true, preserveSegments: false, indices: [1, 2] });
+      expect(turn.finalEntries).toEqual(new Map([[1, [commentary]], [2, [partial, error]]]));
+      expect(retainVisibleProgress(messages, turn)).toBe(false);
+    }
+  );
+  it("groups a failed turn that ended after tools without a reply", () => {
+    const thinking: StreamEntry = { kind: "thinking", text: "before failure", timestamp: 0 };
+    const turn = buildTurnPresentations([question, ai(2, [thinking], { turnOutcome: "failed" })], false).get(1)!;
+    expect(turn).toMatchObject({ failed: true, preserveSegments: false });
+    expect(turn.finalEntries.size).toBe(0);
   });
   it("folds an interrupted turn and keeps only an explicitly tagged conclusion visible", () => {
     const entries = [text("working", "commentary"), text("partial answer", "final_answer")];

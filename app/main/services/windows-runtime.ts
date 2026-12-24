@@ -122,6 +122,47 @@ function probeEnvironment(paths: WindowsRuntimePaths): NodeJS.ProcessEnv {
   return { ...env, LANG: "C", LC_ALL: "C" };
 }
 
+const BASH_CHECK = "git --version && sed --version >/dev/null && awk 'BEGIN {exit 0}' && find . -maxdepth 0 -print >/dev/null && printf '__EM_RUNTIME_OK__'";
+
+export async function probeSystemGit(env: NodeJS.ProcessEnv, execute: Runner = run): Promise<WindowsRuntimeProbe> {
+  const roots = new Set<string>();
+  for (const entry of (env.PATH ?? env.Path ?? "").split(";")) {
+    const dir = entry.trim().replace(/^"|"$/g, "");
+    if (!/^[a-z]:[\\/]/i.test(dir)) continue;
+    if (/^(cmd|bin)$/i.test(path.basename(dir))) roots.add(path.dirname(dir));
+  }
+  for (const base of [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, "Programs")]) {
+    if (base) roots.add(path.join(base, "Git"));
+  }
+  let broken = false;
+  for (const root of roots) {
+    const paths = pathsFor(root);
+    try {
+      if (!REQUIRED_RUNTIME_FILES.every(file => fs.statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile())) continue;
+      const opts = { cwd: root, env: probeEnvironment(paths), timeoutMs: 5000 };
+      const version = (await execute(paths.git, ["--version"], opts)).match(/^git version (\S+)/m)?.[1];
+      if (version && (await execute(paths.bash, ["--noprofile", "--norc", "-c", BASH_CHECK], opts)).includes("__EM_RUNTIME_OK__")) {
+        return { status: "ready", paths, version };
+      }
+    } catch { /* Another Git installation may still work. */ }
+    broken = true;
+  }
+  return { status: broken ? "broken" : "missing" };
+}
+
+let hostProbe: Promise<WindowsRuntimeProbe> | undefined;
+let hostPaths: WindowsRuntimePaths | undefined;
+function systemRuntime() {
+  if (!hostProbe) {
+    const task = probeSystemGit(process.env).then(result => {
+      if (hostProbe === task) hostPaths = result.paths;
+      return result;
+    }).finally(() => { if (hostProbe === task) hostProbe = undefined; });
+    hostProbe = task;
+  }
+  return hostProbe;
+}
+
 /** 准备和实测在此集中，避免设置页、启动检查与执行入口使用不同的就绪标准。 */
 export class WindowsRuntimeService {
   private checked?: WindowsRuntimeProbe;
@@ -154,7 +195,7 @@ export class WindowsRuntimeService {
     const env = probeEnvironment(paths);
     const git = await this.options.run(paths.git, ["--version"], { cwd: paths.root, env, signal });
     if (git.match(/^git version (\S+)/m)?.[1] !== this.options.manifest.releaseTag.replace(/^v/, "")) throw new Error("Git runtime verification failed");
-    const bash = await this.options.run(paths.bash, ["--noprofile", "--norc", "-c", "git --version && sed --version >/dev/null && awk 'BEGIN {exit 0}' && find . -maxdepth 0 -print >/dev/null && printf '__EM_RUNTIME_OK__'"], { cwd: paths.root, env, signal });
+    const bash = await this.options.run(paths.bash, ["--noprofile", "--norc", "-c", BASH_CHECK], { cwd: paths.root, env, signal });
     if (!bash.includes("__EM_RUNTIME_OK__")) throw new Error("Bash runtime verification failed");
   }
   /** 同目录下残留的 `.staging-*` / `.previous-*`：上次准备被打断（关窗、应用更新、取消）
@@ -378,15 +419,31 @@ function runtime(): WindowsRuntimeService {
   }
   return service;
 }
-export function probeWindowsRuntime(): Promise<WindowsRuntimeProbe> { return runtime().probe(); }
-export function ensureWindowsRuntime(options?: PrepareOptions): Promise<WindowsRuntimePaths> {
-  if (IS_LITE && !liteWindowsInstalled()) return Promise.reject(new Error(LITE_WINDOWS_HINT));
+export function probeWindowsRuntime(): Promise<WindowsRuntimeProbe> {
+  return IS_LITE && !liteWindowsInstalled() ? systemRuntime() : runtime().probe();
+}
+export async function ensureWindowsRuntime(options?: PrepareOptions): Promise<WindowsRuntimePaths> {
+  if (IS_LITE && !liteWindowsInstalled()) {
+    options?.signal?.throwIfAborted();
+    const paths = preparedWindowsRuntime() ?? (await systemRuntime()).paths;
+    options?.signal?.throwIfAborted();
+    if (!paths) throw new Error(LITE_WINDOWS_HINT);
+    return paths;
+  }
   return runtime().ensure(options);
 }
 /** 命令链路用：只加入正在进行的准备，不新建（见 WindowsRuntimeService.join 的说明） */
 export function joinWindowsRuntime(options?: PrepareOptions): Promise<WindowsRuntimePaths | undefined> {
-  if (IS_LITE) return liteWindowsInstalled() ? runtime().ensure(options) : Promise.reject(new Error(LITE_WINDOWS_HINT));
+  if (IS_LITE) return ensureWindowsRuntime(options);
   return runtime().join(options);
 }
-export function resetWindowsRuntimeProbe(): void { service?.reset(); }
-export function preparedWindowsRuntime(): WindowsRuntimePaths | undefined { return service?.prepared(); }
+export function resetWindowsRuntimeProbe(): void {
+  hostProbe = undefined;
+  hostPaths = undefined;
+  service?.reset();
+}
+export function preparedWindowsRuntime(): WindowsRuntimePaths | undefined {
+  const host = hostPaths;
+  if (host && REQUIRED_RUNTIME_FILES.every(file => fs.existsSync(path.join(host.root, file)))) return host;
+  return service?.prepared();
+}

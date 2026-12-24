@@ -69,7 +69,7 @@ const menu = ".group-recipients";
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await uiI18n.changeLanguage("zh-CN");
-  useSettingsStore.setState({ apiProviders: data, chatPermissionMode: "standard", glowEffect: "off" });
+  useSettingsStore.setState({ apiProviders: data, chatPermissionMode: "standard" });
   useTabStore.setState({ tabs: [], activeTabId: null });
   useSquad.setState({ view: { mode: "group" }, dialog: undefined });
   rows = [];

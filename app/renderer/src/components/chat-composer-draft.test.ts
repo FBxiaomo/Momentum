@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ChatQueueDraft } from "@shared/chat-message-queue";
 import { ChatInput } from "./ChatInput";
 import { uiText } from "../lib/i18n";
-import { useDelegationStore } from "../stores/delegation-store";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -73,20 +72,27 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("shows the composer accent only for a foreground reply, independently of background tasks", async () => {
-  const state = useDelegationStore.getState();
-  state.setAgentTasks([{ delegationId: "d", index: 0, title: "Review", sessionId: "session:one" }]);
+it("does not parse input history when typing or repainting; navigation loads it once and preserves the draft", async () => {
+  const key = "momentum_input_history";
+  const original = localStorage.getItem(key);
+  localStorage.setItem(key, JSON.stringify(["上一条"]));
+  const arrow = (key: string) => act(async () => {
+    input().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
   try {
-    await render("session:one");
-    const glow = host.querySelector<HTMLElement>(".composer-glow")!;
-    expect(host.querySelector(".subagent-trigger")).not.toBeNull();
-    expect(glow.dataset.active).toBe("false");
-    await render("session:one", undefined, { phase: "running" });
-    expect(glow.dataset.active).toBe("true");
-    await render("session:one", undefined, { phase: "running", active: false });
-    expect(glow.dataset.active).toBe("false");
+    await render("session:perf");
+    await type("草稿"); await type("草稿编辑");
+    await render("session:perf", undefined, { phase: "running" });
+    localStorage.setItem(key, JSON.stringify(["导航开始时的记录"]));
+    await arrow("ArrowUp");
+    expect(input().value).toBe("导航开始时的记录");
+    localStorage.setItem(key, JSON.stringify(["另一个窗口写入"]));
+    await arrow("ArrowDown");
+    expect(input().value).toBe("草稿编辑");
+    await arrow("ArrowUp");
+    expect(input().value).toBe("导航开始时的记录");
   } finally {
-    await act(async () => state.reset());
+    if (original === null) localStorage.removeItem(key); else localStorage.setItem(key, original);
   }
 });
 
@@ -184,7 +190,6 @@ it("keeps one button for sending, stopping and interrupting, and rests while awa
   await update(true, true);
   expect(button.classList.contains("is-stop")).toBe(true);
   expect(button.dataset.running).toBe("false");
-  expect(host.querySelector<HTMLElement>(".composer-glow")?.dataset.active).toBe("false");
   await act(async () => button.click());
   expect(onStop).toHaveBeenCalledOnce();
   await update(false);

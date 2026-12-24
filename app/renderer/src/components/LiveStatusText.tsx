@@ -6,7 +6,7 @@ export type LiveStatusPhase = "idle" | "exit";
 export interface LiveStatusLayer {
   key: number;
   text: string;
-  /** true = 概括阶段词（光锥宋），false = 具体动作短句（界面字体） */
+  /** true = 概括阶段词，false = 具体动作短句；共用朱雀仿宋。 */
   serif: boolean;
   phase: LiveStatusPhase;
 }
@@ -65,13 +65,13 @@ function LiveStatusLayer({ layer, onSettleExit }: { layer: LiveStatusLayer; onSe
 }
 
 /** 底部头像旁的状态词；实验室新版页面下分层叠加，以模糊擦除方式出现、换词与离场。 */
-export function LiveStatusText({ text, serif, animated }: { text: string; serif: boolean; animated: boolean }): JSX.Element | null {
+export function LiveStatusText({ text, fullText, serif, animated }: { text: string; fullText?: string; serif: boolean; animated: boolean }): JSX.Element | null {
   const [state, dispatch] = useReducer(liveStatusReducer, { text, serif }, initialLiveStatusState);
   const settleExit = useCallback((key: number) => dispatch({ type: "settle-exit", key }), []);
   useEffect(() => { dispatch({ type: "sync", text, serif }); }, [text, serif]);
-  if (!animated) return text ? <span className="chat-live-status" role="status">{text}</span> : null;
+  if (!animated) return text ? <span className="chat-live-status" role="status" title={fullText ?? text}>{text}</span> : null;
   if (!state.layers.length) return null;
-  return <span className="chat-live-status chat-live-status--layered" role="status">
+  return <span className="chat-live-status chat-live-status--layered" role="status" title={fullText ?? text}>
     {state.layers.map(layer => <LiveStatusLayer key={layer.key} layer={layer} onSettleExit={settleExit} />)}
   </span>;
 }

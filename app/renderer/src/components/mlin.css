@@ -35,27 +35,98 @@
 }
 
 .mlin-floating-companion:focus-visible { background: var(--color-surface-hover); }
+/* Only the active pane can anchor the body portal. Without a composer, use the dock corner. */
+.input-card:not([inert] *, [aria-hidden="true"] *) { anchor-name: --mlin-composer; }
+.mlin-floating-companion[data-docked] {
+  position: fixed;
+  position-anchor: --mlin-composer;
+  right: max(2px, calc(anchor(right, 0px) + min(28px, anchor-size(width, 0px) * .06)));
+  bottom: clamp(15px, anchor(top, 15px), 100% - 162px);
+  --mlin-perch-inset: 11%;
+  translate: 0 var(--mlin-perch-inset);
+}
+/* The dog portraits have more transparent space above the head and below the chin. */
+.mlin-floating-companion[data-dog] {
+  --mlin-badge-top: 26%;
+  --mlin-badge-right: 6%;
+}
+.mlin-floating-companion[data-docked][data-dog] { --mlin-perch-inset: 18%; }
+@media (prefers-reduced-motion: no-preference) {
+  .mlin-floating-companion[data-docked] {
+    transform-origin: 50% calc(100% - var(--mlin-perch-inset));
+    animation:
+      /* motion-allow: mascot docked hop choreography */
+      mlin-perch-step 8s linear infinite alternate,
+      /* motion-allow: mascot docked hop choreography */
+      mlin-perch-hop 8s linear infinite;
+  }
+  .mlin-floating-companion[data-docked]:is(:hover, :focus-visible, [data-paused]) { animation-play-state: paused; }
+}
+/* Only horizontal travel reverses. Keep the same contact point at each landing. */
+@keyframes mlin-perch-step {
+  0%, 44% { translate: 0 var(--mlin-perch-inset); }
+  48%, 52% { translate: -20% var(--mlin-perch-inset); }
+  56%, 100% { translate: -40% var(--mlin-perch-inset); }
+}
+/* Height and pose share one transform. Push off while still compressed, then
+   stretch in flight and carry the downward momentum into the landing. */
+@keyframes mlin-perch-hop {
+  0%, 43.2%, 50%, 51.2%, 58%, 100% { transform: translateY(0) scale(1); }
+  44%, 52% { transform: translateY(0) scale(1.035, .93); animation-timing-function: cubic-bezier(.333, .381, .667, .714); } /* motion-allow: mascot hop trajectory */
+  44.5% { transform: translateY(-7%) scale(.97, 1.06); animation-timing-function: cubic-bezier(.333, .667, .667, 1); } /* motion-allow: mascot hop trajectory */
+  46% { transform: translateY(-16%) scale(1.01, .99); animation-timing-function: cubic-bezier(.333, 0, .667, .333); } /* motion-allow: mascot hop trajectory */
+  52.5% { transform: translateY(-5.25%) scale(.98, 1.04); animation-timing-function: cubic-bezier(.333, .667, .667, 1); } /* motion-allow: mascot hop trajectory */
+  54% { transform: translateY(-12%) scale(1.01, .99); animation-timing-function: cubic-bezier(.333, 0, .667, .333); } /* motion-allow: mascot hop trajectory */
+  48%, 56% { transform: translateY(0) scale(.98, 1.04); animation-timing-function: ease-out; } /* motion-allow: mascot hop trajectory */
+  48.7%, 56.7% { transform: translateY(0) scale(1.04, .92); animation-timing-function: ease-in-out; } /* motion-allow: mascot hop trajectory */
+  49.5%, 57.5% { transform: translateY(0) scale(.995, 1.01); }
+}
+
+.mlin-pet-size-row { display:flex; align-items:center; gap:12px; margin-top:16px; font-size:12px; color:var(--color-text-primary); }
+.mlin-pet-size-row input[type="range"] { flex:1; accent-color:var(--color-accent); }
+.mlin-pet-size-row span { min-width:28px; text-align:right; font-variant-numeric:tabular-nums; color:var(--color-text-secondary); }
 .mlin-floating-companion[data-dragging] { cursor: grabbing; }
-.mlin-floating-companion .mlin-companion { padding: var(--s3); }
+.mlin-floating-companion:not([data-docked]) { padding: var(--s3); }
 
 .mlin-companion { display: block; }
 
-/* 未读气泡：挂在头顶锚点上，随形象一起移动 */
+/* 未读角标：贴靠宠物右上角，按形象补偿 SVG 顶部透明留白 */
 .mlin-floating-unread {
   position: absolute;
-  inset-inline-start: 50%;
-  inset-block-end: 100%;
-  translate: -50% 0;
-  width: 29px;
-  height: 29px;
-  margin-block-end: 2px;
-  fill: var(--color-accent);
+  top: var(--mlin-badge-top, 14%);
+  right: var(--mlin-badge-right, 4%);
+  translate: 34% -52%;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
+  font: 700 11px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  box-shadow:
+    0 0 0 2px var(--color-canvas, var(--color-surface)),
+    0 3px 10px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
 }
 
-.mlin-floating-unread text {
-  fill: var(--color-text-inverse);
-  font: 600 12px/1 var(--font-sans);
-  font-variant-numeric: tabular-nums;
+@media (prefers-reduced-motion: no-preference) {
+  .mlin-floating-unread {
+    transition:
+      transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+      filter var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+  }
+  .mlin-floating-unread:hover {
+    transform: scale(1.08);
+    filter: brightness(1.06);
+  }
+  .mlin-floating-unread:active {
+    transform: scale(0.95);
+  }
 }
 
 /* 侧栏行内的未读数：靠右对齐，与 .sb-action 的文字同基线 */
@@ -72,6 +143,16 @@
   text-align: center;
 }
 .mlin-sidebar-pet,.mlin-sidebar-open { background:transparent; border:0; color:inherit; cursor:pointer; }
+.mlin-restore {
+  flex: none;
+  padding: 4px 7px;
+  border-radius: var(--radius-full);
+  color: var(--color-accent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 12px;
+  cursor: pointer;
+}
+.mlin-restore:is(:hover, :focus-visible) { background: color-mix(in srgb, currentColor 18%, transparent); }
 @media (prefers-reduced-motion: no-preference) {
   .mlin-sidebar-pet .mai-wink {
     transform-box: fill-box;

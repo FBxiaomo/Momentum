@@ -38,20 +38,19 @@ it("uses only the elapsed heading after completion and restores the interleaved 
   expect(container.querySelector(".execution-transcript")).toBeNull();
   await act(async()=>heading.click());
   expect(container.querySelector(".execution-transcript")).not.toBeNull();
-  expect(container.querySelector(".execution-transcript")?.textContent).toMatch(/First conclusion.*读取文件.*Second conclusion.*读取文件/s);
+  expect(container.querySelector(".execution-transcript")?.textContent).toMatch(/First conclusion.*已读取 a\.tsx.*Second conclusion.*已读取 b\.tsx/s);
   expect(container.textContent).not.toContain("Final answer");
   expect(container.querySelectorAll(".execution-process-toggle")).toHaveLength(2);
   expect([...container.querySelectorAll(".execution-process-toggle")].every(node=>node.getAttribute("aria-expanded")==="false")).toBe(true);
 });
-it("keeps an interrupted run in its interleaved shape and preserves an already-open segment",async()=>{
+it("keeps an interrupted run in its interleaved shape and allows independent inspection",async()=>{
   const messages=fixture(true),turns=buildTurnPresentations(messages,false),turn=turns.get(0)!;
   expect(turn.preserveSegments).toBe(true);
   const rows=buildRunningProcessSlices(messages,turns);
-  const firstKey=rows.get(0)![1]!.key!;
-  useProcessDisclosure.getState().toggle(`s:${firstKey}`);
   await act(async()=>root.render(createElement("div",{},...messages.map((message,index)=>createElement(RunningAssistantContent,{key:message.id,sessionId:"s",messageId:String(message.id),slices:rows.get(index)??[],toolInputs:new Map(),streaming:false,active:false,interrupted:true})))));
+  await act(async()=>container.querySelector<HTMLButtonElement>(".execution-process-toggle")!.click());
   expect(container.querySelector(".execution-turn-time")).toBeNull();
-  expect(container.textContent).toMatch(/First conclusion.*读取文件.*Second conclusion.*读取文件/s);
+  expect(container.textContent).toMatch(/First conclusion.*已读取 a\.tsx.*Second conclusion.*已取消读取文件 b\.tsx/s);
   expect(container.querySelector(".execution-process-toggle")?.getAttribute("aria-expanded")).toBe("true");
   expect(container.querySelector('[data-state="cancelled"]')).not.toBeNull();
   expect(container.querySelector(".process-record-running")).toBeNull();
@@ -124,29 +123,42 @@ it.each(["changed", "unchanged", "reloaded", "text only", "unknown previous"])(
     expect(steps[0]?.querySelector("button,details")).toBeNull();
     expect(disclosure.textContent).not.toContain("Model B");
     const records = [...steps[0]!.parentElement!.children];
-    expect(records.every(record => record.classList.contains("execution-process-record"))).toBe(true);
+    expect(records.every(record => record.matches(".execution-process-group, .execution-model-change"))).toBe(true);
     if (scenario === "reloaded") {
       expect(records.slice(records.indexOf(steps[0]!) + 1).map(row => row.textContent)).toContain(uiText("ui.ToolActivity.thinking"));
     }
   },
 );
 
-it("retains internal scroll position through streamed updates and removes the fade at the bottom",async()=>{
-  const messages=fixture(true),turns=buildTurnPresentations(messages,false),rows=buildRunningProcessSlices(messages,turns);
-  const props={sessionId:"scroll",messageId:"1",slices:rows.get(0)!,toolInputs:new Map<string,Record<string,unknown>>(),streaming:false,active:false,interrupted:true};
-  await act(async()=>root.render(createElement(RunningAssistantContent,props)));
-  const viewport=container.querySelector<HTMLDivElement>(".execution-process-viewport")!;
-  Object.defineProperties(viewport,{scrollHeight:{configurable:true,value:600},clientHeight:{configurable:true,value:240}});
-  await act(async()=>container.querySelector<HTMLButtonElement>(".execution-process-toggle")!.click());
-  expect(viewport.dataset.faded).toBe("true");
-  await act(async()=>{viewport.scrollTop=100;viewport.dispatchEvent(new Event("scroll"));});
-  await act(async()=>root.render(createElement(RunningAssistantContent,{...props,slices:[...props.slices]})));
-  expect(viewport.scrollTop).toBe(100);
-  await act(async()=>{viewport.scrollTop=360;viewport.dispatchEvent(new Event("scroll"));});
-  expect(viewport.dataset.faded).toBe("false");
-  await act(async()=>container.querySelector<HTMLButtonElement>(".execution-process-toggle")!.click());
-  await act(async()=>container.querySelector<HTMLButtonElement>(".execution-process-toggle")!.click());
-  expect(viewport.scrollTop).toBe(360);
+it("shows every command in a long group in order, with failure and duration on their rows", async () => {
+  const entries: StreamEntry[] = Array.from({ length: 14 }, (_, index) => {
+    const id = String(index);
+    return [
+      { ...call(id), name: index % 2 ? "powershell" : "bash", input: { command: `step-${id}` } },
+      { ...result(id), isError: index === 5, durationMs: index === 5 ? 1250 : index === 13 ? undefined : 42 },
+    ] as StreamEntry[];
+  }).flat();
+  entries.splice(6, 0, { kind: "thinking", text: "Between commands", timestamp: 0 });
+  entries.push(call("later-file"), result("later-file"), text("Final answer", "final_answer"));
+  const messages: ChatMessage[] = [{ id: 1, role: "ai", timestamp: 0, entries, stopReason: "stop", turnOutcome: "completed" }];
+  const turn = buildTurnPresentations(messages, false).get(0)!;
+  await act(async () => root.render(createElement(CompletedExecution, {
+    id: "long", sessionId: "long", durationMs: 62000, messages, turn, renderSystemMessage: () => null,
+  })));
+  await act(async () => container.querySelector<HTMLButtonElement>(".execution-turn-time")!.click());
+  const controls = [...container.querySelectorAll<HTMLButtonElement>(".execution-process-toggle")];
+  expect(controls).toHaveLength(2);
+  expect(controls[0]?.textContent).toMatch(/已运行 14 条命令.*1 项失败/);
+  expect(controls[1]?.textContent).toContain("later-file.tsx");
+  await act(async () => controls[0]!.click());
+  const steps = [...container.querySelectorAll(".execution-process-steps .execution-process-record-line")];
+  expect(steps).toHaveLength(15);
+  expect(steps[3]?.textContent).toBe("思考过程");
+  expect(steps[0]?.textContent).toMatch(/step-0.*42 ms/);
+  expect(steps[6]?.textContent).toMatch(/失败.*step-5.*1\.3 s/);
+  expect(steps.at(-1)?.textContent).toMatch(/step-13$/);
+  expect(container.querySelector(".execution-process-viewport, [data-faded]")).toBeNull();
+  expect(controls[1]?.getAttribute("aria-expanded")).toBe("false");
 });
 
 it("does not construct or mount replay for closed history, including when other messages change",async()=>{
@@ -165,18 +177,27 @@ it("does not construct or mount replay for closed history, including when other 
   expect(slices).toHaveBeenCalledTimes(1);
   expect(container.querySelector(".execution-transcript")).toBeNull();
 });
-it("retains opened record details after unloading and reopening the completed transcript",async()=>{
-  const messages=fixture(false);messages[0]!.entries!.splice(1,0,{kind:"thinking",text:"remembered thought",timestamp:0});
+it("resets record disclosures when reopening a group and resets every group when reopening the turn",async()=>{
+  const messages=fixture(false);
+  messages[0]!.entries!.push({kind:"thinking",text:"remembered thought",timestamp:0},call("next"),result("next"));
   const turn=buildTurnPresentations(messages,false).get(0)!;
   await act(async()=>root.render(createElement(CompletedExecution,{id:"persist:1",sessionId:"persist",messages,turn,durationMs:62000,renderSystemMessage:()=>null})));
   const heading=()=>container.querySelector<HTMLButtonElement>(".execution-turn-time")!;
+  const group=()=>container.querySelector<HTMLButtonElement>(".execution-process-toggle")!;
+  const record=()=>container.querySelectorAll<HTMLButtonElement>(".execution-process-steps button[aria-expanded]")[1]!;
   await act(async()=>heading().click());
-  await act(async()=>container.querySelector<HTMLButtonElement>(".execution-process-toggle")!.click());
-  const record=container.querySelector<HTMLDetailsElement>(".execution-process-record")!;
-  await act(async()=>{record.open=true;record.dispatchEvent(new Event("toggle"));});
+  await act(async()=>group().click());
+  await act(async()=>record().click());
   expect(container.textContent).toContain("remembered thought");
+  await act(async()=>group().click());
+  await act(async()=>group().click());
+  expect(record().getAttribute("aria-expanded")).toBe("false");
+  expect(container.textContent).not.toContain("remembered thought");
+  await act(async()=>record().click());
   await act(async()=>heading().click());expect(container.querySelector(".execution-process-record")).toBeNull();
   await act(async()=>heading().click());
-  expect(container.querySelector<HTMLDetailsElement>(".execution-process-record")?.open).toBe(true);
-  expect(container.textContent).toContain("remembered thought");
+  expect([...container.querySelectorAll(".execution-process-toggle")].every(button=>button.getAttribute("aria-expanded")==="false")).toBe(true);
+  await act(async()=>group().click());
+  expect(record().getAttribute("aria-expanded")).toBe("false");
+  expect(container.textContent).not.toContain("remembered thought");
 });

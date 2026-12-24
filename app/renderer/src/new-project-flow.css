@@ -1,12 +1,13 @@
 /* Fixed creation shell: the full existing StylePicker remains inside the third pane. */
 :root .creation-dialog.creation-wizard {
-  width: min(1080px, calc(100vw - 48px));
-  height: min(660px, calc(100dvh - 48px));
+  width: min(1160px, calc(100vw - 48px));
+  height: min(720px, calc(100dvh - 48px));
   display: grid;
   grid-template-columns: 152px minmax(0, 1fr);
   --creation-step-size: 64px;
   padding: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-xl, 24px);
+  overflow: hidden;
 }
 .creation-wizard-rail { display: flex; flex-direction: column; min-height: 0; padding: 24px 10px 18px; background: var(--field-idle); border-right: 0; }
 .creation-wizard-title { margin: 0 10px; font-size: 20px; line-height: 28px; font-weight: 600; color: var(--color-text-primary); }
@@ -25,28 +26,32 @@
 .creation-wizard-draft { display: flex; align-items: center; gap: 7px; margin-top: auto; padding: 18px 12px 0; color: var(--color-text-muted); font-size: 10px; }
 .creation-wizard-draft > span { width: 4px; height: 4px; background: var(--color-text-muted); border-radius: 50%; }
 .creation-wizard-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.creation-wizard-header { display: flex; justify-content: space-between; gap: 12px; height: 80px; flex-shrink: 0; padding: 24px 20px 16px; }
+.creation-wizard-header { display: flex; justify-content: space-between; gap: 12px; height: 84px; flex-shrink: 0; padding: 24px 24px 16px; border-bottom: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent); }
 .creation-wizard-heading { display: flex; align-items: baseline; gap: 14px; min-width: 0; animation: creation-heading-slide var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast) backwards, creation-heading-fade var(--md-spring-effects-default-dur) var(--md-spring-effects-default) backwards; }
 .creation-wizard-step-title { margin: 0; font-size: 22px; line-height: 32px; font-weight: 600; white-space: nowrap; color: var(--color-text-primary); outline: none; }
 .creation-wizard-heading p { margin: 0; color: var(--color-text-muted); font-size: 11px; line-height: 18px; }
-.creation-step-viewport { position: relative; flex: 1; min-height: 0; min-width: 0; margin: 0 20px; overflow: hidden; isolation: isolate; }
+.creation-step-viewport { position: relative; flex: 1; min-height: 0; min-width: 0; margin: 0 24px; overflow: hidden; isolation: isolate; }
 .creation-wizard-pane { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; padding: 0 3px 20px 0; scrollbar-width: thin; scrollbar-gutter: stable; overscroll-behavior: contain; scroll-padding-block: 12px; }
 .creation-wizard-pane[hidden] { display: none; }
 .creation-wizard .creation-step-content { animation: none; min-height: 100%; }
 .creation-wizard-notice { margin: 0 0 14px; font-size: 12px; line-height: 1.65; color: var(--color-text-secondary); }
 .creation-wizard-notice.text-danger { color: var(--color-danger); }
-.creation-wizard-footer { height: 64px; flex-shrink: 0; margin: 0 20px; display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 0; }
+.creation-wizard-footer { height: 72px; flex-shrink: 0; margin: 0 24px; display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent); }
 .creation-wizard-footer > div { display: flex; align-items: center; gap: 10px; }
-.creation-wizard-footer button { min-height: 35px; padding: 7px 14px; border-radius: 7px; font-size: 12px; transition: background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast); }
+.creation-wizard-footer button { min-height: 40px; padding: 8px 16px; border-radius: var(--radius-full, 999px); font-size: 12px; transition: background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast), box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast); }
 .creation-wizard-footer button:disabled { opacity: .35; cursor: default; }
 .creation-wizard-previous,.creation-wizard-direct { color: var(--color-text-secondary); background: transparent; border: 0; }
 .creation-wizard-previous:hover:not(:disabled),.creation-wizard-direct:hover:not(:disabled) { background: var(--color-surface-hover); color: var(--color-text-primary); }
 .creation-wizard-next { min-width: 100px; border: 0; }
+.creation-wizard-footer button:not(:disabled):active { transform: scale(.97); }
+.creation-wizard-footer button:focus-visible,
+.creation-target-options button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 .creation-target-group { margin-top: 12px; }
 .creation-target-group-label { display: block; margin-bottom: 7px; font-size: 11px; line-height: 16px; color: var(--color-text-muted); }
 .creation-target-options { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
-.creation-target-options button { min-height: 38px; border: 1px solid transparent; border-radius: 7px; background: var(--preset-idle); color: var(--color-text-secondary); padding: 8px; font-size: 12px; line-height: 18px; transition: background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast); }
-.creation-target-options button[aria-pressed="true"] { background: var(--preset-active); color: var(--color-text-primary); border-color: transparent; font-weight: 600; }
+.creation-target-options button { min-height: 44px; border: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent); border-radius: var(--radius-md, 12px); background: var(--preset-idle); color: var(--color-text-secondary); padding: 10px 12px; font-size: 12px; line-height: 18px; transition: background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), border-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast); }
+.creation-target-options button[aria-pressed="true"] { background: var(--preset-active); color: var(--color-text-primary); border-color: var(--color-accent); font-weight: 600; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 22%, transparent); }
+.creation-target-options button:not(:disabled):active { transform: scale(.98); }
 .creation-target-options button:hover:not([aria-pressed="true"]) { box-shadow: inset 0 0 0 999px var(--preset-hover); }
 /* The preview keeps its view/device/appearance controls; only the enclosing shell changes. */
 .creation-wizard .creation-style-layout { grid-template-columns: 144px minmax(0,1fr); gap: 12px; }
@@ -107,7 +112,17 @@
 }
 .creation-inline-layout-viewport { display: flex; flex: 1; min-width: 0; min-height: 260px; height: 400px; }
 
-.creation-target-options button:focus-visible { outline: 2px solid var(--color-text-secondary); outline-offset: 2px; }
+.creation-target-options button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+
+/* Material 3 states for the wizard's shared form controls. */
+.creation-wizard .em-input,
+.creation-wizard .em-select-trigger { min-height: 44px; border: 1px solid transparent; border-radius: var(--radius-md, 12px); background: var(--field-idle); transition: background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), border-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast), box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast); }
+.creation-wizard .em-input:hover,
+.creation-wizard .em-select-trigger:hover { background: var(--color-surface-hover); }
+.creation-wizard .em-input:focus,
+.creation-wizard .em-select-trigger:focus-visible { border-color: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent); outline: none; }
+.creation-wizard .creation-combined-final-step { display: grid; gap: 28px; padding-bottom: 8px; }
+.creation-wizard .creation-combined-final-step > * + * { padding-top: 24px; border-top: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent); }
 /* Use the app's Chromium scrollbar skin rather than the OS light track.
    A non-auto scrollbar-width takes precedence over ::-webkit-scrollbar styling. */
 .creation-wizard-pane {

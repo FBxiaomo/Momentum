@@ -11,7 +11,7 @@ const state=vi.hoisted(()=>({cache:new Map<string,Record<string,unknown>>(),crea
 vi.mock("electron",()=>({app:{isPackaged:false,getPath:()=>os.tmpdir()},BrowserWindow:{getAllWindows:()=>[]}}));
 vi.mock("./ipc-broadcast",()=>({broadcast:vi.fn(),broadcastEvent:()=>({sequence:1})}));
 vi.mock("./session-cache",()=>({readCache:(id:string)=>state.cache.get(id),writeCache:(id:string,value:Record<string,unknown>)=>state.cache.set(id,{...state.cache.get(id),...value}),deleteCache:(id:string)=>state.cache.delete(id)}));
-vi.mock("./pi-session",()=>({createPiSession:(...args:unknown[])=>state.created(...args),resumePiSession:(...args:unknown[])=>state.resumed(...args),listPiSessions:(...args:unknown[])=>state.listed(...args),disposePiSession:(...args:unknown[])=>state.disposed(...args)}));
+vi.mock("./pi-session",()=>({createPiSession:(...args:unknown[])=>state.created(...args),resumePiSession:(...args:unknown[])=>state.resumed(...args),findPiSessionFile:(...args:unknown[])=>state.listed(...args),disposePiSession:(...args:unknown[])=>state.disposed(...args)}));
 
 const fixtures:Array<{root:string;service:AgentService}>=[],releaseAll:Array<()=>void>=[];
 afterEach(async()=>{
@@ -32,7 +32,7 @@ function setup(){
  const bridge=vi.spyOn(internals,"promptAndBridge").mockResolvedValue(undefined);
  const session={sessionId:"fixture-main",model,abort:vi.fn(async()=>{}),sendCustomMessage:vi.fn(async()=>{}),isStreaming:true};
  state.created.mockResolvedValue(session);state.disposed.mockResolvedValue(undefined);
- state.resumed.mockResolvedValue(session);state.listed.mockResolvedValue([{id:session.sessionId,path:path.join(root,"synthetic.jsonl")}]);
+ state.resumed.mockResolvedValue(session);state.listed.mockResolvedValue(path.join(root,"synthetic.jsonl"));
  const stopShells=vi.spyOn(backgroundShellRegistry,"stopAll").mockImplementation(()=>{});
  const send=()=>service.sendMessage(root,"MOCK_REQUEST",null,"standard",{} as never,undefined,undefined,undefined,undefined,undefined,undefined,()=>{});
  return {root,service,internals,model,modelLookup,tools,bridge,session,stopShells,send};
@@ -103,12 +103,12 @@ it("rejects minimal-session activation after shutdown without listing or resumin
 });
 
 it.each(["list","model"])("waits for pending minimal-session %s preparation and prevents late resume",async(stage)=>{
- const f=setup(),listed=deferred([{id:f.session.sessionId,path:path.join(f.root,"synthetic.jsonl")}]),model=deferred(f.model),entered=deferred<void>(undefined);
+ const f=setup(),listed=deferred(path.join(f.root,"synthetic.jsonl")),model=deferred(f.model),entered=deferred<void>(undefined);
  if(stage==="list")state.listed.mockImplementation(()=>{entered.resolve();return listed.promise;});
  else f.modelLookup.mockImplementation(()=>{entered.resolve();return model.promise;});
  const activation=f.service.activateSession(f.session.sessionId,f.root).catch(error=>error);await entered.promise;
  const shutdown=f.service.shutdown();let settled=false;void shutdown.then(()=>{settled=true;});await new Promise<void>(resolve=>setImmediate(resolve));expect(settled).toBe(false);
- if(stage==="list")listed.resolve([{id:f.session.sessionId,path:path.join(f.root,"synthetic.jsonl")}]);else model.resolve(f.model);
+ if(stage==="list")listed.resolve(path.join(f.root,"synthetic.jsonl"));else model.resolve(f.model);
  expect(await activation).toMatchObject({message:expect.stringContaining("正在退出")});await shutdown;
  expect(state.resumed).not.toHaveBeenCalled();expect(f.internals.activeChats.size).toBe(0);
 });

@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Store } from "./store";
 import { NativeConfig } from "./native-config";
 import { NativeConfigStorage, atomicWrite, encode } from "./native-config-storage";
-import { trackRoutingSession } from "./auto-model-routing";
 
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => os.tmpdir() } }));
 const dirs: string[] = [];
@@ -114,56 +113,25 @@ describe("pi-native configuration", () => {
 
 
 
-  it("persists native AI routing without copying virtual models into models.json", async () => {
-    const { store, file } = fixture();
+  it("persists the image model and drops legacy automatic routing settings", async () => {
+    const { store, file } = fixture({ capabilities: { nativeAi: {
+      autoRouting: { planning: { provider: "local", model: "strong" }, execution: { provider: "local", model: "fast" } },
+    } } });
     atomicWrite(file("models"), encode({ providers: { local: {
       api: "openai-completions", baseUrl: "http://example.invalid", apiKey: "fixture",
       models: [{ id: "strong", contextWindow: 10000, maxTokens: 2000 }, { id: "fast", contextWindow: 10000, maxTokens: 2000 }],
     } } }));
     const repo = await NativeConfig.create(store);
-    const config = { autoRouting: { planning: { provider: "local", model: "strong" }, execution: { provider: "local", model: "fast" } } };
-    await repo.setNativeAi(config);
-    expect(store.getSettings().nativeAi).toEqual(config);
-    expect((await repo.getRuntime()).getModel("local", "momentum-auto")?.api).toBe("pi-virtual");
-    expect(read(file("models")).providers.local.models.map((model: { id: string }) => model.id)).toEqual(["strong", "fast"]);
-    const reopened = await NativeConfig.create(new Store(store.getDataDir()));
-    const runtime = await reopened.getRuntime();
-    expect(runtime.getModel("local", "momentum-auto")).toBeDefined();
-    const release = trackRoutingSession(runtime, { model: runtime.getModel("local", "momentum-auto"), isIdle: false });
-    await expect(reopened.setNativeAi({})).rejects.toThrow("run finishes");
-    expect(store.getSettings().nativeAi).toEqual(config);
-    release();
-    await reopened.setNativeAi({});
-    expect((await reopened.getRuntime()).getModel("local", "momentum-auto")).toBeUndefined();
-  });
-  it("rolls back files and virtual-model registration when the synchronous projection fails", async () => {
-    const { store, file } = fixture();
-    atomicWrite(file("models"), encode({ providers: { local: { api: "openai-completions", baseUrl: "http://example.invalid", apiKey: "fixture",
-      models: [{ id: "strong", contextWindow: 10000, maxTokens: 2000 }, { id: "fast", contextWindow: 10000, maxTokens: 2000 }] } } }));
-    const repo = await NativeConfig.create(store);
-    const config = { autoRouting: { planning: { provider: "local", model: "strong" }, execution: { provider: "local", model: "fast" } } };
-    await repo.setNativeAi(config);
+    expect(store.getSettings().nativeAi).toEqual({});
     const runtime = await repo.getRuntime();
-    vi.spyOn(runtime, "registerVirtualModel").mockImplementationOnce(() => { throw new Error("projection failure"); });
-    await expect(repo.setNativeAi({ autoRouting: { planning: config.autoRouting.planning, execution: config.autoRouting.planning } })).rejects.toThrow("projection failure");
-    expect(store.getSettings().nativeAi).toEqual(config);
-    expect(runtime.getModel("local", "momentum-auto")).toBeDefined();
-  });
-  it("rechecks a run that starts while configuration preparation is awaiting", async () => {
-    const { store, file } = fixture();
-    atomicWrite(file("models"), encode({ providers: { local: { api: "openai-completions", baseUrl: "http://example.invalid", apiKey: "fixture",
-      models: [{ id: "strong", contextWindow: 10000, maxTokens: 2000 }, { id: "fast", contextWindow: 10000, maxTokens: 2000 }] } } }));
-    const repo = await NativeConfig.create(store);
-    const config = { autoRouting: { planning: { provider: "local", model: "strong" }, execution: { provider: "local", model: "fast" } } };
+    expect(runtime.getModel("local", "momentum-auto")).toBeUndefined();
+    const image = { input: ["text", "image"] } as unknown as ReturnType<typeof runtime.getModelOfType>;
+    const lookup = vi.spyOn(runtime, "getModelOfType").mockReturnValue(image);
+    const config = { imageModel: { provider: "local", model: "strong" } };
     await repo.setNativeAi(config);
-    let finish!: () => void, entered!: () => void, busy = false;
-    const gate = new Promise<void>(resolve => { finish = resolve; });
-    const ready = new Promise<void>(resolve => { entered = resolve; });
-    const refresh = repo.refresh.bind(repo);
-    vi.spyOn(repo, "refresh").mockImplementationOnce(async () => { entered(); await gate; return refresh(); });
-    const saving = repo.setNativeAi({}, () => { if (busy) throw new Error("run started during preparation"); });
-    await ready; busy = true; finish();
-    await expect(saving).rejects.toThrow("run started during preparation");
+    expect(store.getSettings().nativeAi).toEqual(config);
+    lookup.mockReturnValue(undefined);
+    await expect(repo.setNativeAi({ imageModel: { provider: "local", model: "missing" } })).rejects.toThrow("Image model is unavailable");
     expect(store.getSettings().nativeAi).toEqual(config);
   });
 

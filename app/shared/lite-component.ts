@@ -1,4 +1,5 @@
 export interface LiteComponentStatus {
+  systemRuntime: boolean;
   installed: boolean;
   installedBytes: number;
   freeBytes: number;

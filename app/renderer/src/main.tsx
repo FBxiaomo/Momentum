@@ -7,6 +7,7 @@ import { initTheme } from "./stores/theme-store";
 import { applyPerformanceTier } from "./stores/settings-store";
 import "./index.css";
 import "./labs-new-ui.css";
+import "./context-meter.css";
 
 // Apply stored theme before first paint to avoid flash
 initTheme();

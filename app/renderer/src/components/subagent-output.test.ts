@@ -51,6 +51,8 @@ it("shows the latest action once, opens its process and does not use the parent'
  expect(container.textContent).not.toContain("PARENT_ONLY");
  expect(container.querySelectorAll("button.statusbar")).toHaveLength(1);
  expect(container.querySelectorAll(".execution-process-toggle")).toHaveLength(2);
+ expect(container.querySelector('[data-process-summary="inline"]')?.getAttribute("aria-expanded")).toBe("false");
+ expect(container.textContent).not.toContain("git diff");
  const control=container.querySelector<HTMLButtonElement>("button.statusbar")!;
  expect(control.textContent).toContain("正在运行命令 npm test");
  await act(async()=>control.click());expect(control.getAttribute("aria-expanded")).toBe("true");
@@ -67,12 +69,25 @@ it("folds the finished turn to elapsed time and the final answer, then replays i
  expect(container.textContent?.match(/final answer/g)).toHaveLength(1);
 });
 
-it.each(["aborted","error","toolUse"])("preserves interleaved output after %s without a final conclusion",async stopReason=>{
+it.each(["aborted","toolUse"])("preserves interleaved output after %s without a final conclusion",async stopReason=>{
  const messages=[initial,ai(2,[text("first","commentary"),tool("a","git diff"),text("second","commentary"),tool("b","npm test")],{stopReason,streaming:false})];
  await render(messages,false);
  expect(container.textContent).toContain("first");expect(container.textContent).toContain("second");
  expect(container.querySelector(".execution-turn-time")).toBeNull();
  expect(container.querySelectorAll(".execution-process-toggle")).toHaveLength(2);
+});
+
+it("folds failed child steps while leaving its partial reply visible", async () => {
+  await render([initial, ai(2, [tool("a", "git diff"), text("partial reply")], { stopReason: "error" })], false);
+  const heading = container.querySelector<HTMLButtonElement>(".execution-turn-time")!;
+  expect(heading.textContent).toContain("失败");
+  expect(container.textContent).toContain("partial reply");
+  expect(container.querySelector(".execution-process-toggle")).toBeNull();
+  await act(async () => heading.click());
+  expect(container.querySelector(".execution-transcript")?.textContent).toContain("git diff");
+  await act(async () => heading.click());
+  expect(container.querySelector(".execution-process-toggle")).toBeNull();
+  expect(container.textContent).toContain("partial reply");
 });
 
 it("keeps an unanswered question visible during execution and folds it after a final answer",async()=>{

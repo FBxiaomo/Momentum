@@ -1,9 +1,9 @@
-import { readGlowEffect } from "../../shared/glow-effect";
 import { readPerformanceMode, type PerformanceMode } from "../../shared/performance-profile";
 import { parseMemorySettings, type MemorySettings } from "../../shared/memory";
 import type {ProjectRuleOwnership} from "./project-rule-files";
 import { parseNativeAiSettings, type NativeAiSettings } from "../../shared/native-ai";
 import { readNotificationSound, readNotificationTurnMode, type NotificationSound, type NotificationTurnMode } from "../../shared/notifications";
+import { normalizeSeasonalMoments, type SeasonalMomentsSettings } from "../../shared/seasonal-moments";
 import fs from "fs";
 import { normalizeUiLanguage, type UiLanguage } from "../../shared/i18n/locale";
 import path from "path";
@@ -90,10 +90,10 @@ export interface Settings {
   chatFontScale?: number;
   /** UI 界面字号缩放系数(0.9-1.3,默认 1) */
   uiFontScale?: number;
-  /** 状态指示光效:输入卡片光效预设 */
-  glowEffect?: import("../../shared/glow-effect").GlowEffect;
   /** 实验室:新版页面(柔和圆角层级、胶囊主按钮、细描边) */
   labsNewUi?: boolean;
+  /** 实验室:Mlin 岁时彩蛋(季节、节气、节日桌面小景) */
+  labsSeasonalMoments?: SeasonalMomentsSettings;
   /** 光效颜色模式:单色(solid)/多色(multi) */
   glowColorMode?: "solid" | "multi";
   /** 光效单色(亮色模式) */
@@ -216,7 +216,7 @@ const EM_DEFAULTS = {
 const OBSOLETE_EM_FIELDS = [
   "builtinTools", "showThinking", "showToolUse", "terminalFontSize", "claudePath", "context1M",
   "chatFontSize", "chatListFontSize", "chatBubbleFontSize", "chatDetailFontSize",
-  "glowThickness", "glowSpeed", "glowTailWidth", "glowTravel", "glowOrbitFade", "glowOrbitBlur",
+  "glowThickness", "glowSpeed", "glowTailWidth", "glowTravel", "glowOrbitFade", "glowOrbitBlur", "appearance.glow.effect",
   "maxGroupAgents", "groupForwardStrategy", "groupInjectMode", "maxForwardDepth", "groupPresets",
   // 上下文压缩已改为固定策略：旧阈值与「先询问/自动」模式不再读取
   "contextThreshold", "autoCompactAtThreshold", "session.compactThreshold", "session.autoCompactAtThreshold",
@@ -435,8 +435,8 @@ export class Store {
       // 前端 loadFromElectron 才能走 LEGACY_CHAT_FONT_SCALE 旧级别迁移(?? 1 会吞掉迁移)
       chatFontScale: emData.chatFontScale as number | undefined,
       uiFontScale: (emData.uiFontScale as number) ?? 1,
-      glowEffect: readGlowEffect(emData.glowEffect),
       labsNewUi: emData.labsNewUi === true,
+      labsSeasonalMoments: normalizeSeasonalMoments(emData.labsSeasonalMoments),
       glowColorMode: (emData.glowColorMode as "solid" | "multi") ?? "multi",
       glowColorLight: (emData.glowColorLight as string) || "#16a34a",
       glowColorDark: (emData.glowColorDark as string) || "#4ade80",

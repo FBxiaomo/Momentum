@@ -4,7 +4,6 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getSettingsManager } from "./pi-init";
-import { requestScope } from "./request-scheduler";
 import { shouldCompact } from "@earendil-works/pi-coding-agent";
 
 const roots: string[] = [];
@@ -27,11 +26,6 @@ it("always applies the fixed auto-compaction policy to the live model and respec
   const smaller = { ...model, contextWindow: 32000 };
   expect(manager.getCompactionSettings(smaller)).toMatchObject({ enabled: true, reserveTokens: 16384, keepRecentTokens: 5205 });
   expect(manager.getCompactionSettings({ ...smaller, id: "special" } as typeof model).reserveTokens).toBe(30000);
-  const virtual = { ...model, api: "pi-virtual" };
-  expect(manager.getCompactionSettings(virtual).reserveTokens).toBe(16384);
-  requestScope.run({ priority: 0, routedModel: { contextWindow: 32000 } }, () => {
-    expect(manager.getCompactionSettings(virtual)).toMatchObject({ reserveTokens: 16384, keepRecentTokens: 5205 });
-  });
   expect(fs.readFileSync(file, "utf8")).toBe(contents);
 });
 

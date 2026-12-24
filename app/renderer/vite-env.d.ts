@@ -733,8 +733,8 @@ interface ElectronAPI {
       uiFontScale?: number;
       chatWidth?: "compact" | "wide";
       performanceMode?: import("@shared/performance-profile").PerformanceMode;
-      glowEffect?: import("../shared/glow-effect").GlowEffect;
       labsNewUi?: boolean;
+      labsSeasonalMoments?: import("../shared/seasonal-moments").SeasonalMomentsSettings;
       notificationTurnComplete?: import("../shared/notifications").NotificationTurnMode;
       notificationPermission?: boolean;
       notificationQuestion?: boolean;

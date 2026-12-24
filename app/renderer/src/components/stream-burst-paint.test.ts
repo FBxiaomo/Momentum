@@ -60,6 +60,33 @@ it("honors elapsed time, falls back after stalls and delivers the latest snapsho
     expect(f.host.textContent!.trim()).toBe(latest);expect(f.frames.size).toBe(0);
   }finally{f.close()}
 });
+it("paces paragraphs without spending a frame on whitespace or splitting structural lines", () => {
+  const start = "前文。";
+  const target = start + "\r\n\r\n下一段继续输出。  ";
+  const plan = planProseBurst(start, target, 0, packetWindow(150, 150))!;
+  expect(burstFrame(plan, 0)).toBe(start + "\r\n\r\n下");
+  expect(burstFrame(plan, 150)).toBe(target);
+  for (const line of ["- 列表", "1. 列表", "    code", "标题\n---", "|表|格|", "## 标题"]) {
+    expect(planProseBurst(start, start + "\n\n" + line, 0, 150)).toBeUndefined();
+    expect(planProseBurst(start + "\n", start + "\n" + line, 0, 150)).toBeUndefined();
+  }
+});
+it("settles a mid-paragraph interruption immediately without a pending replay", () => {
+  const f = fixture(), start = "第一段。", target = start + "\n\n第二段内容继续增长。";
+  try {
+    f.render(start);
+    f.render(target);
+    f.paint();
+    const parts = f.host.querySelectorAll(".chat-markdown-part");
+    expect(parts).toHaveLength(2);
+    expect(parts[0]?.textContent?.trim()).toBe(start);
+    expect(parts[1]?.textContent).toMatch(/^第/);
+    expect(f.host.textContent).not.toContain("继续增长");
+    f.render(target, false, false);
+    expect(f.host.textContent).toContain("第二段内容继续增长。");
+    expect(f.frames.size).toBe(0);
+  } finally { f.close(); }
+});
 it("paints live updates directly with reduced motion and uses the newest tail flag",()=>{
   const f=fixture(true), text="开头"+"分段展示文字".repeat(12);
   try { f.render("开头");f.render(text);f.render(text,true,false);f.paint();

@@ -21,6 +21,51 @@ export interface ProcessRecord {
   label?: string;
   depth?: number;
   nested?: NestedToolCalls["calls"][number];
+  durationMs?: number;
+}
+
+export interface ProcessGroup {
+  records: ProcessRecord[];
+  toolCount: number;
+}
+
+/** 统计思考、工具调用和模型变更，工具输出及结果随原调用展示。 */
+export function countExecutionSteps(entries?: readonly StreamEntry[]): number {
+  let count = 0;
+  for (const entry of entries ?? []) {
+    if (entry.kind === "thinking" || entry.kind === "tool_use" || entry.kind === "model_change") count++;
+  }
+  return count;
+}
+
+/** 同类工具之间的思考留在组内，正文、模型变更和不同工具操作保留各自的顺序。 */
+export function groupProcessRecords(records: readonly ProcessRecord[]): ProcessGroup[] {
+  const groups: ProcessGroup[] = [];
+  for (const record of records) {
+    const last = groups.at(-1);
+    const head = last?.records[0];
+    if (record.depth && last) {
+      last.records.push(record);
+      continue;
+    }
+    if (last && record.icon === "thinking" && head?.icon === "thinking") {
+      last.records[0] = { ...head, entries: [...head.entries, ...record.entries], state: record.state };
+      continue;
+    }
+    if (record.action) {
+      const afterThinking = head?.icon === "thinking";
+      const previous = groups.at(afterThinking ? -2 : -1);
+      const first = previous?.records[0];
+      if (previous && first?.action === record.action && first.label === record.label) {
+        if (afterThinking) previous.records.push(...groups.pop()!.records);
+        previous.records.push(record);
+        previous.toolCount++;
+        continue;
+      }
+    }
+    groups.push({ records: [record], toolCount: record.action ? 1 : 0 });
+  }
+  return groups;
 }
 
 export function modelChangeLabel({ from, to }: ContinuationModelChange): string {
@@ -75,19 +120,27 @@ export function buildProcessRecords(chunks: readonly ProcessChunk[], active: boo
     for (const [index, entry] of chunk.entries.entries()) {
       const key = `${chunk.message.id}:${index}`;
       if (entry.kind === "tool_use") {
+        const callKey = entry.id ? `tool:${entry.id}` : key;
         const result = entry.id ? results.get(entry.id) : undefined;
         const state = result ? result.isError ? "failed" : "done" : unfinished;
         const activity = toolActivity(entry.name, entry.input, state);
-        records.push({ key, message: chunk.message, entries: [entry, ...(outputs.get(entry.id ?? "") ?? []), ...(result ? [result] : [])], ...activity, state });
+        records.push({
+          key: callKey,
+          message: chunk.message,
+          entries: [entry, ...(outputs.get(entry.id ?? "") ?? []), ...(result ? [result] : [])],
+          ...activity,
+          state,
+          durationMs: result?.durationMs ?? entry.durationMs,
+        });
         for (const nested of (result?.nestedCalls ?? entry.nestedCalls)?.calls ?? []) {
           const state: ActivityState = nested.status === "ok" ? "done" : nested.status === "error" ? "failed" : result ? "unfinished" : unfinished;
           const activity = toolActivity(nested.name, nested.arguments, state);
-          records.push({ key: `${key}:${nested.id}`, message: chunk.message, entries: [], nested, ...activity, state, depth: 1 });
+          records.push({ key: `${callKey}:nested:${nested.id}`, message: chunk.message, entries: [], nested, ...activity, state, depth: 1, durationMs: nested.durationMs });
         }
       } else if (entry.kind === "tool_result") {
         if (calls.has(entry.toolUseId)) continue;
         const activity = toolActivity(entry.name ?? "tool", {}, entry.isError ? "failed" : "done");
-        records.push({ key, message: chunk.message, entries: [entry], ...activity, state: entry.isError ? "failed" : "done" });
+        records.push({ key, message: chunk.message, entries: [entry], ...activity, state: entry.isError ? "failed" : "done", durationMs: entry.durationMs });
       } else if (entry.kind === "thinking") add(key, [entry], uiText("ui.ToolActivity.thinking"), "thinking", active && chunk.message.streaming && chunk.message.entries?.at(-1) === entry ? "running" : "done");
       else if (entry.kind === "text" || entry.kind === "user_message") add(key, [entry], `${uiText("ui.ToolActivity.progress")}: ${entry.text.replace(/\s+/g, " ")}`, "read", "done");
       else if (entry.kind === "error") add(key, [entry], entry.data, "read", "failed");

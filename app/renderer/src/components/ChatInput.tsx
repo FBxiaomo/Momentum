@@ -1,5 +1,5 @@
 import { RoundedIcon } from "./ui/RoundedIcon";
-import { ComposerGlow, useComposerHeight, ComposerSendButton, PermissionModePicker, type PermissionMode } from "./ComposerControls";
+import { useComposerHeight, ComposerSendButton, PermissionModePicker, type PermissionMode } from "./ComposerControls";
 export type { PermissionMode } from "./ComposerControls";
 import { VoiceInputButton } from "./VoiceInputButton";
 import { appendVoiceTranscript } from "../lib/voice-capture";
@@ -26,6 +26,7 @@ import { ThinkingEffortSlider } from "./ui/ThinkingEffortSlider";
 import type { ChatQueueDraft } from "@shared/chat-message-queue";
 import { providerDisplayName } from "../lib/provider-brands";
 import { useSettingsStore } from "../stores/settings-store";
+import { ContextUsageIndicator } from "./ContextUsageIndicator";
 
 interface AttachItem { name: string; path: string; dataUrl?: string; kind: "image" | "doc"; }
 
@@ -70,6 +71,7 @@ interface ChatInputProps {
 
 interface ModelThinkingPickerProps {
   active: boolean;
+  focusDraft?: () => void;
   chatModel: string;
   providerId?: string;
   modelLabels: Record<string, string>;
@@ -83,6 +85,7 @@ interface ModelThinkingPickerProps {
 /** 输入栏「模型 + 思考强度」整合选择器：单按钮呈现当前模型与思考档位，单弹层集中切换。 */
 function ModelThinkingPicker({
   active,
+  focusDraft,
   chatModel,
   providerId,
   modelLabels,
@@ -141,13 +144,25 @@ function ModelThinkingPicker({
           }}
         >
           <ProviderModelMenu providerId={providerId} modelLabels={modelLabels} chatModel={chatModel}
-            onModelChange={(model, provider, label) => onModelChange(
-              model,
-              provider,
-              providerModelLabel(provider, modelLabels, label ?? model),
-              chatModel ? providerModelLabel(providerId, modelLabels, chatModel) : undefined,
-            )}
-            onReselect={() => { setExpanded(false); triggerRef.current?.focus(); }}>
+            onModelChange={(model, provider, label) => {
+              const change = onModelChange(
+                model,
+                provider,
+                providerModelLabel(provider, modelLabels, label ?? model),
+                chatModel ? providerModelLabel(providerId, modelLabels, chatModel) : undefined,
+              );
+              // ChatPanel waits for the switch on send. Return focus before the next keystroke.
+              if (focusDraft) {
+                setExpanded(false);
+                focusDraft();
+              }
+              return change;
+            }}
+            onReselect={() => {
+              setExpanded(false);
+              if (focusDraft) focusDraft();
+              else triggerRef.current?.focus();
+            }}>
             <div className="model-thinking-section model-thinking-section--thinking">
               <div className="model-thinking-section-head">
                 <ThinkingIcon className="w-3 h-3 shrink-0 opacity-75" />
@@ -316,6 +331,7 @@ export const ChatInput = memo(function ChatInput({
   const ctxPct = useStatusStore((s) => s.bySession[sessionId]?.ctxPct ?? null);
   const ctxWindow = useStatusStore((s) => s.bySession[sessionId]?.ctxWindow ?? null);
   const compacting = useStatusStore((s) => s.bySession[sessionId]?.compacting ?? false);
+  const labsNewUi = useSettingsStore((s) => s.labsNewUi);
   const running = active && busy && !waiting && !compacting;
   // 忙碌且无输入时显示停止按钮。有消息待发时，点击与回车共用发送入口。
   const showStopState = busy && !input.trim() && attaches.length === 0;
@@ -326,10 +342,16 @@ export const ChatInput = memo(function ChatInput({
       ? uiText("ui.ChatInput.placeholderFollowup")
       : uiText("ui.ChatInput.instructionPlaceholder");
   // 输入历史导航
-  const HISTORY_KEY = "momentum_input_history";
-  const inputHistoryRef = useRef<string[]>(
-    (() => { try { const v = localStorage.getItem(HISTORY_KEY); return v ? JSON.parse(v) : []; } catch { return []; } })()
-  );
+  const inputHistoryRef = useRef<string[] | undefined>(undefined);
+  const inputHistory = useCallback(() => {
+    if (!inputHistoryRef.current) {
+      try {
+        const parsed: unknown = JSON.parse(localStorage.getItem("momentum_input_history") ?? "[]");
+        inputHistoryRef.current = Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string").slice(0, 100) : [];
+      } catch { inputHistoryRef.current = []; }
+    }
+    return inputHistoryRef.current;
+  }, []);
   const historyPosRef = useRef(-1);
   const savedInputRef = useRef("");
   const pendingSubmit = useRef(false);
@@ -352,22 +374,22 @@ export const ChatInput = memo(function ChatInput({
       pendingSubmit.current = false;
       clear();
       if (msg) {
-        const hist = inputHistoryRef.current;
+        const hist = inputHistory();
         if (msg !== hist[0]) { hist.unshift(msg); if (hist.length > 100) hist.pop(); }
-        try { localStorage.setItem(HISTORY_KEY, JSON.stringify(hist)); } catch { /* 输入历史不可用 */ }
+        try { localStorage.setItem("momentum_input_history", JSON.stringify(hist)); } catch { /* 输入历史不可用 */ }
         historyPosRef.current = -1;
       }
     }).catch(error => console.error("[chat] 输入消息未提交", error)).finally(() => {
       if (!accepted) pendingSubmit.current = false;
     });
     textareaRef.current?.focus();
-  }, [captureForSend, attaches.length, onSend]);
+  }, [captureForSend, attaches.length, onSend, inputHistory]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // ↑↓ 历史导航
     if (e.key === "ArrowUp" && !e.shiftKey) {
       e.preventDefault();
-      const hist = inputHistoryRef.current;
+      const hist = inputHistory();
       if (hist.length === 0) return;
       if (historyPosRef.current === -1) savedInputRef.current = input;
       const next = historyPosRef.current + 1;
@@ -380,7 +402,7 @@ export const ChatInput = memo(function ChatInput({
       const prev = historyPosRef.current - 1;
       if (prev >= 0) {
         historyPosRef.current = prev;
-        setInput(inputHistoryRef.current[prev]!);
+        setInput(inputHistory()[prev]!);
       } else if (prev === -1) {
         historyPosRef.current = -1;
         setInput(savedInputRef.current);
@@ -389,11 +411,10 @@ export const ChatInput = memo(function ChatInput({
       e.preventDefault();
       submit();
     }
-  }, [input, setInput, submit]);
+  }, [input, setInput, submit, inputHistory]);
 
   return (
     <div className="input-card" data-turn-phase={phase}>
-      <ComposerGlow active={running} />
       {/* 上半：输入框 */}
       <div className="input-top">
         {hasInlineAttaches && (
@@ -495,6 +516,7 @@ export const ChatInput = memo(function ChatInput({
         <div className="composer-send-group">
           <ModelThinkingPicker
             active={active}
+            focusDraft={hasDraft || attaches.length > 0 ? () => textareaRef.current?.focus({ preventScroll: true }) : undefined}
             chatModel={chatModel}
             providerId={providerId}
             modelLabels={modelLabels}
@@ -504,16 +526,15 @@ export const ChatInput = memo(function ChatInput({
             thinkingLevels={thinkingLevels}
             onThinkingLevelChange={onThinkingLevelChange}
           />
-          {/* 上下文使用率环:点击打开统计;百分比 hover 悬浮显示(圈内不常驻数字,悬浮向上与缓存命中率一致) */}
+          {/* 上下文使用率指示器:点击打开统计;百分比 hover 悬浮显示(不常驻数字,悬浮向上与缓存命中率一致) */}
           <Tooltip tip={compacting ? `${ctxTip(ctxPct, ctxWindow)} · ${uiText("ui.ChatPanel.contextNeedsCompactionCompacting")}` : ctxTip(ctxPct, ctxWindow)} className="shrink-0">
-            <button type="button" className="ctx-ring" data-compacting={compacting || undefined} onClick={onStatsClick}
-              aria-label={compacting ? uiText("ui.ChatPanel.contextNeedsCompactionCompacting") : ctxTip(ctxPct, ctxWindow)} aria-haspopup="dialog" aria-busy={compacting || undefined}>
-              <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-                <circle className="ctx-ring-track" cx="10" cy="10" r="8"/>
-                <circle className="ctx-ring-fill" cx="10" cy="10" r="8"
-                  strokeDasharray="50.27" strokeDashoffset={ctxPct === null ? 50.27 : 50.27 * (1 - ctxPct / 100)}/>
-              </svg>
-            </button>
+            <ContextUsageIndicator
+              labsNewUi={labsNewUi}
+              compacting={compacting}
+              ctxPct={ctxPct}
+              label={compacting ? `${ctxTip(ctxPct, ctxWindow)} · ${uiText("ui.ChatPanel.contextNeedsCompactionCompacting")}` : ctxTip(ctxPct, ctxWindow)}
+              onClick={onStatsClick}
+            />
           </Tooltip>
           <ComposerSendButton resume={showContinue} stop={showStopState} waiting={!running}
             label={showContinue ? uiText("environment.continue") : showStopState ? uiText("ui.AgentBar.stop") : busy ? uiText("ui.ChatInput.queueSend") : uiText("ui.AskUserCard.send")}

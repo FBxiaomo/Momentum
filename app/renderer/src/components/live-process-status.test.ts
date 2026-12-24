@@ -39,23 +39,48 @@ it("uses the latest live action as the only process header and opens that same s
  expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
  await act(async()=>control.click());
  expect(control.getAttribute("aria-expanded")).toBe("true");
- expect(container.querySelector<HTMLDivElement>(".execution-process-viewport")?.hidden).toBe(false);
+ expect(container.querySelector(".execution-live-groups")?.textContent).toContain("npm test");
  await act(async()=>progress("b","git diff"));
  await render([text("progress body"),call("a","npm test"),result("a"),call("b","git diff")]);
  expect(container.querySelectorAll("button.statusbar")).toHaveLength(1);
  expect(container.querySelector("button.statusbar")?.textContent).toContain("git diff");
  expect(container.querySelector("button.statusbar")?.getAttribute("aria-expanded")).toBe("true");
 });
-it("seals previous work at a new body and gives the following process its own live disclosure",async()=>{
- const before=[text("first body"),call("a","npm test"),result("a"),text("second body")];
- useStatusStore.getState().pushSignal("live","request","responding");await render(before);
- expect(container.querySelectorAll(".execution-process-toggle")).toHaveLength(1);
- expect(container.querySelector("button.statusbar")).toBeNull();
- expect(container.textContent).toMatch(/first body.*运行命令.*second body.*responding/s);
- await act(async()=>progress("b","git diff"));await render([...before,call("b","git diff")]);
- expect(container.querySelectorAll(".execution-process-toggle")).toHaveLength(2);
- expect(container.querySelectorAll("button.statusbar")).toHaveLength(1);
- expect(container.textContent).toMatch(/first body.*运行命令.*second body.*正在运行命令 git diff/s);
+it.each(["closed", "opened", "reclosed"] as const)("keeps a %s process in the same disclosure state after commentary arrives", async state => {
+  const entries = [text("first body"), call("a", "npm test"), result("a"),
+    { kind: "thinking", text: "verified the output", timestamp: 1 }] satisfies StreamEntry[];
+  await render(entries);
+  const liveControl = container.querySelector<HTMLButtonElement>("button.statusbar")!;
+  const processId = liveControl.closest(".execution-process")!.getAttribute("data-process-id");
+  if (state !== "closed") {
+    await act(async () => liveControl.click());
+    const command = container.querySelector<HTMLButtonElement>(".execution-process-group > button")!;
+    await act(async () => command.click());
+    if (state === "reclosed") await act(async () => liveControl.click());
+  }
+
+  const withCommentary = [...entries, text("second body")];
+  await render(withCommentary);
+  const summary = container.querySelector<HTMLButtonElement>('[data-process-summary="inline"]')!;
+  const process = summary.closest(".execution-process")!;
+  expect(process.getAttribute("data-process-id")).toBe(processId);
+  expect(summary.getAttribute("aria-expanded")).toBe(String(state === "opened"));
+  expect(process.querySelectorAll(".execution-process-group")).toHaveLength(state === "opened" ? 2 : 0);
+  expect(process.querySelector(".execution-process-group > button")?.getAttribute("aria-expanded")).toBe(
+    state === "opened" ? "true" : undefined,
+  );
+  expect(container.textContent).toMatch(/first body.*执行过程.*second body/s);
+
+  await act(async () => progress("b", "git diff"));
+  await render([...withCommentary, call("b", "git diff")]);
+  expect(summary.getAttribute("aria-expanded")).toBe(String(state === "opened"));
+  const nextControl = container.querySelector<HTMLButtonElement>("button.statusbar")!;
+  expect(nextControl.textContent).toContain("正在运行命令 git diff");
+  expect(nextControl.getAttribute("aria-expanded")).toBe("false");
+  if (state !== "opened") {
+    await act(async () => summary.click());
+    expect(process.textContent).toContain("npm test");
+  }
 });
 it("has a useful live action before the first status signal and keeps waiting/stop priorities",async()=>{
  await render([call("a","npm test")]);
@@ -94,5 +119,5 @@ it("keeps an in-flight call clickable when commentary follows the call in the me
  expect(container.querySelector("button.statusbar")?.textContent).toContain("npm test");
  expect(container.textContent).toMatch(/first body.*commentary while tool starts.*npm test/s);
  await act(async()=>container.querySelector<HTMLButtonElement>("button.statusbar")!.click());
- expect(container.querySelector<HTMLDivElement>(".execution-process-viewport")?.hidden).toBe(false);
+ expect(container.querySelector(".execution-live-groups")?.textContent).toContain("npm test");
 });

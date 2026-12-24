@@ -8,6 +8,7 @@ import { useAskStore } from "../stores/ask-store";
 import { useChatStore } from "../stores/chat-store";
 import { useSettingsStore } from "../stores/settings-store";
 import { EMPTY_REPLY_MESSAGE } from "@shared/empty-reply";
+import { describeRequestFailure } from "@shared/api-errors";
 
 const sessionId = "idle-session";
 const row = { type: "user", uuid: "entry01", message: { content: "原始问题", timestamp: 1000 } };
@@ -17,6 +18,7 @@ const saveUpload = vi.fn(async (name: string) => ({ path: "/fixture/" + name }))
 const disconnect = vi.fn();
 const noop = () => {};
 let stream: (event: StreamEvent) => void;
+let exit: (event: { runId: string; code: number }) => void;
 let host: HTMLElement;
 let root: ReturnType<typeof createRoot>;
 const render = (active: boolean) => act(async () => {
@@ -37,6 +39,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const agent = new Proxy({
     onStream: (cb: typeof stream) => { stream = cb; return disconnect; },
+    onExit: (cb: typeof exit) => { exit = cb; return noop; },
     busyState: async () => ({ busy: false, running: false, compacting: false, pendingAsks: [] }),
     getBufferedStream: buffered, getDelegations: async () => [], readChatQueue: async () => [],
     getThinkingLevels: async () => null, getModelThinkingSupport: async () => null, getModelInfo: async () => null,
@@ -247,9 +250,176 @@ it("xMo 身份固定在会话底部，主助手消息不再带顶部身份行，
   expect(host.querySelector(".chat-live-status")).toBeNull();
   expect(identities[0]!.classList.contains("mint-live")).toBe(false);
   const scroller = host.querySelector<HTMLElement>(".chat-messages")!;
-  expect(scroller.style.paddingBottom).toBe("148px");
+  expect(scroller.style.paddingBottom).toBe("54px");
   expect(scroller.querySelector(".chat-composer-dock")).toBeNull();
   expect(host.querySelector(".chat-composer-dock .input-card")).toBeTruthy();
+  const dock = host.querySelector<HTMLElement>(".chat-composer-dock")!;
+  expect(dock.parentElement).toBe(scroller.parentElement);
+  expect(scroller.nextElementSibling).toBe(dock);
+  expect(scroller.classList.contains("min-h-0")).toBe(true);
+});
+
+it("xMo 实时状态从工具流显示具体参数、并行回退、缺参及结束清理", async () => {
+  const settings = useSettingsStore.getState();
+  const original = settings.labsNewUi;
+  try {
+    await act(async () => settings.setLabsNewUi(true));
+    await render(true);
+    const emit = (event: Partial<StreamEvent>) => act(async () => {
+      stream({ sessionId, ...event } as StreamEvent);
+    });
+    const live = () => host.querySelector<HTMLElement>(".chat-live-status");
+    const activeText = () => live()?.querySelector('[data-phase="idle"]')?.textContent;
+    await emit({ type: "turn_start" });
+    const command = "npm run build";
+    await emit({ type: "tool_progress", toolCallId: "command", toolName: "powershell", toolArgs: { command } });
+    expect(activeText()).toBe("正在运行命令 npm run build");
+    expect(live()?.title).toBe("正在运行命令 npm run build");
+    expect(host.querySelector(".chat-live-tail .statusbar")).toBeNull();
+    // A progress frame without repeated parameters retains the observed invocation.
+    await emit({ type: "tool_progress", toolCallId: "command", toolName: "powershell" });
+    expect(activeText()).toBe("正在运行命令 npm run build");
+    await emit({ type: "tool_progress", toolCallId: "read", toolName: "read", toolArgs: { path: "src/ChatPanel.tsx" } });
+    expect(activeText()).toBe("2 项并行 · 正在读取 ChatPanel.tsx");
+    expect(live()?.title).toBe("2 项并行 · 正在读取 src/ChatPanel.tsx");
+    expect(live()?.querySelector('[data-phase="exit"]')).toBeTruthy();
+    await emit({ type: "tool_done", toolCallId: "read", toolName: "read" });
+    expect(activeText()).toBe("正在运行命令 npm run build");
+    await emit({ type: "tool_done", toolCallId: "command", toolName: "powershell" });
+    expect(activeText()).toBe("正在处理");
+    await emit({ type: "tool_progress", toolCallId: "search", toolName: "web_search" });
+    expect(activeText()).toBe("正在搜索网页");
+    await emit({ type: "tool_progress", toolCallId: "search", toolName: "web_search", toolArgs: { query: "Electron 性能优化" } });
+    expect(activeText()).toBe("正在搜索网页 Electron 性能优化");
+    await emit({ type: "turn_end", outcome: "completed" });
+    await advance(2000);
+    expect(live()).toBeNull();
+  } finally {
+    await act(async () => settings.setLabsNewUi(original));
+  }
+});
+
+it("新版代码视图合并计时与执行过程，折叠时仅在头像旁显示当前命令", async () => {
+  const settings = useSettingsStore.getState();
+  const original = settings.labsNewUi;
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)" }));
+  try {
+    await act(async () => settings.setLabsNewUi(true));
+    await render(true);
+    const runId = "execution-summary-run";
+    const emit = (event: Partial<StreamEvent>) => stream({ sessionId, runId, ...event } as StreamEvent);
+    const command = "Get-ChildItem src";
+    await act(async () => {
+      emit({ type: "turn_start" });
+      emit({ type: "message_start", blocks: [
+        { type: "thinking", thinking: "检查源码目录" },
+        { type: "tool_use", id: "list-src", name: "powershell", input: { command } },
+      ] });
+      emit({ type: "tool_progress", toolCallId: "list-src", toolName: "powershell", toolArgs: { command } });
+    });
+    const summary = host.querySelector<HTMLButtonElement>(".chat-live-tail .execution-turn-time")!;
+    expect(summary.textContent).toMatch(/已执行.*2 步/);
+    expect(host.querySelectorAll('[role="timer"]')).toHaveLength(1);
+    expect(host.querySelector(".chat-live-tail .statusbar")).toBeNull();
+    expect(host.textContent!.split(command)).toHaveLength(2);
+    expect(host.querySelector(".chat-live-identity")?.textContent).toContain(command);
+
+    const details = document.getElementById(summary.getAttribute("aria-controls")!)!;
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
+    expect(details.hasAttribute("inert")).toBe(true);
+    await act(async () => summary.click());
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(details.hasAttribute("inert")).toBe(false);
+    expect(details.textContent).toContain(command);
+    await act(async () => summary.click());
+    expect(details.hasAttribute("inert")).toBe(true);
+
+    await act(async () => emit({ type: "retry_state", retryPhase: "start" }));
+    expect(host.querySelector(".chat-live-tail .statusbar")?.textContent).toMatch(/重试|重连/);
+    expect(summary.isConnected).toBe(true);
+    await act(async () => emit({ type: "retry_state", retryPhase: "end", retrySuccess: true }));
+    expect(host.querySelector(".chat-live-tail .statusbar")).toBeNull();
+
+    await act(async () => {
+      emit({ type: "tool_result", toolCallId: "list-src", toolName: "powershell", content: "完成" });
+      emit({ type: "tool_done", toolCallId: "list-src", toolName: "powershell" });
+      emit({ type: "message_start" });
+      emit({ type: "message", partial: true, blocks: [{ type: "text", text: "接下来核对目录结构。" }] });
+    });
+    const inlineSummary = host.querySelector<HTMLButtonElement>('[data-process-summary="inline"]')!;
+    expect(inlineSummary.textContent).toMatch(/执行过程.*2 步/);
+    expect(inlineSummary.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector(".execution-process-group")).toBeNull();
+    expect(host.textContent).toContain("接下来核对目录结构。");
+
+    await act(async () => {
+      emit({ type: "message", blocks: [{ type: "text", text: "已检查源码目录。" }], stopReason: "stop", durationMs: 1000 });
+      emit({ type: "turn_end", outcome: "completed" });
+      exit({ runId, code: 0 });
+    });
+    expect(host.querySelector(".chat-live-tail .execution-turn-time")).toBeNull();
+    const completed = host.querySelector<HTMLButtonElement>(".completed-execution [data-compact='true']")!;
+    expect(completed.textContent).toMatch(/用时.*2 步/);
+    expect(host.textContent).toContain("已检查源码目录。");
+    await act(async () => completed.click());
+    expect(host.querySelector(".execution-transcript")?.textContent).toContain(command);
+  } finally {
+    await act(async () => settings.setLabsNewUi(original));
+  }
+});
+
+it.each([
+  ["断网", describeRequestFailure("ECONNRESET", {
+    localEndpoint: false, httpStatus: 200, interrupted: true, foldedImages: 0, foldedToolResults: 0, toolBytesSaved: 0,
+  }), /部分输出.*回复中断/],
+  ["执行失败", "API 请求失败（可能额度用完或供应商不可用）", /请求失败/],
+] as const)("%s后默认收起整轮工具，错误卡和重试留在外面", async (_case, message, feedback) => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)" }));
+  await render(true);
+  const runId = "failure-summary-run";
+  const emit = (event: Partial<StreamEvent>) => stream({ sessionId, runId, ...event } as StreamEvent);
+  await act(async () => {
+    emit({ type: "turn_start" });
+    emit({ type: "message", stopReason: "toolUse", blocks: [
+      { type: "thinking", thinking: "检查目录" },
+      { type: "tool_use", id: "first", name: "powershell", input: { command: "Get-ChildItem first" } },
+    ] });
+    emit({ type: "tool_result", toolCallId: "first", toolName: "powershell", content: "完成" });
+    emit({ type: "message_start" });
+    emit({ type: "message", partial: true, blocks: [
+      { type: "tool_use", id: "second", name: "powershell", input: { command: "Get-ChildItem second" } },
+      { type: "text", text: "已收到的回复" },
+    ] });
+  });
+  // 模拟错误帧与结算帧分开到达。
+  await act(async () => emit({ type: "error", message }));
+  const disclosure = host.querySelector<HTMLButtonElement>(".completed-execution [aria-expanded]")!;
+  expect(disclosure.textContent).toContain("失败");
+  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector(".execution-process-toggle")).toBeNull();
+  const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "重试")!;
+  const errorCard = retry.parentElement!;
+  expect(errorCard.textContent).toMatch(feedback);
+  expect(host.textContent).toContain("已收到的回复");
+
+  await act(async () => {
+    emit({ type: "turn_end", outcome: "failed" });
+    exit({ runId, code: 1 });
+  });
+  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => disclosure.click());
+  const transcript = host.querySelector(".execution-transcript")!;
+  const group = [...transcript.querySelectorAll<HTMLButtonElement>("button.execution-process-toggle")]
+    .find(button => button.textContent?.includes("运行命令 · 2"))!;
+  expect(group.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => group.click());
+  expect(transcript.textContent).toMatch(/Get-ChildItem first.*Get-ChildItem second/s);
+  expect(transcript.contains(errorCard)).toBe(false);
+  expect(transcript.textContent).not.toContain("已收到的回复");
+  await act(async () => disclosure.click());
+  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector(".execution-transcript")).toBeNull();
+  expect(retry.isConnected).toBe(true);
 });
 
 it("关闭时清理重试计时与轻量订阅，迟到的请求不再写回", async () => {

@@ -6,7 +6,7 @@ import { uiText } from "../../lib/i18n";
 import { modelDisplay } from "../../lib/provider-brands";
 import { appendVoiceTranscript } from "../../lib/voice-capture";
 import { useSettingsStore } from "../../stores/settings-store";
-import { ComposerGlow, ComposerSendButton, PermissionModePicker, useComposerHeight, type PermissionMode } from "../ComposerControls";
+import { ComposerSendButton, PermissionModePicker, useComposerHeight, type PermissionMode } from "../ComposerControls";
 import { VoiceInputButton } from "../VoiceInputButton";
 import { confirmFullAccess } from "../permission-confirmation";
 import { BlurMorphText } from "../ui/BlurMorphText";
@@ -149,7 +149,6 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
       {unavailable && <button type="button" onClick={configure}>{uiText("squad.configure")}</button>}
     </div>}
     <div className="input-card">
-      <ComposerGlow active={Boolean(turn && !turn.waiting)} />
       <div className="input-top">
         <div className="chat-input-field">
           <textarea ref={input} aria-label={uiText("squad.group")} className="chat-input" rows={1} maxLength={24000}

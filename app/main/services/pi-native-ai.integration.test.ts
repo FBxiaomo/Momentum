@@ -4,7 +4,6 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type AgentSession, type ToolDefinition, type InlineExtension } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxProvider, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { configureAutoModelRouting } from "./auto-model-routing";
 import { createImageGenerationTool } from "./tools/image-generation-tool";
 import { Store } from "./store";
 
@@ -107,18 +106,6 @@ describe("native AI full SDK pipeline", () => {
     expect(requests[1].body.tools.map((tool: any) => tool.function.name)).toEqual(["lookup", "later"]);
   });
 
-  it("records routed physical replies and branch state, then resets for a new user turn", async () => {
-    const { runtime, faux, create } = await setup();
-    configureAutoModelRouting(runtime, { autoRouting: { planning: { provider: "fixture", model: "strong" }, execution: { provider: "fixture", model: "fast" } } });
-    faux.setResponses([fauxAssistantMessage(fauxToolCall("write", {}), { stopReason: "toolUse" }), fauxAssistantMessage("done"), fauxAssistantMessage("new turn")]);
-    const session = await create("momentum-auto", { name: "write", label: "Write", description: "Fixture", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [{ type: "text", text: "edited" }], details: undefined }) });
-    await session.prompt("build");
-    expect(session.messages.filter(message => message.role === "assistant").map(message => message.model)).toEqual(["strong", "fast"]);
-    expect(session.sessionManager.getBranch().some(entry => entry.type === "custom" && entry.customType === "pi.virtual-model-state")).toBe(true);
-    await session.prompt("next task");
-    expect(session.messages.filter(message => message.role === "assistant").at(-1)?.model).toBe("strong");
-    expect(session.model?.id).toBe("momentum-auto");
-  });
   it("persists image-tool usage once and includes it in native session cost", async () => {
     const { root, faux, create } = await setup();
     const store = new Store(path.join(root, "settings"));

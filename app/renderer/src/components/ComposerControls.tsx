@@ -46,12 +46,6 @@ export function useComposerHeight(textareaRef: RefObject<HTMLTextAreaElement | n
   }, [syncTextareaHeight, textareaRef]);
 }
 
-/** Keep the element mounted between turns so the light can fade out. */
-export function ComposerGlow({ active }: { active: boolean }) {
-  const enabled = useSettingsStore(s => s.glowEffect !== "off");
-  return enabled ? <span aria-hidden="true" className="composer-glow" data-active={active} /> : null;
-}
-
 /** 权限四档（主进程 PermissionMode 在渲染层的副本；档位定义见 permission/execution-context.ts） */
 export type PermissionMode = "readonly" | "standard" | "auto-review" | "full";
 

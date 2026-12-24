@@ -1,139 +1,179 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useId, useMemo, type MouseEvent } from "react";
 import { uiText, useUiLocale } from "../lib/i18n";
-import { useProcessDisclosure } from "./chat-process-disclosure";
+import { useProcessDisclosure, useProcessFold } from "./chat-process-disclosure";
 import { CodeToolDisclosureScope } from "./code-tool-disclosure";
 import { AssistantContent } from "./AssistantContent";
 import { ToolIcon } from "./ChatBlocks";
 import { StatusBar, type StatusPresentation } from "./StatusBar";
+import { ExecutionTimer } from "./ExecutionTimer";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { splitTailText, TAIL_FADE_CHARS } from "../lib/tail-fade";
-import { buildProcessRecords, type ProcessChunk, type ProcessRecord } from "./execution-process-model";
+import { buildProcessRecords, countExecutionSteps, groupProcessRecords, type ProcessChunk, type ProcessGroup, type ProcessRecord } from "./execution-process-model";
 import { toolArguments } from "./tool-activity";
 import type { ChatMessage } from "./chat-utils";
 
-const scrollPositions = new Map<string, number>();
+interface ProcessInteractions {
+  onInspect?: () => void;
+  onContextMenu?: (message: ChatMessage, event: MouseEvent) => void;
+}
 
-/** A segment may span many original messages, but owns one bounded scroll viewport. */
-export function ExecutionProcess({ id, chunks, active, interrupted, onInspect, onContextMenu, liveStatusSessionId, liveStatus }: {
+export function ExecutionProcess({ id, chunks, active, interrupted, onInspect, onContextMenu, liveStatusSessionId, liveStatus, liveSummary, inlineSummary }: ProcessInteractions & {
   id: string;
   liveStatusSessionId?: string;
   liveStatus?: StatusPresentation;
+  liveSummary?: { startedAt?: number };
+  inlineSummary?: boolean;
   chunks: ProcessChunk[];
   active: boolean;
   interrupted?: boolean;
-  onInspect?: () => void;
-  onContextMenu?: (message: ChatMessage, event: MouseEvent) => void;
 }): JSX.Element {
   const locale = useUiLocale();
-  const toggle = useProcessDisclosure(state => state.toggle);
-  const section = useRef<HTMLElement>(null);
-  const revealOnOpen = useRef(false);
-  const viewport = useRef<HTMLDivElement>(null);
-  const body = useRef<HTMLDivElement>(null);
-  const [faded, setFaded] = useState(false);
-  const openedSingleKey = useRef<string | undefined>(undefined);
+  const groupsId = useId();
+  const fold = useProcessFold(id);
+  const { open } = fold;
   const outcome = interrupted ? "cancelled" : chunks.at(-1)?.message.turnOutcome;
   const records = useMemo(() => buildProcessRecords(chunks, active, outcome), [chunks, active, outcome, locale]);
-  // 失败不再作为自动展开依据：过程面板与失败记录都默认折叠，由用户主动展开查看详情
-  // （失败仍有 data-state/样式标记，可发现性不受影响）
-  const defaultOpen = false;
-  const open = useProcessDisclosure(state => state.expanded[id] ?? defaultOpen);
-  const onlyRecord = records.length === 1 ? records[0] : undefined;
-  const single = onlyRecord?.entries[0]?.kind === "model_change" ? undefined : onlyRecord;
-  const summaryIcon = records[0]?.icon ?? "read";
-  const summary = [...new Map(records.flatMap(record => record.icon === "thinking"
-    ? [["thinking", uiText("ui.ToolActivity.thinking")] as const]
-    : record.action ? [[record.action, record.label!] as const] : [])).values()].join("、");
-  useLayoutEffect(() => {
-    if (open && single) openedSingleKey.current = single.key;
-  }, [open, single]);
-  const updateFade = useCallback(() => {
-    const node = viewport.current;
-    if (node && !node.hidden) setFaded(node.scrollHeight - node.scrollTop - node.clientHeight > 1);
-  }, []);
-  const rememberScroll = useCallback(() => {
-    const node = viewport.current;
-    if (!node || node.hidden) return;
-    scrollPositions.set(id, node.scrollTop);
-    if (scrollPositions.size > 300) scrollPositions.delete(scrollPositions.keys().next().value!);
-  }, [id]);
-  useLayoutEffect(() => {
-    const node = viewport.current;
-    if (node && open) node.scrollTop = scrollPositions.get(id) ?? node.scrollTop;
-    updateFade();
-  }, [id, open, updateFade]);
-  useLayoutEffect(() => {
-    updateFade();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(updateFade);
-    if (viewport.current) observer.observe(viewport.current);
-    if (body.current) observer.observe(body.current);
-    return () => observer.disconnect();
-  }, [updateFade]);
-  useLayoutEffect(updateFade, [records, updateFade]);
+  const groups = useMemo(() => groupProcessRecords(records), [records]);
+  const live = Boolean(liveStatusSessionId || liveStatus || liveSummary);
+  const summary = liveSummary || inlineSummary;
+  const collapsible = live || summary;
+  const latestRunning = live && !liveSummary ? records.slice().reverse().find(record => record.state === "running") : undefined;
+  const fallback = latestRunning?.icon === "thinking" ? { text: uiText("ui.ChatPanel.thinking"), icon: "thinking" }
+    : latestRunning ?? { text: uiText("ui.ChatPanel.processing") };
+  const steps = summary ? chunks.reduce((total, chunk) => total + countExecutionSteps(chunk.entries), 0) : 0;
+  const toggleProcess = () => { onInspect?.(); fold.toggle(); };
+  const groupsVisible = !collapsible || fold.bodyMounted;
+  const groupsContent = groupsVisible && groups.map(group => <ProcessGroupView key={group.records[0]!.key} group={group} id={id}
+    onInspect={onInspect} onContextMenu={onContextMenu} />);
 
-  useLayoutEffect(() => {
-    if (open && revealOnOpen.current) {
-      revealOnOpen.current = false;
-      section.current?.scrollIntoView?.({ block: "nearest" });
-    }
-  }, [open]);
-  const toggleProcess = () => {
-    rememberScroll();
-    revealOnOpen.current = !!liveStatusSessionId && !open;
-    onInspect?.();
-    toggle(id, defaultOpen);
-  };
-  const latestRunning = records.slice().reverse().find(record => record.state === "running");
-  return <CodeToolDisclosureScope.Provider value={id}><section ref={section} className="execution-process" data-process-id={id}>
-    {liveStatusSessionId || liveStatus ? <StatusBar sessionId={liveStatusSessionId ?? id} presentation={liveStatus} expanded={open} onToggle={toggleProcess} showCompletedOutcome={false}
-      fallback={latestRunning?.icon === "thinking" ? {text:uiText("ui.ChatPanel.thinking"),icon:"thinking"}
-        : latestRunning ? {text:latestRunning.text,fullText:latestRunning.fullText,icon:latestRunning.icon} : {text:uiText("ui.ChatPanel.processing")}} /> : <button type="button" className="execution-process-toggle" aria-expanded={open} data-state={single?.state} onClick={toggleProcess}>
-      {summaryIcon === "thinking" ? <ThinkingIcon className="shrink-0" /> : <ToolIcon name={summaryIcon} />}
-      <span className="min-w-0 truncate" title={single?.fullText || summary || undefined}>{summary || single?.text || uiText(onlyRecord ? "ui.ChatPanel.executionProcess" : "ui.ToolActivity.notice")}</span>
-      {single?.state === "running" && <span className="process-record-running" aria-label={uiText("ui.ChatPanel.processing")} />}
-      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="shrink-0" style={{ transform: open ? "rotate(90deg)" : undefined }}><path d="m6 3 5 5-5 5" stroke="currentColor" strokeWidth="1.5" /></svg>
-    </button>}
-    <div ref={viewport} className="execution-process-viewport" data-faded={faded} hidden={!open} onScroll={() => { rememberScroll(); updateFade(); }} tabIndex={open ? 0 : -1} role="region" aria-label={uiText("ui.ChatPanel.executionProcess")}>
-      <div ref={body}>
-        {single ? <div className="execution-process-detail" data-state={single.state} onContextMenu={event => { if (onContextMenu) { event.stopPropagation(); onContextMenu(single.message, event); } }}>
-          {open && <ProcessDetails chunk={{ message: single.message, entries: single.entries }} nested={single.nested} state={single.state} active={single.state === "running"} />}
-        </div> : records.map(record => <ProcessRecordView key={record.key} record={record} disclosureId={`${id}:record:${record.key}`} updateFade={updateFade} initiallyExpanded={record.key === openedSingleKey.current} onContextMenu={onContextMenu} />)}
-      </div>
-    </div>
-  </section></CodeToolDisclosureScope.Provider>;
+  return <section className="execution-process" data-process-id={id}>
+    {summary ? <button type="button" className={liveSummary ? "execution-turn-time" : "execution-process-toggle"}
+      data-compact={liveSummary ? true : undefined} data-process-summary={inlineSummary ? "inline" : undefined}
+      aria-expanded={open} aria-controls={groupsId} onClick={toggleProcess}>
+      {liveSummary?.startedAt === undefined ? <span>{uiText("ui.ChatPanel.executionProcess")}</span> : <>
+        <span className="sr-only">{uiText("ui.ChatPanel.executionProcess")}</span>
+        <ExecutionTimer startedAt={liveSummary.startedAt} />
+      </>}
+      {steps > 0 && <span>· {uiText("workChat.stepCount", { count: steps })}</span>}
+      <ProcessChevron open={open} />
+    </button> : live && <StatusBar sessionId={liveStatusSessionId ?? id} presentation={liveStatus} expanded={open} showCompletedOutcome={false}
+      fallback={fallback} onToggle={toggleProcess} />}
+    {collapsible ? <div id={groupsId} {...fold.panelProps}>
+      <div key={fold.revision}>{groupsVisible && <div className={live ? "execution-live-groups" : undefined}>{groupsContent}</div>}</div>
+    </div> : <div>{groupsContent}</div>}
+  </section>;
 }
 
-function ProcessRecordView({ record, disclosureId, updateFade, onContextMenu, initiallyExpanded = false }: {
+function ProcessGroupView({ group, id, onInspect, onContextMenu }: ProcessInteractions & {
+  group: ProcessGroup;
+  id: string;
+}): JSX.Element {
+  const first = group.records[0]!;
+  const disclosureId = `${id}:group:${first.key}`;
+  const firstRecordId = `${disclosureId}:record:${first.key}`;
+  const setOpen = useProcessDisclosure(state => state.setOpen);
+  const single = group.records.length === 1;
+  const detailId = useId();
+  const fold = useProcessFold(disclosureId, next => {
+    // 单条记录在流式增长为组时，保留已展开的详情。
+    if (single) setOpen(firstRecordId, next);
+  });
+  const { open } = fold;
+  if (first.entries[0]?.kind === "model_change") return <div className="execution-process-record execution-model-change">
+    <div className="execution-process-record-line" title={first.fullText}>
+      <ToolIcon name={first.icon} />
+      <span className="min-w-0 truncate">{first.text}</span>
+    </div>
+  </div>;
+
+  const running = group.records.some(record => record.state === "running");
+  const failures = group.records.filter(record => record.state === "failed").length;
+  const completedCommands = first.action === "command" && group.records.every(record =>
+    record.state === "done" || record.state === "failed");
+  const summary = single ? first.text : completedCommands
+    ? uiText("ui.ToolActivity.commandCount", { count: group.toolCount })
+    : uiText("ui.ToolActivity.groupCount", { action: first.label, count: group.toolCount });
+
+  return <div className="execution-process-group">
+    <button type="button" className="execution-process-toggle" aria-expanded={open} aria-controls={detailId}
+      data-state={single ? first.state : running ? "running" : failures ? "failed" : undefined}
+      onClick={() => {
+        onInspect?.();
+        fold.toggle();
+      }}>
+      <ProcessIcon icon={first.icon} />
+      <span className="min-w-0 truncate" title={single ? first.fullText : summary}>{summary}</span>
+      {single ? <ProcessDuration durationMs={first.durationMs} /> : failures > 0 &&
+        <span className="execution-process-meta">{uiText("ui.ToolActivity.failureCount", { count: failures })}</span>}
+      {running && <RunningMarker />}
+      <ProcessChevron open={open} />
+    </button>
+    <div id={detailId} {...fold.panelProps}>
+      <div key={fold.revision}>{fold.bodyMounted && (single ? <RecordDetails record={first} disclosureId={firstRecordId} onContextMenu={onContextMenu} />
+        : <div className="execution-process-steps">
+          {group.records.map(record => <ProcessRecordView key={record.key} record={record}
+            disclosureId={`${disclosureId}:record:${record.key}`} onInspect={onInspect} onContextMenu={onContextMenu} />)}
+        </div>)}</div>
+    </div>
+  </div>;
+}
+
+function ProcessIcon({ icon }: { icon: string }): JSX.Element {
+  return icon === "thinking" ? <ThinkingIcon className="shrink-0" /> : <ToolIcon name={icon} />;
+}
+
+function ProcessChevron({ open }: { open: boolean }): JSX.Element {
+  return <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" className="execution-process-chevron"
+    style={{ transform: open ? "rotate(90deg)" : undefined }}>
+    <path d="m6 3 5 5-5 5" stroke="currentColor" strokeWidth="1.5" />
+  </svg>;
+}
+
+function ProcessDuration({ durationMs }: { durationMs?: number }): JSX.Element | null {
+  const locale = useUiLocale();
+  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 0) return null;
+  const seconds = durationMs >= 1000;
+  const text = (seconds ? durationMs / 1000 : durationMs).toLocaleString(locale, { maximumFractionDigits: seconds ? 1 : 0 });
+  return <span className="execution-process-meta" title={uiText("pi.toolDuration")}>{text} {seconds ? "s" : "ms"}</span>;
+}
+
+function RunningMarker(): JSX.Element {
+  return <span className="process-record-running" aria-label={uiText("ui.ChatPanel.processing")} />;
+}
+
+function ProcessRecordView({ record, disclosureId, onInspect, onContextMenu }: ProcessInteractions & {
   record: ProcessRecord;
   disclosureId: string;
-  initiallyExpanded?: boolean;
-  updateFade: () => void;
-  onContextMenu?: (message: ChatMessage, event: MouseEvent) => void;
 }): JSX.Element {
-  const expanded = useProcessDisclosure(state => state.expanded[disclosureId] ?? initiallyExpanded);
-  const setOpen = useProcessDisclosure(state => state.setOpen);
-  if (record.entries[0]?.kind === "model_change") return (
-    <div className="execution-process-record execution-model-change" data-state={record.state}>
-      <div className="execution-process-record-line" title={record.fullText}>
-        <ToolIcon name={record.icon} />
-        <span className="min-w-0 truncate">{record.text}</span>
-      </div>
-    </div>
-  );
-  return <details open={expanded} className="execution-process-record" data-state={record.state} data-depth={record.depth ?? 0}
-    onToggle={event => {
-      if (event.currentTarget.open !== expanded) setOpen(disclosureId, event.currentTarget.open);
-      updateFade();
-    }}
-    onContextMenu={event => { if (onContextMenu) { event.stopPropagation(); onContextMenu(record.message, event); } }}>
-    <summary title={record.fullText}>
-      {record.icon === "thinking" ? <ThinkingIcon className="shrink-0" /> : <ToolIcon name={record.icon} />}
+  const detailId = useId();
+  const fold = useProcessFold(disclosureId);
+  return <div className="execution-process-record" data-state={record.state} data-depth={record.depth ?? 0}>
+    <button type="button" className="execution-process-record-line" title={record.fullText} aria-expanded={fold.open} aria-controls={detailId}
+      onClick={() => { onInspect?.(); fold.toggle(); }}>
+      <ProcessIcon icon={record.icon} />
       <span className="min-w-0 truncate">{record.text}</span>
-      {record.state === "running" && <span className="process-record-running" aria-label={uiText("ui.ChatPanel.processing")} />}
-    </summary>
-    {expanded && <div className="execution-process-detail"><ProcessDetails chunk={{ message: record.message, entries: record.entries }} nested={record.nested} state={record.state} active={record.state === "running"} /></div>}
-  </details>;
+      <ProcessDuration durationMs={record.durationMs} />
+      {record.state === "running" && <RunningMarker />}
+      <ProcessChevron open={fold.open} />
+    </button>
+    <div id={detailId} {...fold.panelProps}>
+      <div key={fold.revision}>{fold.bodyMounted && <RecordDetails record={record} disclosureId={disclosureId} onContextMenu={onContextMenu} />}</div>
+    </div>
+  </div>;
+}
+
+function RecordDetails({ record, disclosureId, onContextMenu }: Pick<ProcessInteractions, "onContextMenu"> & { record: ProcessRecord; disclosureId: string }): JSX.Element {
+  return <div className="execution-process-detail" data-state={record.state}
+    onContextMenu={event => {
+      if (onContextMenu) {
+        event.stopPropagation();
+        onContextMenu(record.message, event);
+      }
+    }}>
+    <CodeToolDisclosureScope.Provider value={disclosureId}>
+      <ProcessDetails chunk={{ message: record.message, entries: record.entries }} nested={record.nested} state={record.state} active={record.state === "running"} />
+    </CodeToolDisclosureScope.Provider>
+  </div>;
 }
 
 function ProcessDetails({ chunk, nested, state, active = false }: { chunk: ProcessChunk; nested?: ProcessRecord["nested"]; state?: ProcessRecord["state"]; active?: boolean }): JSX.Element {

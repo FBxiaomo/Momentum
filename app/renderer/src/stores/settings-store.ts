@@ -1,4 +1,4 @@
-import { readGlowEffect } from "../../../shared/glow-effect";
+import { DEFAULT_SEASONAL_MOMENTS, normalizeSeasonalMoments, type SeasonalMomentsSettings } from "@shared/seasonal-moments";
 import { buildPerformanceProfileForMode, readPerformanceMode, type PerformanceMode, type PerformanceProfile, type PerformanceTier } from "../../../shared/performance-profile";
 
 export function applyPerformanceTier(tier: PerformanceTier): void {
@@ -12,7 +12,6 @@ function getInitialPerformanceProfile(): PerformanceProfile {
   return buildPerformanceProfileForMode("auto", 8192);
 }
 import { DEFAULT_NOTIFICATION_SOUND, DEFAULT_NOTIFICATION_TURN_MODE, readNotificationSound, readNotificationTurnMode, type NotificationSound, type NotificationTurnMode } from "@shared/notifications";
-import { ensureLabsStatusFont } from "../lib/labs-status-font";
 import { appMessage } from "../lib/i18n";
 import { uiText } from "../lib/i18n";
 import type { UiLanguage, UiLanguageState } from "@shared/i18n/locale";
@@ -71,7 +70,6 @@ function applyLabsNewUi(enabled: boolean): void {
   if (typeof document === "undefined") return;
   if (enabled) {
     document.documentElement.dataset.labsNewUi = "true";
-    ensureLabsStatusFont();
   } else delete document.documentElement.dataset.labsNewUi;
 }
 
@@ -129,10 +127,10 @@ interface SettingsState {
   performanceProfile: PerformanceProfile;
   /** 界面字号缩放系数(0.9~1.3,默认 1):统一控制 UI 骨架(文件列表/侧边栏/状态栏/设置页/会话列表等)文字 */
   uiFontScale: number;
-  /** 生成回复时的输入框微光 */
-  glowEffect: import("../../../shared/glow-effect").GlowEffect;
   /** 实验室：新版页面（柔和圆角层级、胶囊主按钮、细描边） */
   labsNewUi: boolean;
+  /** 实验室：Mlin 岁时彩蛋 */
+  labsSeasonalMoments: SeasonalMomentsSettings;
   /** 轮次完成通知时机 */
   notificationTurnComplete: NotificationTurnMode;
   /** 请求权限确认时提醒 */
@@ -165,8 +163,9 @@ interface SettingsState {
   setUiFontScale: (scale: number) => void;
   setChatWidth: (mode: "compact" | "wide") => void;
   setPerformanceMode: (mode: PerformanceMode) => void;
-  setGlowEffect: (v: import("../../../shared/glow-effect").GlowEffect) => void;
   setLabsNewUi: (enabled: boolean) => void;
+  setLabsSeasonalMoments: (next: SeasonalMomentsSettings) => Promise<boolean>;
+  updateLabsSeasonalMoments: (updater: (current: SeasonalMomentsSettings) => SeasonalMomentsSettings) => Promise<boolean>;
   setNotificationTurnComplete: (v: NotificationTurnMode) => void;
   setNotificationPermission: (v: boolean) => void;
   setNotificationQuestion: (v: boolean) => void;
@@ -182,6 +181,9 @@ interface SettingsState {
   activateProvider: (providerId: string) => void;
   loadFromElectron: () => Promise<void>;
 }
+
+/** 岁时彩蛋本地写入版本号：防止并发或滞后的 loadFromElectron 旧快照覆盖用户刚做的切换。 */
+let seasonalWriteSeq = 0;
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   uiLanguage: "system",
@@ -209,8 +211,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   chatWidth: "compact",
   performanceMode: getInitialPerformanceProfile().mode,
   performanceProfile: getInitialPerformanceProfile(),
-  glowEffect: "subtle",
   labsNewUi: false,
+  labsSeasonalMoments: { ...DEFAULT_SEASONAL_MOMENTS, categories: { ...DEFAULT_SEASONAL_MOMENTS.categories } },
   notificationTurnComplete: DEFAULT_NOTIFICATION_TURN_MODE,
   notificationPermission: true,
   notificationQuestion: true,
@@ -279,11 +281,30 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       toast(uiText("ui.settings-store.couldNotSavePerformanceMode", { v0: appMessage(error instanceof Error ? error.message : String(error)) }));
     });
   },
-  setGlowEffect: (v) => { set({ glowEffect: v }); window.electronAPI?.settings?.set?.("glowEffect", v); },
   setLabsNewUi: (enabled) => {
     set({ labsNewUi: enabled });
     applyLabsNewUi(enabled);
     window.electronAPI?.settings?.set?.("labsNewUi", enabled);
+  },
+  setLabsSeasonalMoments: async (next) => {
+    const previous = get().labsSeasonalMoments;
+    const normalized = normalizeSeasonalMoments(next);
+    const seq = ++seasonalWriteSeq;
+    set({ labsSeasonalMoments: normalized });
+    try {
+      await window.electronAPI?.settings?.set?.("labsSeasonalMoments", normalized);
+      return true;
+    } catch (error) {
+      if (seasonalWriteSeq === seq) {
+        set({ labsSeasonalMoments: previous });
+      }
+      toast(uiText("ui.LabsTab.seasonalSaveFailed", { v0: appMessage(error instanceof Error ? error.message : String(error)) }));
+      return false;
+    }
+  },
+  updateLabsSeasonalMoments: async (updater) => {
+    const current = get().labsSeasonalMoments;
+    return get().setLabsSeasonalMoments(updater(current));
   },
   setNotificationTurnComplete: (v) => { set({ notificationTurnComplete: v }); window.electronAPI?.settings?.set?.("notificationTurnComplete", v); },
   setNotificationPermission: (v) => { set({ notificationPermission: v }); window.electronAPI?.settings?.set?.("notificationPermission", v); },
@@ -317,8 +338,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   loadFromElectron: async () => {
     try {
       if (window.electronAPI?.settings?.get) {
+        const writeSeqBeforeLoad = seasonalWriteSeq;
         const settings = await window.electronAPI.settings.get();
         const providers = (settings.apiProviders as ApiProvidersData | undefined) ?? null;
+        const nextSeasonal =
+          seasonalWriteSeq === writeSeqBeforeLoad
+            ? normalizeSeasonalMoments(settings.labsSeasonalMoments)
+            : get().labsSeasonalMoments;
         set({
           defaultProjectDir: settings.defaultProjectDir || "~/MomentumProject",
           model: settings.model ?? "",
@@ -338,8 +364,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
             applyPerformanceTier(profile.tier);
             return { performanceMode: perfMode, performanceProfile: profile };
           })(),
-          glowEffect: readGlowEffect(settings.glowEffect),
           labsNewUi: settings.labsNewUi === true,
+          labsSeasonalMoments: nextSeasonal,
           notificationTurnComplete: readNotificationTurnMode(settings.notificationTurnComplete),
           notificationPermission: settings.notificationPermission ?? true,
           notificationQuestion: settings.notificationQuestion ?? true,

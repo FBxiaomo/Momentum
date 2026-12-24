@@ -22,7 +22,7 @@
  * ## 结构约定
  *
  * 最多三层（`group.field` 与 `group.sub.field`），组内 camelCase，组名用单数小写。实际最深的
- * 是 `appearance.glow.effect` / `capabilities.vision.mode` 这一类，正好卡在「三层是舒服编辑
+ * 是 `appearance.status.activeLight` / `capabilities.vision.mode` 这一类，正好卡在「三层是舒服编辑
  * 的上限」这条通行做法上——再深就难读也难取值。分组的目的是让后续新增字段有地方可加，
  * 不必继续往顶层平铺。风格也与 pi 自身 `settings.json` 一致（`compaction` / `branchSummary`
  * / `retry` 为对象、其余扁平）。
@@ -77,8 +77,7 @@ export const EM_PATH = {
   appearancePerformanceMode: "appearance.performanceMode",
   /** 旧版字号档位（1-6，仅兼容读取） */
   appearanceFontLegacyLevel: "appearance.font.legacyLevel",
-  // ── appearance.glow（输入卡片光效）──
-  appearanceGlowEffect: "appearance.glow.effect",
+  // ── appearance.glow（状态颜色分组兼容字段）──
   appearanceGlowColorMode: "appearance.glow.colorMode",
   appearanceGlowColorLight: "appearance.glow.colorLight",
   appearanceGlowColorDark: "appearance.glow.colorDark",
@@ -96,6 +95,7 @@ export const EM_PATH = {
   appearanceStatusActiveDark: "appearance.status.activeDark",
   // ── labs（实验室功能）──
   labsNewUi: "labs.newUi",
+  labsSeasonalMoments: "labs.seasonalMoments",
   // ── skills ──
   skillsManageEnabled: "skills.manageEnabled",
   memory: "capabilities.memory",
@@ -148,7 +148,6 @@ export const SETTINGS_FIELDS = [
   [EM_PATH.appearanceChatWidth, "chatWidth"],
   [EM_PATH.appearancePerformanceMode, "performanceMode"],
   [EM_PATH.appearanceFontLegacyLevel, "chatFontLevel"],
-  [EM_PATH.appearanceGlowEffect, "glowEffect"],
   [EM_PATH.appearanceGlowColorMode, "glowColorMode"],
   [EM_PATH.appearanceGlowColorLight, "glowColorLight"],
   [EM_PATH.appearanceGlowColorDark, "glowColorDark"],
@@ -164,6 +163,7 @@ export const SETTINGS_FIELDS = [
   [EM_PATH.appearanceStatusActiveLight, "activeStatusGroupLight"],
   [EM_PATH.appearanceStatusActiveDark, "activeStatusGroupDark"],
   [EM_PATH.labsNewUi, "labsNewUi"],
+  [EM_PATH.labsSeasonalMoments, "labsSeasonalMoments"],
   [EM_PATH.skillsManageEnabled, "manageSkillEnabled"],
   [EM_PATH.memory, "memory"],
   [EM_PATH.skillsImportExternal, "importExternalSkills"],

@@ -58,8 +58,8 @@ function buildContext(data: ProjectFormData, step?: number): string {
     if (designContext) push(designContext);
   }
 
-  // Step 4+: delivery preferences use the same resolved values as initialization.
-  if (!step || step >= 4) parts.push(...deliveryContext(data));
+  // Step 3: appearance and delivery preferences use the same resolved values as initialization.
+  if (!step || step >= 3) parts.push(...deliveryContext(data));
 
   return `项目信息：${parts.join("。")}。`;
 }
@@ -83,7 +83,7 @@ interface NewProjectDialogProps {
 export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps): JSX.Element {
   useUiLocale();
   const [draft] = useState(() => parseProjectDraft(sessionStorage.getItem(PROJECT_DRAFT_KEY)));
-  const [currentStep, setCurrentStep] = useState(() => Math.min(draft?.step ?? 0, IS_LITE || draft?.data.targets.every((target) => target === "cli") ? 2 : 3));
+  const [currentStep, setCurrentStep] = useState(() => Math.min(draft?.step ?? 0, 2));
   const [data, setData] = useState<ProjectFormData>(() => draft?.data ?? { ...freshCreationData(), dir: useSettingsStore.getState().defaultProjectDir || DEFAULT_DATA.dir });
   const [initializing, setInitializing] = useState(false);
   const [stepTransitioning, setStepTransitioning] = useState(false);
@@ -161,7 +161,7 @@ export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps):
   }, [previewDirName, data.dir, data.name, continuingCreation, pendingCreation]);
 
   const hasUi = data.targets.some((target) => target !== "cli");
-  const visibleSteps = !IS_LITE && hasUi ? ALL_STEPS : ALL_STEPS.filter((step) => step.number !== 3);
+  const visibleSteps = ALL_STEPS;
   const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (createError) bodyRef.current?.querySelector<HTMLElement>(".creation-wizard-pane:not([hidden])")?.scrollTo({ top: 0 }); }, [createError]);
 
@@ -297,8 +297,10 @@ export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps):
     switch (number) {
       case 1: return <Step1Form data={data} onChange={updateData} previewDirName={previewDirName} dirConflict={dirConflict} />;
       case 2: return <Step2Form data={data} onChange={updateData} onRecommendFeatures={handleRecommendFeatures} loadingRec={loadingRec} recommendationFailed={recommendationFailed} />;
-      case 3: return <Step3Form data={data} onChange={updateData} active={stepNumber === 3} />;
-      case 4: return <Step4Form data={data} onChange={updateData} />;
+      case 3: return <div className="creation-combined-final-step">
+        {!IS_LITE && hasUi && <Step3Form data={data} onChange={updateData} active={stepNumber === 3} />}
+        <Step4Form data={data} onChange={updateData} />
+      </div>;
       default: return null;
     }
   };

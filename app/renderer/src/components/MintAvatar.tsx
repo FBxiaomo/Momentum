@@ -4,6 +4,7 @@ import { MomentumMark } from "./MomentumMark";
 interface MintAvatarProps {
   size?: number;
   animated?: boolean;
+  idleMotion?: boolean;
   motion?: ActivityMotion;
   className?: string;
 }
@@ -13,7 +14,7 @@ interface MintAvatarProps {
  * - animated=true：柔雾红紫品牌色「切隙原形飞出」循环动效；
  * - animated 由 true → false：顺势停靠 54% 拼合点并平滑退火回纯正单色。
  */
-export function MintAvatar({ size = 40, animated = false, motion, className }: MintAvatarProps) {
+export function MintAvatar({ size = 40, animated = false, motion, idleMotion = false, className }: MintAvatarProps) {
   const classes = className && className.split(/\s+/).includes("mint-avatar")
     ? className
     : className
@@ -22,7 +23,7 @@ export function MintAvatar({ size = 40, animated = false, motion, className }: M
 
   return (
     <div className={classes} style={{ width: size, height: size }}>
-      <MomentumMark size={size} animated={motion ? motion === "think" : animated}
+      <MomentumMark size={size} idleMotion={idleMotion} animated={motion ? motion === "think" : animated}
         action={motion && motion !== "idle" && motion !== "think" ? motion : undefined} />
     </div>
   );

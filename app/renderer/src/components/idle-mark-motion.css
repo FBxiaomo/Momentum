@@ -1,0 +1,63 @@
+/* User-approved xMo idle choreography. No idle attribute = no CSS animation.
+   Keep each curve identical to the approved preview; no continuous loop. */
+.mom-idle-whole, .mom-idle-arrow, .mom-idle-foot {
+  transform-box: view-box;
+  transform-origin: 30px 33px;
+}
+.mom-idle-pulse, .mom-idle-sheen { opacity: 0; pointer-events: none; }
+.momentum-mark[data-state="idle"][data-idle-motion="breathe"] .mom-idle-whole {
+  animation: mom-idle-breathe var(--mom-idle-duration) cubic-bezier(.42,0,.35,1) both; /* motion-allow: approved finite mascot choreography */
+}
+.momentum-mark[data-state="idle"][data-idle-motion="greet"] .mom-idle-whole {
+  animation: mom-idle-greet var(--mom-idle-duration) cubic-bezier(.25,.8,.22,1) both; /* motion-allow: approved finite mascot choreography */
+}
+.momentum-mark[data-state="idle"][data-idle-motion="lift"] .mom-idle-arrow {
+  animation: mom-idle-lift var(--mom-idle-duration) cubic-bezier(.35,.1,.25,1) both; /* motion-allow: approved finite mascot choreography */
+}
+.momentum-mark[data-state="idle"][data-idle-motion="lift"] .mom-idle-foot {
+  animation: mom-idle-follow var(--mom-idle-duration) cubic-bezier(.35,.1,.25,1) both; /* motion-allow: approved finite mascot choreography */
+}
+.momentum-mark[data-state="idle"][data-idle-motion="pulse"] .mom-idle-pulse {
+  animation: mom-idle-pulse var(--mom-idle-duration) ease-in-out both; /* motion-allow: approved finite mascot choreography */
+}
+.momentum-mark[data-state="idle"][data-idle-motion="sheen"] .mom-idle-sheen {
+  animation: mom-idle-sheen var(--mom-idle-duration) cubic-bezier(.34,.1,.28,1) both; /* motion-allow: approved finite mascot choreography */
+}
+@keyframes mom-idle-breathe {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  46% { transform: scale(1.038); opacity: .94; }
+  78% { transform: scale(.995); opacity: .99; }
+}
+@keyframes mom-idle-greet {
+  0%, 100% { transform: none; }
+  38% { transform: translate(.72px,-1px) rotate(-2.5deg) scale(1.023); }
+  72% { transform: translate(-.12px,.15px) rotate(.4deg); }
+}
+@keyframes mom-idle-lift {
+  0%, 100% { transform: none; }
+  44% { transform: translate(1.15px,-1.55px); }
+  76% { transform: translate(-.17px,.19px); }
+}
+@keyframes mom-idle-follow {
+  0%, 100% { transform: none; }
+  50% { transform: translate(.28px,-.34px); }
+}
+@keyframes mom-idle-pulse {
+  0%, 100% { opacity: 0; }
+  40% { opacity: .56; }
+  64% { opacity: .34; }
+}
+@keyframes mom-idle-sheen {
+  0% { transform: translate(-36px,18px); opacity: 0; }
+  24% { opacity: .64; }
+  65% { opacity: .48; }
+  100% { transform: translate(65px,-26px); opacity: 0; }
+}
+:root[data-perf-tier="lite"] .momentum-mark[data-idle-motion] :is(.mom-idle-whole,.mom-idle-arrow,.mom-idle-foot,.mom-idle-pulse,.mom-idle-sheen) {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .momentum-mark[data-idle-motion] :is(.mom-idle-whole,.mom-idle-arrow,.mom-idle-foot,.mom-idle-pulse,.mom-idle-sheen) {
+    animation: none !important;
+  }
+}

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { IS_LITE } from "@shared/edition";
+import { LiteWindowsTools } from "../LiteWindowsTools";
 import type { EnvItem, EnvReport, EnvironmentState } from "@shared/environment";
 
 import { appText, uiText, useUiLocale } from "../../lib/i18n";
@@ -57,7 +59,7 @@ function useDevelopmentTools(report: EnvReport | null) {
 
 function rowForItem(item: EnvItem): Row {
   switch (item.id) {
-    case "windowsRuntime": return { ...item, label: uiText("environment.runtime"), description: uiText("environment.runtimeDescription") };
+    case "windowsRuntime": return { ...item, label: uiText("environment.runtime"), description: IS_LITE ? "Git + Bash" : uiText("environment.runtimeDescription") };
     case "winSandbox": return { ...item, label: uiText("environment.protection"), description: uiText("environment.protectionDescription") };
     case "bwrap": return { ...item, label: "bubblewrap", description: uiText("environment.bwrapDescription") };
     case "socat": return { ...item, label: "socat", description: uiText("environment.socatDescription") };
@@ -316,6 +318,7 @@ export function EnvPanel({ variant = "settings", autoFix = false, onReady, waitF
           {!operation && probeFailed && report && <span>{uiText("environment.previousReport")}</span>}
         </div>
       )}
+      {IS_LITE && (!isOnboarding || runtimeProblem) && <LiteWindowsTools probedAt={report?.probedAt} />}
       {showList && requiredRows.length > 0 && (
         <section className="environment-group" aria-label={uiText("environment.required")}>
           <div className="environment-group-heading">

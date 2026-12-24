@@ -13,7 +13,7 @@ export function toolAction(name: string): ToolAction {
 }
 
 const icons: Record<ToolAction, string> = { read: "read", edit: "edit", write: "write", search: "grep", list: "ls", find: "find", command: "bash", fetch: "web_fetch", webSearch: "web_search", skill: "use_skill", delegate: "task", ask: "ask_user", image: "generate_image", script: "bash", external: "call_mcp_tool" };
-const rawText = (value: unknown): string => typeof value === "string" ? value : "";
+const rawText = (value: unknown): string => typeof value === "string" && value.trim() ? value : "";
 const oneLine = (value: unknown): string => typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
 const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
 export const toolArguments = (input: unknown): Record<string, unknown> => input !== null && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
@@ -35,7 +35,7 @@ export function toolActivity(name: string, input: unknown, state: ActivityState 
   if (name === "offer_domain_guidance") {
     const label = uiText("collaboration.offer");
     const text = ["failed", "cancelled", "unfinished"].includes(state) ? uiText(`ui.ToolActivity.${state}`, { action: label }) : label;
-    return { text, fullText: text, icon: "ask_user", action: "ask" as const, label };
+    return { text, fullText: text, icon: "ask_user", action: "ask" as const, label, hasTarget: false };
   }
   const knowledge = knowledgeToolLabel(name, input);
   if (knowledge) {
@@ -44,7 +44,7 @@ export function toolActivity(name: string, input: unknown, state: ActivityState 
       : uiText(`ui.ToolActivity.knowledge.${state === "running" ? "running" : "done"}`, { action: knowledge });
     const query = rawText(toolArguments(input).query);
     const text = oneLine([verb, query].filter(Boolean).join(" "));
-    return { text, fullText: text, icon: name.toLowerCase() === "memory" ? "memory" : "experience", action: "external" as const, label: knowledge };
+    return { text, fullText: text, icon: name.toLowerCase() === "memory" ? "memory" : "experience", action: "external" as const, label: knowledge, hasTarget: Boolean(query.trim()) };
   }
   const args = toolArguments(input);
   const action = toolAction(name);
@@ -62,11 +62,15 @@ export function toolActivity(name: string, input: unknown, state: ActivityState 
   else if (action === "webSearch") target = fullTarget = query;
   else if (action === "skill") target = fullTarget = rawText(args.name ?? args.skill);
   else if (action === "delegate") target = fullTarget = rawText(args.description ?? args.title ?? args.agent);
+  else if (action === "image") {
+    fullTarget = rawText(args.output_path ?? args.path);
+    target = basename(fullTarget);
+  }
   else if (action === "external") target = fullTarget = rawText(args.toolName ?? args.tool_name ?? args.name) || name;
   const label = uiText(`ui.ToolActivity.${action}.label`);
   const verb = state === "failed" || state === "cancelled" || state === "unfinished"
     ? uiText(`ui.ToolActivity.${state}`, { action: label })
     : uiText(`ui.ToolActivity.${action}.${state === "running" ? "running" : "done"}`);
   const format = (value: string) => [verb, value].filter(Boolean).join(" ");
-  return { text: oneLine(format(target)), fullText: format(fullTarget), icon: icons[action], action, label };
+  return { text: oneLine(format(target)), fullText: format(fullTarget), icon: icons[action], action, label, hasTarget: Boolean(target.trim()) };
 }
