@@ -99,9 +99,12 @@ async function runWithDirectory(choose: boolean): Promise<PiImportSummary | null
 function usePiImportRun(onSuccess?: (summary: PiImportSummary) => void) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
+  const [errorText, setErrorText] = useState("");
   const run = async (choose = false) => {
     if (busy) return;
     setBusy(true);
+    setResult("");
+    setErrorText("");
     try {
       const imported = await runWithDirectory(choose);
       if (!imported) return;
@@ -110,18 +113,18 @@ function usePiImportRun(onSuccess?: (summary: PiImportSummary) => void) {
       toast(text);
       onSuccess?.(imported);
     } catch (error) {
-      toast(uiText("ui.PiImport.importFailed", { v0: appMessage((error as Error).message) }));
+      setErrorText(uiText("ui.PiImport.importFailed", { v0: appMessage(error instanceof Error ? error.message : String(error)) }));
     } finally {
       setBusy(false);
     }
   };
-  return { busy, result, run };
+  return { busy, result, errorText, run };
 }
 
 /** 引导页 Step 2 宿主：命中 pi 时由 OnboardingPage 渲染（宿主负责 probe 与自动跳转门控）。 */
 export function PiImportCard({ onImported }: { onImported?: () => void }): JSX.Element {
   useUiLocale();
-  const { busy, result, run } = usePiImportRun(() => onImported?.());
+  const { busy, result, errorText, run } = usePiImportRun(() => onImported?.());
   return (
     <div className="rounded-[var(--radius-lg)] bg-surface-alt p-4 space-y-2">
       <div className="flex items-center justify-between gap-3">
@@ -147,6 +150,7 @@ export function PiImportCard({ onImported }: { onImported?: () => void }): JSX.E
           </button>
         </div>
       </div>
+      {errorText && <p role="alert" className="settings-operation-error">{errorText}</p>}
       {result && <p className="text-xs text-text-secondary leading-relaxed">{result}</p>}
     </div>
   );
@@ -158,7 +162,7 @@ export function PiImportCard({ onImported }: { onImported?: () => void }): JSX.E
  */
 export function PiImportSection(): JSX.Element {
   useUiLocale();
-  const { busy, result, run } = usePiImportRun();
+  const { busy, result, errorText, run } = usePiImportRun();
   // 升级合并同供应商多账号的遗留提示（一次性，只在升级备份里还有未选账号时有值）
   const [duplicateAccounts, setDuplicateAccounts] = useState(0);
   useEffect(() => {
@@ -200,7 +204,8 @@ export function PiImportSection(): JSX.Element {
           <p className="text-[length:var(--text-11)] text-text-muted mt-2">
             {uiText("ui.PiImport.theUpgradeMergedAccountsForTheSame")}{duplicateAccounts} {uiText("ui.PiImport.unselectedAccountsAreSavedInUpgradeBackups")}</p>
         )}
-        {result && <p className="text-[length:var(--text-11)] text-text-secondary mt-2 leading-relaxed">{result}</p>}
+        {errorText && <p role="alert" className="settings-operation-error">{errorText}</p>}
+      {result && <p className="text-[length:var(--text-11)] text-text-secondary mt-2 leading-relaxed">{result}</p>}
       </div>
     </section>
   );

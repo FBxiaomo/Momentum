@@ -16,7 +16,7 @@ import { appMessage } from "../lib/i18n";
 import { uiText } from "../lib/i18n";
 import type { UiLanguage, UiLanguageState } from "@shared/i18n/locale";
 import { applyUiLanguage } from "../lib/i18n";
-import { toast } from "../components/ui/Toast";
+import { toastError } from "../components/ui/Toast";
 import { create } from "zustand";
 import { normalizeExtraModels } from "@shared/platform-presets";
 import type { ApiProvidersData, ProviderConfig } from "@shared/platform-presets";
@@ -228,7 +228,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setModel: (model: string) => {
     set({ model });
     window.electronAPI?.settings?.set?.("model", model).then(() => get().loadFromElectron()).catch((error: Error) => {
-      toast(uiText("ui.settings-store.couldNotSaveDefaultModel", { v0: appMessage(error.message) }));
+      toastError(uiText("ui.settings-store.couldNotSaveDefaultModel", { v0: appMessage(error.message) }));
       void get().loadFromElectron();
     });
   },
@@ -239,7 +239,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setChatThinkingLevel: (level: string) => {
     set({ chatThinkingLevel: level });
     window.electronAPI?.settings?.set?.("chatThinkingLevel", level).then(() => get().loadFromElectron()).catch((error: Error) => {
-      toast(uiText("ui.settings-store.couldNotSaveDefaultThinkingLevel", { v0: appMessage(error.message) }));
+      toastError(uiText("ui.settings-store.couldNotSaveDefaultThinkingLevel", { v0: appMessage(error.message) }));
       void get().loadFromElectron();
     });
   },
@@ -278,7 +278,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       if (get().performanceProfile !== profile) return;
       set({ performanceMode: previous.mode, performanceProfile: previous });
       applyPerformanceTier(previous.tier);
-      toast(uiText("ui.settings-store.couldNotSavePerformanceMode", { v0: appMessage(error instanceof Error ? error.message : String(error)) }));
+      toastError(uiText("ui.settings-store.couldNotSavePerformanceMode", { v0: appMessage(error instanceof Error ? error.message : String(error)) }));
     });
   },
   setLabsNewUi: (enabled) => {
@@ -298,7 +298,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       if (seasonalWriteSeq === seq) {
         set({ labsSeasonalMoments: previous });
       }
-      toast(uiText("ui.LabsTab.seasonalSaveFailed", { v0: appMessage(error instanceof Error ? error.message : String(error)) }));
+      toastError(uiText("ui.LabsTab.seasonalSaveFailed", { v0: appMessage(error instanceof Error ? error.message : String(error)) }));
       return false;
     }
   },
@@ -324,7 +324,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       await get().loadFromElectron();
       return true;
     } catch (error) {
-      toast(uiText("ui.settings-store.couldNotSaveProvider", { v0: appMessage((error as Error).message) }));
+      toastError(uiText("ui.settings-store.couldNotSaveProvider", { v0: appMessage((error as Error).message) }));
       await get().loadFromElectron();
       return false;
     }
