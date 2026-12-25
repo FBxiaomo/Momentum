@@ -1,3 +1,6 @@
+import { bindWorkspace, readWorkspaceBinding, resolveSessionWorkspacePath } from "./project-workspace-bindings";
+import { existingWorkspacePath } from "./history-workspaces";
+import { bundledWindowsToolchain } from "./windows-toolchain";
 import { continuation, type ContinuationModel, type ContinuationPayload } from "../../shared/continuation";
 import os from "node:os";
 import { StreamReplay } from "./stream-pipeline";
@@ -165,7 +168,7 @@ export class AgentService {
       },
       refreshActiveSessionsModel: () => this.refreshActiveSessionsModel(),
       broadcastPostCompactionUsage: (chat, estimatedAfter) => this.modelControl.broadcastPostCompactionUsage(chat, estimatedAfter),
-      assertAcceptingWork: () => this.assertAcceptingWork(),
+      assertAcceptingWork: directory => this.assertAcceptingWork(directory),
       onPromptSettled: (chat, completed) => {
         chat.lastActiveAt = Date.now();
         this.settleChatQueueAfterPrompt(chat, completed);
@@ -198,7 +201,7 @@ export class AgentService {
   private startingSessions = new Set<string>();
   private startingSessionPromises = new Map<string, Promise<void>>();
   private dispatchingQueueSessions = new Map<string, Promise<unknown>>();
-  private pendingSends = new Map<Promise<void>, string>();
+  private pendingSends = new Map<Promise<void>, {owner:string;execution:string}>();
   private shuttingDown = false;
   private shutdownPromise: Promise<void> | undefined;
   /** EM 侧正在进行的回合（promptAndBridge 进行中）——steer 区分真运行 vs isStreaming 残留 */
@@ -605,6 +608,7 @@ export class AgentService {
     sandboxStatusToOrigin?: (data: { sessionId: string; tabId?: string; state: import("./sandbox/windows-session-prewarm").WindowsPreparationStatus; error?: string; preparationId: string }) => void,
     queuedDelivery?: QueuedChatMessage,
     requireIdle = false,
+    firstWorkspaceKey?: string,
   ): Promise<{ chatId: string; sessionId: string }> {
     if (process.platform !== "win32") await waitForUserEnv();
     if (resumeSessionId) {
@@ -616,6 +620,9 @@ export class AgentService {
     this.assertAcceptingWork(projectPath);
     if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
     const resolvedPath = path.resolve(resolveHome(projectPath));
+    if (firstWorkspaceKey && resumeSessionId) throw Error("An existing conversation cannot change workspace");
+    const executionPath=firstWorkspaceKey ? await existingWorkspacePath(resolvedPath,firstWorkspaceKey,bundledWindowsToolchain()?.git) : await resolveSessionWorkspacePath(resolvedPath,resumeSessionId);
+    this.assertAcceptingWork(executionPath);
     if (systemPayload?.customType === continuation.customType) {
       if (!resumeSessionId) throw new Error("接续需要已有会话");
       const checkpoint = systemPayload.details?.taskCheckpointId;
@@ -623,7 +630,7 @@ export class AgentService {
       const details = { ...continuation.details, ...(typeof id === "string" && id.trim() ? { continuationOfTurnId: id } : {}) };
       systemPayload = { ...continuation, details };
       if (checkpoint !== undefined) {
-        const saved = loadCheckpoint(checkpointDir(getPiSessionDir(resolvedPath), resumeSessionId), checkpoint);
+        const saved = loadCheckpoint(checkpointDir(getPiSessionDir(executionPath), resumeSessionId), checkpoint);
         const cachedMode = readCache(resumeSessionId)?.permissionMode;
         const mode = normalizePermissionMode(process.platform === "win32" ? cachedMode ?? permissionMode : permissionMode ?? cachedMode);
         if (!toolAvailable("task", mode)) throw new Error("当前会话无法使用 task 恢复子代理");
@@ -650,7 +657,7 @@ export class AgentService {
     }
     let finishSend!: () => void;
     const sending = new Promise<void>(resolve => { finishSend = resolve; });
-    this.pendingSends.set(sending, resolvedPath);
+    this.pendingSends.set(sending, {owner:resolvedPath,execution:executionPath});
     if (resumeSessionId) this.startingSessionPromises.set(resumeSessionId, sending);
     try {
       const ready=onSessionReady ?? creationSessionReady({finishCreation:(...args)=>finishCreationOwnership(this.store,...args)},resolvedPath,resumeSessionId,systemPayload);
@@ -783,7 +790,7 @@ export class AgentService {
 
       // 新建与恢复会话统一注入工具（历史实现恢复分支留空 → 恢复会话无 task/产品工具、无权限控制）
       const { tools: extraTools, canUseTool } = await this.buildExtraTools(
-        resolvedPath,
+        executionPath,
         resumeSessionId ?? newSessionId,
         chatId,
       );
@@ -822,13 +829,13 @@ export class AgentService {
             this.assertAcceptingWork();
             if (sessionFile) {
               return resumePiSession({
-                cwd: resolvedPath,
+                cwd: executionPath, ownerRoot: resolvedPath,
                 agentDir: this.getAgentDir(),
                 model: piModel ?? undefined,
                 thinkingLevel: thinkingLevel as Parameters<typeof resumePiSession>[0]["thinkingLevel"],
                 store: this.store,
                 resumeSessionFile: sessionFile,
-                systemPrompt: this.buildSystemPrompt(resolvedPath),
+                systemPrompt: this.buildSystemPrompt(executionPath),
                 getMemoryReference: prompt => this.memory.reference(this.memoryContext(resumeSessionId, resolvedPath), prompt),
                 deliveryMode: "conversation",
                 extraTools,
@@ -849,14 +856,15 @@ export class AgentService {
               });
             }
             if (systemPayload?.customType === continuation.customType) throw new Error("找不到要接续的会话");
+            if (readWorkspaceBinding(resolvedPath,resumeSessionId)) throw Error("Workspace conversation not found");
             console.warn(`[agent] resume NOT found: ${resumeSessionId}——将新建会话`);
           }
           return createPiSession({
-            cwd: resolvedPath,
+            cwd: executionPath, ownerRoot: resolvedPath,
             agentDir: this.getAgentDir(),
             model: piModel ?? undefined,
             store: this.store,
-            systemPrompt: this.buildSystemPrompt(resolvedPath),
+            systemPrompt: this.buildSystemPrompt(executionPath),
             getMemoryReference: prompt => this.memory.reference(this.memoryContext(newSessionId, resolvedPath), prompt),
             deliveryMode: "conversation",
             extraTools,
@@ -907,7 +915,7 @@ export class AgentService {
           tempSessionId: resumeSessionId ? undefined : newSessionId,
           session,
           abortController: new AbortController(),
-          projectPath: resolvedPath,
+          projectPath: resolvedPath, executionPath,
           agentType: undefined,
           // 系统消息(custom payload)作为首条时,用 kind 中文标签作标题——
           // SDK 的 buildSessionInfo 过滤 custom 角色消息,不兜底会显示 "(no messages)"
@@ -922,6 +930,9 @@ export class AgentService {
           currentModel: session.model?.id,
         };
 
+        if(firstWorkspaceKey) {
+          try{bindWorkspace(resolvedPath,session.sessionId,firstWorkspaceKey,executionPath,null)}catch(error){await disposePiSession(session);throw error}
+        }
         this.registerChat(created);
         return created;
       });
@@ -1603,8 +1614,10 @@ export class AgentService {
     this.assertAcceptingWork();
     // 历史编辑操作（撤回/移出上下文）不应因原供应商已删除而无法打开会话。
     // SDK 的 summarize:false 树导航可在无模型会话上运行；真正重发时再由 sendMessage 校验模型。
+    const executionPath=await resolveSessionWorkspacePath(projectPath,sessionId);
+    this.assertAcceptingWork(executionPath);
     const session = await resumePiSession({
-      cwd: projectPath,
+      cwd: executionPath, ownerRoot: projectPath,
       agentDir: this.getAgentDir(),
       model: piModel ?? undefined,
       store: this.store,
@@ -1622,7 +1635,7 @@ export class AgentService {
       chatId: `chat-${++this.chatCounter}`,
       sessionId,
       session,
-      minimal: true,
+      minimal: true, executionPath,
       abortController: new AbortController(),
       projectPath,
       currentModel: cached?.model,
@@ -1703,17 +1716,17 @@ export class AgentService {
   }
 
   hasProjectWork(matches: (directory: string) => boolean): boolean {
-    return [...this.activeChats.values()].some(chat => matches(chat.projectPath))
+    return [...this.activeChats.values()].some(chat => matches(chat.projectPath)||!!chat.executionPath&&matches(chat.executionPath))
       || this.hasRunningProjectWork(matches);
   }
 
   hasRunningProjectWork(matches: (directory: string) => boolean): boolean {
     return this.shuttingDown
       || [...this.activeRuns.values()].some(run => matches(run.projectPath))
-      || [...this.pendingSends.values()].some(matches)
+      || [...this.pendingSends.values()].some(item=>matches(item.owner)||matches(item.execution))
       || hasRunningProjectDelegations(matches)
       || backgroundShellRegistry.list().some(shell => matches(path.dirname(path.dirname(path.dirname(shell.logPath)))))
-      || [...this.activeChats.values()].some(chat => matches(chat.projectPath) && (
+      || [...this.activeChats.values()].some(chat => (matches(chat.projectPath)||!!chat.executionPath&&matches(chat.executionPath)) && (
         this.activePromptSessions.has(chat.sessionId) || !!chat.promptDone || !!chat.session?.isCompacting
         || (this.mutatingSessions.has(chat.sessionId) && !this.closingChats.has(chat.chatId))
         || this.dispatchingQueueSessions.has(chat.sessionId) || this.pendingQueueGuidance.has(chat)
@@ -1732,7 +1745,7 @@ export class AgentService {
 
     const closes = [...this.closingChats.values()].filter(item => matches(item.projectPath)).map(item => item.promise);
     for (const chat of this.activeChats.values()) {
-      if (matches(chat.projectPath) && !this.closingChats.has(chat.chatId)) closes.push(this.killChat(chat.chatId));
+      if ((matches(chat.projectPath)||!!chat.executionPath&&matches(chat.executionPath)) && !this.closingChats.has(chat.chatId)) closes.push(this.killChat(chat.chatId));
     }
     const results = await Promise.allSettled(closes);
     for (const result of results) if (result.status === "rejected") throw result.reason;

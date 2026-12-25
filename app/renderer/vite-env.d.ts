@@ -287,10 +287,20 @@ interface ElectronAPI {
   dialog: {
     openDirectory: () => Promise<string | null>;
   };
-  project: {
+  project: import("../shared/git-workbench-api").GitWorkbenchApi & {
+    historyBranches(id: string,sessionId?:string): Promise<import("../shared/project-history").HistoryBranch[]>;
+    history(id: string, limit: number, skip?: number, tip?: string,sessionId?:string): Promise<import("../shared/project-history").ProjectHistory>;
+    historyWorkspaces(id:string,sessionId?:string): Promise<import("../shared/history-workspaces").HistoryWorkspace[]>;
+    historyWorkspaceChanges(id:string,key:string,sessionId?:string): Promise<import("../shared/history-workspaces").WorkspaceChanges>;
+    historyWorkspaceProject(id:string,key:string,sessionId?:string): Promise<string>;
+    historyDetail(id: string, commit: string,sessionId?:string): Promise<import("../shared/project-history").HistoryDetail>;
     hasGit(id: string): Promise<boolean>;
     desk(request: import("../shared/workbench").DeskAction): Promise<import("../shared/workbench").DeskState>;
-    worktree(id: string): Promise<string | null>;
+    workspaceLocation(id:string,sid?:string):Promise<import("../shared/workspace-choice").WorkspaceLocation>;
+    workspacePrepare(id:string,choice:import("../shared/workspace-choice").WorkspaceChoice,nonce?:string):Promise<import("../shared/workspace-choice").WorkspaceLocation>;
+    workspaceIsManaged(id:string,key:string):Promise<boolean>;
+    workspaceDeleteBranch(id:string,branch:string):Promise<boolean>;
+    workspaceRemove(id:string,key:string):Promise<boolean>;
     interrupted(project: string, sessionId: string): Promise<Array<{ id: string; title: string; phase: string; updated: number }>>;
     list: () => Promise<Project[]>;
     create: (opts: { name: string; path: string; directoryName?: string; kind?: "blank" }) => Promise<Project>;
@@ -311,9 +321,9 @@ interface ElectronAPI {
   };
   file: {
     readTree: (dirPath: string) => Promise<{ nodes: FileNode[]; truncated: boolean }>;
-    chatDelivery: (project: string, path: string, action: import("../shared/project-deliveries").ChatDeliveryAction) =>
+    chatDelivery: (project: string, path: string, action: import("../shared/project-deliveries").ChatDeliveryAction,sessionId?:string) =>
       Promise<import("../shared/project-deliveries").ChatDeliveryFile | null>;
-    openChatFileLink: (project: string, path: string) => Promise<import("../shared/chat-file-link").ChatFileLinkResult>;
+    openChatFileLink: (project: string, path: string,sessionId?:string) => Promise<import("../shared/chat-file-link").ChatFileLinkResult>;
     previewDocument: (filePath: string) => Promise<import("../shared/attachment-preview").AttachmentPreview>;
     readContent: (filePath: string, textOnly?: boolean) => Promise<import("../shared/file-read").FileReadResult>;
     writeContent: (filePath: string, content: string, expectedHash: string) => Promise<import("../shared/file-read").FileWriteResult>;
@@ -342,7 +352,7 @@ interface ElectronAPI {
     cancelFormAssist: (requestId: string) => Promise<void>;
     nativeAiModels: () => Promise<{ chat: Array<import("@shared/native-ai").ModelReference & { name: string }>; image: Array<import("@shared/native-ai").ModelReference & { name: string }> }>;
     runWorker: (projectPath: string, prompt: string) => Promise<{ runId: string }>;
-    sendMessage: (projectPath: string, message: string, opts?: { sessionId?: string | null; permissionMode?: string; model?: string; provider?: string; memoryMode?: import("../shared/memory").MemoryMode; images?: Array<{ type: "image"; data: string; mimeType: string }>; thinkingLevel?: string; systemPayload?: { customType: string; content: string; display: boolean; details: Record<string, unknown> }; tabId?: string }) => Promise<{ chatId: string; sessionId: string }>;
+    sendMessage: (projectPath: string, message: string, opts?: { sessionId?: string | null; workspaceKey?:string; workspaceProjectId?:string; permissionMode?: string; model?: string; provider?: string; memoryMode?: import("../shared/memory").MemoryMode; images?: Array<{ type: "image"; data: string; mimeType: string }>; thinkingLevel?: string; systemPayload?: { customType: string; content: string; display: boolean; details: Record<string, unknown> }; tabId?: string }) => Promise<{ chatId: string; sessionId: string }>;
     steer: (sessionId: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>, tabId?: string) => Promise<void>;
     stopDelegation: (delegationId: string, taskIndex: number) => Promise<void>;
     getDelegations: (sessionId: string) => Promise<DelegationSnapshotItem[]>;

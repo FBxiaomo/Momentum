@@ -27,7 +27,7 @@ export interface AgentPromptBridgeHost {
   consumeDeferredModelRefresh(): boolean;
   refreshActiveSessionsModel(): Promise<void>;
   broadcastPostCompactionUsage(chat: ActiveChat, estimatedAfter?: number): void;
-  assertAcceptingWork(): void;
+  assertAcceptingWork(directory?:string): void;
   onPromptSettled(chat: ActiveChat, completed: boolean): void;
   onPersistedMessage(chat: ActiveChat, entry: SessionMessageEntry): boolean;
   isTrackedProject(projectPath: string): boolean;
@@ -130,7 +130,7 @@ export class PromptBridgeController {
       if (!projectPath) return;
       try {
         if (this.host.isTrackedProject(projectPath)) {
-          return beginTurnFileChanges(session.sessionManager, projectPath, () => {
+          return beginTurnFileChanges(session.sessionManager, chat?.executionPath ?? projectPath, () => {
             broadcastDesktop("turn-file-changes:changed", { projectPath, sessionId });
           });
         }
@@ -363,7 +363,8 @@ export class PromptBridgeController {
     systemPayload?: SystemMessagePayload | ContinuationPayload,
     onAccepted?: () => void,
   ): void {
-    this.host.assertAcceptingWork();
+    this.host.assertAcceptingWork(chat?.projectPath);
+    if(chat?.executionPath)this.host.assertAcceptingWork(chat.executionPath);
     if (chat) {
       chat.leafBeforePrompt = session.sessionManager?.getLeafId?.() ?? null;
       chat.abortController = new AbortController();

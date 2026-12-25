@@ -1,3 +1,4 @@
+import {bindWorkspace} from "./project-workspace-bindings";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,7 +8,7 @@ vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => os.tmpdir(
 vi.mock("./sandbox/windows-draft-prewarm", () => ({ adoptWindowsDraftPrewarm: mocks.adopt, commitWindowsDraftPrewarm: mocks.commit, abandonWindowsDraftPrewarm: mocks.abandon }));
 vi.mock("./sandbox/windows-session-prewarm", () => ({ startWindowsSessionPrewarm: mocks.start, stopWindowsSessionPrewarm: mocks.stop }));
 vi.mock("./mcp-runtime", () => ({ createMcpSessionExtensions: mocks.mcp, disposeMcpSession: mocks.disposeMcp }));
-import { createPiSession, disposePiSession } from "./pi-session";
+import { createPiSession, resumePiSession,findPiSessionFile, getPiSessionDir, disposePiSession } from "./pi-session";
 import { Store } from "./store";
 
 const roots: string[] = [];
@@ -36,4 +37,21 @@ it("abandons an adopted worker when session creation fails", async () => {
 it("does not adopt a standard draft for a full-access session", async () => {
   const f = fixture(); const session = await createPiSession({ ...f, permissionMode: "full" });
   expect(mocks.adopt).not.toHaveBeenCalled(); await disposePiSession(session);
+});
+
+it("keeps Pi execution cwd in the chosen checkout, but persists and finds the real transcript under the owner project, including resume",async()=>{
+ const f=fixture();
+ const child=path.join(f.cwd,"fixture-checkout");
+ fs.mkdirSync(child,{recursive:true});
+ const session=await createPiSession({...f,cwd:child,ownerRoot:f.cwd});
+ try{
+   expect(path.relative(session.sessionManager.getCwd(),child)).toBe("");
+   expect(path.relative(session.sessionManager.getSessionDir(),getPiSessionDir(f.cwd))).toBe("");
+   session.sessionManager.appendMessage({role:"user",content:"fixture",timestamp:Date.now()});
+   session.sessionManager.appendMessage({role:"assistant",content:[{type:"text",text:"fixture"}],api:"openai-completions",provider:"fixture",model:"fixture",stopReason:"stop",timestamp:Date.now(),usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}});
+   bindWorkspace(f.cwd,session.sessionId,"1".repeat(64),child,"fixture");
+   const file=await findPiSessionFile(f.cwd,session.sessionId);expect(file).toBeTruthy();
+   const reopened=await resumePiSession({...f,cwd:child,ownerRoot:f.cwd,resumeSessionFile:file!});
+   try{expect(reopened.sessionId).toBe(session.sessionId);expect(path.relative(reopened.sessionManager.getCwd(),child)).toBe("")}finally{await disposePiSession(reopened)}
+ }finally{await disposePiSession(session)}
 });

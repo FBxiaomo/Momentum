@@ -1,3 +1,4 @@
+import { gitWorkbenchApi } from "./git-workbench-api";
 import { desktopCodec, type DesktopFrame } from "../shared/desktop-stream";
 import { createStreamMetrics } from "./stream-metrics";
 import type { UiLanguageState } from "../shared/i18n/locale";
@@ -106,7 +107,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     fileAction: (messageId, index, action) => ipcRenderer.invoke("squad:file-action", { messageId, index, action }),
     actionFile: (actionId, action) => ipcRenderer.invoke("squad:action-file", { actionId, action }),
     actionDiff: actionId => ipcRenderer.invoke("squad:action-diff", actionId),
-    history: (id, page) => ipcRenderer.invoke("squad:history", { id, page }),
+    history: (id, page,sessionId?:string) => ipcRenderer.invoke("squad:history", { id, page },sessionId),
     revisions: (id, page) => ipcRenderer.invoke("squad:revisions", { id, page }),
     preview: id => ipcRenderer.invoke("squad:preview", id),
     recommend: id => ipcRenderer.invoke("squad:recommend", id),
@@ -158,9 +159,20 @@ contextBridge.exposeInMainWorld("electronAPI", {
     openDirectory: () => ipcRenderer.invoke("dialog:openDirectory"),
   },
   project: {
+    ...gitWorkbenchApi(ipcRenderer),
+    history: (id: string, limit: number, skip?: number, tip?: string) => ipcRenderer.invoke("project:history",id,limit,skip,tip),
+    historyBranches: (id: string,sessionId?:string) => ipcRenderer.invoke("project:history-branches",id,sessionId),
+    historyWorkspaces: (id:string,sessionId?:string) => ipcRenderer.invoke("project:history-workspaces",id,sessionId),
+    historyWorkspaceChanges: (id:string,key:string,sessionId?:string) => ipcRenderer.invoke("project:history-workspace-changes",id,key,sessionId),
+    historyWorkspaceProject: (id:string,key:string,sessionId?:string) => ipcRenderer.invoke("project:history-workspace-project",id,key,sessionId),
+    historyDetail: (id: string, commit: string,sessionId?:string) => ipcRenderer.invoke("project:history-detail",id,commit,sessionId),
     hasGit: (id: string) => ipcRenderer.invoke("project:has-git", id),
     desk: (request: import("../shared/workbench").DeskAction) => ipcRenderer.invoke("project:desk", request),
-    worktree: (id: string) => ipcRenderer.invoke("project:worktree", id),
+    workspaceLocation: (id:string,sid?:string)=>ipcRenderer.invoke("project:workspace-location",id,sid),
+    workspacePrepare: (id:string,choice:import("../shared/workspace-choice").WorkspaceChoice,nonce?:string)=>ipcRenderer.invoke("project:workspace-prepare",id,choice,nonce),
+    workspaceIsManaged:(id:string,key:string)=>ipcRenderer.invoke("project:workspace-managed",id,key),
+    workspaceDeleteBranch:(id:string,branch:string)=>ipcRenderer.invoke("project:branch-remove",id,branch),
+    workspaceRemove: (id:string,key:string)=>ipcRenderer.invoke("project:workspace-remove",id,key),
     interrupted: (project: string, sessionId: string) => ipcRenderer.invoke("project:interrupted", { project, sessionId }),
     list: () => ipcRenderer.invoke("project:list"),
     create: (opts: { name: string; path: string; directoryName?: string; kind?: "blank" }) => ipcRenderer.invoke("project:create", opts),
@@ -181,12 +193,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     saveProfile: (projectPath: string, platformSpec: string, visualSelection?: import("../shared/visual-design/spec").VisualSelection) => ipcRenderer.invoke("project:saveProfile", { projectPath, platformSpec, visualSelection }),
   },
   file: {
-    chatDelivery: (project: string, path: string, action: import("../shared/project-deliveries").ChatDeliveryAction) =>
-      ipcRenderer.invoke("file:chatDelivery", { project, path, action }),
-    openChatFileLink: async (project: string, path: string): Promise<import("../shared/chat-file-link").ChatFileLinkResult> => {
+    chatDelivery: (project: string, path: string, action: import("../shared/project-deliveries").ChatDeliveryAction,sessionId?:string) =>
+      ipcRenderer.invoke("file:chatDelivery", { project, path, action,sessionId }),
+    openChatFileLink: async (project: string, path: string,sessionId?:string): Promise<import("../shared/chat-file-link").ChatFileLinkResult> => {
       if (clickedFile?.path !== path || !clickedFile.event.eventPhase) return { kind: "error", reason: "restricted" };
       clickedFile = undefined;
-      return ipcRenderer.invoke("file:openChatFileLink", { project, path });
+      return ipcRenderer.invoke("file:openChatFileLink", { project, path,sessionId });
     },
     readTree: (dirPath: string) => ipcRenderer.invoke("file:readTree", { dirPath }),
     previewDocument: (filePath: string) => ipcRenderer.invoke("file:previewDocument", { filePath }),
@@ -563,7 +575,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     nativeAiModels: () => ipcRenderer.invoke("agent:nativeAiModels"),
     runWorker: (projectPath: string, prompt: string) =>
       ipcRenderer.invoke("agent:runWorker", { projectPath, prompt }),
-    sendMessage: (projectPath: string, message: string, opts?: { sessionId?: string | null; permissionMode?: string; model?: string; provider?: string; memoryMode?: import("../shared/memory").MemoryMode; images?: Array<{ type: "image"; data: string; mimeType: string }>; thinkingLevel?: string; systemPayload?: { customType: string; content: string; display: boolean; details: Record<string, unknown> }; tabId?: string }) =>
+    sendMessage: (projectPath: string, message: string, opts?: { sessionId?: string | null; workspaceKey?:string; workspaceProjectId?:string; permissionMode?: string; model?: string; provider?: string; memoryMode?: import("../shared/memory").MemoryMode; images?: Array<{ type: "image"; data: string; mimeType: string }>; thinkingLevel?: string; systemPayload?: { customType: string; content: string; display: boolean; details: Record<string, unknown> }; tabId?: string }) =>
       ipcRenderer.invoke("agent:sendMessage", { projectPath, message, ...opts }),
     steer: (sessionId: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>, tabId?: string) =>
       ipcRenderer.invoke("agent:steer", { sessionId, text, images, tabId }),

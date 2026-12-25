@@ -6,7 +6,7 @@ const PREFIX = 4096, PARALLEL = 8;
 const UNKNOWN = Symbol("delegate unusual or incomplete journal to the SDK");
 
 /** Inspect one regular project's file without parsing or retaining any messages. */
-async function probe(file: string, cwd: string, id: string) {
+async function probe(file: string, cwd: string, id: string, boundCwd?:string) {
   const handle = await open(file, "r");
   try {
     const prefix = Buffer.allocUnsafe(PREFIX);
@@ -20,7 +20,7 @@ async function probe(file: string, cwd: string, id: string) {
     if (row?.type !== "session" || typeof row.id !== "string") return UNKNOWN;
     if (row.id !== id) return false;
     if (typeof row.cwd !== "string" || !path.isAbsolute(row.cwd)) return UNKNOWN;
-    return path.relative(cwd, row.cwd) === "";
+    return [cwd,boundCwd].some(base=>base&&path.relative(base,row.cwd)==="");
   } finally { await handle.close(); }
 }
 
@@ -28,7 +28,7 @@ async function probe(file: string, cwd: string, id: string) {
  * Duplicate IDs need the SDK's actual last-message ordering, not filesystem mtime.
  * No persistent index: renames, deletes and imports are visible on the next lookup. */
 export async function findListedSessionFile(dir: string, cwd: string, id: string,
-  list: () => Promise<Listed[]>): Promise<string | undefined> {
+  list: () => Promise<Listed[]>, boundCwd?:string): Promise<string | undefined> {
   const files = (await readdir(dir, { withFileTypes: true }).catch(() => []))
     .filter(e => e.isFile() && e.name.endsWith(".jsonl")).map(e => path.join(dir, e.name));
   let next = 0, unusual = false;
@@ -36,7 +36,7 @@ export async function findListedSessionFile(dir: string, cwd: string, id: string
   await Promise.all(Array.from({ length: Math.min(files.length, PARALLEL) }, async () => {
     while (next < files.length) {
       const file = files[next++]!;
-      const hit = await probe(file, cwd, id).catch(() => UNKNOWN);
+      const hit = await probe(file, cwd, id, boundCwd).catch(() => UNKNOWN);
       if (hit === true) matches.push(file);
       else if (hit === UNKNOWN) unusual = true;
     }
@@ -50,7 +50,7 @@ export async function findListedSessionFile(dir: string, cwd: string, id: string
   const regular = new Set(files);
   for (const row of await list()) {
     if (row.id === id && regular.has(row.path)
-      && (!row.cwd || path.relative(cwd, row.cwd) === "")
+      && (!row.cwd || [cwd,boundCwd].some(base=>base&&path.relative(base,row.cwd)===""))
       && (await lstat(row.path).catch(() => null))?.isFile()) return row.path;
   }
   return undefined;

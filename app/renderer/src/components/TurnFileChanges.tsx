@@ -3,7 +3,8 @@ import type { TurnFileChangeSummary } from "@shared/turn-file-changes";
 import type { ChatMessage } from "./chat-utils";
 import type { TurnPresentation } from "./chat-turn-presentation";
 import { DiffView } from "./ChatBlocks";
-import { uiText, useUiLocale } from "../lib/i18n";
+import { dispatchCommitEvent, REQUEST_COMMIT, useCommitCopy, useHasCommitHost } from "./history/git-commit-events";
+import { uiText } from "../lib/i18n";
 
 const NO_RECORDS: TurnFileChangeSummary[] = [];
 const FILE_PREVIEW_LIMIT = 3;
@@ -64,14 +65,17 @@ export function turnFileChangeRows(
   return rows;
 }
 
-export function TurnFileChangesCard({ root, sessionId, record, summaryOnly = false, onOpenFile }: {
+export function TurnFileChangesCard({ root, projectId, sessionId, record, summaryOnly = false, onOpenFile }: {
   root: string;
   sessionId: string;
+  projectId?: string;
   record: TurnFileChangeSummary;
   summaryOnly?: boolean;
   onOpenFile?: (path: string, name: string) => void;
 }) {
-  useUiLocale();
+
+  const commitCopy = useCommitCopy();
+  const canReview = useHasCommitHost(projectId, sessionId);
   const [restored, setRestored] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
@@ -122,6 +126,7 @@ export function TurnFileChangesCard({ root, sessionId, record, summaryOnly = fal
         </div>
         {!summaryOnly && expanded && !restored.length && !record.truncated && record.files.every(f => f.canUndo) &&
           <button type="button" disabled={pending} className="text-xs text-accent hover:underline" onClick={() => void undo()}>{uiText("turnFileChanges.undoAll")}</button>}
+        <div className="ml-auto flex flex-wrap items-center gap-1">
         {hasDiff && (
           <button type="button" aria-controls={filesId} aria-expanded={expanded}
             className="rounded-[var(--radius-sm)] px-2 py-1 text-xs text-accent hover:bg-accent-bg focus-visible:outline focus-visible:outline-accent"
@@ -129,6 +134,12 @@ export function TurnFileChangesCard({ root, sessionId, record, summaryOnly = fal
             {uiText(expanded ? "turnFileChanges.hide" : "turnFileChanges.view")}
           </button>
         )}
+        {canReview && projectId && <button type="button" aria-haspopup="dialog"
+          className="rounded-[var(--radius-sm)] border border-border px-2 py-1 text-xs text-text-secondary hover:text-accent focus-visible:outline focus-visible:outline-accent"
+          onClick={() => dispatchCommitEvent(REQUEST_COMMIT, { projectId, sessionId, touched: record.files.map(f => f.path) })}>
+          {commitCopy.save}
+        </button>}
+        </div>
       </div>
       {notice && <p role="status" className="px-3 pb-2 text-xs break-words">{notice}</p>}
       <ul id={filesId} className="divide-y divide-border border-t border-border">

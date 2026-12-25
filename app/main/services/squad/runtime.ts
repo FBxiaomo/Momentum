@@ -16,6 +16,7 @@ import type { GroupTurn } from "./group-execution";
 import { replyInGroup } from "./group-reply";
 import { groupFailureReason } from "./group-recovery";
 import { localGroupRequest } from "../../../shared/squad-intent";
+import { assertGitWorkspaceAvailable } from "../git-workbench-reservations";
 
 export interface SquadNotifier {
   channels(): SquadChannels;
@@ -84,6 +85,9 @@ export class SquadRuntime {
     private readonly notify: (change: SquadChange) => void, private readonly timeout = 120000,
     private readonly notifier?: SquadNotifier, private readonly workspaces?: GroupWorkspaces) {
     store.recoverOnOpen();
+  }
+  hasRunningProjectWork(matches: (directory: string) => boolean): boolean {
+    return [...this.active.values()].some(job => job.directory && matches(job.directory.workspace.path));
   }
   async catalog() { return squadCatalog((await this.backend()).runtime); }
   room(page: number) {
@@ -211,6 +215,7 @@ export class SquadRuntime {
         }
       });
       directory?.check();
+      if (directory) assertGitWorkspaceAvailable(directory.workspace.path);
       job.directory = directory;
       if (!ledger.start({ id: job.id, taskId: null, version, revision: 1,
         roles: members.map(item => item.role), text: command.text, quote: command.quote, execution: command.execution })) return;

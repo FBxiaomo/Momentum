@@ -1,3 +1,4 @@
+import {readWorkspaceBinding} from "./project-workspace-bindings";
 import { usesRequestScheduler } from "./request-recovery";
 import { projectModelContext } from "./model-context";
 /**
@@ -98,6 +99,8 @@ export { getPiSessionDir, tryGetPiSessionDir } from "./pi-session-dir";
 
 export interface PiSessionOptions {
   cwd: string;
+  /** Stable project identity for transcripts; tools and sandbox use cwd. */
+  ownerRoot?: string;
   agentDir: string;
   model?: Model<any>;
   thinkingLevel?: ThinkingLevel;
@@ -406,7 +409,7 @@ async function buildSession(
 
 export async function createPiSession(opts: PiSessionOptions): Promise<AgentSession> {
   const SM = await ensureSessionManagerClass();
-  const sessionDir = opts.sessionDir ?? getPiSessionDir(opts.cwd);
+  const sessionDir = opts.sessionDir ?? getPiSessionDir(opts.ownerRoot ?? opts.cwd);
   const sessionManager = SM.create(opts.cwd, sessionDir);
   return buildSessionWithDraft(opts, sessionManager);
 }
@@ -416,7 +419,7 @@ export async function resumePiSession(opts: PiSessionOptions): Promise<AgentSess
     throw new Error("resumeSessionFile is required for resume");
   }
   const SM = await ensureSessionManagerClass();
-  const sessionDir = getPiSessionDir(opts.cwd);
+  const sessionDir = getPiSessionDir(opts.ownerRoot ?? opts.cwd);
   const sessionManager = SM.open(opts.resumeSessionFile, sessionDir, opts.cwd);
   return buildSessionWithDraft(opts, sessionManager);
 }
@@ -442,7 +445,7 @@ async function buildSessionWithDraft(opts: PiSessionOptions, sessionManager: Ses
 export async function findPiSessionFile(cwd: string, id: string) {
   const SM = await ensureSessionManagerClass();
   const dir = getPiSessionDir(cwd);
-  return findListedSessionFile(dir, cwd, id, () => SM.list(cwd, dir));
+  return findListedSessionFile(dir, cwd, id, () => SM.list(cwd, dir),readWorkspaceBinding(cwd,id)?.directory);
 }
 
 export async function listPiSessions(cwd: string) {

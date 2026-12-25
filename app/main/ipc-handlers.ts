@@ -1,3 +1,4 @@
+import { gitReadOnly } from "./services/project-history";
 import { isHiddenMessage } from "../shared/continuation";
 import { registerMemoryIpc } from "./services/memory/ipc";
 import { writeMetric } from "./services/performance-metrics";
@@ -17,7 +18,16 @@ import { renderChatDiagram } from "./services/chat-diagram";
 import { createChatHtmlPreview, releaseChatHtmlPreview } from "./services/chat-html-preview";
 import { desk } from "./services/workbench";
 import type { DeskAction } from "../shared/workbench";
-import { createProjectWorktree } from "./services/project-worktree";
+import { registerHistoryIpc } from "./services/project-history-ipc";
+import { registerGitCommitIpc } from "./services/git-commit-ipc";
+import { findPiSessionFile } from "./services/pi-session";
+import { registerMergeIpc } from "./services/git-merge-ipc";
+import { registerGitMergeAiIpc } from "./services/git-merge-ai-ipc";
+import { assertGitWorkspaceAvailable, reserveGitWorkspace } from "./services/git-workbench-reservations";
+import { bindWorkspace, readWorkspaceBinding, resolveSessionWorkspacePath, workspaceLinkCount } from "./services/project-workspace-bindings";
+import { locateWorkspace, prepareWorkspace, removeManagedWorkspace, inspectManagedWorkspace,previewBranchRemoval,deleteMergedBranch } from "./services/project-workspace-lifecycle";
+import { withGitMutationLock } from "./services/git-commit-lock";
+import { existingWorkspacePath as registeredWorkspacePath } from "./services/history-workspaces";
 import { bundledWindowsToolchain } from "./services/windows-toolchain";
 import { checkpointDir, interruptedTasks } from "./services/task/checkpoint";
 import { getPiSessionDir } from "./services/pi-session-dir";
@@ -149,6 +159,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   const shellJobs = new Map<number, { id: string; root: string; controller: AbortController }>();
   const assertProjectAvailable = (directory: string) => {
     if (projectService.isTrashingDirectory(directory)) throw new Error(t("messages.projectRemovalInProgress"));
+    assertGitWorkspaceAvailable(directory);
   };
   const lastRendererSummary = new WeakMap<object, number>();
   ipcMain.on("metrics:renderer", (event, input: unknown) => {
@@ -475,7 +486,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
 
   // file:*（目标路径必须在项目根内——见 projectRootContaining；FileService 内部再做一次 baseDir 包含校验）
   // 1.7：参数经 zod 运行时校验——畸形 payload（非字符串路径/缺字段）返回明确错误而非静默失败
-  const chatFileQuery = z.object({ project: pathString, path: pathString });
+  const chatFileQuery = z.object({ project: pathString, path: pathString, sessionId:z.string().refine(isSafeSessionId).optional() });
   const deliveryQuery = chatFileQuery.extend({ action: z.enum(["inspect", "open", "reveal"]) });
   const chatWorkspaceRoot = (event: Electron.IpcMainInvokeEvent, requested: string) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
@@ -486,25 +497,45 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     const root = p.resolve(resolveHome(project.path));
     return root === p.resolve(resolveHome(requested)) ? root : null;
   };
-  ipcMain.handle("file:chatDelivery", (event, payload: unknown) => {
-    const input = expectPayload(deliveryQuery, payload);
-    const root = chatWorkspaceRoot(event, input.project);
-    return root ? chatDelivery(root, input.path, input.action, fileService, shell) : null;
+  // Read-only preview capabilities are exact, scoped to this window/project and revalidated
+  // against the immutable session binding. Never register a sibling as another project.
+  const previewGrants=new WeakMap<Electron.WebContents,Map<string,{owner:string;sid:string;expires:number}>>();
+  function rememberPreview(event:Electron.IpcMainInvokeEvent,owner:string,sid:string|undefined,root:string,file:string){
+    if(!sid||!p.relative(owner,root))return;
+    const grants=previewGrants.get(event.sender)??new Map();if(grants.size>=32)grants.delete(grants.keys().next().value!);
+    grants.set(p.resolve(file),{owner,sid,expires:Date.now()+300_000});previewGrants.set(event.sender,grants);
+  }
+  async function previewReadRoot(event:Electron.IpcMainInvokeEvent,file:string){
+    const grant=previewGrants.get(event.sender)?.get(p.resolve(file));
+    if(!grant||grant.expires<Date.now()||!chatWorkspaceRoot(event,grant.owner))return projectRootContaining(file);
+    try{return await resolveSessionWorkspacePath(grant.owner,grant.sid)}catch{return null}
+  }
+  ipcMain.handle("file:chatDelivery", async(event, payload: unknown) => {
+    const input=expectPayload(deliveryQuery,payload),owner=chatWorkspaceRoot(event,input.project);if(!owner)return null;
+    const root=await resolveSessionWorkspacePath(owner,input.sessionId);
+    if(!chatWorkspaceRoot(event,input.project))return null;
+    const result=await chatDelivery(root,input.path,input.action,fileService,shell);
+    if(result&&input.action==="inspect")rememberPreview(event,owner,input.sessionId,root,result.path);
+    return result;
   });
-  ipcMain.handle("file:openChatFileLink", (event, payload: unknown) => {
-    const input = expectPayload(chatFileQuery, payload);
-    const root = chatWorkspaceRoot(event, input.project);
-    if (!root) return null;
-    return handleChatFileClick(root, input.path, fileService, shell);
+  ipcMain.handle("file:openChatFileLink", async(event, payload: unknown) => {
+    const input=expectPayload(chatFileQuery,payload),owner=chatWorkspaceRoot(event,input.project);if(!owner)return null;
+    const root=await resolveSessionWorkspacePath(owner,input.sessionId);
+    if(!chatWorkspaceRoot(event,input.project))return null;
+    const result=await handleChatFileClick(root,input.path,fileService,shell);
+    if(result?.kind==="preview")rememberPreview(event,owner,input.sessionId,root,result.path);
+    return result;
   });
   ipcMain.handle("file:readTree", guard(z.object({ dirPath: pathString }).loose(), async (data) =>
     fileService.readTree(projectRootContaining(data.dirPath) ?? "", data.dirPath)));
-  ipcMain.handle("file:previewDocument", guard(z.object({ filePath: pathString }).loose(), ({ filePath }) =>
-    fileService.previewDocument(projectRootContaining(filePath), filePath)));
-  ipcMain.handle("file:readContent", guard(z.object({ filePath: pathString, textOnly: z.boolean().optional() }).loose(), (data) =>
-    // 项目根可能为 null（路径不属于任何已登记项目）：不抛错也不返回空串，交给 FileService 出原因码，
-    // 渲染层据此提示（原先把「越界」与「不存在」都压成 ""，界面是一片空白）
-    fileService.readContent(projectRootContaining(data.filePath), data.filePath, data.textOnly)));
+  ipcMain.handle("file:previewDocument",async(event,payload:unknown)=>{
+    const {filePath}=expectPayload(z.object({filePath:pathString}),payload);
+    return fileService.previewDocument(await previewReadRoot(event,filePath),filePath);
+  });
+  ipcMain.handle("file:readContent",async(event,payload:unknown)=>{
+    const {filePath,textOnly}=expectPayload(z.object({filePath:pathString,textOnly:z.boolean().optional()}),payload);
+    return fileService.readContent(await previewReadRoot(event,filePath),filePath,textOnly);
+  });
   ipcMain.handle("file:writeContent", guard(z.object({ filePath: pathString, content: z.string(), expectedHash: z.string().regex(/^[a-f0-9]{64}$/) }).loose(), (data) => {
     const baseDir = projectRootContaining(data.filePath) ?? "";
     return fileService.writeContent(baseDir, data.filePath, data.content, data.expectedHash, () => {
@@ -607,12 +638,13 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   ipcMain.handle("agent:setModel", (_e, { sessionId, model, provider }) => {
     return agentService.setModel(sessionId, model, provider);
   });
-  ipcMain.handle("agent:sendMessage", async (event, { projectPath, message, sessionId, permissionMode, model, provider, images, thinkingLevel, systemPayload, tabId, memoryMode }) => {
+  ipcMain.handle("agent:sendMessage", async (event, { projectPath, message, sessionId, permissionMode, model, provider, images, thinkingLevel, systemPayload, tabId, memoryMode, workspaceKey, workspaceProjectId }) => {
+    if(workspaceKey!==undefined && (sessionId || typeof workspaceKey!=="string" || !/^[a-f0-9]{64}$/.test(workspaceKey) || p.relative(historyRoot(event, workspaceProjectId),p.resolve(resolveHome(projectPath)))!==""))throw Error("Invalid first-send workspace");
     bindPiExtensionWindow(projectPath, event.sender.id);
     try {
       const draftKey = typeof tabId === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(tabId) ? windowsDraftKey(event.sender.id, tabId) : undefined;
       const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-      const result = await agentService.sendMessage(projectPath, message, sessionId ?? null, permissionMode, window, provider && model ? { provider, model } : model, images, thinkingLevel, systemPayload, tabId, memoryMode === undefined ? undefined : z.enum(["record", "use", "off"]).parse(memoryMode),creationSessionReady(projectService,projectPath,sessionId,systemPayload),draftKey, data => { if (!event.sender.isDestroyed()) event.sender.send("agent:sandbox-preparation", data); });
+      const result = await agentService.sendMessage(projectPath, message, sessionId ?? null, permissionMode, window, provider && model ? { provider, model } : model, images, thinkingLevel, systemPayload, tabId, memoryMode === undefined ? undefined : z.enum(["record", "use", "off"]).parse(memoryMode),creationSessionReady(projectService,projectPath,sessionId,systemPayload),draftKey, data => { if (!event.sender.isDestroyed()) event.sender.send("agent:sandbox-preparation", data); },undefined,false,workspaceKey);
       if (!isHiddenMessage(systemPayload)) broadcast("agent:stream", {
         type: "user_message",
         sessionId: result.sessionId,
@@ -919,15 +951,17 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     for (const session of page) {
       const manager = await changeSession(event, root, session.sessionId);
       if (!manager) continue;
+      const executionRoot = await resolveSessionWorkspacePath(root, session.sessionId).catch(() => null);
       const origin = { sessionId: session.sessionId, sessionTitle: session.title };
       const seenFiles = new Set<string>();
       for (const change of listTurnFileChanges(manager).sort((a, b) => b.expiresAt - a.expiresAt)) {
         for (const file of change.files) {
           if (seenFiles.has(file.path) || seenFiles.size >= 30) continue;
           seenFiles.add(file.path);
-          const absolute = p.resolve(root, file.path);
+          if (!executionRoot) continue;
+          const absolute = p.resolve(executionRoot, file.path);
           try {
-            if (file.kind === "deleted" || !fileService.isPathSafe(absolute, root) || !fs.statSync(absolute, { throwIfNoEntry: false })?.isFile()) continue;
+            if (file.kind === "deleted" || !fileService.isPathSafe(absolute, executionRoot) || !fs.statSync(absolute, { throwIfNoEntry: false })?.isFile()) continue;
           } catch { continue; }
           items.push({ ...origin, kind: "file", path: absolute, name: file.path });
         }
@@ -950,11 +984,12 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     }
     return { items, nextOffset: offset + page.length < sessions.length ? offset + page.length : null };
   });
-  ipcMain.handle("project:has-git", (event, id: unknown) => {
+  ipcMain.handle("project:has-git", async(event, id: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window || typeof id !== "string" || event.senderFrame !== event.sender.mainFrame || getWindowProjectId(window.id) !== id) return false;
     const project = projectService.get(id);
-    return !!project?.exists && fs.existsSync(p.join(resolveHome(project.path), ".git"));
+    if(!project?.exists || !fs.existsSync(p.join(resolveHome(project.path),".git")))return false;
+    try{await gitReadOnly(p.resolve(resolveHome(project.path)),bundledWindowsToolchain()?.git??"git");return !window.isDestroyed()&&getWindowProjectId(window.id)===id}catch{return false}
   });
   ipcMain.handle("project:desk", async (event, request: DeskAction) => {
     const win = BrowserWindow.fromWebContents(event.sender);
@@ -997,25 +1032,91 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
       default: throw Error("Unknown action");
     }
   });
-  ipcMain.handle("project:worktree", async (event, id: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender);
-    const project = typeof id === "string" ? projectService.get(id) : undefined;
-    if (!window || !project?.exists || event.senderFrame !== event.sender.mainFrame || getWindowProjectId(window.id) !== id)
+  function historyRoot(event: Electron.IpcMainInvokeEvent, id: unknown) {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const project = typeof id === "string" && projectService.get(id);
+    if (!win || !project || !project.exists || event.senderFrame !== event.sender.mainFrame || getWindowProjectId(win.id) !== id)
       throw Error("Invalid project");
-    const root = p.resolve(resolveHome(project.path));
-    const choice = await dialog.showMessageBox(window, {
-      message: t("workspace.confirm"), detail: root, buttons: [t("common.cancel"), t("workspace.create")], cancelId: 0, defaultId: 0,
-    });
-    if (!choice.response) return null;
-    if (window.isDestroyed() || getWindowProjectId(window.id) !== project.id || projectService.get(project.id)?.path !== project.path)
-      throw Error("Project changed");
-    const created = await createProjectWorktree(root, bundledWindowsToolchain()?.git);
-    return projectService.import_(created.directory, { seedRules: false }).id;
+    return p.resolve(resolveHome(project.path));
+  }
+  registerHistoryIpc(ipcMain,historyRoot,()=>bundledWindowsToolchain()?.git, dir=>projectService.import_(dir,{seedRules:false}).id);
+  const gitBinary = () => bundledWindowsToolchain()?.git;
+  const gitMatches = (directory: string) => (candidate: string) => pathHitsAny(candidate, [directory], directory)
+    || pathHitsAny(directory, [candidate], candidate);
+  const gitBusy = (directory: string) => {
+    const matches = gitMatches(directory);
+    return projectService.isTrashingDirectory(directory) || agentService.hasRunningProjectWork(matches)
+      || squad.hasRunningProjectWork(matches) || hasRunningProjectProcess(matches)
+      || [...shellJobs.values()].some(job => matches(job.root));
+  };
+  const reserveGit = (directory: string) => {
+    const release = reserveGitWorkspace(directory);
+    const releaseAgent = agentService.reserveProjectRemoval(gitMatches(directory));
+    return () => { releaseAgent(); release(); };
+  };
+  registerGitCommitIpc(ipcMain, async (event, id, session) => {
+    const root = historyRoot(event, id);
+    if (session !== undefined && (typeof session !== "string" || !isSafeSessionId(session))) throw Error("Invalid session");
+    if (typeof session === "string") {
+      const live = agentService.findActiveChat(session);
+      if (!(live?.sessionId === session && !p.relative(root, live.projectPath)) && !await findPiSessionFile(root, session)) throw Error("Invalid session");
+    }
+    const directory = await resolveSessionWorkspacePath(root, typeof session === "string" ? session : undefined, gitBinary());
+    if (historyRoot(event, id) !== root) throw Error("Project changed");
+    return directory;
+  }, gitBinary, directory => { if (gitBusy(directory)) throw Error("GIT_BUSY"); }, reserveGit);
+  const merge = registerMergeIpc(ipcMain, historyRoot, gitBinary, p.join(emHome(), "git-merge-drafts"), gitBusy, reserveGit);
+  registerGitMergeAiIpc(ipcMain, historyRoot, store, (root, _owner, id, path) => merge.conflict(root, id, path));
+  ipcMain.handle("project:workspace-location",(event,id:unknown,sid?:string)=>locateWorkspace(historyRoot(event,id),sid,bundledWindowsToolchain()?.git));
+  const preparedWorkspaces=new Map<string,{signature:string;result:ReturnType<typeof prepareWorkspace>}>();
+  ipcMain.handle("project:workspace-prepare",async(event,id:unknown,input:unknown,nonce?:string)=>{
+    const request=z.discriminatedUnion("kind",[z.object({kind:z.literal("local")}),z.object({kind:z.literal("existing"),key:z.string().regex(/^[a-f0-9]{64}$/)}),z.object({kind:z.literal("new"),base:z.string().min(1).max(512)})]).parse(input);
+    const root=historyRoot(event,id),git=bundledWindowsToolchain()?.git;
+    const prepare=()=>{if(historyRoot(event,id)!==root)throw Error("Project changed");return prepareWorkspace(root,request,git)};
+    if(request.kind!=="new")return prepare();
+    const token=z.uuid().parse(nonce),signature=JSON.stringify([root,request]),requestKey=event.sender.id+":"+token;
+    const cached=preparedWorkspaces.get(requestKey);if(cached){if(cached.signature!==signature)throw Error("Workspace request changed");return cached.result}
+    const result=withGitMutationLock(root,prepare,git);preparedWorkspaces.set(requestKey,{signature,result});
+    try{const value=await result;if(preparedWorkspaces.size>256)preparedWorkspaces.delete(preparedWorkspaces.keys().next().value!);return value}
+    catch(error){preparedWorkspaces.delete(requestKey);throw error}
+  });
+  ipcMain.handle("project:workspace-managed",(event,id:unknown,key:string)=>inspectManagedWorkspace(historyRoot(event,id),key,bundledWindowsToolchain()?.git));
+  ipcMain.handle("project:branch-remove",async(event,id:unknown,branch:string)=>{
+    const root=historyRoot(event,id),git=bundledWindowsToolchain()?.git,win=BrowserWindow.fromWebContents(event.sender)!;
+    const preview=await previewBranchRemoval(root,branch,git);
+    const confirm=await dialog.showMessageBox(win,{type:"warning",message:t("workspace.branchDeleteConfirm"),detail:branch+" → "+preview.current+" · "+preview.id.slice(0,10),buttons:[t("common.cancel"),t("workspace.branchDelete")],defaultId:0,cancelId:0});
+    if(confirm.response!==1)return false;
+    const release=reserveGit(root);
+    try{return await withGitMutationLock(root,async()=>{
+      if(historyRoot(event,id)!==root)throw Error("Project changed");
+      if(gitBusy(root))throw Error(t("messages.projectTrashBusy"));
+      await deleteMergedBranch(root,preview,git);return true;
+    },git)}finally{release()}
+  });
+  ipcMain.handle("project:workspace-remove",async(event,id:unknown,key:string)=>{
+    const root=historyRoot(event,id),git=bundledWindowsToolchain()?.git,win=BrowserWindow.fromWebContents(event.sender)!;
+    const target=await registeredWorkspacePath(root,key,git);
+    const count=await workspaceLinkCount(root,key);
+    const choice=await dialog.showMessageBox(win,{type:"warning",message:t("workspace.cleanupConfirm"),detail:target+"\n"+t("workspace.linkedCount",{count:String(count)}),buttons:[t("common.cancel"),t("workspace.cleanup")],defaultId:0,cancelId:0});
+    if(choice.response!==1)return false;
+    if(historyRoot(event,id)!==root)throw Error("Project changed");
+    const matches=(dir:string)=>[root,target].some(base=>{const rel=p.relative(base,p.resolve(dir));return !rel||(!rel.startsWith(".."+p.sep)&&rel!==".."&&!p.isAbsolute(rel))});
+    const releaseGit=reserveGitWorkspace(target);
+    const release=agentService.reserveProjectRemoval(matches);
+    try {
+      return await withGitMutationLock(root,async()=>{
+        if(agentService.hasRunningProjectWork(matches)||squad.hasRunningProjectWork(matches)||hasRunningProjectProcess(matches)||[...shellJobs.values()].some(job=>matches(job.root))) throw Error(t("messages.projectTrashBusy"));
+        await agentService.releaseIdleProjectChats(matches);
+        if(historyRoot(event,id)!==root)throw Error("Project changed");
+        if(await workspaceLinkCount(root,key)!==count)throw Error("Workspace conversations changed");
+        await removeManagedWorkspace(root,key,git);return true;
+      },git);
+    } finally { release(); releaseGit(); }
   });
   ipcMain.handle("project:interrupted", async (event, input: unknown) => {
     const { project, sessionId } = expectPayload(changeQuery, input);
     if (!await changeSession(event, project, sessionId)) return [];
-    return interruptedTasks(checkpointDir(getPiSessionDir(p.resolve(resolveHome(project))), sessionId));
+    return interruptedTasks(checkpointDir(getPiSessionDir(await resolveSessionWorkspacePath(p.resolve(resolveHome(project)),sessionId)), sessionId));
   });
   ipcMain.handle("turn-file-changes:undo", async (event, input: unknown) => {
     const { project, sessionId, id, file } = expectPayload(changeQuery.extend({ id: z.uuid(), file: z.string().min(1).optional() }), input);
@@ -1028,7 +1129,15 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     if (!answer.response) return 0;
     const manager = await changeSession(event, project, sessionId);
     if (!manager) throw Error("Invalid session");
-    return undoRecordedChanges(manager, p.resolve(resolveHome(project)), id, file);
+    const directory = await resolveSessionWorkspacePath(p.resolve(resolveHome(project)), sessionId);
+    const release = reserveGit(directory);
+    try {
+      if (gitBusy(directory)) throw Error("GIT_BUSY");
+      const current = await changeSession(event, project, sessionId);
+      if (!current || await resolveSessionWorkspacePath(p.resolve(resolveHome(project)), sessionId) !== directory) throw Error("Invalid session");
+      if (gitBusy(directory)) throw Error("GIT_BUSY");
+      return await undoRecordedChanges(current, directory, id, file);
+    } finally { release(); }
   });
   ipcMain.handle("turn-file-changes:list", async (event, input: unknown) => {
     const { project, sessionId } = expectPayload(changeQuery, input);
@@ -1040,7 +1149,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     const manager = await changeSession(event, project, sessionId);
     return manager ? getTurnFileChangeDetails(manager, id) : [];
   });
-  ipcMain.handle("conv:fork", (event, input: unknown) => {
+  ipcMain.handle("conv:fork", async (event, input: unknown) => {
     const { id, entryId } = expectPayload(z.object({
       id: nonEmptyString.max(256),
       entryId: nonEmptyString.max(256),
@@ -1052,9 +1161,12 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     if (projectId && !project?.exists) return { ok: false, reason: "source-unavailable" };
     const settings = store.getSettings();
     const cwd = project?.path ?? p.resolve(resolveHome(settings.defaultProjectDir), "workspace");
-    return forkSession(id, entryId, cwd, title => title
+    const binding=readWorkspaceBinding(p.resolve(resolveHome(cwd)),id);
+    const result=await forkSession(id, entryId, cwd, title => title
       ? t("sessions.branchTitle", { title })
       : t("sessions.branchUntitled"), settings.chatPermissionMode);
+    if(result.ok && binding)bindWorkspace(p.resolve(resolveHome(cwd)),result.sessionId,binding.key,binding.directory,binding.branch);
+    return result;
   });
   // 子 Agent 会话消息(按 jsonl 路径读;前端查看 Agent 过程)
   ipcMain.handle("task:get-subagent-messages", (event, { sessionFile }) => {

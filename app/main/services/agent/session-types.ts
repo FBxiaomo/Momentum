@@ -15,6 +15,7 @@ export interface ActiveRun {
 }
 
 export interface ActiveChat {
+  executionPath?: string;
   /** 最近一次创建、流事件或回合收尾的时间，随会话实例释放。 */
   lastActiveAt?: number;
   waitingForUser?: boolean;

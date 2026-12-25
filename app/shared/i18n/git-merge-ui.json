@@ -1,0 +1,550 @@
+{
+  "guide": [
+    "图谱指南",
+    "Graph guide"
+  ],
+  "graph": [
+    "版本图谱",
+    "History graph"
+  ],
+  "intro": [
+    "查看本地提交、分支与工作区。浏览图谱不会改变代码。",
+    "Explore local commits, branches and workspaces. Browsing never changes your code."
+  ],
+  "viewHint": [
+    "查看版本不会切换分支。",
+    "Inspecting a version does not switch branches."
+  ],
+  "back": [
+    "返回图谱",
+    "Back to graph"
+  ],
+  "merge": [
+    "合并到…",
+    "Merge into…"
+  ],
+  "title": [
+    "合并分支",
+    "Merge branches"
+  ],
+  "setup": [
+    "选择分支",
+    "Select branches"
+  ],
+  "prepare": [
+    "在隔离区准备",
+    "Prepare in isolation"
+  ],
+  "inspect": [
+    "检查结果",
+    "Review result"
+  ],
+  "local": [
+    "本地操作 · 不会上传或删除分支",
+    "Local only · no push or branch deletion"
+  ],
+  "src": [
+    "来源分支",
+    "Source branch"
+  ],
+  "dst": [
+    "目标分支",
+    "Target branch"
+  ],
+  "placeholder": [
+    "请选择",
+    "Choose a branch"
+  ],
+  "pick": [
+    "从当前项目选择两个不同的本地分支。来源不变；只有目标会在确认后更新。",
+    "Choose two different local branches. Only the target will be updated, after confirmation."
+  ],
+  "chooseSource": [
+    "选中的提交不是本地分支的末端。请选择实际的来源分支。",
+    "This commit is not the tip of a local branch. Choose a source branch."
+  ],
+  "multiple": [
+    "多个本地分支指向这个提交，请选择来源。",
+    "Multiple local branches point here. Choose the source."
+  ],
+  "preview": [
+    "预检合并",
+    "Preview merge"
+  ],
+  "checked": [
+    "预检结果",
+    "Preview result"
+  ],
+  "change": [
+    "更改选择",
+    "Change selection"
+  ],
+  "loading": [
+    "读取中…",
+    "Loading…"
+  ],
+  "retry": [
+    "重试",
+    "Retry"
+  ],
+  "restore": [
+    "继续上次的合并",
+    "Resume previous merge"
+  ],
+  "resume": [
+    "继续审查",
+    "Resume"
+  ],
+  "already": [
+    "目标已包含这些提交",
+    "Already included"
+  ],
+  "ff": [
+    "可以快进",
+    "Fast-forward available"
+  ],
+  "trueMerge": [
+    "需要合并提交",
+    "Merge commit required"
+  ],
+  "alreadyInfo": [
+    "不用操作，目标已包含来源的所有提交。",
+    "No action needed. The source commits are already in the target history."
+  ],
+  "ffInfo": [
+    "两条分支没有分叉，可以让目标直接前进到来源版本。",
+    "The branches have not diverged. The target can advance directly to the source."
+  ],
+  "normalInfo": [
+    "两条分支都有新提交，将创建一个有两个父节点的合并版本。",
+    "Both branches have new commits. A merge creates a version with two parents."
+  ],
+  "incoming": [
+    "待合入提交",
+    "Incoming commits"
+  ],
+  "files": [
+    "涉及文件",
+    "Changed files"
+  ],
+  "conflicts": [
+    "冲突文件",
+    "Conflicted files"
+  ],
+  "method": [
+    "合并方式",
+    "Merge method"
+  ],
+  "ffChoice": [
+    "快进（推荐）",
+    "Fast-forward (recommended)"
+  ],
+  "newCommit": [
+    "创建合并提交",
+    "Create merge commit"
+  ],
+  "blocked": [
+    "暂不能合并",
+    "Merge blocked"
+  ],
+  "unrelated": [
+    "分支没有共同祖先",
+    "No shared history"
+  ],
+  "dirty": [
+    "目标工作区有未提交改动，请先保存",
+    "Save the target workspace changes first"
+  ],
+  "busy": [
+    "目标工作区有任务正在运行",
+    "A task is running in the target workspace"
+  ],
+  "locked": [
+    "目标工作区已锁定",
+    "Target workspace is locked"
+  ],
+  "operation": [
+    "目标工作区还有未完成的 Git 操作",
+    "An unfinished Git operation exists in the target workspace"
+  ],
+  "unsupported-conflict": [
+    "此冲突类型需要在 Git 客户端处理",
+    "Use a Git client for this conflict type"
+  ],
+  "target-changed": [
+    "目标版本已变化，请重新预检",
+    "Target changed. Preview again"
+  ],
+  "unavailable": [
+    "目标工作区不可用",
+    "Target workspace unavailable"
+  ],
+  "unknown": [
+    "无法继续，可展开技术详情查看原因。",
+    "Cannot continue. See technical details."
+  ],
+  "technical": [
+    "技术详情",
+    "Technical details"
+  ],
+  "diff": [
+    "检查最终差异",
+    "Review final diff"
+  ],
+  "page": [
+    "下一页",
+    "Next"
+  ],
+  "prev": [
+    "上一页",
+    "Previous"
+  ],
+  "truncated": [
+    "仅显示部分差异",
+    "Partial diff shown"
+  ],
+  "emptyDiff": [
+    "没有可显示的文本差异",
+    "No text diff to display"
+  ],
+  "resolve": [
+    "解决冲突",
+    "Resolve conflict"
+  ],
+  "resolved": [
+    "已处理",
+    "Resolved"
+  ],
+  "pending": [
+    "待处理",
+    "Unresolved"
+  ],
+  "review": [
+    "合并审查",
+    "Merge review"
+  ],
+  "base": [
+    "共同祖先",
+    "Common ancestor"
+  ],
+  "ours": [
+    "目标版本",
+    "Target version"
+  ],
+  "theirs": [
+    "来源版本",
+    "Source version"
+  ],
+  "result": [
+    "合并结果",
+    "Merge result"
+  ],
+  "useOurs": [
+    "使用目标整份文件",
+    "Use entire target file"
+  ],
+  "useTheirs": [
+    "使用来源整份文件",
+    "Use entire source file"
+  ],
+  "delOurs": [
+    "按目标删除文件",
+    "Delete as in target"
+  ],
+  "delTheirs": [
+    "按来源删除文件",
+    "Delete as in source"
+  ],
+  "apply": [
+    "保存此文件的处理结果",
+    "Save file resolution"
+  ],
+  "absent": [
+    "此版本中无此文件",
+    "File not present"
+  ],
+  "binary": [
+    "非文本或不可编辑的文件，请选择要采用的版本。",
+    "This file cannot be edited as text. Choose which version to use."
+  ],
+  "saved": [
+    "结果已保存在隔离区，目标分支尚未改变。",
+    "Resolution saved in isolation. The target has not changed."
+  ],
+  "draft": [
+    "隔离草稿",
+    "Isolated draft"
+  ],
+  "final": [
+    "确认合并",
+    "Confirm merge"
+  ],
+  "check": [
+    "只有确认后才更新目标。没有推送，不删除来源分支。",
+    "Confirmation updates only the target. The source is retained; nothing is pushed."
+  ],
+  "cancel": [
+    "放弃草稿",
+    "Discard draft"
+  ],
+  "cancelConfirm": [
+    "确定放弃隔离区里的处理结果？目标分支不会改变。",
+    "Discard the resolutions in this isolated draft? The target will not change."
+  ],
+  "yesCancel": [
+    "确认放弃",
+    "Discard"
+  ],
+  "keep": [
+    "保留草稿",
+    "Keep draft"
+  ],
+  "reviewOnly": [
+    "本页仅准备和审查。在确认合并前可返回图谱，已保存的草稿可以继续。",
+    "This page prepares and reviews the merge. Saved drafts can be resumed before final confirmation."
+  ],
+  "noRefs": [
+    "至少需要两个本地分支才能合并。",
+    "At least two local branches are needed."
+  ],
+  "conflictList": [
+    "按文件处理冲突",
+    "Resolve by file"
+  ],
+  "remaining": [
+    "待处理文件",
+    "Files remaining"
+  ],
+  "noConflict": [
+    "Git 没有检测到文件冲突，请检查最终差异。",
+    "Git detected no file conflicts. Review the resulting changes."
+  ],
+  "inputHint": [
+    "修改中间结果，不会自动把两侧内容拼接在一起。",
+    "Edit the result; both sides are never concatenated automatically."
+  ],
+  "done": [
+    "本地合并已完成",
+    "Local merge complete"
+  ],
+  "goto": [
+    "在图谱定位",
+    "Locate on graph"
+  ],
+  "progress": [
+    "处理中…",
+    "Working…"
+  ],
+  "stale": [
+    "分支或工作区状态已经变化。请返回选择页重新预检。",
+    "Branch or workspace state changed. Review a fresh preview."
+  ],
+  "guideIntro": [
+    "从左到右读版本历史。这里只解释图中的符号和操作，不会修改项目。",
+    "Read history from left to right. This guide explains the controls without changing your project."
+  ],
+  "legend": [
+    "怎么读图",
+    "Reading the graph"
+  ],
+  "guidesave": [
+    "保存与工作区",
+    "Saving and workspaces"
+  ],
+  "guidemerge": [
+    "怎样合并",
+    "Merging branches"
+  ],
+  "guideai": [
+    "冲突与 AI",
+    "Conflicts and AI"
+  ],
+  "legendBody": [
+    "圆点是一份已提交的版本；线是实际的父子关系。双圈表示当前 HEAD，多个工作区可以共享同一个点。",
+    "Dots are committed versions; edges connect actual parents. A double ring marks HEAD. Workspaces can share one commit."
+  ],
+  "saveBody": [
+    "点击节点看当时的文件改动。工作区是代码所在的目录，不是一条新分支线。「保存版本」是手动本地提交，不是上传。",
+    "Select a node to inspect changed files. A workspace is a directory, not another branch lane. Saving a version commits locally, not remotely."
+  ],
+  "mergeBody": [
+    "选中分支末端，点「合并到…」。快进沿现有线前移；分叉后合并会生成一个连接两条历史的节点。",
+    "Select a branch tip, then Merge into. A fast-forward moves along an existing line. Merging divergent histories adds a two-parent node."
+  ],
+  "aiBody": [
+    "先比较目标、来源与共同祖先，再选择保留哪一边，或编辑结果。AI 提供建议，只有你确认后才会更新目标分支。",
+    "Compare the target, source and common ancestor. Choose a side or edit the result. AI suggestions never update the target without confirmation."
+  ],
+  "draftUnsaved": [
+    "有尚未保存的编辑。先保存结果，或放弃本次编辑。",
+    "There are unsaved edits. Save the result or discard your edits."
+  ],
+  "undoEdit": [
+    "放弃本次编辑",
+    "Discard edit"
+  ],
+  "blockCount": [
+    "剩余冲突段（从上到下）",
+    "Remaining conflict blocks (top first)"
+  ],
+  "blockTarget": [
+    "本段用目标",
+    "Target for this block"
+  ],
+  "blockSource": [
+    "本段用来源",
+    "Source for this block"
+  ],
+  "validate": [
+    "检查草稿差异",
+    "Check draft diff"
+  ],
+  "noCheck": [
+    "尚未进行 Git 差异检查",
+    "Git diff check not run"
+  ],
+  "checkPassed": [
+    "Git 差异检查通过",
+    "Git diff check passed"
+  ],
+  "checkFailed": [
+    "Git 差异检查有提示",
+    "Git diff check findings"
+  ],
+  "onlyCommits": [
+    "只合入已提交的版本。来源工作区未提交的更改不会带入。",
+    "Only committed versions are included. Uncommitted source changes are excluded."
+  ],
+  "willCommit": [
+    "已选：创建合并提交",
+    "Selected: create a merge commit"
+  ],
+  "verify": [
+    "验证状态",
+    "Verification"
+  ],
+  "noTests": [
+    "尚未运行项目测试",
+    "Project tests not run"
+  ],
+  "aiAnalyze": [
+    "AI 分析冲突",
+    "Analyze with AI"
+  ],
+  "aiTitle": [
+    "AI 冲突建议",
+    "AI conflict suggestion"
+  ],
+  "aiClose": [
+    "收起",
+    "Close"
+  ],
+  "aiConsent": [
+    "将把下列文件的共同祖先、目标和来源版本发送给已配置的模型。只生成建议，不会应用改动。",
+    "The common ancestor, target and source versions of this file will be sent to the configured model. This generates a suggestion only."
+  ],
+  "aiSend": [
+    "同意发送并生成建议",
+    "Send this file and suggest"
+  ],
+  "aiMissing": [
+    "没有可用模型。仍可手动解决。",
+    "No model available. You can resolve this file manually."
+  ],
+  "aiWorking": [
+    "处理中…",
+    "Working…"
+  ],
+  "aiCancel": [
+    "取消生成",
+    "Cancel generation"
+  ],
+  "aiInspect": [
+    "查看建议的完整内容",
+    "View proposed content"
+  ],
+  "aiToEditor": [
+    "填入编辑器，暂不保存",
+    "Copy to editor without saving"
+  ],
+  "newWindow": [
+    "在新窗口打开",
+    "Open in new window"
+  ],
+  "exactCommit": [
+    "指定提交",
+    "Pinned commit"
+  ],
+  "draftChanged": [
+    "此草稿已在别处修改。请先保留自己的编辑，再关闭并重新打开草稿。",
+    "This draft was changed elsewhere. Keep a copy of any edits before reopening the draft."
+  ],
+  "markers": [
+    "结果中还有未处理的冲突段，请先选择版本或修改文字。",
+    "The result still contains conflict markers. Resolve the blocks before saving."
+  ],
+  "actionFailed": [
+    "操作没有完成。请检查原因后再试。",
+    "The action did not complete. Check the details before trying again."
+  ],
+  "expired": [
+    "隔离草稿已过期，请重新预检。",
+    "This draft expired. Run a fresh preview."
+  ],
+  "serverBlocked": [
+    "目标当前不可更新，请返回后重新预检。",
+    "The target cannot be updated now. Return and run a new preview."
+  ],
+  "repository-hooks": [
+    "项目有 Git 钩子，请在终端按项目规则合并。",
+    "Use a terminal for this repository: project Git hooks are configured."
+  ],
+  "signing-policy": [
+    "项目要求签名或签名校验，请使用终端合并。",
+    "Use a terminal to follow this project’s signing or verification policy."
+  ],
+  "merge-options": [
+    "目标指定了自定义合并策略，请使用终端合并。",
+    "Use a terminal for the target branch’s custom merge strategy."
+  ],
+  "filters": [
+    "工作区使用外部内容过滤器。图谱不会替你执行这些程序，请在终端处理。",
+    "This workspace uses an external content filter. Use a terminal; the graph will not run the filter."
+  ],
+  "aiChanged": [
+    "模型配置已改变，请收起后重新查看发送目标。",
+    "The model configuration changed. Close and reopen analysis to review the destination."
+  ],
+  "aiFormat": [
+    "此文件无法作为普通文本分析，请手动处理或选择一方。",
+    "This file cannot be analyzed as plain text. Edit manually or choose one side."
+  ],
+  "aiLarge": [
+    "文件或模型回复超过大小限制，请手动处理。",
+    "The file or model response exceeds the size limit. Use manual review."
+  ],
+  "aiRetry": [
+    "模型没有返回有效建议，未应用任何修改。",
+    "The model returned no usable suggestion. No changes were applied."
+  ],
+  "aiAbort": [
+    "分析已取消或超时，未应用任何修改。",
+    "Analysis was cancelled or timed out. No changes were applied."
+  ],
+  "aiRunning": [
+    "此文件的分析已在运行。",
+    "An analysis is already running for this file."
+  ],
+  "toolsList": [
+    "图表控制与快捷键",
+    "Graph controls and keys"
+  ],
+  "toolsBody": [
+    "分支选择器只筛选历史，不会切换分支。+ / − 缩放；拖动空白处平移；选中节点后用左右键移动。点击「更早 / 更新」翻页，刷新会重新读取本地版本。",
+    "The branch picker filters history without checking anything out. Use +/− to zoom, drag blank space to pan, and use arrow keys on a node. Page through older/newer commits or refresh to read local changes."
+  ],
+  "manageBranch": ["管理分支…", "Manage branch…"],
+  "manageWorkspace": ["管理此工作区…", "Manage workspace…"],
+  "noManager": ["请从会话输入框的工作区菜单进入管理。", "Open workspace management from the conversation composer."],
+  "noLocalTip": ["此提交没有本地分支标签。请选择一个本地分支的末端。", "There is no local branch at this commit. Select a local branch tip."]
+}

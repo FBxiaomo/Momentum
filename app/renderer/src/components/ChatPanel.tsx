@@ -1,3 +1,4 @@
+import type { WorkspaceChoice } from "../../../shared/workspace-choice";
 import { useHistoryHighlight } from "./use-history-highlight";
 import { SubagentIcon } from "./ui/SubagentIcon";
 import { subscribeChatStream } from "../lib/chat-stream";
@@ -875,6 +876,14 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const pendingUserBubbleRef = useRef<PendingUserBubble[]>([]);
   // steer 打断标记
   const steeringRef = useRef(false);
+  const [workspaceDraft,setWorkspaceDraft]=useState<{scope:string;choice:WorkspaceChoice}>();
+  const workspaceDraftScope=JSON.stringify([projectId,tabId,initialSid]);
+  const workspaceChoice:WorkspaceChoice=workspaceDraft?.scope===workspaceDraftScope?workspaceDraft.choice:{kind:"local"};
+  const [preparingWorkspace,setPreparingWorkspace]=useState(false);
+  const workspacePreparing=useRef(false);
+  const workspaceRequest=useRef<{scope:string;signature:string;id:string}|undefined>(undefined);
+  const workspaceScope=useRef(workspaceDraftScope); workspaceScope.current=workspaceDraftScope;
+  const preparedWorkspace=useRef<{scope:string;signature:string;key:string}|undefined>(undefined);
   const sidRef = useRef<string>(initialSid);
   // 会话 id 的实时镜像：onStream / onChatSession 的订阅 effect 依赖数组是 []（只订阅一次），
   // 闭包里的 existingSid 会永久停在首次渲染的值。面板「挂载后才拿到 sessionId」时（新建项目流程：
@@ -2733,6 +2742,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     sendSessionId: string | null, agentText: string, images: ReturnType<typeof encodeAttachedImages>["images"],
     sentMsgId: number | null, opts?: { skipAppend?: boolean; afterRewind?: boolean },
     resume?: { continuationOfTurnId?: string; taskCheckpointId?: string },
+    workspaceKey?:string,
   ) => {
     let resolveReady: () => void = () => {};
     const ready = new Promise<void>((resolve) => { resolveReady = resolve; });
@@ -2781,7 +2791,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       const mode = window.electronAPI.platform === "win32" ? permissionModeRef.current : permissionMode;
       if (resume && awaitingModel.current?.sessionId === sendSessionId) awaitingModel.current = null;
       const systemPayload = resume ? { ...continuation, details: { ...continuation.details, ...resume } } : undefined;
-      const result = await window.electronAPI.agent.sendMessage(effectivePath, agentText, { systemPayload, sessionId: sendSessionId, permissionMode: mode ?? "standard", memoryMode: memoryModeRef.current, images: images.length > 0 ? images : undefined, thinkingLevel: overrides.thinkingLevel, model: overrides.model, provider: overrides.provider, tabId });
+      const result = await window.electronAPI.agent.sendMessage(effectivePath, agentText, { ...(workspaceKey ? {workspaceKey,workspaceProjectId:projectId} : {}), systemPayload, sessionId: sendSessionId, permissionMode: mode ?? "standard", memoryMode: memoryModeRef.current, images: images.length > 0 ? images : undefined, thinkingLevel: overrides.thinkingLevel, model: overrides.model, provider: overrides.provider, tabId });
       pendingSend.resolvedSessionId = result.sessionId;
       if (!sendSessionId && result.sessionId) {
         onFirstSendReceipt?.(result.sessionId);
@@ -2834,7 +2844,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       // 不说这一句的话用户只看到「发送失败」，不知道上下文已经被截断了
       if (sentMsgId != null) showFlowError("send", errText, { sourceMsgId: sentMsgId, anchorMsgId: sentMsgId, tone: "warn", ...(opts?.afterRewind ? { hint: uiText("ui.ChatPanel.thisMessageHasLeftTheContextSelect"), afterRewind: true } : {}) });
     }
-  }, [projectPath, permissionMode, thinkingLevel, chatModel, providerId, tabId, isMlinChat, reportMlinSession, onFirstSendReceipt, applyStopRewind, transition]);
+  }, [projectPath, projectId, permissionMode, thinkingLevel, chatModel, providerId, tabId, isMlinChat, reportMlinSession, onFirstSendReceipt, applyStopRewind, transition]);
 
   const resumeTurn = (emptyReplyId?: number) => {
     const state = turnRef.current;
@@ -2945,6 +2955,25 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     }
     // 新会话已在发送首条消息时，只允许同一会话接收后续消息。
     if (busyRef.current && !sendSessionId) return;
+    let firstWorkspaceKey:string|undefined;
+    if (!sendSessionId && projectId && workspaceChoice.kind!=="local") {
+      if(workspacePreparing.current)return;
+      const signature=JSON.stringify(workspaceChoice);
+      workspacePreparing.current=true;setPreparingWorkspace(true);
+      try {
+        const cached=preparedWorkspace.current;
+        if(cached?.scope===workspaceDraftScope && cached.signature===signature)firstWorkspaceKey=cached.key;
+        else {
+          if(workspaceRequest.current?.scope!==workspaceDraftScope||workspaceRequest.current.signature!==signature)workspaceRequest.current={scope:workspaceDraftScope,signature,id:crypto.randomUUID()};
+          const target=await window.electronAPI.project.workspacePrepare(projectId,workspaceChoice,workspaceRequest.current.id);
+          if(workspaceScope.current!==workspaceDraftScope||sidRef.current!==initialSid||!activeRef.current)return;
+          if(!target.key)throw Error("Workspace unavailable");
+          firstWorkspaceKey=target.key;
+          preparedWorkspace.current={scope:workspaceDraftScope,signature,key:target.key};
+        }
+      } catch(error){toast(error instanceof Error?error.message:String(error));return}
+      finally {workspacePreparing.current=false;setPreparingWorkspace(false)}
+    }
     clearContinuation();
     if (recoverableCheckpoint) setDismissedCheckpoint({ sessionId: sidRef.current, id: recoverableCheckpoint });
     interruptAtRef.current = 0;
@@ -2999,8 +3028,8 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       return;
     }
 
-    await launchTurn(sendSessionId, agentText, images, sentMsgId, opts);
-  }, [busy, attaches, existingSid, dismissTurnPrompts, pendingQueue.length, scrollToBottom, recoverableCheckpoint, launchTurn, clearContinuation]);
+    await launchTurn(sendSessionId, agentText, images, sentMsgId, opts, undefined, firstWorkspaceKey);
+  }, [busy, attaches, existingSid, projectId,workspaceChoice,workspaceDraftScope, dismissTurnPrompts, pendingQueue.length, scrollToBottom, recoverableCheckpoint, launchTurn, clearContinuation]);
 
 
   const restoreQueuedDraft = useRef<((draft: ChatQueueDraft) => void) | null>(null);
@@ -3489,7 +3518,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       </aside>}
       {/* 执行步骤条（Mint 执行追踪，用户只读）——todo_write 广播实时更新 */}
       <TodoStrip key={sid} sessionId={sid} running={busy} />
-      {active && !isMlinChat && projectId && <ProjectWorktreeAction root={projectPath} projectId={projectId} />}
+      {active && !isMlinChat && projectId && <ProjectWorktreeAction root={projectPath} projectId={projectId} sessionId={sid.startsWith("__new_")?undefined:sid} choice={workspaceChoice} busy={busy||preparingWorkspace} onChoose={choice=>{if(!workspacePreparing.current){preparedWorkspace.current=undefined;workspaceRequest.current=undefined;setWorkspaceDraft({scope:workspaceDraftScope,choice})}}} />}
       <ChatInput
         active={active}
         waiting={!!pendingAsk}
@@ -3741,10 +3770,10 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
                         inputWrapRef.current?.querySelector<HTMLTextAreaElement>("textarea.chat-input")?.focus();
                       }} />
                     ))}
-                    {deliveries.has(vi.index) && <ChatDelivery root={projectPath} row={deliveries.get(vi.index)!} onPreview={onOpenFile}
+                    {deliveries.has(vi.index) && <ChatDelivery root={projectPath} sessionId={sid.startsWith("__new_")?undefined:sid} row={deliveries.get(vi.index)!} onPreview={onOpenFile}
                       onContinue={!busy && msg.emptyReply && vi.index === messages.length - 1 ? () => resumeTurn(msg.id) : undefined} />}
                     {fileChangeCards.get(vi.index)?.map(record => (
-                      <TurnFileChangesCard key={record.id} root={projectPath} sessionId={sid} record={record}
+                      <TurnFileChangesCard key={record.id} projectId={projectId} root={projectPath} sessionId={sid} record={record}
                         summaryOnly={workView} onOpenFile={onOpenFile} />
                     ))}
                     {/* 委派进度卡片：任意时刻最多一张(跨批次合并,含所有委派的任务行),

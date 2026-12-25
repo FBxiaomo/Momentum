@@ -1,3 +1,4 @@
+import { forgetWorkspaceBinding,readWorkspaceBinding } from "./project-workspace-bindings";
 import { continuation, isHiddenMessage, isLegacyTaskResumePrompt, readContinuationModelChange } from "../../shared/continuation";
 import { toolMessageForUi } from "../../shared/tool-presentation";
 /**
@@ -537,7 +538,8 @@ export async function autoNameSession(
   try {
     const resolved = path.resolve(resolveHome(projectPath));
     const manager = liveSessionLookup?.(sessionId)?.sessionManager ?? await openProjectSessionManager(sessionId, resolved);
-    if (!manager || manager.getSessionId() !== sessionId || path.resolve(manager.getCwd()) !== resolved) {
+    const bound=readWorkspaceBinding(resolved,sessionId);
+    if (!manager || manager.getSessionId() !== sessionId || ![resolved,bound?.directory].some(dir=>dir&&path.relative(dir,manager.getCwd())==="")) {
       return { ok: false, reason: "failed" };
     }
     signal.throwIfAborted();
@@ -661,6 +663,7 @@ export async function deleteSession(
     writeTitles(titles);
     // 清理缓存
     deleteCache(sessionId);
+    forgetWorkspaceBinding(resolved,sessionId);
     createComposerDraftStore().save(`session:${sessionId}`, "");
     // 清理本会话的执行步骤清单（.momentum/session-todos/<id>.json）——否则会话删了、清单永远留着
     deleteSessionTodos(resolved, sessionId);

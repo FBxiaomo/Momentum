@@ -1,0 +1,35 @@
+const {app,BrowserWindow,ipcMain}=require("electron"),fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict"),{execFileSync}=require("node:child_process");
+const dir=process.argv[2], repo=path.join(dir,"repo");
+const trace=m=>fs.appendFileSync(path.join(dir,"steps.log"),m+"\n");trace("started");process.on("uncaughtException",e=>{trace(String(e.stack));app.exit(1)});const git=(...args)=>execFileSync("git",args,{cwd:repo,encoding:"utf8",windowsHide:true}).trim();
+app.setPath("userData",path.join(dir,"profile"));app.disableHardwareAcceleration();const sleep=n=>new Promise(r=>setTimeout(r,n));
+app.whenReady().then(async()=>{
+ trace("ready");const win=new BrowserWindow({width:1100,height:720,useContentSize:true,show:false,webPreferences:{offscreen:true,contextIsolation:true,sandbox:true,backgroundThrottling:false,preload:path.join(dir,"preload.cjs")}});
+ win.webContents.session.webRequest.onBeforeRequest({urls:["http://*/*","https://*/*"]},(_,cb)=>cb({cancel:true}));
+ win.webContents.setWindowOpenHandler(()=>({action:"deny"}));const errors=[];
+ win.webContents.on("console-message",ev=>{if(ev.level==="error"){console.error(ev.message);errors.push(ev.message)}});
+ require(path.join(dir,"ipc.cjs")).registerGitCommitIpc(ipcMain,(e,p,s)=>{assert.equal(e.sender,win.webContents);assert.equal(p,"qa-project");assert.equal(s,"qa-session");return repo},()=>undefined,()=>{});
+ const js=s=>win.webContents.executeJavaScript(s), wait=async(s)=>{for(let i=0;i<100;i++){if(await js(s))return;await sleep(100)}throw Error("Timeout: "+s+" / "+await js("document.body.innerText.slice(-1000)"))};
+ const click=s=>js("document.querySelector("+JSON.stringify(s)+").click()");let latestFrame, frame=0;
+ win.webContents.on("paint",(_,rect,img)=>{if(!img.isEmpty()){latestFrame=img.toPNG();frame++}});
+ const shot=async name=>{trace(name);await sleep(350);const previous=frame;win.webContents.invalidate();for(let i=0;i<60 && frame===previous;i++)await sleep(50);assert.ok(latestFrame && frame>previous,"offscreen renderer did not paint");fs.writeFileSync(path.join(dir,name),latestFrame)};
+ trace("before load");win.webContents.on("render-process-gone",(_,d)=>trace("gone "+JSON.stringify(d)));await win.loadFile(path.join(dir,"index.html"));trace("loaded");await wait("!!document.querySelector('#root section button[aria-haspopup]')");
+ await js("window.__committed=[];window.__opened=[];window.addEventListener('momentum:git-committed',e=>window.__committed.push(e.detail));window.addEventListener('momentum:git-open-commit',e=>window.__opened.push(e.detail))");
+ trace("trigger");await click("#root section button[aria-haspopup]");await wait("document.querySelectorAll('.gc-file').length===3");
+ assert.equal(await js("document.querySelectorAll('.gc-check input:checked').length"),0);
+ assert.equal(await js("document.querySelector('.gc-file').title"),"layout.ts");
+ assert.equal(await js("document.querySelector('button[title=\"draft.md\"]').closest('li').querySelector('input').disabled"),true);
+ trace("review");await click(".gc-file");await wait("document.querySelector('.gc-patch')?.textContent.includes('compact') && document.querySelector('.gc-patch').textContent.includes('wide')");
+ await click(".gc-check input");await js("document.querySelector('textarea').focus()");await win.webContents.insertText("优化宽屏布局");
+ await wait("!document.querySelector('.gc-primary').disabled");await shot("commit-review.png");
+ win.setContentSize(540,660);await sleep(300);assert.equal(await js("document.documentElement.scrollWidth>innerWidth || document.querySelector('.gc-dialog').scrollWidth>document.querySelector('.gc-dialog').clientWidth"),false);await shot("commit-review-narrow.png");await click(".gc-switch button:first-child");await wait("document.querySelector('.gc-file-pane').clientHeight>0 && !document.querySelector('.gc-diff-pane').clientHeight");assert.equal(await js("document.querySelector('.gc-check input').checked"),true);await shot("commit-files-narrow.png");win.setContentSize(1100,720);
+ fs.appendFileSync(path.join(repo,"layout.ts"),"// reviewed again\n");await click(".gc-primary");
+ await wait("!!document.querySelector('.gc-alert')");assert.equal(git("rev-list","--count","HEAD"),"1");
+ await click(".gc-alert button");await wait("document.querySelectorAll('.gc-file').length===3 && !document.querySelector('.gc-alert')");
+ assert.equal(await js("document.querySelector('textarea').value"),"优化宽屏布局");assert.equal(await js("document.querySelectorAll('.gc-check input:checked').length"),0);
+ await click(".gc-check input");await click(".gc-primary");await wait("!!document.querySelector('.gc-result')");const head=git("rev-parse","HEAD");
+ assert.equal(git("log","-1","--format=%s"),"优化宽屏布局");assert.equal(git("diff-tree","--no-commit-id","--name-only","-r","HEAD"),"layout.ts");
+ assert.equal(git("show",":draft.md"),"staged independently");assert.equal(fs.readFileSync(path.join(repo,"draft.md"),"utf8").trim(),"still editing");assert.equal(git("ls-files","--others","--exclude-standard"),"notes.txt");
+ assert.deepEqual(await js("window.__committed"),[{projectId:"qa-project",sessionId:"qa-session",commit:head}]);
+ await shot("commit-success.png");await click(".gc-primary");await wait("!document.querySelector('.gc-dialog') && window.__opened.length===1");assert.deepEqual(await js("window.__opened[0]"),{projectId:"qa-project",sessionId:"qa-session",commit:head});
+ assert.deepEqual(errors,[]);const report={snapshotFiles:3,explicitSelection:true,preservedStagedAndWorkingTree:true,staleRejected:true,retryKeptMessage:true,committedOnly:"layout.ts",head,openHistoryEvent:true,narrowOverflow:false,rendererErrors:errors,out:dir};fs.writeFileSync(path.join(dir,"report.json"),JSON.stringify(report,null,2));console.log(report);app.exit(0)
+}).catch(e=>{fs.writeFileSync(path.join(dir,"failure.txt"),String(e.stack||e));console.error(e);app.exit(1)});

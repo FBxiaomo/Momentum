@@ -54,7 +54,7 @@ it.each([
   expect(anchor.title).toBe(path + (line === undefined ? "" : ":" + line));
   expect(anchor.querySelector("strong")?.textContent).toBe("Source");
   await act(async () => anchor.querySelector("strong")!.click());
-  expect(openChatFileLink).toHaveBeenCalledWith(project, path);
+  expect(openChatFileLink).toHaveBeenCalledWith(project, path,"session");
   expect(preview).toHaveBeenCalledWith(path, "fixture", line);
 });
 
@@ -67,7 +67,7 @@ it("passes external HTML links from saved delivery lists through without opening
   expect(openChatFileLink).not.toHaveBeenCalled();
   await act(async () => anchor.click());
   expect(openChatFileLink).toHaveBeenCalledOnce();
-  expect(openChatFileLink).toHaveBeenCalledWith(project, path);
+  expect(openChatFileLink).toHaveBeenCalledWith(project, path,"session");
   expect(preview).not.toHaveBeenCalled();
   expect(toast).not.toHaveBeenCalled();
 });
@@ -88,7 +88,7 @@ it("allows clicks while streaming and shows a toast when a local file disappears
   const text = "[独立 GLB 模型](public/models/xingya.glb)";
   await act(async () => root.render(createElement(Message, { text, streaming: true })));
   await act(async () => container.querySelector<HTMLAnchorElement>("a")!.click());
-  expect(openChatFileLink).toHaveBeenCalledWith(project, "public/models/xingya.glb");
+  expect(openChatFileLink).toHaveBeenCalledWith(project, "public/models/xingya.glb","session");
   expect(preview).not.toHaveBeenCalled();
   expect(toast).not.toHaveBeenCalled();
   await act(async () => root.render(createElement(Message, { text })));

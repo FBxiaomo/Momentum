@@ -11,14 +11,14 @@ function fileSize(size: number) {
   return size < 1048576 ? Math.ceil(size / 1024) + " KB" : (size / 1048576).toFixed(1) + " MB";
 }
 
-function FileCard({ root, file, preview }: { root: string; file: ChatDeliveryFile; preview: Preview }) {
+function FileCard({ root,sessionId, file, preview }: { root: string;sessionId?:string; file: ChatDeliveryFile; preview: Preview }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   async function run(action: ChatDeliveryAction) {
     setBusy(true);
     setFailed(false);
     try {
-      const current = await window.electronAPI.file.chatDelivery(root, file.relative, action);
+      const current = await window.electronAPI.file.chatDelivery(root, file.relative, action,sessionId);
       if (!current) setFailed(true);
       else if (action === "inspect") preview(current.path, current.name);
     } catch { setFailed(true); }
@@ -43,15 +43,15 @@ function FileCard({ root, file, preview }: { root: string; file: ChatDeliveryFil
   </div>;
 }
 
-export function ChatDelivery({ root, row, onPreview, onContinue }: { root: string; row: DeliveryRow; onPreview?: Preview; onContinue?: () => void }) {
+export function ChatDelivery({ root, sessionId,row, onPreview, onContinue }: { root: string;sessionId?:string; row: DeliveryRow; onPreview?: Preview; onContinue?: () => void }) {
   useUiLocale();
   // Virtual rows can be recycled. Stable keys also avoid inspecting history on every stream frame.
-  const key = JSON.stringify([root, ...row.paths]);
+  const key = JSON.stringify([root,sessionId, ...row.paths]);
   const [snapshot, setSnapshot] = useState<{ key: string; files: ChatDeliveryFile[] }>();
   useEffect(() => {
     if (!root || !row.paths.length || !onPreview || !window.electronAPI?.file?.chatDelivery) return;
     let active = true;
-    void Promise.all(row.paths.map(path => window.electronAPI.file.chatDelivery(root, path, "inspect").catch(() => null)))
+    void Promise.all(row.paths.map(path => window.electronAPI.file.chatDelivery(root, path, "inspect",sessionId).catch(() => null)))
       .then(results => {
         const files = new Map<string, ChatDeliveryFile>();
         for (const file of results) if (file) files.set(file.path, file);
@@ -70,16 +70,16 @@ export function ChatDelivery({ root, row, onPreview, onContinue }: { root: strin
       </button>}
     </div>}
     {onPreview && visible.length <= 3 && visible.map(file =>
-      <FileCard key={file.path} root={root} file={file} preview={onPreview} />)}
+      <FileCard key={file.path} root={root} sessionId={sessionId} file={file} preview={onPreview} />)}
     {onPreview && visible.length > 3 && (
       <>
-        <FileCard root={root} file={visible[0]!} preview={onPreview} />
+        <FileCard root={root} sessionId={sessionId} file={visible[0]!} preview={onPreview} />
         <details className="rounded-[var(--radius-lg)] border border-border bg-surface-alt/20 px-3 py-2 text-sm">
           <summary className="cursor-pointer text-text-secondary hover:text-text-primary">
             {uiText("chatDelivery.moreFiles", { v0: visible.length - 1 })}
           </summary>
           <div className="mt-2 flex flex-col gap-2">
-            {visible.slice(1).map(file => <FileCard key={file.path} root={root} file={file} preview={onPreview} />)}
+            {visible.slice(1).map(file => <FileCard key={file.path} root={root} sessionId={sessionId} file={file} preview={onPreview} />)}
           </div>
         </details>
       </>
