@@ -160,6 +160,8 @@ export function buildChatPresentation(messages: readonly ChatMessage[], busy: bo
   const turnTimings = new Map<number, TurnTiming>();
   const deliveries = new Map<number, DeliveryRow>();
   const finalAnswerEntries = new Map<number, StreamEntry[]>();
+  // Failed replies remain visible, but must never be marked as authoritative conclusions.
+  const failedVisibleEntries = new Map<number, StreamEntry[]>();
   const result = new Map<number, TurnPresentation>();
   const finish = (indices: number[], userStart: ChatMessage | undefined, active: boolean) => {
     if (!indices.length) return;
@@ -178,7 +180,7 @@ export function buildChatPresentation(messages: readonly ChatMessage[], busy: bo
     const interrupted = !!restoredInterruption || (last.turnOutcome ? last.turnOutcome === "cancelled" : last.stopReason === "aborted");
     const failed = last.turnOutcome === "failed" || (!last.turnOutcome && last.stopReason === "error");
     const finalEntries = active ? new Map<number, StreamEntry[]>() : selectFinalEntries(messages, indices, lastAi, interrupted, failed);
-    for (const [index, entries] of finalEntries) finalAnswerEntries.set(index, entries);
+    for (const [index, entries] of finalEntries) (failed ? failedVisibleEntries : finalAnswerEntries).set(index, entries);
     collectDeliveries(deliveries, messages, indices, userStart?.text, finalEntries, active || interrupted);
     if (active) {
       const turn = { key: String(messages[first]!.continuationDisplayId ?? messages[first]!.id), first, last: lastAi, indices, finalEntries, active: true };
@@ -202,7 +204,7 @@ export function buildChatPresentation(messages: readonly ChatMessage[], busy: bo
     for (const i of indices) result.set(i, turn);
   };
   for (const group of presentationGroups(messages, busy, resumingTurnId)) finish(group.indices, group.start, group.active);
-  return { turnTimings, turnPresentations: result, finalAnswerEntries, deliveries };
+  return { turnTimings, turnPresentations: result, finalAnswerEntries, failedVisibleEntries, deliveries };
 }
 
 /** An active turn has no final entries. Its text may change without invalidating

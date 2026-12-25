@@ -1,4 +1,4 @@
-/* 上下文窗口指示器：实验室「新版页面」开启时的层叠切片样式（关闭时沿用 index.css 的 .ctx-ring）。 */
+/* 上下文窗口指示器：正式启用的层叠切片样式。 */
 .ctx-stack-btn {
   --ctx-sheet-tone: var(--color-accent);
   position: relative;

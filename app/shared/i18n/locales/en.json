@@ -2016,7 +2016,7 @@
   "ui.AppearanceTab.perfTier.balanced": "Balanced mode",
   "ui.AppearanceTab.perfTier.full": "Full mode",
   "ui.LabsTab.newPages": "New look",
-  "ui.LabsTab.newPagesHint": "Enables softer radii, pill primary actions, a four-layer context indicator, and quieter bottom status wording.",
+  "ui.LabsTab.newPagesHint": "The new appearance is now standard in Momentum. This switch is reserved for future experiments; changing it does not alter the current interface.",
   "ui.LabsTab.experimentalNote": "Labs features are still being evaluated and may change or be removed.",
   "ui.GlowGroupManager.custom": "Custom {{v0}}",
   "ui.ModelManager.enterAModelId": "Enter a model ID",

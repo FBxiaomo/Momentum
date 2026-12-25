@@ -896,7 +896,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   // 按会话读压缩状态(须在 sidRef 声明后——useStatusStore selector 渲染期执行)
   const compacting = useStatusStore((s) => s.bySession[sidRef.current]?.compacting ?? false);
   const statusSignals = useStatusStore((s) => s.bySession[sidRef.current]?.signals);
-  const labsNewUi = useSettingsStore((s) => s.labsNewUi);
+
   // 防御性兜底:临时 sid → 真实 sessionId 的常规迁移已由 onChatSession(698 行)同步完成,
   // 此处仅防 prop 直变(existingSid 从 undefined 一步到位)的遗漏场景,正常路径恒不命中
   useEffect(() => {
@@ -1085,7 +1085,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const toggleProcess = useProcessDisclosure(state => state.toggle);
   const executionBusy = busy || stoppedRef.current;
   const selectPresentation = useMemo(createPresentationSelector, [sid]);
-  const { turnTimings, turnPresentations, finalAnswerEntries, deliveries } = useMemo(() => selectPresentation(messages, executionBusy, resumingTurnId), [selectPresentation, messages, executionBusy, resumingTurnId]);
+  const { turnTimings, turnPresentations, finalAnswerEntries, failedVisibleEntries, deliveries } = useMemo(() => selectPresentation(messages, executionBusy, resumingTurnId), [selectPresentation, messages, executionBusy, resumingTurnId]);
   // A cancelled/failed run stops its identity clock before the busy flag settles.
   const activeTurnFirst = useMemo(() => busy ? Array.from(turnTimings.values()).find(timing => timing.active)?.first : undefined, [busy, turnTimings]);
   const fileChanges = useTurnFileChanges(projectPath, sid, active);
@@ -1139,12 +1139,12 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const turnOutput = useMemo(() => turnHasOutput(messages) || hasLiveReply || Boolean(liveProcess), [messages, hasLiveReply, liveProcess]);
   const workingLabel = useMemo(() => workingIndicatorLabel({
     busy, stopped: stoppedRef.current, compacting, hasOutput: turnOutput, signals: statusSignals,
-    labsNewUi, waitingUser: Boolean(pendingAsk),
-  }), [busy, compacting, turnOutput, statusSignals, labsNewUi, pendingAsk]);
-  const workingDetail = useMemo(() => labsNewUi && workingLabel
+    waitingUser: Boolean(pendingAsk),
+  }), [busy, compacting, turnOutput, statusSignals, pendingAsk]);
+  const workingDetail = useMemo(() => workingLabel
     ? workingIndicatorDetail({ signals: statusSignals })
-    : undefined, [labsNewUi, workingLabel, statusSignals]);
-  const compactExecution = labsNewUi && !workView && !isMlinChat;
+    : undefined, [workingLabel, statusSignals]);
+  const compactExecution = !workView && !isMlinChat;
   const liveSummary = compactExecution && liveProcess
     ? { startedAt: activeTurnFirst === undefined ? undefined : turnTimings.get(activeTurnFirst)?.startedAt }
     : undefined;
@@ -3622,11 +3622,11 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
             <ExecutionProcess key={liveProcess.key} id={`${sid}:${liveProcess.key}`} chunks={liveProcess.chunks!} active liveStatusSessionId={sidRef.current} liveSummary={liveSummary} onInspect={inspectProcess} onContextMenu={handleMsgContextMenu} />
           </div>}
           {!workView && (!liveProcess || liveSummary) && (!compactExecution || !workingDetail) && (
-            <StatusBar sessionId={sidRef.current} showCompletedOutcome={false} hideRequest={isMlinChat} />
+            <StatusBar sessionId={sidRef.current} showCompletedOutcome={false} />
           )}
           {/* 新版代码视图由底部头像旁的状态行显示当前动作。 */}
           {!isMlinChat && !compacting && (hasMessages || busy || !!pendingAsk) && (
-            <div className="chat-live-identity"><AssistantIdentity motionSid={active ? sid : undefined} waiting={!!pendingAsk} live={busy && !stoppedRef.current} label={workingLabel} detail={workingDetail} labsNewUi={labsNewUi} /></div>
+            <div className="chat-live-identity"><AssistantIdentity motionSid={active ? sid : undefined} waiting={!!pendingAsk} live={busy && !stoppedRef.current} label={workingLabel} detail={workingDetail} /></div>
           )}
         </div>
     </>
@@ -3752,7 +3752,8 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
                       processActive={!!turn?.active}
                       processInterrupted={!!turn?.interrupted}
                       onInspectProcess={inspectProcess}
-                      conclusions={finalAnswerEntries.get(vi.index) ?? legacyFinals?.get(vi.index)}
+                      failedVisibleEntries={failedVisibleEntries.get(vi.index)}
+                      conclusions={failedVisibleEntries.has(vi.index) ? undefined : finalAnswerEntries.get(vi.index) ?? legacyFinals?.get(vi.index)}
                       streaming={active && busy && vi.index === streamIndex}
                       userBubble={userBubble}
                       onPin={handlePin}
@@ -3914,8 +3915,8 @@ function SessionAvatar({ sid, live, waiting }: { sid: string; live: boolean; wai
   return <MintAvatar size={28} motion={motion} idleMotion={!live && !waiting} />;
 }
 
-export function AssistantIdentity({ msg, live, motionSid, waiting = false, label, detail, labsNewUi = false }: {
-  msg?: ChatMessage; live: boolean; motionSid?: string; waiting?: boolean; label?: string; detail?: WorkingIndicatorDetail; labsNewUi?: boolean;
+export function AssistantIdentity({ msg, live, motionSid, waiting = false, label, detail }: {
+  msg?: ChatMessage; live: boolean; motionSid?: string; waiting?: boolean; label?: string; detail?: WorkingIndicatorDetail;
 }): JSX.Element | null {
   useUiLocale();
   const role = msg?.agentRole;
@@ -3928,7 +3929,7 @@ export function AssistantIdentity({ msg, live, motionSid, waiting = false, label
   if (!msg && !role) {
     return <div className={`msg-in msg-assistant-identity${live ? " mint-live" : ""}`}>
       {motionSid ? <SessionAvatar sid={motionSid} live={live} waiting={waiting} /> : <MintAvatar size={28} />}
-      <LiveStatusText text={(labsNewUi ? detail?.text || label : label) ?? ""} fullText={labsNewUi ? detail?.fullText : undefined} serif={!detail} animated={labsNewUi} />
+      <LiveStatusText text={(detail?.text || label) ?? ""} fullText={detail?.fullText} serif={!detail} />
     </div>;
   }
   // 逐条消息只保留委派角色标题与上下文标记。
@@ -3963,6 +3964,7 @@ interface MemoChatMessageProps {
   processActive?: boolean;
   processInterrupted?: boolean;
   conclusions?: StreamEntry[];
+  failedVisibleEntries?: StreamEntry[];
   /** 本条消息是否正在增长（只有末尾那条为真）——驱动流式 markdown 与思考块的流式态 */
   streaming: boolean;
   /** 本会话是否处于回合中（重新生成入口的临时不可用判据，与编辑入口同一套） */
@@ -3978,7 +3980,7 @@ interface MemoChatMessageProps {
   sid: string;
 }
 
-export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclusionsOnly, runningSlices, omitProcessKey, onInspectProcess, processActive, processInterrupted, conclusions, streaming, busy, pendingQueueItem, onQueueAction, userBubble, onPin, onRegenerate, onFork, onContextMenu, sid }: MemoChatMessageProps) {
+export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclusionsOnly, runningSlices, omitProcessKey, onInspectProcess, processActive, processInterrupted, conclusions, failedVisibleEntries, streaming, busy, pendingQueueItem, onQueueAction, userBubble, onPin, onRegenerate, onFork, onContextMenu, sid }: MemoChatMessageProps) {
   useUiLocale();
   const mlinDisplayName = useMlinIdentity();
   const subscribeToText = streaming && isStreamingProse(row);
@@ -3995,7 +3997,7 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclus
   // 指令型系统消息的展开/收起（事件型不折叠——无此 state 参与）
   const [sysExpanded, setSysExpanded] = useState(false);
   // 已折叠轮次只渲染结论，保留原消息引用和分支锚点。
-  const visible = (conclusionsOnly ? conclusions : msg.entries) ?? [];
+  const visible = (conclusionsOnly ? failedVisibleEntries ?? conclusions : msg.entries) ?? [];
 
   // 工具 input 查找表(toolUseId → input):隐藏工具调用时,tool-result-only 块仍能取 file_path 做语言高亮
   const toolInputs = useMemo(() => {

@@ -21,22 +21,22 @@ describe("workingIndicatorLabel（对齐 Kimi WorkingIndicator）", () => {
   });
 
   it("运行中按本轮是否已有输出切换请求中/工作中", () => {
-    expect(workingIndicatorLabel(base)).toBe("请求中…");
-    expect(workingIndicatorLabel({ ...base, hasOutput: true })).toBe("工作中…");
+    expect(workingIndicatorLabel(base)).toBe("启动中");
+    expect(workingIndicatorLabel({ ...base, hasOutput: true })).toBe("进行中");
   });
 
-  it("停止与重试沿用状态信号文案，停止优先", () => {
+  it("停止与重试由上方状态栏呈现，底部不重复", () => {
     expect(workingIndicatorLabel({ ...base, signals: [signal("retry", "第 1 次重试（最多 5 次）", 1)] }))
-      .toBe("第 1 次重试（最多 5 次）");
+      .toBe("启动中");
     expect(workingIndicatorLabel({
       ...base, hasOutput: true,
       signals: [signal("retry", "重试中", 1), signal("stopping", "正在停止", 2)],
-    })).toBe("正在停止");
+    })).toBe("进行中");
   });
 });
 
 describe("workingIndicatorLabel（实验室新版页面）", () => {
-  const labs = { ...base, labsNewUi: true } as const;
+  const labs = base;
 
   it("尚无输出显示启动中，已有输出显示进行中", () => {
     expect(workingIndicatorLabel(labs)).toBe("启动中");

@@ -74,6 +74,10 @@ const DECLARED = [
   { entry: "system-prompts-v2.json", klass: "persistence", why: "现行角色、执行模板和协作模式配置" },
   { entry: "workbench", klass: "credential", also: "persistence", why: "工作台评测、交付物与委派记录" },
   { entry: "squad", klass: "credential", also: "persistence", why: "Squad 私人群聊、委派范围与交付记录" },
+  { entry: "workspace-bindings", klass: "credential", also: "persistence", why: "会话执行目录的可信绑定，篡改或删除可改变后续工具执行范围" },
+  { entry: "managed-worktrees", klass: "credential", also: "persistence", why: "授权移除工作树所需的托管收据，不能由普通工具伪造" },
+  { entry: "git-merge-drafts", klass: "credential", also: "persistence", why: "隔离合并草稿含跨分支文件内容和确认后待写入的合并状态" },
+  { entry: "disabled-workspace-hooks", klass: "persistence", why: "随机空钩子路径的保留父目录，不得允许普通工具创建可执行钩子" },
   { entry: "auto-review", klass: "credential", also: "persistence", why: "自动审查策略与历史记录" },
   ...["mlin-managed-runtime.sqlite", "mlin-local-runtime.sqlite", "mlin-project-access.sqlite", "mlin-capabilities.sqlite"].map(entry => ({
     entry, klass: "credential", also: "persistence", why: "助理运行状态、任务和设备授权",

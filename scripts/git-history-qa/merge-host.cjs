@@ -51,7 +51,7 @@ app.whenReady().then(async()=>{
 
  assert.deepEqual(errors,[]);
 
- await click('.gh-point[data-oid="'+source+'"]');await wait("!!document.querySelector('.gh-summary button.gm-quiet')");await click('.gh-summary button.gm-quiet');await wait("document.querySelector('.ws-manage')?.getAttribute('aria-expanded')==='true' && Array.from(document.querySelectorAll('.ws-panel select')).some(el=>el.value==='feature/guide')");
+ await click('.gh-point[data-oid="'+source+'"]');await wait("!!document.querySelector('.gh-summary button.gm-quiet')");await click('.gh-summary button.gm-quiet');await wait("!document.querySelector('.gh-dialog') && !!document.querySelector('.ws-manage-form') && Array.from(document.querySelectorAll('.ws-manage-form select')).some(el=>el.value==='feature/guide')");
  assert.equal(git('rev-parse','feature/guide'),source);await click('.ws-history');await wait("!!document.querySelector('.gh-ws-toggle')");await click('.gh-ws-toggle');
  await wait("Array.from(document.querySelectorAll('.gh-ws-row')).some(el=>el.textContent.includes('qa/external'))");await js("Array.from(document.querySelectorAll('.gh-ws-row')).find(el=>el.textContent.includes('qa/external')).click()");
  await wait("!!document.querySelector('.gh-ws-manage')");await click('.gh-ws-manage');await wait("!document.querySelector('.gh-dialog')&&Array.from(document.querySelectorAll('.ws-panel select')).some(sel=>sel.selectedOptions[0]?.textContent==='qa/external')");

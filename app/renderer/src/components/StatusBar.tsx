@@ -8,7 +8,7 @@ import "./status-text-sweep.css";
 
 export interface StatusPresentation { busy: boolean; text: string; fullText?: string; icon?: string }
 
-export function StatusBar({ sessionId, expanded, onToggle, showCompletedOutcome = true, hideRequest = false, fallback, presentation }: {
+export function StatusBar({ sessionId, expanded, onToggle, showCompletedOutcome = true, fallback, presentation }: {
   sessionId: string;
   /** Read-only child viewers supply their own activity, never their parent's signals. */
   presentation?: StatusPresentation;
@@ -16,7 +16,7 @@ export function StatusBar({ sessionId, expanded, onToggle, showCompletedOutcome 
   expanded?: boolean;
   onToggle?: () => void;
   showCompletedOutcome?: boolean;
-  hideRequest?: boolean;
+
 }): JSX.Element | null {
   useUiLocale();
   const session = useStatusStore(s => s.bySession[sessionId]);
@@ -24,8 +24,7 @@ export function StatusBar({ sessionId, expanded, onToggle, showCompletedOutcome 
   const busy = presentation?.busy ?? sessionBusy;
   const asking = useAskStore(s => Object.values(s.asks).some(ask => ask.sessionId === sessionId));
   const animate = useSettingsStore(s => s.statusTextStyle === "shimmer");
-  // 实验室新版页面里泛化的 request 状态由底部头像标签表达，状态栏只保留具体阶段与耗时。
-  const labsNewUi = useSettingsStore(s => s.labsNewUi);
+  // 底部头像负责通用 request 状态；可展开的执行过程标题仍必须可操作。
   const signals = [...(session?.signals ?? [])].sort((a,b)=>b.seq-a.seq);
   const current = presentation ? undefined : signals.find(signal => signal.id === "stopping") ?? signals.find(signal => signal.id === "dialog") ??
     (busy ? signals.find(signal => signal.id === "compact") ??
@@ -37,7 +36,7 @@ export function StatusBar({ sessionId, expanded, onToggle, showCompletedOutcome 
     : !current && !waiting && busy ? fallback : undefined);
   const text = waiting ? uiText("pi.waitingUser") : activity?.text ?? current?.text ?? "";
   const terminal = current?.id === "outcome" || current?.id === "error" || current?.id === "stopping";
-  if (!text || ((hideRequest || labsNewUi) && current?.id === "request" && !waiting) || !(busy || waiting || terminal) ||
+  if (!text || (current?.id === "request" && !waiting && !onToggle) || !(busy || waiting || terminal) ||
       (!showCompletedOutcome && !busy && current?.id === "outcome" && text === uiText("pi.completed"))) return null;
 
   const displayText = activity || current?.id === "retry" ? text : appText(text);

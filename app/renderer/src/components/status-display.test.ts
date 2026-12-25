@@ -5,7 +5,7 @@ import { StatusBar } from "./StatusBar";
 import { useStatusStore } from "../stores/status-store";
 import { useTabStore } from "../stores/tab-store";
 import { useAskStore } from "../stores/ask-store";
-import { uiText } from "../lib/i18n";
+import { uiText, appText } from "../lib/i18n";
 import { useSettingsStore } from "../stores/settings-store";
 
 vi.hoisted(() => { vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} }); });
@@ -38,17 +38,17 @@ afterEach(() => {
 const render = () => renderToStaticMarkup(createElement(StatusBar, { sessionId: "session" }));
 
 describe("observable run status", () => {
-  it("uses a neutral text-only sweep for every active state without reusing configured colors",()=>{
+  it("keeps concrete active states neutral and avoids duplicating generic request status",()=>{
     const status=useStatusStore.getState();
     useSettingsStore.setState({statusTextStyle:"shimmer",statusTextGroupsLight:[{id:"green",name:"Green",colors:["#00ff00","#ff00ff"]}],activeStatusGroupLight:"green"});
     useTabStore.getState().setSessionRunning("session",true);
     for(const cue of ["ui.ChatPanel.waitingForModel","ui.ChatPanel.thinking"]){
       status.pushSignal("session","request",uiText(cue));
-      const html=render();expect(html).toContain('data-status-text-sweep="true"');
+      const html=render();expect(html).toBe('');
       expect(html).not.toMatch(/shimmerSweep|--shimmer-|#00ff00|#ff00ff/);
     }
     status.pushSignal("session","request",uiText("pi.responding"),undefined,undefined,"text");
-    expect(render()).toContain('data-status-text-sweep="true"');
+    expect(render()).toBe('');
     status.pushSignal("session","tool:read","Reading files");
     expect(render()).toContain('data-status-text-sweep="true"');
     status.pushSignal("session","retry","Restoring connection");
@@ -75,7 +75,7 @@ describe("observable run status", () => {
   });
   it("keeps a startup failure visible after the run is idle", () => {
     useStatusStore.getState().pushSignal("session", "error", "authentication failed", 8000);
-    expect(render()).toContain("authentication failed");
+    expect(render()).toContain(appText("authentication failed"));
   });
   it("keeps cancellation feedback while allowing the completed status to end with the execution", () => {
     useStatusStore.getState().pushSignal("session", "outcome", uiText("pi.completed"), 4000);
@@ -103,7 +103,7 @@ describe("observable run status", () => {
     useTabStore.getState().setSessionRunning("session", true);
     status.pushSignal("session", "error", "old failure", 8000);
     status.pushSignal("session", "request", "waiting for model");
-    expect(render()).toContain("waiting for model");
+    expect(render()).toBe("");
     expect(render()).not.toContain("old failure");
   });
   it("prioritizes the actual user question and stopping over noisy tool updates", () => {
@@ -139,8 +139,8 @@ describe("observable run status", () => {
     useTabStore.getState().setSessionRunning("session", false);
     expect(render()).toBe("");
   });
-  it("labs new UI lets the avatar label carry the generic request state and keeps specific stages on the status bar", () => {
-    useSettingsStore.setState({ labsNewUi: true });
+  it.each([false,true])("official UI keeps specific stages on the status bar with retained Labs preference %s", labsNewUi => {
+    useSettingsStore.setState({ labsNewUi });
     const status = useStatusStore.getState();
     useTabStore.getState().setSessionRunning("session", true);
     status.pushSignal("session", "request", uiText("ui.ChatPanel.thinking"));

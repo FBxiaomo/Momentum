@@ -10,6 +10,7 @@ import {
   protectedControlPaths,
   protectedCredentialPaths,
   protectedPersistencePaths,
+  protectedTargetsForMode,
   protectedWriteRoots,
   standardWriteRoots,
 } from "./access-policy";
@@ -164,6 +165,15 @@ describe("统一资源策略", () => {
       process.env.APPDATA || path.win32.join(os.homedir(), "AppData", "Roaming"),
       "Microsoft", "Windows", "Start Menu", "Programs", "Startup",
     ));
+  });
+
+  it("Git 会话归属、托管收据及合并草稿进入全档写保护并保护私有内容", () => {
+    const paths = ["workspace-bindings", "managed-worktrees", "git-merge-drafts"].map(entry => path.join(emHome(), entry));
+    expect(protectedCredentialPaths()).toEqual(expect.arrayContaining(paths));
+    expect(protectedPersistencePaths(cwd)).toEqual(expect.arrayContaining([...paths, path.join(emHome(), "disabled-workspace-hooks")]));
+    const full = buildExecutionPolicy(context("full")).filesystem!;
+    expect(full.denyWrite).toEqual(expect.arrayContaining(paths));
+    for (const mode of ["readonly", "standard", "full"] as const) expect(protectedTargetsForMode(mode, cwd)).toEqual(expect.arrayContaining(paths));
   });
 
   it("路径包含关系在折叠 .. 后判定", () => {

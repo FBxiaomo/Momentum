@@ -1,4 +1,4 @@
-/** 上下文指示器：实验室「新版页面」关闭保持圆环，开启切换为四层堆叠切片。 */
+/** 正式上下文指示器：四层堆叠切片与容量反馈。 */
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -6,7 +6,6 @@ import { ContextUsageIndicator, contextSheetStyles } from "./ContextUsageIndicat
 
 function render(props: Partial<Parameters<typeof ContextUsageIndicator>[0]> = {}): string {
   return renderToStaticMarkup(createElement(ContextUsageIndicator, {
-    labsNewUi: false,
     compacting: false,
     ctxPct: 46,
     label: "上下文窗口 200K · 已用 46%",
@@ -16,17 +15,15 @@ function render(props: Partial<Parameters<typeof ContextUsageIndicator>[0]> = {}
 }
 
 describe("ContextUsageIndicator", () => {
-  it("labsNewUi=false 时保持原有圆环", () => {
-    const html = render({ labsNewUi: false, ctxPct: 50 });
-    expect(html).toContain('class="ctx-ring"');
-    expect(html).toContain("ctx-ring-fill");
-    expect(html).toContain('stroke-dashoffset="25.135"');
-    expect(html).not.toContain("ctx-stack-btn");
+  it("默认四层切片，不再渲染圆环", () => {
+    const html = render({ ctxPct: 50 });
+    expect(html).toContain("ctx-stack-btn");
+    expect(html).not.toContain("ctx-ring");
   });
 
-  it("labsNewUi=true 时渲染四片菱形并透传无障碍属性与点击", () => {
+  it("默认渲染四片菱形并透传无障碍属性与点击", () => {
     const onClick = vi.fn();
-    const html = render({ labsNewUi: true, onClick });
+    const html = render({ onClick });
     expect(html).toContain('class="ctx-stack-btn"');
     expect(html).toContain('aria-label="上下文窗口 200K · 已用 46%"');
     expect(html).toContain('aria-haspopup="dialog"');
@@ -60,14 +57,14 @@ describe("ContextUsageIndicator", () => {
     expect(compact.at(3)!.transform).toBe("translateY(4.075px)");
     expect(compact.every(s => s.fill.includes("38%"))).toBe(true);
 
-    const html = render({ labsNewUi: true, compacting: true });
+    const html = render({ compacting: true });
     expect(html).toContain('data-compacting="true"');
     expect(html).toContain('aria-busy="true"');
   });
 
   it("高占用区间切换暖色与危险色阶", () => {
-    expect(render({ labsNewUi: true, ctxPct: 80 })).toContain('data-tone="warn"');
-    expect(render({ labsNewUi: true, ctxPct: 92 })).toContain('data-tone="danger"');
-    expect(render({ labsNewUi: true, ctxPct: 20 })).toContain('data-tone="accent"');
+    expect(render({ ctxPct: 80 })).toContain('data-tone="warn"');
+    expect(render({ ctxPct: 92 })).toContain('data-tone="danger"');
+    expect(render({ ctxPct: 20 })).toContain('data-tone="accent"');
   });
 });

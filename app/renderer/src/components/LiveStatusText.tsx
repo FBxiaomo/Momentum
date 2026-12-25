@@ -64,12 +64,12 @@ function LiveStatusLayer({ layer, onSettleExit }: { layer: LiveStatusLayer; onSe
   return <span className="chat-live-status-layer" data-accent={layer.serif ? "serif" : "sans"} data-phase={layer.phase} aria-hidden={layer.phase === "exit" || undefined}>{layer.text}</span>;
 }
 
-/** 底部头像旁的状态词；实验室新版页面下分层叠加，以模糊擦除方式出现、换词与离场。 */
-export function LiveStatusText({ text, fullText, serif, animated }: { text: string; fullText?: string; serif: boolean; animated: boolean }): JSX.Element | null {
+/** 底部头像旁的状态词；分层叠加，以模糊擦除方式出现、换词与离场。 */
+export function LiveStatusText({ text, fullText, serif }: { text: string; fullText?: string; serif: boolean }): JSX.Element | null {
   const [state, dispatch] = useReducer(liveStatusReducer, { text, serif }, initialLiveStatusState);
   const settleExit = useCallback((key: number) => dispatch({ type: "settle-exit", key }), []);
   useEffect(() => { dispatch({ type: "sync", text, serif }); }, [text, serif]);
-  if (!animated) return text ? <span className="chat-live-status" role="status" title={fullText ?? text}>{text}</span> : null;
+
   if (!state.layers.length) return null;
   return <span className="chat-live-status chat-live-status--layered" role="status" title={fullText ?? text}>
     {state.layers.map(layer => <LiveStatusLayer key={layer.key} layer={layer} onSettleExit={settleExit} />)}

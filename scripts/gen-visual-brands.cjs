@@ -15,5 +15,5 @@ const rows = fs.readdirSync(dir).sort().filter(id => fs.existsSync(path.join(dir
  return {id,typography,rounded,name:id.replace(/(^|-)([a-z])/g,(_m,p,c)=>(p?' ':'')+c.toUpperCase()),quality:accent&&ink?'derived':'reference',curated:curated.has(id)&&!!accent&&!!ink,...(accent?{accent}:{}),...(ink?{ink}:{}),...(background?{background}:{}),source:`brand-tokens/brands/${id}/DESIGN.md`};
 });
 const target=path.join(root,'app/shared/visual-design/brands.json'), output=JSON.stringify(rows,null,2)+'\n';
-if(process.argv.includes('--check')){if(fs.readFileSync(target,'utf8')!==output)throw Error('Visual brand registry is stale');}else fs.writeFileSync(target,output);
+if(process.argv.includes('--check')){if(fs.readFileSync(target,'utf8').replace(/\r\n/g, "\n")!==output)throw Error('Visual brand registry is stale');}else fs.writeFileSync(target,output);
 console.log(`Visual references: ${rows.length}, curated: ${rows.filter(x=>x.curated).length}`);

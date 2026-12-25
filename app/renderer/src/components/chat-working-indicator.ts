@@ -25,8 +25,7 @@ export function turnHasOutput(messages: readonly ChatMessage[]): boolean {
 /**
  * 底部 xMo 状态标签（对齐 Kimi Code WorkingIndicator）：
  * - 空闲 / 压缩中 / 用户停止：不显示标签，只保留头像；
- * - 默认界面：停止中 / 重试中沿用对应状态信号文案；运行中已有输出显示「工作中…」，尚未输出显示「请求中…」；
- * - 实验室新版页面：与上方状态栏分工，状态栏展示命令、路径与耗时等细节；
+ * - 与上方状态栏分工，状态栏展示命令、路径与耗时等细节；
  *   底部标签就是当前状态本身——有具体动作时由 {@link workingIndicatorDetail} 展示工具及其实际参数；
  *   没有具体动作时显示概括阶段：本轮尚无输出显示「启动中」，已有输出显示「进行中」，始终不留空；
  *   只有等待用户回复时由提问卡片与状态栏接管，底部标签隐藏。
@@ -37,24 +36,17 @@ export function workingIndicatorLabel(input: {
   compacting?: boolean;
   hasOutput: boolean;
   signals?: readonly StatusSignal[];
-  labsNewUi?: boolean;
+
   waitingUser?: boolean;
 }): string {
   if (input.compacting || input.stopped || !input.busy) return "";
-  if (input.labsNewUi) {
-    if (input.waitingUser) return "";
-    // turn_end precedes the exit notification; do not display "starting/working"
-    // after a confirmed terminal outcome unless a new request has actually started.
-    const outcome = latestSignal(input.signals, "outcome");
-    if (outcome && !input.signals?.some(signal =>
-      signal.seq > outcome.seq && (signal.id === "request" || signal.id.startsWith("tool:")))) return "";
-    return uiText(input.hasOutput ? "ui.ChatPanel.liveWorking" : "ui.ChatPanel.liveStarting");
-  }
-  const stopping = latestSignal(input.signals, "stopping");
-  if (stopping) return stopping.text || uiText("pi.stopping");
-  const retry = latestSignal(input.signals, "retry");
-  if (retry) return retry.text || uiText("ui.chat-utils.connecting");
-  return uiText(input.hasOutput ? "ui.ChatPanel.working" : "ui.ChatPanel.requesting");
+  if (input.waitingUser) return "";
+  // turn_end precedes the exit notification; do not display "starting/working"
+  // after a confirmed terminal outcome unless a new request has actually started.
+  const outcome = latestSignal(input.signals, "outcome");
+  if (outcome && !input.signals?.some(signal =>
+    signal.seq > outcome.seq && (signal.id === "request" || signal.id.startsWith("tool:")))) return "";
+  return uiText(input.hasOutput ? "ui.ChatPanel.liveWorking" : "ui.ChatPanel.liveStarting");
 }
 
 const LIVE_ACTION_KEYS: Record<ToolAction, string> = {
@@ -93,7 +85,7 @@ function requestActionDetail(signal: StatusSignal): string {
 }
 
 /**
- * 实验室新版页面底部状态的动作短句：
+ * 底部正式状态的动作短句：
  * - 正在执行的工具 → 使用实际命令、路径、搜索词等参数，参数缺失时显示通用动作；
  * - 模型侧阶段 → 「正在思考」「正在回复」「正在处理」；等待模型响应时不猜测动作，回落到「启动中」；
  * - 停止、重试、压缩、错误等其他状态由上方状态栏承担，返回空串。

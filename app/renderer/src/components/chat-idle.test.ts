@@ -259,11 +259,11 @@ it("xMo 身份固定在会话底部，主助手消息不再带顶部身份行，
   expect(scroller.classList.contains("min-h-0")).toBe(true);
 });
 
-it("xMo 实时状态从工具流显示具体参数、并行回退、缺参及结束清理", async () => {
+it.each([false,true])("xMo 实时状态从工具流显示具体参数、并行回退、缺参及结束清理（保留开关 %s）", async enabled => {
   const settings = useSettingsStore.getState();
   const original = settings.labsNewUi;
   try {
-    await act(async () => settings.setLabsNewUi(true));
+    await act(async () => settings.setLabsNewUi(enabled));
     await render(true);
     const emit = (event: Partial<StreamEvent>) => act(async () => {
       stream({ sessionId, ...event } as StreamEvent);
@@ -299,12 +299,12 @@ it("xMo 实时状态从工具流显示具体参数、并行回退、缺参及结
   }
 });
 
-it("新版代码视图合并计时与执行过程，折叠时仅在头像旁显示当前命令", async () => {
+it.each([false,true])("代码视图合并计时与执行过程，折叠时仅在头像旁显示当前命令（保留开关 %s）", async enabled => {
   const settings = useSettingsStore.getState();
   const original = settings.labsNewUi;
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)" }));
   try {
-    await act(async () => settings.setLabsNewUi(true));
+    await act(async () => settings.setLabsNewUi(enabled));
     await render(true);
     const runId = "execution-summary-run";
     const emit = (event: Partial<StreamEvent>) => stream({ sessionId, runId, ...event } as StreamEvent);
@@ -361,8 +361,10 @@ it("新版代码视图合并计时与执行过程，折叠时仅在头像旁显�
     const completed = host.querySelector<HTMLButtonElement>(".completed-execution [data-compact='true']")!;
     expect(completed.textContent).toMatch(/用时.*2 步/);
     expect(host.textContent).toContain("已检查源码目录。");
+    if (completed.getAttribute("aria-expanded") === "true") await act(async () => completed.click());
     await act(async () => completed.click());
     expect(host.querySelector(".execution-transcript")?.textContent).toContain(command);
+    await act(async () => completed.click());
   } finally {
     await act(async () => settings.setLabsNewUi(original));
   }

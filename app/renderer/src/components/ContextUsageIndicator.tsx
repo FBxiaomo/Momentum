@@ -1,8 +1,7 @@
 import { memo } from "react";
 
 interface ContextUsageIndicatorProps {
-  /** 实验室「新版页面」开关：开启时使用层叠上下文切片，关闭时保持原圆环 */
-  labsNewUi: boolean;
+
   compacting: boolean;
   ctxPct: number | null;
   label: string;
@@ -58,21 +57,8 @@ function ContextStackSheets({ pct, compacting }: { pct: number | null; compactin
 }
 
 export const ContextUsageIndicator = memo(function ContextUsageIndicator({
-  labsNewUi, compacting, ctxPct, label, onClick,
+  compacting, ctxPct, label, onClick,
 }: ContextUsageIndicatorProps): JSX.Element {
-  if (!labsNewUi) {
-    return (
-      <button type="button" className="ctx-ring" data-compacting={compacting || undefined} onClick={onClick}
-        aria-label={label} aria-haspopup="dialog" aria-busy={compacting || undefined}>
-        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-          <circle className="ctx-ring-track" cx="10" cy="10" r="8" />
-          <circle className="ctx-ring-fill" cx="10" cy="10" r="8"
-            strokeDasharray="50.27" strokeDashoffset={ctxPct === null ? 50.27 : 50.27 * (1 - ctxPct / 100)} />
-        </svg>
-      </button>
-    );
-  }
-
   const tone = ctxPct !== null && ctxPct >= 88 ? "danger" : ctxPct !== null && ctxPct >= 75 ? "warn" : "accent";
   return (
     <button type="button" className="ctx-stack-btn" data-tone={tone} data-compacting={compacting || undefined}

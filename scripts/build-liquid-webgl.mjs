@@ -6,19 +6,19 @@ const check = process.argv.includes('--check');
 const stale = [];
 function emit(file, content) {
   if (check) {
-    if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== content) stale.push(path.relative(root, file));
+    if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n') !== content) stale.push(path.relative(root, file));
   } else fs.writeFileSync(file, content);
 }
-const source = fs.readFileSync(path.join(root, 'resources/visual-design/liquid-material.agsl'), 'utf8');
+const source = fs.readFileSync(path.join(root, 'resources/visual-design/liquid-material.agsl'), 'utf8').replace(/\r\n/g, '\n');
 const core = source.replace('uniform shader backdrop;', '')
   .replace(/\bhalf4\b|\bfloat4\b/g, 'vec4').replace(/\bhalf3\b|\bfloat3\b/g, 'vec3')
   .replace(/\bfloat2\b/g, 'vec2').replace(/\bhalf\b/g, 'float')
   .replaceAll('backdrop.eval(', 'sampleCapture(').replace('vec4 main(vec2 sourcePoint)', 'vec4 shadeGlass(vec2 sourcePoint)');
 emit(path.join(root, 'app/shared/visual-design/liquid-material-source.ts'), '// Generated from resources/visual-design/liquid-material.agsl.\nexport const LIQUID_MATERIAL_CORE = '+JSON.stringify(core)+';\n');
 emit(path.join(root, 'resources/visual-design/liquid-material-source.txt'), '// Shared GLSL core generated from liquid-material.agsl.\nexport const LIQUID_MATERIAL_CORE = '+JSON.stringify(core)+';\n');
-const portableSource = fs.readFileSync(path.join(root, 'app/shared/visual-design/liquid-webgl.ts'), 'utf8')
+const portableSource = fs.readFileSync(path.join(root, 'app/shared/visual-design/liquid-webgl.ts'), 'utf8').replace(/\r\n/g, '\n')
   .replace("'../../../resources/visual-design/liquid-template-preset.json'", "'./liquid-template-preset.json'")
-  .replace("import { freezeCaptureScroll } from './liquid-capture-scroll';", fs.readFileSync(path.join(root, 'app/shared/visual-design/liquid-capture-scroll.ts'), 'utf8'));
+  .replace("import { freezeCaptureScroll } from './liquid-capture-scroll';", fs.readFileSync(path.join(root, 'app/shared/visual-design/liquid-capture-scroll.ts'), 'utf8').replace(/\r\n/g, '\n'));
 emit(path.join(root, 'resources/visual-design/liquid-webgl-source.txt'), portableSource);
 const result = await build({ entryPoints: [path.join(root, 'app/shared/visual-design/liquid-webgl.ts')], bundle: true,
   write: false, platform: 'browser', format: 'iife', globalName: 'EmLiquidWebGL', minify: true, legalComments: 'inline' });

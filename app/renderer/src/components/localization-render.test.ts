@@ -34,13 +34,15 @@ describe("English interface coverage", () => {
     expect(plugins).toContain("Extensions");
   });
 
-  it("shows a single composer glow switch and keeps legacy color group names localized", async () => {
+  it("keeps the removed composer glow switch absent and legacy color group names localized", async () => {
     await uiI18n.changeLanguage("en");
     const html = renderToStaticMarkup(createElement(AppearanceTab));
     expect(html).toContain("Chat preview");
     expect(html).toContain("Reading font");
     expect(html).toContain("Interface font");
-    expect(html).toContain('aria-label="Composer glow"');
+    expect(html).not.toContain('aria-label="Composer glow"');
+    expect(html).toContain('aria-labelledby="settings-status-text"');
+    expect(html).toContain("Grayscale sweep");
     expect(html).not.toContain("Custom 1");
     const groups = [
       { id: "glow-custom-v1", name: "自定义 1", colors: ["#7e5bef"] },

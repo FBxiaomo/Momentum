@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { emHome } from "../utils/paths";
 import { existingWorkspacePath, listHistoryWorkspaces } from "./history-workspaces";
@@ -37,7 +38,7 @@ export async function removeManagedWorkspace(root:string,key:string,git="git"){
   await assertWorkspaceHooks(root,git,["reference-transaction"]);
   const run=await gitReadOnly(directory,git);
   if((await run("status","--porcelain=v1","-z","--ignored","--untracked-files=normal","--ignore-submodules=none")).length)throw Error("Workspace contains changed, untracked or ignored files");
-  await promisify(execFile)(git,["-c","core.hooksPath="+path.join(emHome(),"disabled-workspace-hooks"),"-c","core.fsmonitor=false","worktree","remove","--",directory],{cwd:root,env:workspaceEnv(),windowsHide:true,timeout:60000});
+  await promisify(execFile)(git,["-c","core.hooksPath="+path.join(emHome(),"disabled-workspace-hooks",randomUUID()),"-c","core.fsmonitor=false","worktree","remove","--",directory],{cwd:root,env:workspaceEnv(),windowsHide:true,timeout:60000});
   await fs.unlink(receipt(key));
 }
 
@@ -65,7 +66,7 @@ export async function deleteMergedBranch(root:string,preview:Awaited<ReturnType<
   // Compare-and-swap the reviewed source and receiving branch together. Ordinary branch -d
   // can instead use the upstream as its merge target and cannot accept the reviewed object id.
   // The caller holds the repo-wide writer lock; listHistoryWorkspaces just verified no checkout uses it.
-  const task=promisify(execFile)(git,["-c","core.hooksPath="+path.join(emHome(),"disabled-workspace-hooks"),"-c","core.fsmonitor=false","update-ref","--stdin"],{cwd:root,env:workspaceEnv(),windowsHide:true,timeout:30000});
+  const task=promisify(execFile)(git,["-c","core.hooksPath="+path.join(emHome(),"disabled-workspace-hooks",randomUUID()),"-c","core.fsmonitor=false","update-ref","--stdin"],{cwd:root,env:workspaceEnv(),windowsHide:true,timeout:30000});
   task.child.stdin?.on("error",()=>{});task.child.stdin?.end(["start","verify refs/heads/"+after.current+" "+after.head,"delete refs/heads/"+after.branch+" "+after.id,"prepare","commit",""].join("\n"));await task;
 
 }

@@ -113,10 +113,10 @@ describe("同步守卫：前段必须与 electron-builder 模板逐字一致", (
     const template = fs.readFileSync(TEMPLATE, "utf-8");
     const prefix = scriptText.slice(0, scriptText.indexOf(BEGIN));
     expect(
-      prefix.trimEnd(),
+      prefix.replace(/\r\n/g, "\n").trimEnd(),
       "deb.afterInstall 是「接管」而非「追加」：electron-builder 升级后必须把新模板同步到本文件前段，"
       + "否则会静默丢掉 /usr/bin/momentum 软链、chrome-sandbox 权限与应用自身那份 AppArmor profile",
-    ).toBe(template.trimEnd());
+    ).toBe(template.replace(/\r\n/g, "\n").trimEnd());
   });
 
   it("追加段只有一个 begin / end 标记（抽取测试依赖这一点）", () => {

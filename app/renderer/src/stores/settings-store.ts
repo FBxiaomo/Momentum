@@ -65,13 +65,6 @@ function applyUiScale(scale: number): void {
   document.documentElement.style.setProperty("--ui-scale", String(scale));
 }
 
-/** 应用实验室「新版页面」到根元素:开启时写入 data-labs-new-ui,由 labs-new-ui.css 接管表面几何。 */
-function applyLabsNewUi(enabled: boolean): void {
-  if (typeof document === "undefined") return;
-  if (enabled) {
-    document.documentElement.dataset.labsNewUi = "true";
-  } else delete document.documentElement.dataset.labsNewUi;
-}
 
 /** 自添加模型的显示名映射(键 = 请求标识)——界面一律显示 name,请求标识只用于发请求 */
 export function extraModelLabels(cfg?: ProviderConfig | null): Record<string, string> {
@@ -127,7 +120,7 @@ interface SettingsState {
   performanceProfile: PerformanceProfile;
   /** 界面字号缩放系数(0.9~1.3,默认 1):统一控制 UI 骨架(文件列表/侧边栏/状态栏/设置页/会话列表等)文字 */
   uiFontScale: number;
-  /** 实验室：新版页面（柔和圆角层级、胶囊主按钮、细描边） */
+  /** 保留的实验室偏好：新版页面已正式启用，此值仅供未来实验使用。 */
   labsNewUi: boolean;
   /** 实验室：Mlin 岁时彩蛋 */
   labsSeasonalMoments: SeasonalMomentsSettings;
@@ -283,7 +276,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
   setLabsNewUi: (enabled) => {
     set({ labsNewUi: enabled });
-    applyLabsNewUi(enabled);
+
     window.electronAPI?.settings?.set?.("labsNewUi", enabled);
   },
   setLabsSeasonalMoments: async (next) => {
@@ -396,8 +389,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         applyUiScale(settings.uiFontScale ?? 1);
         // 启动时应用宽度模式——否则设置只在切换时生效,重启后回落紧凑
         applyChatWidth(settings.chatWidth === "wide" ? "wide" : "compact");
-        // 启动时应用实验室新版页面,避免开关开启后重启丢失样式
-        applyLabsNewUi(settings.labsNewUi === true);
+
         // 老版本只有 chatFontLevel(1-6 级):迁移为百分比并落盘新字段
         if (settings.chatFontScale === undefined && settings.chatFontLevel !== undefined) {
           window.electronAPI?.settings?.set?.("chatFontScale", chatScale);

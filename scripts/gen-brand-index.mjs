@@ -122,7 +122,7 @@ function validateStructure(names) {
 
 function buildContent(names) {
   const lines = names.map((n) => {
-    const text = fs.readFileSync(path.join(BRANDS_DIR, n, "DESIGN.md"), "utf-8");
+    const text = fs.readFileSync(path.join(BRANDS_DIR, n, "DESIGN.md"), "utf-8").replace(/\r\n/g, "\n");
     const fm = frontmatter(text);
     const raw =
       scalarValue(fm, "description") ??
@@ -171,7 +171,7 @@ function main() {
   if (structural !== 0) return structural;
 
   const content = buildContent(names);
-  const current = fs.existsSync(OUT_FILE) ? fs.readFileSync(OUT_FILE, "utf-8") : null;
+  const current = fs.existsSync(OUT_FILE) ? fs.readFileSync(OUT_FILE, "utf-8").replace(/\r\n/g, "\n") : null;
 
   if (checkOnly) {
     if (current === content) {

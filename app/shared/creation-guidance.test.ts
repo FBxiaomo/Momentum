@@ -78,7 +78,7 @@ describe('creation guidance transport and context budget', () => {
 
   it('keeps existing skill discovery identities and removes the retired collection instruction', () => {
     files.forEach((text, index) => {
-      const frontmatter = text.match(/^---\n([\s\S]*?)\n---/);
+      const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
       expect(frontmatter).not.toBeNull();
       expect(parse(frontmatter![1]!).name).toBe(skills[index]);
       expect(text).not.toContain('只回复"已确认"');

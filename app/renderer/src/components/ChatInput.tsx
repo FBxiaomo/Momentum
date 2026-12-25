@@ -331,7 +331,7 @@ export const ChatInput = memo(function ChatInput({
   const ctxPct = useStatusStore((s) => s.bySession[sessionId]?.ctxPct ?? null);
   const ctxWindow = useStatusStore((s) => s.bySession[sessionId]?.ctxWindow ?? null);
   const compacting = useStatusStore((s) => s.bySession[sessionId]?.compacting ?? false);
-  const labsNewUi = useSettingsStore((s) => s.labsNewUi);
+
   const running = active && busy && !waiting && !compacting;
   // 忙碌且无输入时显示停止按钮。有消息待发时，点击与回车共用发送入口。
   const showStopState = busy && !input.trim() && attaches.length === 0;
@@ -529,7 +529,7 @@ export const ChatInput = memo(function ChatInput({
           {/* 上下文使用率指示器:点击打开统计;百分比 hover 悬浮显示(不常驻数字,悬浮向上与缓存命中率一致) */}
           <Tooltip tip={compacting ? `${ctxTip(ctxPct, ctxWindow)} · ${uiText("ui.ChatPanel.contextNeedsCompactionCompacting")}` : ctxTip(ctxPct, ctxWindow)} className="shrink-0">
             <ContextUsageIndicator
-              labsNewUi={labsNewUi}
+
               compacting={compacting}
               ctxPct={ctxPct}
               label={compacting ? `${ctxTip(ctxPct, ctxWindow)} · ${uiText("ui.ChatPanel.contextNeedsCompactionCompacting")}` : ctxTip(ctxPct, ctxWindow)}

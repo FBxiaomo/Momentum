@@ -19,7 +19,7 @@ describe('shared droplet material', () => {
     expect(web.brightEdge).toBe(0.24);
   });
   it('generates GLSL from the same AGSL kernel without changing the equations', () => {
-    const agsl = fs.readFileSync('resources/visual-design/liquid-material.agsl','utf8');
+    const agsl = fs.readFileSync('resources/visual-design/liquid-material.agsl','utf8').replace(/\r\n/g, '\n');
     const converted = agsl.replace('uniform shader backdrop;', '')
       .replace(/\bhalf4\b|\bfloat4\b/g,'vec4').replace(/\bhalf3\b|\bfloat3\b/g,'vec3')
       .replace(/\bfloat2\b/g,'vec2').replace(/\bhalf\b/g,'float')

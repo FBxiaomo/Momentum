@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { assistantSegments } from './chat-message-presentation';
-import { buildFinalAnswerEntries } from './chat-turn-presentation';
+import { buildChatPresentation, buildFinalAnswerEntries } from './chat-turn-presentation';
 import type { ChatMessage } from './chat-utils';
 import type { StreamEntry } from './StreamPanel';
 const text = (value:string,phase?:'commentary'|'final_answer'):StreamEntry => ({kind:'text',text:value,phase,timestamp:0});
@@ -29,6 +29,15 @@ describe('conclusion action eligibility',()=>{
   });
   it.each([{stopReason:'aborted'}, {turnOutcome:'cancelled'}, {stopReason:'error'}, {stopReason:undefined}] as Partial<ChatMessage>[])('does not present a partial or uncertain ending as a conclusion (%j)',patch=>{
     expect(buildFinalAnswerEntries([ai(1,[text('partial')],patch)],false).size).toBe(0);
+  });
+  it('keeps partial failure text visible outside the final-answer action map',()=>{
+    const partial=text('partial answer','final_answer');
+    const error:StreamEntry={kind:'error',data:'connection lost',timestamp:1};
+    const input=[ai(1,[partial,error],{stopReason:'error'})];
+    const snapshot=buildChatPresentation(input,false);
+    expect(snapshot.finalAnswerEntries.size).toBe(0);
+    expect(snapshot.failedVisibleEntries.get(0)).toEqual([partial,error]);
+    expect(assistantSegments(snapshot.failedVisibleEntries.get(0)!,[]).every(segment=>!segment.conclusion)).toBe(true);
   });
   it('keeps earlier answers actionable while the latest run is still streaming',()=>{
     const question:ChatMessage={id:3,role:'user',text:'next',timestamp:3};

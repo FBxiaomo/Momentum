@@ -2016,7 +2016,7 @@
   "ui.AppearanceTab.perfTier.balanced": "均衡模式",
   "ui.AppearanceTab.perfTier.full": "完整模式",
   "ui.LabsTab.newPages": "新版页面",
-  "ui.LabsTab.newPagesHint": "启用更柔和的圆角与胶囊主按钮，以及四层上下文用量指示与更轻盈的底部状态提示。",
+  "ui.LabsTab.newPagesHint": "新版界面现已成为正式默认样式。此开关保留用于后续实验，当前开启或关闭均不会改变界面。",
   "ui.LabsTab.experimentalNote": "实验室功能仍在验证中，后续版本可能调整或移除。",
   "ui.GlowGroupManager.custom": "自定义 {{v0}}",
   "ui.ModelManager.enterAModelId": "请输入模型 ID",

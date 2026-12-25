@@ -5,6 +5,7 @@ import {ProjectWorktreeAction} from "../../app/renderer/src/components/TaskRecov
 import {ChatInput} from "../../app/renderer/src/components/ChatInput";
 import type {WorkspaceChoice} from "../../app/shared/workspace-choice";
 import "../../app/renderer/src/index.css";
+import "../../app/renderer/src/labs-new-ui.css";
 function Fixture(){
  const [choice,setChoice]=useState<WorkspaceChoice>({kind:"local"}),[sid,setSid]=useState<string>(),[busy,spin]=useState(false);
  const img=useRef<HTMLInputElement>(null),doc=useRef<HTMLInputElement>(null);

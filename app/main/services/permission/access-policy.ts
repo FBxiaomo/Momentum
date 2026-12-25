@@ -92,6 +92,10 @@ export function protectedCredentialPaths(platform: NodeJS.Platform = process.pla
     path.join(emHome(), "config-backups"),
     path.join(emHome(), "workbench"),
     path.join(emHome(), "squad"),
+    // Git 工作台的归属绑定、托管收据和冲突草稿由受控 IPC 管理。
+    path.join(emHome(), "workspace-bindings"),
+    path.join(emHome(), "managed-worktrees"),
+    path.join(emHome(), "git-merge-drafts"),
     path.join(emHome(), "memory"),
     path.join(emHome(), "experiences"),
     // 配对凭据：`paired-devices.json` 存 `key`（base64 配对密钥）、`paired-mobile-devices.json` 存
@@ -135,6 +139,12 @@ export function protectedPersistencePaths(cwd: string, platform: NodeJS.Platform
     path.join(emHome(), "auto-review"),
     path.join(emHome(), "workbench"),
     path.join(emHome(), "squad"),
+    // Git 工作台的归属绑定、托管收据和冲突草稿由受控 IPC 管理。
+    path.join(emHome(), "workspace-bindings"),
+    path.join(emHome(), "managed-worktrees"),
+    path.join(emHome(), "git-merge-drafts"),
+    // Git 禁用钩子的隔离路径不得被普通工具变成可执行钩子目录。
+    path.join(emHome(), "disabled-workspace-hooks"),
     // 配对记录可读性按凭据档处理；改写它们会持久改变设备认证，完全访问也不放开写入。
     path.join(emHome(), "paired-devices.json"),
     path.join(emHome(), "paired-mobile-devices.json"),

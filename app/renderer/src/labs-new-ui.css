@@ -1,44 +1,44 @@
-﻿/* 实验室 · 新版页面
-   仅在「设置 → 实验室 → 新版页面」开启（html[data-labs-new-ui="true"]）时生效。
+/* Momentum 正式界面 · 表面与状态设计
+   自 1.6.0 起始终启用；实验室保留的开关不控制此样式。
    这里只调整表面几何与细描边；M3 弹簧 / 缓动 token 与所有既有动画保持不变。 */
 
-html[data-labs-new-ui="true"] {
+html:root {
   --labs-radius-panel: 14px;
   --labs-radius-overlay: 16px;
   --labs-hairline: inset 0 0 0 0.5px rgb(0 0 0 / 12%);
 }
 
-html[data-labs-new-ui="true"][data-theme="dark"] {
+html:root[data-theme="dark"] {
   --labs-hairline: inset 0 0 0 0.5px rgb(255 255 255 / 18%);
 }
 
 /* 圆角层级：控件 8/10px，大输入面板 14px，浮层 16px */
-html[data-labs-new-ui="true"] .input-card,
-html[data-labs-new-ui="true"] .creation-spotlight-card {
+html:root .input-card,
+html:root .creation-spotlight-card {
   border-radius: var(--labs-radius-panel);
 }
 
 
-html[data-labs-new-ui="true"] .settings-panel-v3,
-html[data-labs-new-ui="true"] .creation-dialog,
-html[data-labs-new-ui="true"] .creation-dialog.creation-wizard,
-html[data-labs-new-ui="true"] .creation-preview-dialog,
-html[data-labs-new-ui="true"] .modal-card,
-html[data-labs-new-ui="true"] .output-window {
+html:root .settings-panel-v3,
+html:root .creation-dialog,
+html:root .creation-dialog.creation-wizard,
+html:root .creation-preview-dialog,
+html:root .modal-card,
+html:root .output-window {
   border-radius: var(--labs-radius-overlay);
 }
 
 /* 主操作（实心品牌色按钮）统一改为胶囊形；次级/工具按钮保持原圆角 */
-html[data-labs-new-ui="true"] .btn-accent,
-html[data-labs-new-ui="true"] .btn-raised,
-html[data-labs-new-ui="true"] .settings-action.btn-accent:active:not(:disabled),
-html[data-labs-new-ui="true"] .onboarding-page .settings-action.btn-accent,
-html[data-labs-new-ui="true"] .creation-welcome .creation-welcome-action {
+html:root .btn-accent,
+html:root .btn-raised,
+html:root .settings-action.btn-accent:active:not(:disabled),
+html:root .onboarding-page .settings-action.btn-accent,
+html:root .creation-welcome .creation-welcome-action {
   border-radius: var(--radius-full);
 }
 
 /* 附件缩略图内侧 0.5px 描边：浅色底图在白卡片上仍有清晰边界 */
-html[data-labs-new-ui="true"] .composer-attachment::after {
+html:root .composer-attachment::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -49,7 +49,7 @@ html[data-labs-new-ui="true"] .composer-attachment::after {
 }
 
 /* 底部头像旁的状态文字沿用朱雀仿宋，在新版界面下启用换词动效。 */
-html[data-labs-new-ui="true"] .chat-live-status {
+html:root .chat-live-status {
   font-size: calc(13px * var(--chat-scale));
   color: var(--color-text-secondary);
   display: inline-grid;
@@ -71,7 +71,7 @@ html[data-labs-new-ui="true"] .chat-live-status {
 
 /* 多层叠放：新词入场、旧词退场同时在位，文字切换时不会先挖空再出现。
    入场从左向右擦出（不透明区留在左侧），同时由模糊渐清晰。 */
-html[data-labs-new-ui="true"] .chat-live-status-layer {
+html:root .chat-live-status-layer {
   grid-area: 1 / 1;
   display: block;
   min-width: 0;
@@ -86,17 +86,17 @@ html[data-labs-new-ui="true"] .chat-live-status-layer {
     filter var(--md-spring-effects-slow-dur) var(--md-spring-effects-slow);
 }
 
-html[data-labs-new-ui="true"] .chat-live-status-layer[data-accent="serif"] {
+html:root .chat-live-status-layer[data-accent="serif"] {
   letter-spacing: 0.12em;
 }
 
-html[data-labs-new-ui="true"] .chat-live-status-layer[data-accent="sans"] {
+html:root .chat-live-status-layer[data-accent="sans"] {
   letter-spacing: 0.06em;
 }
 
 /* 首次出现与换词入场：擦除起点完全透明并带模糊，避免硬边突然出现 */
 @starting-style {
-  html[data-labs-new-ui="true"] .chat-live-status-layer {
+  html:root .chat-live-status-layer {
     --live-wipe: 0%;
     filter: blur(0.4em);
   }
@@ -104,7 +104,7 @@ html[data-labs-new-ui="true"] .chat-live-status-layer[data-accent="sans"] {
 
 /* 离场：遮罩方向翻转，从左侧开始向右擦除（不透明区移到右侧），同时逐渐模糊；
    与入场同向推进，换词时新词在左、旧词在右自然接替。 */
-html[data-labs-new-ui="true"] .chat-live-status-layer[data-phase="exit"] {
+html:root .chat-live-status-layer[data-phase="exit"] {
   --live-wipe: 0%;
   filter: blur(0.4em);
   mask-image: linear-gradient(270deg, #000 0%, #000 max(0%, calc(var(--live-wipe) - 22%)), transparent var(--live-wipe));
