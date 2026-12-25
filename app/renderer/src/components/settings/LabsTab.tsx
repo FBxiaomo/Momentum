@@ -13,6 +13,7 @@ import { resolveActiveScene } from "../mlin/seasonal/calendar/resolver";
 import { SeasonalPickerModal } from "../mlin/seasonal/preview/SeasonalPickerModal";
 import { SeasonalPreviewModal } from "../mlin/seasonal/preview/SeasonalPreviewModal";
 import { SelectionIndicator } from "../ui/SelectionIndicator";
+import { SettingsGroup } from "./SettingsGroup";
 import { Toggle } from "../ui/Toggle";
 
 const RICHNESS_OPTIONS: readonly SeasonalRichness[] = ["minimal", "standard", "rich"];
@@ -83,11 +84,8 @@ export function LabsTab(): JSX.Element {
     : uiText("ui.LabsTab.seasonalNeedsDock");
 
   return (
-    <div className="space-y-6">
-      <section className="space-y-1">
-        <h3 className="text-xs font-semibold tracking-wide text-text-secondary">
-          {uiText("ui.LabsTab.groupEarlyAccess")}
-        </h3>
+    <div className="settings-groups">
+      <SettingsGroup title={uiText("ui.LabsTab.groupEarlyAccess")}>
         <div className="settings-row">
           <div className="settings-row-copy">
             <h4 className="settings-row-label">{uiText("ui.LabsTab.newPages")}</h4>
@@ -95,13 +93,8 @@ export function LabsTab(): JSX.Element {
           </div>
           <Toggle checked={labsNewUi} ariaLabel={uiText("ui.LabsTab.newPages")} onChange={setLabsNewUi} />
         </div>
-      </section>
-
-      <section className="space-y-3 border-t border-border pt-5">
-        <h3 className="text-xs font-semibold tracking-wide text-text-secondary">
-          {uiText("ui.LabsTab.groupEasterEggs")}
-        </h3>
-
+      </SettingsGroup>
+      <SettingsGroup title={uiText("ui.LabsTab.groupEasterEggs")}>
         <div className="settings-row">
           <div className="settings-row-copy">
             <h4 className="settings-row-label">{uiText("ui.LabsTab.seasonalTitle")}</h4>
@@ -114,8 +107,8 @@ export function LabsTab(): JSX.Element {
           />
         </div>
 
-        <div className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface-elevated/40">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-surface-alt/50 px-3.5 py-2.5">
+        <div className="settings-group-detail">
+          <div className="flex flex-wrap items-center justify-between gap-3 py-2.5">
             <p className="min-w-0 flex-1 text-xs text-text-secondary">
               {seasonal.enabled
                 ? `${uiText("ui.LabsTab.seasonalCurrent")}: ${currentStatusText}`
@@ -133,7 +126,7 @@ export function LabsTab(): JSX.Element {
 
           {seasonal.enabled && (
             <div className="divide-y divide-border border-t border-border">
-              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-medium text-text-primary">{uiText("ui.LabsTab.seasonalMode")}</div>
                   <p className="mt-0.5 text-[11px] text-text-secondary">
@@ -164,7 +157,7 @@ export function LabsTab(): JSX.Element {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div className="text-xs font-medium text-text-primary">{uiText("ui.LabsTab.seasonalRichness")}</div>
                 <div
                   className="settings-segments settings-segments--compact"
@@ -185,16 +178,16 @@ export function LabsTab(): JSX.Element {
                 </div>
               </div>
 
-              <div className="space-y-2.5 px-3.5 py-3">
+              <div className="space-y-2.5 py-3">
                 <div>
                   <div className="text-xs font-medium text-text-primary">{uiText("ui.LabsTab.seasonalCategories")}</div>
                   <p className="mt-0.5 text-[11px] text-text-secondary">{uiText("ui.LabsTab.seasonalCategoriesHint")}</p>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="settings-category-grid">
                   {SEASONAL_CATEGORIES.map((cat) => (
                     <label
                       key={cat}
-                      className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] bg-surface-alt/70 px-3 py-2 text-xs text-text-primary"
+                      className="settings-category-option"
                     >
                       <span>{uiText(`seasonal.group.${cat}`)}</span>
                       <Toggle
@@ -207,7 +200,7 @@ export function LabsTab(): JSX.Element {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div className="text-xs font-medium text-text-primary">{uiText("ui.LabsTab.seasonalReducedMotion")}</div>
                 <div
                   className="settings-segments settings-segments--compact"
@@ -230,7 +223,7 @@ export function LabsTab(): JSX.Element {
             </div>
           )}
         </div>
-      </section>
+      </SettingsGroup>
 
       <p className="text-xs text-text-secondary">{uiText("ui.LabsTab.experimentalNote")}</p>
 

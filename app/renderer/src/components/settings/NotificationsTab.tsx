@@ -3,6 +3,7 @@ import { NOTIFICATION_SOUNDS, NOTIFICATION_TURN_MODES, type NotificationSound, t
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { useSettingsStore } from "../../stores/settings-store";
 import { Select } from "../Select";
+import { SettingsGroup } from "./SettingsGroup";
 import { Toggle } from "../ui/Toggle";
 import { previewNotificationSound } from "../../lib/notification-sound";
 
@@ -48,9 +49,8 @@ export function NotificationsTab(): JSX.Element {
   }));
 
   return (
-    <section>
-      <h3 className="settings-row-label">{uiText("ui.NotificationsTab.desktopSection")}</h3>
-      <div>
+    <div className="settings-groups">
+      <SettingsGroup title={uiText("ui.NotificationsTab.desktopSection")}>
         <div className="settings-row">
           <div className="settings-row-copy">
             <label htmlFor={ids.turn} className="settings-row-label">{uiText("ui.NotificationsTab.turnComplete")}</label>
@@ -89,6 +89,8 @@ export function NotificationsTab(): JSX.Element {
             onChange={setQuestionNotify}
           />
         </div>
+      </SettingsGroup>
+      <SettingsGroup title={uiText("ui.NotificationsTab.presentationSection")}>
         <div className="settings-row">
           <div className="settings-row-copy">
             <label htmlFor={ids.sound} className="settings-row-label">{uiText("ui.NotificationsTab.sound")}</label>
@@ -110,7 +112,7 @@ export function NotificationsTab(): JSX.Element {
             />
           </div>
         </div>
-      </div>
-    </section>
+      </SettingsGroup>
+    </div>
   );
 }

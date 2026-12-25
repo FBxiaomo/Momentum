@@ -121,6 +121,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
   const [found, setFound] = useState<ExtraModelCapability[] | null>(null);
   const [fetching, setFetching] = useState(false);
   const [notice, setNotice] = useState("");
+  const [saveError, setSaveError] = useState("");
   const request = useRef(0);
   const keyEdited = useRef(false);
   const autoRequested = useRef(false);
@@ -278,11 +279,12 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
       baseUrl: isCustom ? baseUrl.trim() || undefined : initial?.baseUrl,
       apiType: isCustom ? (initial && !initial.apiType && apiType === "anthropic-messages" ? undefined : apiType) : initial?.apiType,
     };
+    setSaveError("");
     pendingSave.current = true;
     setSaving(true);
     onSavingChange?.(true);
     try { await onSave(cfg); return true; }
-    catch (error) { toast((error as Error).message); return false; }
+    catch (error) { setSaveError(appText(error instanceof Error ? error.message : String(error))); return false; }
     finally {
       pendingSave.current = false;
       setSaving(false);
@@ -487,6 +489,7 @@ export const ProviderForm = forwardRef<ProviderFormHandle, ProviderFormProps>(
           (引导页把它包在 `bg-surface-alt … p-4` 的卡片里)。原先的 `-mx-6 px-6` 是按
           「宿主有 px-6」写的,但在引导页那个无内边距的 540px 列里会把整条撑出两侧各 24px,
           看起来就像"保存按钮单独躺在一个色块里"。底色与本表单所在卡片同色,滚动时仍盖得住。 */}
+      {saveError && <p role="alert" className="settings-operation-error">{saveError}</p>}
       {!bare && (
         <div className="sticky bottom-0 pt-2 pb-1 flex justify-end gap-2 bg-surface-alt">
           {onCancel && (

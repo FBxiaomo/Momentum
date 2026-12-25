@@ -1919,6 +1919,7 @@
   "ui.AppearanceTab.scaleFileListsSidebarsButtonsAndDialogs": "界面文字（文件列表、侧边栏、按钮、弹窗等）按百分比缩放；阅读内容字号由上方「阅读字体」控制",
   "ui.AppearanceTab.light": "亮色",
   "ui.AppearanceTab.dark": "暗色",
+  "ui.NotificationsTab.presentationSection": "提醒方式",
   "ui.NotificationsTab.desktopSection": "桌面通知",
   "ui.NotificationsTab.turnComplete": "轮次完成通知",
   "ui.NotificationsTab.turnCompleteHint": "设置模型回复或任务完成后何时提醒你",

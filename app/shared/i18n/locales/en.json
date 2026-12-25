@@ -1919,6 +1919,7 @@
   "ui.AppearanceTab.scaleFileListsSidebarsButtonsAndDialogs": "Scale file lists, sidebars, buttons, and dialogs. Reading content is controlled by Reading font above.",
   "ui.AppearanceTab.light": "Light",
   "ui.AppearanceTab.dark": "Dark",
+  "ui.NotificationsTab.presentationSection": "Presentation",
   "ui.NotificationsTab.desktopSection": "Desktop notifications",
   "ui.NotificationsTab.turnComplete": "Turn completion notifications",
   "ui.NotificationsTab.turnCompleteHint": "Choose when to remind you after a model reply or task finishes",

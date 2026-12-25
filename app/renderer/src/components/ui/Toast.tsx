@@ -1,44 +1,31 @@
 import { ActivityMark } from "../ActivityMark";
 import { appText, useUiLocale } from "../../lib/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { createToastQueue } from "./toast-queue";
 
-/**
- * 全局轻提示（替换 window.alert）。
- * 模块级调用：toast("消息") —— 顶部居中浮出，2.5s 自动消失。
- */
-
-interface ToastState {
-  id: number;
-  message: string;
-  mark?: "branch";
-}
-
-let listenerRef: ((t: ToastState | null) => void) | null = null;
-let seq = 0;
-let timer: ReturnType<typeof setTimeout> | null = null;
+const queue = createToastQueue();
 
 export function toast(message: string, mark?: "branch"): void {
-  if (timer) { clearTimeout(timer); timer = null; }
-  listenerRef?.({ id: ++seq, message, mark });
-  timer = setTimeout(() => listenerRef?.(null), 2500);
+  queue.enqueue(message, "notice", mark);
 }
 
-/** 挂载点：放在 App 根部（toast 层，高于确认框与弹窗） */
+/** Use only for an actual failed operation. Keep actionable failures at their source as well. */
+export function toastError(message: string): void {
+  queue.enqueue(message, "error");
+}
+
 export function ToastHost(): JSX.Element | null {
   useUiLocale();
-  const [t, setToastLocal] = useState<ToastState | null>(null);
+  const t = useSyncExternalStore(queue.subscribe, queue.snapshot, queue.snapshot);
   useEffect(() => {
-    listenerRef = (v) => setToastLocal(v);
-    return () => { listenerRef = null; if (timer) clearTimeout(timer); };
-  }, []);
+    if (!t) return;
+    const timer = setTimeout(() => queue.finish(t.id), t.tone === "error" ? 6500 : 2500);
+    return () => clearTimeout(timer);
+  }, [t]);
   if (!t) return null;
-
   return (
-    <div
-      key={t.id}
-      role="status"
-      className="md-toast fixed top-4 left-1/2 -translate-x-1/2 z-toast pointer-events-none motion-toast-in"
-    >
+    <div key={t.id} role={t.tone === "error" ? "alert" : "status"} aria-atomic="true"
+      className={`md-toast fixed top-4 left-1/2 -translate-x-1/2 z-toast pointer-events-none motion-toast-in${t.tone === "error" ? " is-danger" : ""}`}>
       {t.mark ? <span className="flex items-center gap-2"><ActivityMark size={20} action={t.mark} />{appText(t.message)}</span> : appText(t.message)}
     </div>
   );

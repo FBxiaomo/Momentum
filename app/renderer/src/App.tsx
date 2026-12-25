@@ -15,7 +15,7 @@ import { PairRequestModal } from "./components/device/PairRequestModal";
 import { ConfirmHost } from "./components/ui/ConfirmDialog";
 import {CloseToTrayPrompt} from "./components/CloseToTrayPrompt";
 import { MobilePairRequestModal } from "./components/device/MobilePairRequestModal";
-import { ToastHost, toast } from "./components/ui/Toast";
+import { ToastHost, toast, toastError } from "./components/ui/Toast";
 import { SplashOverlay } from "./components/SplashOverlay";
 import { PiExtensionPromptHost } from "./components/settings/PiExtensionPromptHost";
 import { NotificationHost } from "./components/NotificationHost";
@@ -31,7 +31,7 @@ export function App(): JSX.Element {
     // 初始化阶段的扩展失败（加载/注册）每个会话都会重报一次，属于后台状态：只进「设置 → 插件 → 扩展」
     // 的红字，不在聊天里弹（MCP 提醒同一口径）。运行期钩子的失败仍然照弹。
     if (!shouldToastExtensionError(error.event)) return;
-    toast(uiText("ui.App.piExtensionError", { v0: error.event, v1: appMessage(error.error) }));
+    toastError(uiText("ui.App.piExtensionError", { v0: error.event, v1: appMessage(error.error) }));
   }), []);
   useEffect(() => window.electronAPI.piExtension.onNotice((notice) => toast(notice.message)), []);
   const [setupComplete, setSetupComplete] = useState(
