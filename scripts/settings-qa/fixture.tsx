@@ -6,6 +6,7 @@ import { uiI18n } from "@/lib/i18n";
 import "@/index.css";
 import "@/labs-new-ui.css";
 import "@/context-meter.css";
+import "@/fluid-frost.css";
 import { ContextUsageIndicator } from "@/components/ContextUsageIndicator";
 import { LiveStatusText } from "@/components/LiveStatusText";
 const writes: string[] = [];

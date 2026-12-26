@@ -6,6 +6,12 @@ export function applyPerformanceTier(tier: PerformanceTier): void {
   document.documentElement.dataset.perfTier = tier;
 }
 
+export function applyLabsAppearance(enabled: boolean): void {
+  if (typeof document === "undefined") return;
+  if (enabled) document.documentElement.dataset.labsFluidFrost = "true";
+  else delete document.documentElement.dataset.labsFluidFrost;
+}
+
 function getInitialPerformanceProfile(): PerformanceProfile {
   const fromPreload = typeof window !== "undefined" ? window.electronAPI?.performanceProfile : undefined;
   if (fromPreload) return fromPreload;
@@ -120,7 +126,7 @@ interface SettingsState {
   performanceProfile: PerformanceProfile;
   /** 界面字号缩放系数(0.9~1.3,默认 1):统一控制 UI 骨架(文件列表/侧边栏/状态栏/设置页/会话列表等)文字 */
   uiFontScale: number;
-  /** 保留的实验室偏好：新版页面已正式启用，此值仅供未来实验使用。 */
+  /** 实验室「新版页面」控制流光磨砂，关闭时使用正式界面。 */
   labsNewUi: boolean;
   /** 实验室：Mlin 岁时彩蛋 */
   labsSeasonalMoments: SeasonalMomentsSettings;
@@ -177,6 +183,7 @@ interface SettingsState {
 
 /** 岁时彩蛋本地写入版本号：防止并发或滞后的 loadFromElectron 旧快照覆盖用户刚做的切换。 */
 let seasonalWriteSeq = 0;
+let labsWriteSeq = 0;
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   uiLanguage: "system",
@@ -275,9 +282,19 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     });
   },
   setLabsNewUi: (enabled) => {
+    const previous = get().labsNewUi;
+    const seq = ++labsWriteSeq;
     set({ labsNewUi: enabled });
+    applyLabsAppearance(enabled);
 
-    window.electronAPI?.settings?.set?.("labsNewUi", enabled);
+    void window.electronAPI?.settings?.set?.("labsNewUi", enabled)?.catch((error: unknown) => {
+      if (labsWriteSeq !== seq) return;
+      ++labsWriteSeq;
+      set({ labsNewUi: previous });
+      applyLabsAppearance(previous);
+      toastError(uiText("ui.settings-store.couldNotSaveLabsAppearance", { v0: appMessage(error instanceof Error ? error.message : String(error)) }));
+      void get().loadFromElectron();
+    });
   },
   setLabsSeasonalMoments: async (next) => {
     const previous = get().labsSeasonalMoments;
@@ -332,7 +349,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     try {
       if (window.electronAPI?.settings?.get) {
         const writeSeqBeforeLoad = seasonalWriteSeq;
+        const labsSeqBeforeLoad = labsWriteSeq;
         const settings = await window.electronAPI.settings.get();
+        const nextLabsAppearance = labsSeqBeforeLoad === labsWriteSeq
+          ? settings.labsNewUi === true : get().labsNewUi;
         const providers = (settings.apiProviders as ApiProvidersData | undefined) ?? null;
         const nextSeasonal =
           seasonalWriteSeq === writeSeqBeforeLoad
@@ -357,7 +377,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
             applyPerformanceTier(profile.tier);
             return { performanceMode: perfMode, performanceProfile: profile };
           })(),
-          labsNewUi: settings.labsNewUi === true,
+          labsNewUi: nextLabsAppearance,
           labsSeasonalMoments: nextSeasonal,
           notificationTurnComplete: readNotificationTurnMode(settings.notificationTurnComplete),
           notificationPermission: settings.notificationPermission ?? true,
@@ -385,6 +405,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         }
         // 启动时应用字号 CSS 变量——否则设置只在拖动滑杆时生效,重启后回落默认值
         const chatScale = settings.chatFontScale ?? LEGACY_CHAT_FONT_SCALE[settings.chatFontLevel ?? 3] ?? 1;
+        applyLabsAppearance(nextLabsAppearance);
         applyChatScale(chatScale);
         applyUiScale(settings.uiFontScale ?? 1);
         // 启动时应用宽度模式——否则设置只在切换时生效,重启后回落紧凑

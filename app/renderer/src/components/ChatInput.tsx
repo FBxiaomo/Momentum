@@ -249,6 +249,55 @@ function providerModelLabel(providerId: string | undefined, labels: Record<strin
   return provider ? `${name} (${providerDisplayName(provider)})` : name;
 }
 
+/** 仅在实验开启且完整性能模式下跟踪输入卡片内的局部反光。 */
+function useComposerLight(active: boolean) {
+  const card = useRef<HTMLDivElement>(null);
+  const enabled = useSettingsStore(s => s.labsNewUi && s.performanceProfile.tier === "full");
+  useEffect(() => {
+    const node = card.current;
+    if (!node || !enabled || !active) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let frame = 0, x = 0, y = 0;
+    const update = () => {
+      frame = 0;
+      const bounds = node.getBoundingClientRect();
+      node.style.setProperty("--frost-point", `${Math.round(x - bounds.left)}px ${Math.round(y - bounds.top)}px`);
+      if (!node.hasAttribute("data-frost-lit")) node.dataset.frostLit = "";
+    };
+    const track = (event: PointerEvent) => {
+      if (!event.isPrimary || reduced.matches) return;
+      x = event.clientX;
+      y = event.clientY;
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    const clear = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      delete node.dataset.frostLit;
+    };
+    const release = (event: PointerEvent) => { if (event.pointerType === "touch") clear(); };
+    node.addEventListener("pointermove", track);
+    node.addEventListener("pointerdown", track);
+    node.addEventListener("pointerleave", clear);
+    node.addEventListener("pointercancel", clear);
+    node.addEventListener("pointerup", release);
+    window.addEventListener("blur", clear);
+    reduced.addEventListener("change", clear);
+    return () => {
+      clear();
+      node.style.removeProperty("--frost-point");
+      node.removeEventListener("pointermove", track);
+      node.removeEventListener("pointerdown", track);
+      node.removeEventListener("pointerleave", clear);
+      node.removeEventListener("pointercancel", clear);
+      node.removeEventListener("pointerup", release);
+      window.removeEventListener("blur", clear);
+      reduced.removeEventListener("change", clear);
+    };
+  }, [active, enabled]);
+  return card;
+}
+
 export const ChatInput = memo(function ChatInput({
   projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, phase, waiting = false, hasMessages = false, attaches, setAttaches, onSend, restoreQueuedDraft, onStop, onContinue, onPaste,
   imgInputRef, docInputRef, onImgChange, onDocChange, onPreviewImage,
@@ -257,6 +306,7 @@ export const ChatInput = memo(function ChatInput({
   sessionId, onStatsClick, onDraftPresenceChange,
 }: ChatInputProps & { sessionId: string; onStatsClick: () => void }): JSX.Element {
   useUiLocale();
+  const cardRef = useComposerLight(active);
   const busy = phase === "running" || phase === "resuming";
   const [input, setInput, captureForSend] = useComposerDraft(draftKey, newConversationDraftKey);
   const hasDraft = input.length > 0;
@@ -414,7 +464,7 @@ export const ChatInput = memo(function ChatInput({
   }, [input, setInput, submit, inputHistory]);
 
   return (
-    <div className="input-card" data-turn-phase={phase}>
+    <div ref={cardRef} className="input-card" data-turn-phase={phase}>
       {/* 上半：输入框 */}
       <div className="input-top">
         {hasInlineAttaches && (

@@ -30,6 +30,8 @@ async function main() {
   await cdp("Page.enable"); await cdp("Runtime.enable"); await cdp("Page.navigate", {url});
   await wait('document.querySelectorAll(".settings-group").length===2 && !!window.settingsEvidence', "notification settings rendered");
   await js('document.documentElement.dataset.theme = "dark"');
+  // Measure popup geometry at the final dialog scale, not partway through its entrance.
+  await js('Promise.all(document.querySelector(".settings-panel-v3").getAnimations().map(a=>a.finished)).then(()=>true)');
   const s = '[role="switch"]';
   await js("document.querySelector("+JSON.stringify(s)+").click()");
   await wait('window.settingsEvidence.writes.includes("notificationPermission")', "permission switch persisted to in-memory backend");
@@ -41,18 +43,38 @@ async function main() {
   await js('Array.from(document.querySelectorAll(".settings-nav-button")).find(x=>x.textContent.includes("实验室")).click()');
   await wait('!!document.querySelector("button[aria-label=岁时彩蛋]")', "real settings navigation opened Labs");
   const newLook = 'button[aria-label=新版页面]';
-  const readOfficial = () => js("JSON.stringify({panel:getComputedStyle(document.querySelector('.settings-panel-v3')).borderRadius,accent:getComputedStyle(document.documentElement).getPropertyValue('--labs-radius-panel').trim(),layers:document.querySelectorAll('#appearance-probe .ctx-stack-sheet').length,status:getComputedStyle(document.querySelector('#appearance-probe .chat-live-status')).display,gate:document.documentElement.dataset.labsNewUi??null})");
+  const readOfficial = () => js("JSON.stringify({panel:getComputedStyle(document.querySelector('.settings-panel-v3')).borderRadius,accent:getComputedStyle(document.documentElement).getPropertyValue('--labs-radius-panel').trim(),layers:document.querySelectorAll('#appearance-probe .ctx-stack-sheet').length,status:getComputedStyle(document.querySelector('#appearance-probe .chat-live-status')).display,gate:document.documentElement.dataset.labsFluidFrost??null,background:getComputedStyle(document.querySelector('.settings-panel-v3')).backgroundImage})");
   await wait('!!document.querySelector("#appearance-probe .chat-live-status-layer") && document.querySelector("button[aria-label=新版页面]").getAttribute("aria-checked")==="false"', "retained preference starts off but official UI is present");
   const officialBefore = await readOfficial();
   const baseline = JSON.parse(officialBefore);
   if (baseline.layers !== 4 || baseline.status !== "inline-grid" || baseline.panel !== "16px" || baseline.accent !== "14px" || baseline.gate !== null) throw Error("Official appearance missing: "+officialBefore);
   await shoot("labs-new-ui-off");
   await js("document.querySelector("+JSON.stringify(newLook)+").click()");
-  await wait('window.settingsEvidence.storage.labsNewUi===true && document.querySelector("button[aria-label=新版页面]").getAttribute("aria-checked")==="true"', "retained preference persists but no longer gates appearance");
-  if (await readOfficial() !== officialBefore) throw Error("The retained switch altered production appearance");
+  await wait('window.settingsEvidence.storage.labsNewUi===true && document.querySelector("button[aria-label=新版页面]").getAttribute("aria-checked")==="true"', "Fluid Frost preference persists");
+  const experimental = JSON.parse(await readOfficial());
+  if (experimental.gate !== "true" || experimental.background === baseline.background ||
+      experimental.layers !== baseline.layers || experimental.panel !== "24px" || experimental.accent !== "24px" ||
+      experimental.status !== baseline.status) throw Error("Unexpected Fluid Frost appearance: " + JSON.stringify(experimental));
   await shoot("labs-new-ui-on");
+  await js('Array.from(document.querySelectorAll(".settings-nav-button")).find(x=>x.textContent.includes("通知")).click()');
+  await wait('document.querySelector(".em-select-trigger") && getComputedStyle(document.querySelector(".em-select-trigger")).borderRadius==="9999px"', "settings selector uses pill ends");
+  await js('document.querySelector(".em-select-trigger").click()');
+  await wait('document.querySelector(".md-select-options") && getComputedStyle(document.querySelector(".md-select-options")).borderRadius==="24px"', "the popup keeps rectangular corners");
+  await shoot("notifications-rounded");
+  await js('document.querySelector(".em-select-trigger").click()');
+  await js('Array.from(document.querySelectorAll(".settings-nav-button")).find(x=>x.textContent.includes("外观与阅读")).click()');
+  await wait('document.querySelector(".settings-segment-indicator") && getComputedStyle(document.querySelector(".settings-segment-indicator")).borderRadius==="9999px" && getComputedStyle(document.querySelector(".settings-segments")).borderRadius==="18px"', "appearance controls use rounded tracks and pill selection");
+  await shoot("appearance-rounded");
+  await cdp("Emulation.setDeviceMetricsOverride",{width:570,height:720,deviceScaleFactor:1,mobile:false});
+  await wait('getComputedStyle(document.querySelector(".settings-page-select")).borderRadius==="9999px" && document.querySelector(".settings-page-body").scrollWidth <= document.querySelector(".settings-page-body").clientWidth+1', "compact experimental settings fit with pill page selector");
+  await shoot("appearance-narrow");
+  await wait('document.querySelector(".settings-header h1").offsetHeight < 32 && document.querySelector(".settings-page-select").offsetHeight < 42', "narrow heading and selector stay on one line");
+  await cdp("Emulation.setDeviceMetricsOverride",{width:1280,height:920,deviceScaleFactor:1,mobile:false});
+  await js('Array.from(document.querySelectorAll(".settings-nav-button")).find(x=>x.textContent.includes("实验室")).click()');
+  await wait('!!document.querySelector("button[aria-label=新版页面]")', "return to Labs after checking radii");
   await js("document.querySelector("+JSON.stringify(newLook)+").click()");
-  await wait('window.settingsEvidence.storage.labsNewUi===false', "retained preference also persists off");
+  await wait('window.settingsEvidence.storage.labsNewUi===false && !document.documentElement.dataset.labsFluidFrost', "Fluid Frost persists off and removes its gate");
+  if (await readOfficial() !== officialBefore) throw Error("Official appearance did not restore exactly");
   await js('document.querySelector("button[aria-label=岁时彩蛋]").click()');
   await wait('window.settingsEvidence.writes.includes("labsSeasonalMoments") && !!document.querySelector(".settings-segments")', "enabling seasonal moments reveals controls and reaches settings adapter");
   await js('Array.from(document.querySelectorAll(".settings-segments")).at(0).querySelectorAll("button")[2].click()');

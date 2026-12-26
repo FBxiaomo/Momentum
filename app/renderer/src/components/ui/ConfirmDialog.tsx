@@ -83,7 +83,7 @@ export function ConfirmHost(): JSX.Element | null {
   return (
     <Modal tier="modal" overlayClassName="bg-black/40 backdrop-blur-sm" onClose={() => close(false)}>
       <div role="alertdialog" aria-modal="true" aria-labelledby={`${id}-title`} aria-describedby={`${id}-body`}
-        className="bg-[var(--modal-fill)] rounded-[var(--radius-lg)] p-5 max-w-md w-full shadow-2xl mx-4">
+        className="frost-dialog-surface bg-[var(--modal-fill)] rounded-[var(--radius-lg)] p-5 max-w-md w-full shadow-2xl mx-4">
         <h2 id={`${id}-title`} className="text-sm font-medium text-text-primary mb-1.5">{appText(pending.title)}</h2>
         <p id={`${id}-body`} className="text-xs text-text-secondary mb-4 leading-relaxed whitespace-pre-line break-words">{appText(pending.message)}</p>
         <div className="flex gap-2 justify-end">

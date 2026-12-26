@@ -47,7 +47,7 @@ import { WorkAnswers, WorkView } from "./chat-work-context";
 import { legacyWorkFinals, workAskResults, workSteps } from "./work-chat-presentation";
 import { activeWorkHumanActions, workTurnStatus } from "./work-display-policy";
 import { StatusBar } from "./StatusBar";
-import { MomentumBrandGlow } from "./MomentumBrandGlow";
+import { WelcomeStage } from "./light-field/WelcomeStage";
 import { TypewriterGreeting } from "./ui/TypewriterGreeting";
 import { useDelegationStore } from "../stores/delegation-store";
 import { classifyApiError, type ErrorTone } from "../../../shared/api-errors";
@@ -636,14 +636,12 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const pendingThinkingLevelRef = useRef<string | null>(null);
   // 手动切换时所在的会话 id:null = 会话创建前的选择(属"即将创建的新会话",不被新会话重置覆盖)
   const manualThinkingSidRef = useRef<string | null>(null);
-  const [leavingStartCard, setLeavingStartCard] = useState(false);
   // 首条消息发送:输入卡片从居中平滑下移到底部(FLIP + WAAPI)。
   // Measure the input card itself: the draft-only mode row disappears in this layout change.
   const beforeInputTop = useRef<number | null>(null);
   const startCardLeave = useCallback(() => {
     const card = inputWrapRef.current?.querySelector<HTMLElement>(".input-card");
     if (card) beforeInputTop.current = card.getBoundingClientRect().top;
-    setLeavingStartCard(false); // 布局切换:容器回底部(shrink-0),消息列表出现
   }, []);
 
   // FLIP 反位移在 useLayoutEffect 设置(DOM 更新后、浏览器绘制前同步执行):
@@ -3667,6 +3665,10 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
         className="chat-messages relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
         style={{ fontSize: "var(--text-body)", paddingBottom: CHAT_DOCK_FADE_PX }}
       >
+        {!isMlinChat && <WelcomeStage
+          visible={!hasMessages && !sessionLoading && !historyFailed && !pendingAsk && !liveProcess && !busy}
+          sent={messages[0]?.role === "user"} active={active} session={sid} text={emptyGreeting} inset={CHAT_DOCK_FADE_PX}
+        />}
         {!hasMessages ? (
           // 空态:无消息时居中展示品牌炫光标志（类似参考图，对话框沉在底部）
           sessionLoading ? (
@@ -3683,14 +3685,11 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
                 {uiText("ui.ChatPanel.retry")}
               </button>
             </div>
-          ) : !leavingStartCard && !pendingAsk && !liveProcess && (isMlinChat || !busy) ? (
+          ) : isMlinChat && !pendingAsk && !liveProcess ? (
             <div className="chat-empty-brand-stage" style={{ paddingBottom: CHAT_DOCK_FADE_PX }}>
-              {!isMlinChat && <MomentumBrandGlow size={88} />}
-              <TypewriterGreeting text={isMlinChat ? uiText("mlin.cat.greeting", { v0: mlinName }) : emptyGreeting} />
+              <TypewriterGreeting text={uiText("mlin.cat.greeting", { v0: mlinName })} />
             </div>
-          ) : (
-            <div />
-          )
+          ) : null
         ) : (
           <div ref={contentRef} className="chat-message-content">
             {/* 虚拟化消息列表：absolute 定位 + translateY，测量高度撑起滚动空间 */}

@@ -1,0 +1,194 @@
+@property --frost-light { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
+/* 流光磨砂。底色沿用主题，只有浮起的控件和品牌笔画受光。 */
+html:root[data-labs-fluid-frost="true"] {
+  --frost-violet: var(--md-brand-light);
+  --frost-rose: #df5a74;
+  --frost-panel: linear-gradient(150deg, #fdfdfe, #f3f3f5);
+  --frost-nav: #eeeff1;
+  --frost-group: #ffffffb8;
+  --frost-selected: linear-gradient(155deg, white, #ffffffa8);
+  --frost-face: linear-gradient(155deg, #ffffffef, #fafafbd9);
+  --frost-edge: inset 0 1px 1px #fff, inset 0 -1px 2px #fff9;
+  --frost-depth: 0 8px 24px -12px #27233b29, 0 2px 5px #27233b05;
+  --frost-rim: #fff;
+  --frost-tint: 9%;
+}
+html:root[data-labs-fluid-frost="true"][data-theme="dark"] {
+  --frost-violet: var(--md-brand-dark);
+  --frost-rose: #f472b6;
+  --frost-panel: linear-gradient(155deg, #1b1b1c, #19191a);
+  --frost-nav: #161617;
+  --frost-group: #222223;
+  --frost-selected: linear-gradient(150deg, #2b2a2e, #27262a);
+  --frost-face: linear-gradient(155deg, #222224fa, #1d1d1ff5);
+  --frost-edge: inset 0 1px 1px #ffffff0c, inset 0 -1px 1px #0002;
+  --frost-depth: 0 8px 25px -12px #0005;
+  --frost-rim: #ffffff13;
+  --frost-tint: 5%;
+}
+
+html:root[data-labs-fluid-frost="true"] {
+  /* 沿用公共组件变量。菜单留白 6px，外框与选项同心。 */
+  --radius-lg: 14px;
+  --labs-radius-panel: 24px;
+  --labs-radius-overlay: var(--labs-radius-panel);
+  --frost-radius-card: 20px;
+  --md-radius-menu: var(--labs-radius-overlay);
+  --md-radius-item: 18px;
+  --md-radius-tip: 12px;
+
+  /* 单行选择、搜索和导航使用完整的半圆端头。 */
+  & :is(
+    .em-select-trigger, .inp-sel, button[aria-haspopup="listbox"], [role="combobox"], select:not([multiple],[size]),
+    .model-thinking-trigger, .permission-mode-trigger, .composer-mode-trigger, .ws-trigger,
+    input.input, input.em-input, input[type="search"], .sb-search-input, .sq-search, .ws-search, .provider-search,
+    .dock-search, .gh-scope-input, .qh-rail-search, .sm-preview-search,
+    .pt-project-row, .pt-session-item, .sb-action, .sb-project-switch, .sb-tab, .mlin-launcher,
+    .settings-nav-button, .settings-nav-indicator, .settings-action, .frost-dialog-surface button, .gh-scope-toggle,
+    .gh-scope-panel button, .gm-button, .gm-quiet, .gm-primary, .gc-actions button,
+    .creation-target-options button, .md-select-options .md-menu-item
+  ) { border-radius: var(--radius-full); }
+  & .settings-nav-indicator::before { left: 5px; }
+
+  /* 可换行的分段控件在两行时仍保留矩形轮廓。 */
+  & .settings-segments { border-radius: var(--md-radius-item); }
+  & :is(.chat-view-switch, .creation-device-switch, .sq-switch, .activity-center-tabs),
+  & :is(.settings-segments, .creation-device-switch, .sq-switch, .activity-center-tabs) > button,
+  & :is(.settings-segment-indicator, .selection-indicator, .chat-view-option > span) {
+    border-radius: var(--radius-full);
+  }
+
+  /* 大面板和浮层与输入框同弧度。内层卡片略小，避免压到内容。 */
+  & .workspace-surface { border-top-left-radius: var(--labs-radius-panel); }
+  & :is(.sq-compose, .message-edit-surface, .creation-preview-panel, .creation-scene-panel) {
+    border-radius: var(--labs-radius-panel);
+  }
+  & :is(
+    .motion-card-in, div[class~="bg-[var(--modal-fill)]"].shadow-2xl, .frost-dialog-surface, .provider-dialog, .sq-dialog, .gh-dialog, .gc-dialog, .gm-panel,
+    .creation-scene-dialog, .sm-picker-dialog, .sm-preview-dialog, .pt-hover-card,
+    .md-menu, .md-floating, .composer-popover, .md-select-options, .sb-dropdown, .sb-menu
+  ) { border-radius: var(--labs-radius-overlay); }
+  & :is(
+    .settings-group-body, .settings-page-body figure, .settings-reading-example, .mobile-connection-guide,
+    .environment-summary, .environment-list, .environment-notice, .provider-card, .provider-policy, .ps-budget-card, .ps-danger-card,
+    .ps-folder-card, .ps-list-card, .creation-style-option, .sm-picker-card, .sm-picker-auto-card,
+    .sl-card, .sl-task, .squad-file-card, .gm-card, .gm-guide article, .gm-editor, .gm-final,
+    .qh-preview-card, .dock-delivery, .dock-console, .md-toast, textarea.em-input
+  ) { border-radius: var(--frost-radius-card); }
+  & :is(.msg-bubble-user, .sq-message > .sq-text) { border-radius: var(--frost-radius-card) var(--frost-radius-card) 8px var(--frost-radius-card); }
+
+  /* 灵感光场仅绘制在新对话舞台内，底部露出原有的输入区底色。 */
+  & .chat-empty-brand-stage:has(.inspiration-field) {
+    isolation: isolate;
+    overflow: clip;
+    gap: clamp(35px, 8vh, 68px);
+    & .inspiration-field {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: -1;
+      mask-image: linear-gradient(to bottom, black 75%, transparent);
+    }
+    & .inspiration-field:not([data-field]) { visibility: hidden; }
+    & .field-logo { flex: none; }
+    & .chat-empty-greeting {
+      font-size: clamp(20px, 1.8vw, 24px);
+      font-weight: 600;
+      opacity: 1;
+      @media (forced-colors: none) {
+        color: var(--field-ink, var(--color-text-primary));
+        text-shadow: 0 1px 4px var(--field-shadow, transparent);
+        & > span:first-child {
+          background: linear-gradient(currentColor, color-mix(in srgb, currentColor 83%, transparent) 45%, currentColor);
+          background-clip: text;
+          -webkit-text-fill-color: transparent;
+          box-decoration-break: clone;
+        }
+      }
+    }
+  }
+  /* 反光仅覆盖输入卡片底板，保留工具栏原有布局。 */
+  & .input-card {
+    isolation: isolate;
+    background: none;
+    box-shadow: var(--frost-depth);
+    --frost-reflection: var(--frost-rim);
+    &:focus-within {
+      --frost-reflection: color-mix(in srgb, var(--frost-violet) 42%, var(--frost-rim));
+    }
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      border-radius: inherit;
+      background:
+        radial-gradient(ellipse 115px 70px at var(--frost-point, 50% 50%), color-mix(in srgb, var(--frost-violet) var(--frost-light), transparent), transparent),
+        radial-gradient(ellipse 190px 86px at 0 0, color-mix(in srgb, var(--frost-violet) var(--frost-tint), transparent), transparent),
+        radial-gradient(ellipse 140px 84px at 100% 100%, color-mix(in srgb, var(--frost-rose) var(--frost-tint), transparent), transparent),
+        var(--frost-face);
+      box-shadow: inset 0 1px 1px var(--frost-reflection), inset 0 0 0 .5px var(--frost-rim);
+    }
+    & :is(.chat-input-placeholder, .inp-icon-btn:not(:disabled):not(:hover)) {
+      color: color-mix(in srgb, var(--color-text-primary) 30%, var(--color-text-muted));
+    }
+  }
+  & .sidebar { background: var(--color-sidebar); }
+  & .settings-navigation { background: var(--frost-nav); }
+  @media (max-width: 660px) {
+    & .settings-header h1 { flex: none; }
+    & .settings-page-select {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: auto;
+      flex: 1;
+      padding-inline: 14px;
+      white-space: nowrap;
+    }
+  }
+  & :is(.pt-session-item.active, .sb-action[aria-current="page"], .mlin-launcher[data-active="true"], .settings-nav-indicator) {
+    background: var(--frost-selected);
+    box-shadow: var(--frost-edge);
+  }
+  & .pt-project-row.is-current { background: color-mix(in srgb, var(--color-sidebar-active) 45%, transparent); }
+  & :is(.pt-session-item, .pt-project-row, .sb-action):hover { background-color: var(--color-surface-hover); }
+  & :is(.settings-panel-v3, .modal-card, .frost-dialog-surface) {
+    background: var(--frost-panel);
+    box-shadow: var(--frost-edge), var(--shadow-menu);
+  }
+  & .settings-group-body {
+    border-color: transparent;
+    background: var(--frost-group);
+    box-shadow: var(--frost-edge);
+  }
+  & [data-modal-overlay] { backdrop-filter: none; }
+  & :is(.md-menu, .md-floating, .composer-popover, .md-select-options) {
+    background: var(--frost-panel);
+    box-shadow: var(--frost-edge), var(--md-menu-shadow);
+    backdrop-filter: none;
+  }
+  & .md-menu-item:not(:disabled, .is-danger):is([aria-checked="true"], [aria-selected="true"], [aria-pressed="true"]) {
+    background: var(--frost-selected);
+    box-shadow: var(--frost-edge);
+  }
+  & .chat-live-status-layer { filter: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:root[data-labs-fluid-frost="true"][data-perf-tier="full"] {
+    & :is(.md-menu, .md-floating, .composer-popover, .md-select-options) {
+      background: var(--frost-face);
+      backdrop-filter: blur(24px) saturate(120%);
+    }
+    & .input-card::before {
+      transition: --frost-light var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+    }
+    & .input-card[data-frost-lit]::before { --frost-light: var(--frost-tint); }
+    & .input-card[data-frost-lit]:active::before { --frost-light: calc(var(--frost-tint) * 1.8); }
+  }
+}
+@media (max-height: 540px) {
+  html:root[data-labs-fluid-frost="true"] .chat-empty-brand-stage:has(.inspiration-field) { gap: 6px; }
+}

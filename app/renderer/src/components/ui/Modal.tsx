@@ -232,6 +232,7 @@ export function Modal({
   return createPortal(
     <div
       ref={rootRef}
+      data-modal-overlay=""
       className={`no-drag fixed inset-0 flex items-center justify-center ${TIER_CLASS[tier]} ${overlayClassName}`}
       onMouseDown={
         overlayClose === "press-release" || overlayClose === "mousedown" || overlayClose === "click"

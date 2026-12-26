@@ -1,4 +1,6 @@
 import { useId } from "react";
+import { useSettingsStore } from "../stores/settings-store";
+import { LightField } from "./light-field/LightField";
 
 // Momentum「B · 切隙」品牌标志几何轮廓（60×60 viewBox，与 MomentumMark 同源）
 const SHOULDER_POINTS = "3,51 12,11 22,11 32,29 26,37 17,24 11,51";
@@ -8,6 +10,8 @@ const FOOT_POINTS = "44,37 52,33 48,51 40,51";
 export interface MomentumBrandGlowProps {
   /** 图标主尺寸（px） */
   size?: number;
+  session?: string;
+  active?: boolean;
   className?: string;
 }
 
@@ -17,12 +21,15 @@ export interface MomentumBrandGlowProps {
  * - 克制的同相移动微光：一道柔和主光源沿闭合轨道缓慢巡游，同步带动周围低饱和环境薄雾泛光，
  *   避免过曝霓虹感，保持静谧高级的呼吸与流动感。
  */
-export function MomentumBrandGlow({ size = 88, className }: MomentumBrandGlowProps): JSX.Element {
+export function MomentumBrandGlow({ size = 88, className, session, active = true }: MomentumBrandGlowProps): JSX.Element {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "") || "0";
   const brandGradId = `mom-brand-grad-${uid}`;
   const bloomGradId = `mom-bloom-grad-${uid}`;
   const lightSoftId = `mom-light-soft-${uid}`;
+  const frost = useSettingsStore(state => state.labsNewUi);
   const shapeMaskId = `mom-brand-mask-${uid}`;
+
+  if (frost) return <LightField size={size} session={session ?? uid} active={active} />;
 
   return (
     <div
