@@ -38,7 +38,13 @@ jobs:
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           df -h "$HOME"
-          avdmanager create avd --name momentum --package "system-images;android-35;google_apis;x86_64" <<< no
+          export ANDROID_USER_HOME="$RUNNER_TEMP/emu-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --name momentum --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/momentum.avd"
+          test -s "$ANDROID_AVD_HOME/momentum.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx momentum
           adb start-server
           "$ANDROID_HOME/emulator/emulator" -avd momentum -port 5554 -accel on -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 </dev/null &
           pid=$!
