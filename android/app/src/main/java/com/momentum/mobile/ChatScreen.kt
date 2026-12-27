@@ -141,7 +141,7 @@ private fun ExampleReply() {
 fun ChatScreen(
     title: String, messages: List<String>, draft: String, onDraft: (String) -> Unit,
     options: ChatOptions, onOptions: (ChatOptions) -> Unit,
-    onSend: () -> Unit, onBack: () -> Unit
+    onSend: () -> Unit, onBack: () -> Unit, onProjects: () -> Unit
 ) {
     val state = rememberLazyListState()
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -209,7 +209,7 @@ fun ChatScreen(
     }
     val showControls = WindowInsets.isImeVisible || picker != null
     Column(Modifier.fillMaxSize()) {
-        PageHeader(title, onBack)
+        PageHeader(title, onBack, onProjects)
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), state = state,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),

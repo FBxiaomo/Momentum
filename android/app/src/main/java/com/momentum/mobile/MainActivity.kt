@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -100,50 +99,56 @@ private fun Workspace(workspace: WorkspaceState) {
     var conversation by rememberSaveable { mutableStateOf<String?>(null) }
     var homeDraft by rememberSaveable { mutableStateOf("") }
     val active = conversation
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val openDrawer = {
+        focus.clearFocus()
+        choosing = true
+    }
     BackHandler(enabled = active != null || choosing || tab != Tab.Projects) {
         when {
-            active != null -> conversation = null
             choosing -> choosing = false
+            active != null -> conversation = null
             else -> tab = Tab.Projects
         }
     }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-        if (active != null) {
-            key(active) {
-                ChatScreen(
-                    title = active, messages = workspace.messages(active),
-                    options = workspace.options(active), onOptions = { workspace.configure(active, it) },
-                    draft = workspace.draft(active), onDraft = { workspace.edit(active, it) },
-                    onSend = { workspace.send(active) },
-                    onBack = { conversation = null }
-                )
+    ProjectDrawer(choosing, active, onClose = { choosing = false },
+        onHome = { conversation = null; tab = Tab.Projects; choosing = false },
+        onProfile = { conversation = null; tab = Tab.Profile; choosing = false },
+        onProject = { name ->
+            if (active == null && homeDraft.isNotBlank() && name != "Mlin") {
+                workspace.addTask(name, homeDraft)
+                homeDraft = ""
             }
-            return@Column
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (tab) {
-                Tab.Projects -> if (choosing) {
-                    Projects(onBack = { choosing = false }) { name ->
-                        if (homeDraft.isNotBlank()) {
-                            workspace.addTask(name, homeDraft)
-                            homeDraft = ""
-                        }
-                        conversation = name
-                        choosing = false
+            conversation = name
+            choosing = false
+        }) {
+        Column(Modifier.fillMaxSize()) {
+            if (active != null) {
+                key(active) {
+                    ChatScreen(
+                        title = active, messages = workspace.messages(active),
+                        options = workspace.options(active), onOptions = { workspace.configure(active, it) },
+                        draft = workspace.draft(active), onDraft = { workspace.edit(active, it) },
+                        onSend = { workspace.send(active) },
+                        onBack = { conversation = null }, onProjects = openDrawer
+                    )
+                }
+                return@Column
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (tab) {
+                    Tab.Projects -> Home(homeDraft, { homeDraft = it }, openDrawer, { tab = Tab.Profile })
+                    Tab.Mlin -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(58.dp))
+                        Text("Mlin", fontSize = 24.sp, fontWeight = FontWeight.Medium)
+                        TextButton(onClick = { conversation = "Mlin" }) { Text("打开示例对话") }
                     }
-                } else {
-                    Home(homeDraft, { homeDraft = it }, { choosing = true }, { tab = Tab.Profile })
+                    Tab.Profile -> Profile { tab = Tab.Mlin }
                 }
-                Tab.Mlin -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center) {
-                    Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(58.dp))
-                    Text("Mlin", fontSize = 24.sp, fontWeight = FontWeight.Medium)
-                    TextButton(onClick = { conversation = "Mlin" }) { Text("打开示例对话") }
-                }
-                Tab.Profile -> Profile { tab = Tab.Mlin }
             }
+            if (!WindowInsets.isImeVisible) Navigation(tab) { tab = it }
         }
-        if (!WindowInsets.isImeVisible) Navigation(tab) { tab = it }
     }
 }
 
@@ -204,27 +209,13 @@ private fun Home(draft: String, onDraft: (String) -> Unit, projects: () -> Unit,
 }
 
 @Composable
-fun PageHeader(title: String, onBack: () -> Unit) {
+fun PageHeader(title: String, onBack: () -> Unit, onProjects: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
         Text(title, fontWeight = FontWeight.Medium, fontSize = 17.sp, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 14.dp))
-    }
-}
-
-@Composable
-private fun Projects(onBack: () -> Unit, onOpen: (String) -> Unit) {
-    Column {
-        PageHeader("选择项目", onBack)
-        Text("示例工作区", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        listOf("Momentum", "Motide", "数码图鉴").forEach { project ->
-            Surface(onClick = { onOpen(project) }, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(18.dp)) {
-                ListItem(headlineContent = { Text(project) }, leadingContent = { Icon(Icons.Rounded.Folder, null) },
-                    trailingContent = { Icon(Icons.AutoMirrored.Rounded.ArrowForward, null) })
-            }
-        }
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        IconButton(onClick = onProjects) { Icon(Icons.Rounded.Menu, "浏览项目") }
     }
 }
 

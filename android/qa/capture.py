@@ -91,10 +91,17 @@ try:
     tap("项目")
     tap("浏览项目")
     find("示例工作区")
+    edge = find("关闭项目侧栏")
+    assert .74 < edge[0] / edge[2] < .9, edge
     capture("04-projects")
     shell("input", "keyevent", "BACK")
     initial = open_chat()
     capture("05-chat")
+    tap("浏览项目")
+    find("选择项目")
+    capture("05a-project-drawer")
+    tap("关闭项目侧栏")
+    assert find("android.widget.EditText") == initial
     tap("android.widget.EditText")
     shell("input", "text", "Momentum")
     raised = find("android.widget.EditText")
@@ -125,6 +132,14 @@ try:
     time.sleep(.7)
     assert abs(find("android.widget.EditText")[3] - initial[3]) < 12
     assert not any(n.get("content-desc") == "选择模型" for n in tree().iter("node"))
+    tap("浏览项目")
+    tap("搜索项目")
+    tap("android.widget.EditText")
+    shell("input", "text", "moti")
+    find("Motide")
+    tap("结束搜索")
+    tap("Momentum")
+    assert draft_text() == "Momentum"
     tap("android.widget.EditText")
     find("GPT-5")
     for _ in range(5):
@@ -158,6 +173,12 @@ try:
     start("720x1520", 320, "yes")
     open_chat()
     capture("09-dark-compact")
+    message = find("帮我梳理一下手机聊天页的改进方案。")
+    tap("浏览项目")
+    edge = find("关闭项目侧栏")
+    capture("09a-dark-drawer")
+    shell("input", "swipe", edge[0] + 20, 640, 50, 640, 320)
+    assert find("帮我梳理一下手机聊天页的改进方案。") == message
     tap("android.widget.EditText")
     shell("input", "text", "Momentum")
     find("会话权限，标准")
