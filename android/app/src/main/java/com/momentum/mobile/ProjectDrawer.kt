@@ -41,6 +41,7 @@ fun ProjectDrawer(
             spring(dampingRatio = .9f, stiffness = 620f), label = "项目侧栏")
         val progress = slide.coerceIn(0f, 1f)
         val x = width * progress
+        val visiblePage = maxWidth - x
         val swipe = Modifier.draggable(
             state = rememberDraggableState { delta ->
                 drag = ((drag ?: progress) + delta / pixels.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -99,7 +100,7 @@ fun ProjectDrawer(
                 shadowElevation = 12.dp * progress, color = colors.background) {
                 Box(Modifier.fillMaxSize().then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) { content() }
                 if (open || progress > 0f) {
-                    Box(Modifier.fillMaxHeight().width(maxWidth - x).background(Color.Black.copy(alpha = .36f * progress))
+                    Box(Modifier.fillMaxHeight().width(visiblePage).background(Color.Black.copy(alpha = .36f * progress))
                         .semantics { contentDescription = "关闭项目侧栏" }
                         .clickable { focus.clearFocus(); onClose() }.then(swipe))
                 }
