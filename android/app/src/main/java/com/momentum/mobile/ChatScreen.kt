@@ -39,7 +39,7 @@ fun Composer(
     onAction: () -> Unit, onProjects: (() -> Unit)? = null,
     onExpand: (() -> Unit)? = null, editorFocus: FocusRequester? = null,
     selection: TextRange = TextRange(value.length), onSelection: (TextRange) -> Unit = {},
-    controls: (@Composable () -> Unit)? = null
+    controls: (@Composable ColumnScope.() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     var editing by remember { mutableStateOf(TextFieldValue(value, selection)) }
@@ -77,7 +77,7 @@ fun Composer(
                     Icon(Icons.Rounded.ArrowUpward, actionLabel)
                 }
             }
-            controls?.invoke()
+            controls?.invoke(this)
         }
     }
 }
