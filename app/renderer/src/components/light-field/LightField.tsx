@@ -13,6 +13,18 @@ export function LightField({ size, session, active }: { size: number; session: s
     if (!active) return;
     const preset = fieldForSession(session);
     const root = document.documentElement;
+    // Project the actual edge pixels into the shell. A tiny, smoothly upscaled
+    // texture diffuses the light without a second shader or a full-window blur.
+    const shell = preset.id === 'marble' ? stage.closest<HTMLElement>('.shell-v3') : null;
+    const spill = shell ? document.createElement('canvas') : null;
+    const light = spill?.getContext('2d');
+    if (spill && light) {
+      spill.className = 'field-spill';
+      spill.setAttribute('aria-hidden', 'true');
+      spill.width = 64;
+      spill.height = 40;
+    }
+    let edgeX = 0, edgeY = 0, fieldHeight = 0, lastSpill = -Infinity;
     const worker = new FieldWorker();
     const ctx = art.getContext('2d', { alpha: false })!;
     let scene: Scene | undefined;
@@ -38,6 +50,13 @@ export function LightField({ size, session, active }: { size: number; session: s
       moving = root.dataset.perfTier !== 'lite';
       const r = stage.getBoundingClientRect(), b = logo.getBoundingClientRect();
       if (!r.width || !r.height) return;
+      if (shell && spill) {
+        const bounds = shell.getBoundingClientRect();
+        edgeX = Math.round((r.left - bounds.left) * spill.width / bounds.width);
+        edgeY = Math.round((r.top - bounds.top) * spill.height / bounds.height);
+        fieldHeight = Math.round(r.height * spill.height / bounds.height);
+        lastSpill = -Infinity;
+      }
       const scale = Math.min(1, 760/Math.max(r.width,r.height), 560/Math.min(r.width,r.height));
       const width = Math.max(4, Math.round(r.width*scale)), height = Math.max(4, Math.round(r.height*scale));
       const asset = b.width * (innerHeight <= 540 ? 4.6 : 6.56);
@@ -65,6 +84,16 @@ export function LightField({ size, session, active }: { size: number; session: s
         ctx.drawImage(image, 0, 0);
         image.close();
       }
+      if (shell && spill && light && scene.theme === 'light' && edgeX > 0 && performance.now() - lastSpill >= 125) {
+        lastSpill = performance.now();
+        // Overlap the hidden area by a few texels so interpolation at the
+        // rounded corner never samples a transparent pixel.
+        light.clearRect(0, 0, spill.width, spill.height);
+        light.drawImage(art, 0, 0, art.width * .12, art.height, 0, edgeY, edgeX + 3, fieldHeight);
+        light.drawImage(art, 0, 0, art.width, art.height * .08, edgeX, 0, spill.width - edgeX, edgeY + 3);
+        light.drawImage(art, 0, 0, art.width * .06, art.height * .06, 0, 0, edgeX, edgeY);
+        if (!spill.isConnected) shell.append(spill);
+      }
       darkInk = luminance > (darkInk === undefined ? .178 : darkInk ? .162 : .194);
       stage.style.setProperty('--field-ink', darkInk ? '#141418' : '#faf7fb');
       stage.style.setProperty('--field-shadow', luminance > .32 || luminance < .08 ? 'transparent' : darkInk ? '#ffffff36' : '#00000055');
@@ -86,6 +115,7 @@ export function LightField({ size, session, active }: { size: number; session: s
     configure();
     return () => {
       clearTimeout(timer);
+      spill?.remove();
       worker.terminate();
       resize.disconnect(); observer.disconnect(); viewport.disconnect();
       document.removeEventListener('visibilitychange', configure);

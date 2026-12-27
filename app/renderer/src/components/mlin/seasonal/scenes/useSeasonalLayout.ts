@@ -19,18 +19,17 @@ function measureAnchor(companionSize: number): SeasonalAnchorBox | null {
   if (!(el instanceof HTMLElement)) return null;
   const rect = el.getBoundingClientRect();
   if (rect.width < 80 || rect.height < 20) return null;
-  // 与 mlin.css 的停靠逻辑保持一致，把舞台锚定在伙伴两侧与输入框上沿
-  const insetRight = Math.min(28, rect.width * 0.06);
-  const desiredWidth = Math.min(Math.max(96, rect.width - 24), Math.max(210, companionSize * 2.15));
-  const width = Math.min(desiredWidth, Math.max(0, rect.width - 12));
+  // Keep the trim on the straight edge. Move the companion by the same 18px on wide cards.
+  const insetRight = rect.width < 380 ? 6 : 24;
+  const width = Math.min(Math.max(210, companionSize * 2.15), rect.width - 6 - insetRight);
   if (width < 72) return null;
-  const rightEdge = Math.max(2, Math.min(window.innerWidth - 2, rect.right - insetRight + 40));
+  const rightEdge = Math.min(window.innerWidth - 2, rect.right - insetRight);
   const left = Math.max(rect.left + 6, rightEdge - width);
   const bottom = Math.max(15, Math.min(window.innerHeight - 162, window.innerHeight - rect.top));
   return {
     left: Math.round(left),
     bottom: Math.round(bottom),
-    width: Math.round(Math.min(width, rect.right - 6 - left)),
+    width: Math.round(Math.min(width, rightEdge - left)),
     narrow: rect.width < 380,
   };
 }

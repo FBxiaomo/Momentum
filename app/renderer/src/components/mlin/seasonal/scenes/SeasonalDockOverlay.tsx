@@ -82,6 +82,7 @@ export function SeasonalDockOverlay({
     <div
       ref={stageRef}
       className="sm-dock-layer"
+      data-narrow={box.narrow || undefined}
       style={{
         left: `${box.left}px`,
         bottom: `${box.bottom}px`,

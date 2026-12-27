@@ -282,6 +282,16 @@ export const fields = (() => {
         a = clamp(a, .75, 2.65);
         const light = theme === 'light', [P, R, N, D, L] = palette[id], paperInk = (['tides', 'bridge', 'ribbon', 'converge'].includes(id) ? .77 : .68);
         const [p, r, n] = field(id, x, y, a, phase), wp = 1 - Math.exp(-.97 * p), wr = 1 - Math.exp(-.97 * r), wn = 1 - Math.exp(-.90 * n), spectrum = 1 - (1 - wp) * (1 - wr) * (1 - wn);
+        // Light marble: separate rose and ice with lavender instead of mixing complementary inks.
+        if (light && id === 'marble') {
+            const u = x + .14 * (wp - wr), low = sm((y - .10) / .72);
+            const rose = sm(1 - u / .58), ice = sm((u - .39) / .58);
+            const haze = sm((y - .53) / .47);
+            const channel = (lilac, pink, peach, blue, mint, paper) =>
+                mix(mix(mix(lilac, mix(pink, peach, low), rose), mix(blue, mint, low), ice), paper, haze);
+            return [channel(218, 245, 251, 207, 218, 250), channel(213, 212, 230, 233, 244, 250),
+                channel(242, 228, 224, 248, 236, 251)];
+        }
         const energy = wp + wr + wn + .000001, q0 = (P[0] * wp + R[0] * wr + N[0] * wn) / energy, q1 = (P[1] * wp + R[1] * wr + N[1] * wn) / energy, q2 = (P[2] * wp + R[2] * wr + N[2] * wn) / energy;
         let dr, dg, db;
         if (light) {
@@ -456,6 +466,14 @@ else if(id<14.5){P=vec3(25.0,189.0,246.0);R=vec3(167.0,232.0,80.0);N=vec3(173.0,
 else if(id<15.5){P=vec3(109.0,179.0,239.0);R=vec3(235.0,83.0,146.0);N=vec3(248.0,222.0,239.0);D=vec3(25.0,18.0,35.0);L=vec3(250.0,238.0,248.0);inkScale=0.77;}
 else{P=vec3(100.0);R=P;N=P;D=vec3(16.0);L=vec3(244.0);}
  vec3 c=mi_field(id,uv,clamp(aspect,0.75,2.65),phase),w=vec3(1.0)-exp(-vec3(0.97,0.97,0.90)*c);
+ if(light && id==7.0){
+   float u=uv.x+0.14*(w.x-w.y),low=smoothstep(0.10,0.82,uv.y);
+   vec3 rose=mix(vec3(245.,212.,228.),vec3(251.,230.,224.),low);
+   vec3 ice=mix(vec3(207.,233.,248.),vec3(218.,244.,236.),low);
+   vec3 sky=mix(vec3(218.,213.,242.),rose,1.-smoothstep(0.,0.58,u));
+   sky=mix(sky,ice,smoothstep(0.39,0.97,u));
+   return mix(sky,vec3(250.,250.,251.),smoothstep(0.53,1.,uv.y))/255.;
+ }
  float spec=1.0-(1.0-w.x)*(1.0-w.y)*(1.0-w.z);vec3 q=(P*w.x+R*w.y+N*w.z)/(w.x+w.y+w.z+0.000001);
  vec3 rgb;
  if(light){float ink=inkScale*spec,base=0.98+0.02*uv.y;rgb=mix(L*base,q,ink);rgb=mix(rgb,vec3(251.0,250.0,252.0),w.z*0.10);}

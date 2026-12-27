@@ -45,6 +45,10 @@
   --mlin-perch-inset: 11%;
   translate: 0 var(--mlin-perch-inset);
 }
+/* Keep the pet and seasonal props together, including during the perch animation. */
+body:has(> .sm-dock-layer:not([data-narrow])) .mlin-floating-companion[data-docked] {
+  margin-right: 18px;
+}
 /* The dog portraits have more transparent space above the head and below the chin. */
 .mlin-floating-companion[data-dog] {
   --mlin-badge-top: 26%;

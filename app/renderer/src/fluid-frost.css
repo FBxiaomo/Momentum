@@ -189,6 +189,56 @@ html:root[data-labs-fluid-frost="true"] {
     & .input-card[data-frost-lit]:active::before { --frost-light: calc(var(--frost-tint) * 1.8); }
   }
 }
+html:root[data-labs-fluid-frost="true"]:not([data-theme="dark"]) {
+  @media (forced-colors: none) {
+    & .chat-empty-brand-stage:has(.inspiration-field[data-field="marble"]) {
+      @media (height > 540px) { gap: clamp(29px, 6.6vh, 56px); }
+      & .inspiration-field { mask-image: linear-gradient(black 60%, transparent 100%); }
+      & .chat-empty-greeting {
+        color: #454653;
+        font-size: clamp(19px, 1.68vw, 22px);
+        font-weight: 500;
+        letter-spacing: .03em;
+        text-shadow: none;
+      }
+    }
+    & .chat-workspace:has(.inspiration-field[data-field="marble"]) .input-card {
+      --card-edge: rgb(69 65 103 / 10%);
+      --card-depth: 7.5%;
+      box-shadow: 0 0 0 1px var(--card-edge), 0 2px 5px rgb(30 35 55 / 3.5%),
+        0 10px 32px rgb(30 35 55 / var(--card-depth));
+      @media (prefers-reduced-motion: no-preference) {
+        transition: box-shadow 200ms ease;
+      }
+      &:hover { --card-edge: rgb(69 65 103 / 15%); --card-depth: 9%; }
+      &:focus-within { --card-edge: rgb(108 95 171 / 35%); --card-depth: 11%; }
+    }
+  }
+}
 @media (max-height: 540px) {
   html:root[data-labs-fluid-frost="true"] .chat-empty-brand-stage:has(.inspiration-field) { gap: 6px; }
+}
+/* The shell receives the same frame as the welcome stage, fading outward from its edge. */
+.field-spill { display: none; }
+@media (forced-colors: none) and (prefers-reduced-transparency: no-preference) and (width > 780px) {
+  html:root[data-labs-fluid-frost="true"][data-theme="light"]
+    .shell-v3:has(> .field-spill):has(> .sidebar:not(.sidebar-collapsed)) {
+    isolation: isolate;
+    & > :is(.sidebar, .main-area) { background: transparent; }
+    & > .field-spill {
+      display: block;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: -1;
+      pointer-events: none;
+      mask-image: linear-gradient(to right, transparent, #0002 85px, #0007 205px, #000c 280px),
+        linear-gradient(to bottom, #0006, black var(--shell-title-height), black 36%, transparent 83%);
+      mask-composite: intersect;
+    }
+    & .workspace-surface:has(.inspiration-field[data-field="marble"]) {
+      border-color: rgb(255 255 255 / 14%);
+    }
+  }
 }

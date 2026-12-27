@@ -295,6 +295,7 @@ export function Sidebar({
               onClick={() => { onOpenSquad(); if (narrowViewport) setCollapsed(true); }}>
               <span className="sb-action-icon"><RoundedIcon name="squad" size={19} /></span>
               <span className="sb-action-label">Squad</span>
+              <span className="sb-squad-beta">beta</span>
               {squadPending > 0 && <span className="sq-count" title={t("squad.onlyPending")}>{squadPending}</span>}
             </button>}
           </div>
