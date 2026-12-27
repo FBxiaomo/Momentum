@@ -34,7 +34,7 @@ def find(label):
         for node in root.iter("node"):
             if node.get("package") != PACKAGE:
                 continue
-            if label in (node.get("text"), node.get("content-desc"), node.get("class")):
+            if label in (node.get("text"), node.get("content-desc"), node.get("class")) or label in node.get("text", "").splitlines():
                 return bounds(node)
     raise AssertionError(f"Missing {label}")
 
@@ -98,7 +98,28 @@ try:
     shell("input", "text", "Momentum")
     raised = find("android.widget.EditText")
     assert raised[3] < initial[3] - 100, (raised, initial)
+    find("自动")
+    find("标准")
     capture("06-keyboard")
+    tap("选择模型")
+    find("GPT-5")
+    capture("06a-models")
+    tap("GPT-5")
+    tap("会话权限")
+    find("只读")
+    capture("06b-permissions")
+    tap("只读")
+    find("只读")
+    find("GPT-5")
+    assert draft_text() == "Momentum"
+    assert find("android.widget.EditText")[3] < initial[3] - 100
+    capture("06c-selected")
+    shell("input", "keyevent", "BACK")
+    time.sleep(.7)
+    assert abs(find("android.widget.EditText")[3] - initial[3]) < 12
+    assert not any(n.get("content-desc") == "选择模型" for n in tree().iter("node"))
+    tap("android.widget.EditText")
+    find("GPT-5")
     for _ in range(5):
         shell("input", "keyevent", "ENTER")
         shell("input", "text", "draft")

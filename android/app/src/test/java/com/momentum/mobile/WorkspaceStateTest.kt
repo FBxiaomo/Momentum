@@ -4,6 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class WorkspaceStateTest {
+    @Test fun optionsStayWithTheirConversationAcrossSends() {
+        val state = WorkspaceState()
+        val selected = ChatOptions("GPT-5", Permission.ReadOnly)
+        state.edit("Momentum", "draft")
+        state.configure("Momentum", selected)
+        assertEquals("draft", state.draft("Momentum"))
+        state.send("Momentum")
+        assertEquals(selected, state.options("Momentum"))
+        assertEquals(ChatOptions(), state.options("Mlin"))
+    }
+
     @Test fun draftsAreIndependentAndOnlySentOnce() {
         val state = WorkspaceState()
         state.edit("Mlin", "保留的草稿")

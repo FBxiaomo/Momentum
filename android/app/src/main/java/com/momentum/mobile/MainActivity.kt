@@ -63,6 +63,12 @@ class MainActivity : ComponentActivity() {
 private enum class Tab(val title: String) { Projects("项目"), Mlin("Mlin"), Profile("我的") }
 
 class WorkspaceState : ViewModel() {
+    private val options = mutableStateMapOf<String, ChatOptions>()
+
+    fun options(project: String) = options[project] ?: ChatOptions()
+    fun configure(project: String, value: ChatOptions) {
+        options[project] = value
+    }
     private val drafts = mutableStateMapOf<String, String>()
     private val histories = mutableStateMapOf<String, List<String>>()
 
@@ -106,6 +112,7 @@ private fun Workspace(workspace: WorkspaceState) {
             key(active) {
                 ChatScreen(
                     title = active, messages = workspace.messages(active),
+                    options = workspace.options(active), onOptions = { workspace.configure(active, it) },
                     draft = workspace.draft(active), onDraft = { workspace.edit(active, it) },
                     onSend = { workspace.send(active) },
                     onBack = { conversation = null }

@@ -1,6 +1,7 @@
 package com.momentum.mobile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,42 +38,46 @@ fun Composer(
     value: String, onValue: (String) -> Unit, hint: String, actionLabel: String,
     onAction: () -> Unit, onProjects: (() -> Unit)? = null,
     onExpand: (() -> Unit)? = null, editorFocus: FocusRequester? = null,
-    selection: TextRange = TextRange(value.length), onSelection: (TextRange) -> Unit = {}
+    selection: TextRange = TextRange(value.length), onSelection: (TextRange) -> Unit = {},
+    controls: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     var editing by remember { mutableStateOf(TextFieldValue(value, selection)) }
     val fieldValue = if (editing.text == value) editing else TextFieldValue(value, selection)
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), shadowElevation = 2.dp) {
-        Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onProjects != null) {
-                IconButton(onClick = onProjects) { Icon(Icons.Rounded.Add, "项目列表") }
-            } else Spacer(Modifier.width(14.dp))
-            BasicTextField(
-                value = fieldValue,
-                onValueChange = {
-                    editing = it
-                    onSelection(it.selection)
-                    if (it.text != value) onValue(it.text)
-                },
-                modifier = Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 4.dp)
-                    .then(if (editorFocus != null) Modifier.focusRequester(editorFocus) else Modifier),
-                textStyle = TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 23.sp),
-                cursorBrush = SolidColor(colors.primary), maxLines = 4,
-                decorationBox = { field ->
-                    Box {
-                        if (value.isEmpty()) Text(hint, color = colors.onSurfaceVariant.copy(alpha = .68f))
-                        field()
+        Column {
+            Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (onProjects != null) {
+                    IconButton(onClick = onProjects) { Icon(Icons.Rounded.Add, "项目列表") }
+                } else Spacer(Modifier.width(14.dp))
+                BasicTextField(
+                    value = fieldValue,
+                    onValueChange = {
+                        editing = it
+                        onSelection(it.selection)
+                        if (it.text != value) onValue(it.text)
+                    },
+                    modifier = Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 4.dp)
+                        .then(if (editorFocus != null) Modifier.focusRequester(editorFocus) else Modifier),
+                    textStyle = TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 23.sp),
+                    cursorBrush = SolidColor(colors.primary), maxLines = 4,
+                    decorationBox = { field ->
+                        Box {
+                            if (value.isEmpty()) Text(hint, color = colors.onSurfaceVariant.copy(alpha = .68f))
+                            field()
+                        }
+                    }
+                )
+                if (onExpand != null && value.isNotEmpty()) {
+                    IconButton(onClick = onExpand) {
+                        Icon(Icons.Rounded.OpenInFull, "全屏编辑", Modifier.size(19.dp))
                     }
                 }
-            )
-            if (onExpand != null && value.isNotEmpty()) {
-                IconButton(onClick = onExpand) {
-                    Icon(Icons.Rounded.OpenInFull, "全屏编辑", Modifier.size(19.dp))
+                FilledIconButton(onClick = onAction, enabled = value.isNotBlank()) {
+                    Icon(Icons.Rounded.ArrowUpward, actionLabel)
                 }
             }
-            FilledIconButton(onClick = onAction, enabled = value.isNotBlank()) {
-                Icon(Icons.Rounded.ArrowUpward, actionLabel)
-            }
+            controls?.invoke()
         }
     }
 }
@@ -113,15 +118,19 @@ private fun ExampleReply() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     title: String, messages: List<String>, draft: String, onDraft: (String) -> Unit,
+    options: ChatOptions, onOptions: (ChatOptions) -> Unit,
     onSend: () -> Unit, onBack: () -> Unit
 ) {
     val state = rememberLazyListState()
     var expanded by rememberSaveable { mutableStateOf(false) }
     var selection by remember { mutableStateOf(TextRange(draft.length)) }
     val editorFocus = remember { FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    var picker by remember { mutableStateOf<Picker?>(null) }
     var restoreFocus by remember { mutableStateOf(false) }
     fun closeEditor() {
         expanded = false
@@ -129,7 +138,10 @@ fun ChatScreen(
     }
     BackHandler(enabled = expanded) { closeEditor() }
     LaunchedEffect(expanded) {
-        if (expanded || restoreFocus) editorFocus.requestFocus()
+        if (expanded || restoreFocus) {
+            editorFocus.requestFocus()
+            keyboard?.show()
+        }
         restoreFocus = false
     }
     val scope = rememberCoroutineScope()
@@ -167,6 +179,17 @@ fun ChatScreen(
         }
         return
     }
+    picker?.let { activePicker ->
+        OptionsSheet(activePicker, options, onOptions) {
+            picker = null
+            scope.launch {
+                withFrameNanos { }
+                editorFocus.requestFocus()
+                keyboard?.show()
+            }
+        }
+    }
+    val showControls = WindowInsets.isImeVisible || picker != null
     Column(Modifier.fillMaxSize()) {
         PageHeader(title, onBack)
         Box(Modifier.weight(1f)) {
@@ -193,7 +216,14 @@ fun ChatScreen(
                 selection = TextRange.Zero
                 onSend()
             }, onExpand = { expanded = true }, editorFocus = editorFocus,
-                selection = selection, onSelection = { selection = it })
+                selection = selection, onSelection = { selection = it }) {
+                AnimatedVisibility(visible = showControls) {
+                    OptionBar(options) {
+                        keyboard?.hide()
+                        picker = it
+                    }
+                }
+            }
         }
     }
 }
