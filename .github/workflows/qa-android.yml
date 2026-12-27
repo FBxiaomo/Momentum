@@ -1,0 +1,65 @@
+name: Android UI review
+on:
+  workflow_dispatch:
+  push:
+    branches: ['qa/momentum-android-*']
+    paths: ['android/**', '.github/workflows/qa-android.yml']
+permissions:
+  contents: read
+concurrency:
+  group: android-ui-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  screenshots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Prepare Android SDK
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" --install "platforms;android-35" "build-tools;36.0.0" "platform-tools" emulator "system-images;android-35;google_apis;x86_64"
+          echo "$sdk" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Compile isolated debug app
+        working-directory: android
+        run: bash gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace -Pkotlin.compiler.execution.strategy=in-process
+      - name: Run native interaction checks
+        timeout-minutes: 15
+        run: |
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          avdmanager create avd -n momentum -k "system-images;android-35;google_apis;x86_64" <<< no
+          adb start-server
+          emulator -avd momentum -port 5554 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb -s emulator-5554 emu kill || true' EXIT
+          export ANDROID_SERIAL=emulator-5554
+          timeout 300 adb wait-for-device
+          for _ in {1..120}; do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb install android/app/build/outputs/apk/debug/app-debug.apk
+          python3 android/qa/capture.py "$RUNNER_TEMP/screens"
+      - name: Upload simulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: momentum-android-ui
+          path: ${{ runner.temp }}/screens
+          retention-days: 7
+          if-no-files-found: warn

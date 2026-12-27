@@ -1,0 +1,115 @@
+"""Offline visual checks for the Momentum debug app on a disposable emulator."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+PACKAGE = "com.momentum.mobile.debug"
+OUT = Path(sys.argv[1])
+OUT.mkdir(parents=True, exist_ok=True)
+
+
+def adb(*args):
+    return subprocess.check_output(["adb", "-s", "emulator-5554", *map(str, args)], timeout=35)
+
+
+def shell(*args):
+    return adb("shell", *args).decode().strip()
+
+
+def tree():
+    shell("uiautomator", "dump", "/sdcard/momentum.xml")
+    return ET.fromstring(adb("exec-out", "cat", "/sdcard/momentum.xml"))
+
+
+def bounds(node):
+    return list(map(int, re.findall(r"-?\d+", node.get("bounds"))))
+
+
+def find(label):
+    for _ in range(6):
+        root = tree()
+        for node in root.iter("node"):
+            if node.get("package") != PACKAGE:
+                continue
+            if label in (node.get("text"), node.get("content-desc"), node.get("class")):
+                return bounds(node)
+    raise AssertionError(f"Missing {label}")
+
+
+def tap(label):
+    x, y, right, bottom = find(label)
+    shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
+
+
+def capture(name):
+    data = adb("exec-out", "screencap", "-p")
+    assert data.startswith(b"\x89PNG") and len(data) > 5000
+    (OUT / (name + ".png")).write_bytes(data)
+    print("Captured", name, flush=True)
+
+
+def start(size, density, mode):
+    shell("am", "force-stop", PACKAGE)
+    shell("wm", "size", size)
+    shell("wm", "density", density)
+    shell("cmd", "uimode", "night", mode)
+    shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity")
+    find("浏览项目")
+
+
+def open_chat():
+    tap("浏览项目")
+    find("选择项目")
+    tap("Momentum")
+    header = find("返回")
+    message = find("帮我梳理一下手机聊天页的改进方案。")
+    editor = find("android.widget.EditText")
+    assert header[3] <= message[1] < message[3] <= editor[1]
+    return editor
+
+
+try:
+    start("1080x2400", 440, "no")
+    capture("01-home")
+    tap("Mlin")
+    find("打开示例对话")
+    capture("02-mlin")
+    tap("我的")
+    find("我的电脑")
+    capture("03-profile")
+    tap("项目")
+    tap("浏览项目")
+    find("示例工作区")
+    capture("04-projects")
+    shell("input", "keyevent", "BACK")
+    initial = open_chat()
+    capture("05-chat")
+    tap("android.widget.EditText")
+    shell("input", "text", "Momentum")
+    raised = find("android.widget.EditText")
+    assert raised[3] < initial[3] - 100, (raised, initial)
+    capture("06-keyboard")
+    for _ in range(5):
+        shell("input", "keyevent", "ENTER")
+        shell("input", "text", "draft")
+    multi = find("android.widget.EditText")
+    assert multi[3] - multi[1] > raised[3] - raised[1]
+    capture("07-multiline")
+    tap("发送")
+    find("离线演示 · 消息仅保留在本机内存")
+    shell("input", "keyevent", "BACK")
+    time.sleep(.6)
+    shell("input", "swipe", 500, 550, 500, 1800, 380)
+    tap("回到最新消息")
+    find("离线演示 · 消息仅保留在本机内存")
+    capture("08-latest")
+    start("720x1520", 320, "yes")
+    open_chat()
+    capture("09-dark-compact")
+except Exception:
+    capture("failure")
+    (OUT / "failure.xml").write_bytes(ET.tostring(tree(), encoding="utf-8"))
+    raise
