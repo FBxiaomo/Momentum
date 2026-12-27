@@ -34,8 +34,8 @@ function validPath(name: string) {
 }
 // Git's porcelain -z form does not quote newlines or non-ASCII names. Disabling rename
 // detection exposes both concrete paths (deletion + addition) so one cannot capture a hidden path.
-async function statusFiles(read: Reader): Promise<GitCommitFile[]> {
-  const text = await read("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none");
+async function statusFiles(read: Reader, untracked: "all" | "no" = "all"): Promise<GitCommitFile[]> {
+  const text = await read("status", "--porcelain=v1", "-z", "--no-renames", `--untracked-files=${untracked}`, "--ignore-submodules=none");
   const records = text.split("\u0000"); records.pop();
   if (records.length > MAX_FILES) throw Error("GIT_TOO_LARGE");
   return records.map(record => {
@@ -105,7 +105,7 @@ async function snapshot(read: Reader): Promise<GitCommitSnapshot> {
   return {head,branch,files,revision:hash.digest("hex"),blockedReason};
 }
 export async function readGitCommitStatus(root: string, git = "git") { return snapshot(await gitReadOnly(root,git)); }
-export async function readGitCommitCount(root: string, git = "git") { return (await statusFiles(await gitReadOnly(root,git))).length; }
+export async function readGitCommitCount(root: string, git = "git") { return (await statusFiles(await gitReadOnly(root,git), "no")).length; }
 
 function gitEnv() {
   const env = sanitizeInheritedEnvironment(process.env,{scope:"strict",stripUnsafeExecution:true});

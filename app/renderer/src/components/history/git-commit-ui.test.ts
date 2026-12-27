@@ -28,6 +28,20 @@ beforeEach(async()=>{
  vi.clearAllMocks();await uiI18n.changeLanguage("en");host=document.body.appendChild(document.createElement("main"));root=createRoot(host);
 });
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals()});
+it("shows only tracked files in the toolbar review and its total, including staged additions",async()=>{
+ status.mockResolvedValueOnce({...snapshot,files:[...snapshot.files,
+   {path:"new.txt",status:"added",index:"A",worktree:".",selectable:true,reason:null}]});
+ await act(async()=>root.render(createElement(GitCommitDialog,{...scope,onClose:()=>{}})));
+ expect([...document.querySelectorAll<HTMLButtonElement>(".gc-file")].map(row=>row.title)).toEqual(["src/a","partial","new.txt"]);
+ expect(document.querySelector(".gc-file-pane .gc-pane-title span")?.textContent).toBe("3");
+});
+it("shows an empty toolbar review if only untracked files remain",async()=>{
+ status.mockResolvedValueOnce({...snapshot,files:snapshot.files.filter(file=>file.status==="untracked")});
+ await act(async()=>root.render(createElement(GitCommitDialog,{...scope,onClose:()=>{}})));
+ expect(document.querySelector(".gc-empty")?.textContent).toContain("No tracked files");
+ expect(document.querySelector(".gc-file")).toBeNull();
+ expect(primary().disabled).toBe(true);
+});
 it("reviews actual bound workspace, marks turn paths but never preselects, protects partially staged files",async()=>{
  await mount();expect(status).toHaveBeenCalledWith("project","session");
  const rows=[...document.querySelectorAll<HTMLButtonElement>(".gc-file")];

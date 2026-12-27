@@ -25,6 +25,7 @@ it.skipIf(process.env.MOMENTUM_GIT_SAVE_SCALE !== "1")("records bounded-workspac
       const dir=path.join(root,"group-"+group);mkdirSync(dir);
       for(let i=0;i<100;i++)writeFileSync(path.join(dir,"item-"+i+".txt"),"example\n");
     }
+    git(["add","--","group-*"]);
     const round=(n:number)=>Math.round(n*10)/10;
     const countMs:number[]=[],snapshotMs:number[]=[];
     let status:Awaited<ReturnType<typeof readGitCommitStatus>>|undefined;

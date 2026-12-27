@@ -15,6 +15,13 @@ function normalizeTurnPath(path: string) {
 function codeForStatus(file: GitCommitFile) {
   return file.status === "other" ? "otherStatus" : file.status;
 }
+function FilePath({ path }: { path: string }) {
+  const split = path.lastIndexOf("/", path.length - 2);
+  return <span className="gc-path">
+    <span>{path.slice(split + 1)}</span>
+    {split > 0 && <small><bdi>{path.slice(0, split)}</bdi></small>}
+  </span>;
+}
 export function GitCommitDialog({ projectId, sessionId, touched, onClose }: Props) {
   const copy = useCommitCopy(), titleId = useId(), hintId = useId();
   const [snapshot, setSnapshot] = useState<GitCommitSnapshot>();
@@ -45,16 +52,22 @@ export function GitCommitDialog({ projectId, sessionId, touched, onClose }: Prop
     return () => { active = false; };
   }, [projectId, sessionId, snapshot, path]);
   const touchedSet = useMemo(() => new Set((touched ?? []).map(normalizeTurnPath)), [touched]);
+  // Only the turn's Save version action supplies touched paths and includes untracked files.
+  const files = useMemo(() => {
+    const all = snapshot?.files ?? [];
+    return touched ? all : all.filter(file => file.status !== "untracked");
+  }, [snapshot, touched]);
   const rows = useMemo(() => {
     const match = filter.trim().toLowerCase();
     const inTurn: GitCommitFile[] = [], rest: GitCommitFile[] = [];
-    for (const file of snapshot?.files ?? []) {
+    for (const file of files) {
       if (match && !file.path.toLowerCase().includes(match)) continue;
       (touchedSet.has(file.path) ? inTurn : rest).push(file);
     }
     return [...inTurn, ...rest];
-  }, [snapshot, filter, touchedSet]);
+  }, [files, filter, touchedSet]);
   const blocked = snapshot?.blockedReason;
+  const branch = snapshot?.branch ?? (snapshot ? (snapshot.head ? copy.detached : copy.noHead) : "…");
   const canSave = !!snapshot && !blocked && !saving && selected.size > 0 && !!message.trim() && !error && !commit;
   const submit = async () => {
     if (lock.current || !snapshot || !canSave) return;
@@ -78,9 +91,20 @@ export function GitCommitDialog({ projectId, sessionId, touched, onClose }: Prop
   };
   return <Modal tier="modal" overlayClassName="gc-overlay" overlayClose={false}
     onClose={() => { if (!lock.current) onClose(); }}>
-    <section className="gc-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-      <header className="gc-head"><div><div className="gc-eyebrow">GIT / COMMIT</div>
-        <h2 id={titleId}>{commit ? copy.success : copy.review}</h2></div>
+    <section className="gc-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}
+      aria-describedby={!commit && files.length ? hintId : undefined}>
+      <header className="gc-head">
+        <h2 id={titleId}>{commit ? copy.success : copy.review}</h2>
+        {!commit && <>
+          <span className="gc-local">{copy.local}</span>
+          <div className="gc-branch">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <circle cx="4" cy="3" r="1.6"/><circle cx="4" cy="13" r="1.6"/><circle cx="12" cy="5" r="1.6"/>
+              <path d="M4 4.6v6.8m8-4.8c0 3-3 3.5-8 3.5"/>
+            </svg>
+            <span>{copy.target}</span><b title={branch}>{branch}</b>
+          </div>
+        </>}
         <button className="gc-close" type="button" aria-label={copy.close} disabled={saving} onClick={onClose}>×</button></header>
       {commit ? <>
         <div className="gc-result" role="status"><p>{copy.saved}</p><span>{copy.key}</span> <code>{commit.slice(0, 12)}</code></div>
@@ -89,29 +113,32 @@ export function GitCommitDialog({ projectId, sessionId, touched, onClose }: Prop
             onClose(); dispatchCommitEvent(OPEN_COMMIT, { projectId, sessionId, commit });
           }}>{copy.history}</button></footer>
       </> : <>
-        <div className="gc-context"><span>{copy.local}</span><span>{copy.target} <b>{snapshot?.branch ?? (snapshot ? (snapshot.head ? copy.detached : copy.noHead) : "…")}</b></span></div>
         {(error || blocked) && <div role="alert" className="gc-alert">
           <span>{describeCommitIssue(error || blocked || "", copy)}</span>
           <button type="button" disabled={saving} onClick={() => reload(v => v + 1)}>{copy.retry}</button>
         </div>}
         {!snapshot ? (!error && <p className="gc-empty" role="status">{copy.reading}</p>) :
-          !snapshot.files.length ? <p className="gc-empty" role="status">{copy.none}</p> : <>
+          !files.length ? <p className="gc-empty" role="status">{touched ? copy.none : copy.noneTracked}</p> : <>
             <p className="gc-hint" id={hintId}>{touched ? copy.scope : copy.scopeAll}</p>
             <div className="gc-switch">
               <button type="button" aria-pressed={compactPane === "files"} onClick={() => setCompactPane("files")}>{copy.files}</button>
               <button type="button" aria-pressed={compactPane === "diff"} disabled={!path} onClick={() => setCompactPane("diff")}>{copy.diff}</button>
             </div>
-            <div className="gc-panes" data-compact-pane={compactPane}>
-              <div className="gc-file-pane"><div className="gc-pane-title">{copy.files} <span>{snapshot.files.length}</span></div>
-                {snapshot.files.length > 8 && <input type="search" className="gc-search" aria-label={copy.search}
-                  value={filter} placeholder={copy.search} onChange={e => { search(e.target.value); grow(PAGE_SIZE); }} />}
+            <div className="gc-panes" data-compact-pane={compactPane} data-few={files.length <= 4}>
+              <div className="gc-file-pane">
+                <div className="gc-pane-title">
+                  <div>{copy.files} <span>{files.length}</span></div>
+                  {files.length > 8 && <input type="search" className="gc-search" aria-label={copy.search}
+                    value={filter} placeholder={copy.search} onChange={e => { search(e.target.value); grow(PAGE_SIZE); }} />}
+                </div>
                 <ul className="gc-files" aria-label={copy.files}>{rows.slice(0, limit).map(file =>
                   <li key={file.path} className={path === file.path ? "gc-active" : ""}>
                     <div className="gc-file-line"><label className="gc-check">
                       <input type="checkbox" aria-label={copy.select + ": " + file.path} checked={selected.has(file.path)}
                         disabled={saving || !file.selectable || !!blocked} onChange={() => toggle(file)} /></label>
                       <button type="button" className="gc-file" onClick={() => { preview(file.path); setCompactPane("diff"); }} title={file.path}>
-                        <span>{file.path}</span><small>{copy[codeForStatus(file)]}
+                        <FilePath path={file.path}/>
+                        <small className="gc-status">{copy[codeForStatus(file)]}
                           {file.index && ![".", " ", "?"].includes(file.index) && " · " + copy.staged}
                           {touched && " · " + (touchedSet.has(file.path) ? copy.touched : copy.other)}
                         </small></button></div>
@@ -120,8 +147,10 @@ export function GitCommitDialog({ projectId, sessionId, touched, onClose }: Prop
                 {!rows.length && <p className="gc-empty">{copy.notFound}</p>}
                 {rows.length > limit && <button className="gc-more" type="button" onClick={() => grow(v => v + PAGE_SIZE)}>{copy.more} · {rows.length - limit}</button>}
               </div>
-              <section className="gc-diff-pane" aria-label={copy.diff}><div className="gc-pane-title">{copy.diff}</div>
-                {path && <code className="gc-filename">{path}</code>}
+              <section className="gc-diff-pane" aria-label={copy.diff}>
+                <div className="gc-pane-title">
+                  {copy.diff}{path && <code className="gc-filename" title={path}><bdi>{path}</bdi></code>}
+                </div>
                 {!path ? <p className="gc-diff-hint">{copy.pick}</p> :
                   diffError ? <p role="alert" className="gc-diff-hint">{describeCommitIssue(diffError, copy)}</p> :
                   !diff ? <p role="status" className="gc-diff-hint">{copy.reading}</p> :

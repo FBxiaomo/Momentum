@@ -19,11 +19,17 @@ beforeEach(()=>{
 });
 afterEach(()=>rmSync(root,{recursive:true,force:true,maxRetries:3,retryDelay:30}));
 describe("workspace-local selective commits",()=>{
+  it("counts a new file for the toolbar only after staging it",async()=>{
+    base();write("new.txt","new\n");
+    expect(await readGitCommitCount(root)).toBe(0);
+    git("add","--","new.txt");
+    expect(await readGitCommitCount(root)).toBe(1);
+  },60000);
   it("saves only selected tracked and untracked paths; unrelated staged/unstaged and other files survive",async()=>{
     const old=base(); write("other.txt","preexisting staged\n");git("add","--","other.txt");write("other.txt","more edits\n");
     write("ordinary.txt","picked\n");write("-new file.txt","new\n");write("leave.txt","not selected\n");
     const s=await readGitCommitStatus(root);expect(s.files.find(f=>f.path==="other.txt")).toMatchObject({index:"M",worktree:"M",selectable:false,reason:"GIT_PARTIAL_STAGE"});
-    expect(await readGitCommitCount(root)).toBe(4);expect((await readGitCommitDiff(root,"ordinary.txt",s.revision)).text).toContain("+picked");
+    expect(await readGitCommitCount(root)).toBe(2);expect((await readGitCommitDiff(root,"ordinary.txt",s.revision)).text).toContain("+picked");
     expect((await readGitCommitDiff(root,"-new file.txt",s.revision)).text).toContain("+new");
     const req={revision:s.revision,paths:["ordinary.txt","-new file.txt"],message:"save selected"};
     const {commit}=await saveGitCommit(root,req);
@@ -100,7 +106,7 @@ describe("workspace-local selective commits",()=>{
     const event={} as IpcMainInvokeEvent;const invoke=async(name:string,...args:unknown[])=>handlers.get("project:commit-"+name)!(event,...args);
     await expect(invoke("status","wrong","bound")).rejects.toThrow("denied");
     const s=await invoke("status","project","bound") as Awaited<ReturnType<typeof readGitCommitStatus>>;
-    expect(await invoke("count","project","bound")).toBe(1);
+    expect(await invoke("count","project","bound")).toBe(0);
     expect(await invoke("diff","project","first.txt",s.revision,"bound")).toMatchObject({path:"first.txt",binary:false});
     await expect(invoke("selected","project",{revision:s.revision,paths:["first.txt"],message:"IPC"},"wrong")).rejects.toThrow("denied");
     const result=await invoke("selected","project",{revision:s.revision,paths:["first.txt"],message:"IPC"},"bound");
