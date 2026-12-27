@@ -43,4 +43,4 @@
 
 .gh-scope-item{display:flex;justify-content:space-between;align-items:center;gap:7px;min-width:0}.gh-scope-name{overflow:hidden;text-overflow:ellipsis;min-width:0}.gh-scope-kind{font-size:10px;color:var(--gh-muted);flex:none}
 
-@media (pointer:fine){.gh-scroll{cursor:grab}.gh-scroll:active{cursor:grabbing}}
+@media (pointer:fine){.gh-canvas{cursor:grab}.gh-canvas[data-panning=true],.gh-canvas[data-panning=true] *{cursor:grabbing;user-select:none}}

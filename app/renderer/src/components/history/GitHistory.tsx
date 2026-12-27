@@ -136,6 +136,18 @@ export function GitHistory({projectId,sessionId,initialCommit,onClose}:{projectI
 /** Own scroll state here: panning cannot re-render the inspector, branch picker or modal. */
 function HistorySurface({scroller,graph,scale,pageStart,selected,headOid,byHead,pick,step}:{scroller:React.RefObject<HTMLDivElement|null>;graph:ReturnType<typeof projectHistory>;scale:number;pageStart:number;selected:string;headOid:string|null;byHead:Map<string,HistoryWorkspace[]>;pick:(id:string)=>void;step:(id:string,n:number)=>void}){
   const drag=useRef<{id:number;x:number;y:number;left:number;top:number}|null>(null);
+  const canvas=useRef<HTMLDivElement>(null);
+  function finishPan(el:HTMLDivElement,id:number){
+    if(drag.current?.id!==id)return;
+    drag.current=null;
+    delete el.dataset.panning;
+    if(el.hasPointerCapture(id))el.releasePointerCapture(id);
+  }
+  useEffect(()=>{
+    const stop=()=>{const el=canvas.current,d=drag.current;if(el&&d)finishPan(el,d.id)};
+    window.addEventListener("blur",stop);
+    return()=>{window.removeEventListener("blur",stop);stop()};
+  },[]);
   const [view,setView]=useState<GraphViewport>({left:0,top:0,width:1200,height:340});
   useLayoutEffect(()=>{
     const el=scroller.current;if(!el)return;
@@ -163,8 +175,27 @@ function HistorySurface({scroller,graph,scale,pageStart,selected,headOid,byHead,
     });
     observer.observe(el);return()=>observer.disconnect();
   },[scroller,pageStart,selected,px,py]);
-  return <div ref={scroller} className="gh-scroll" onPointerDown={e=>{if(e.pointerType!=="mouse"||e.button!==0||(e.target as HTMLElement).closest("button"))return;const el=e.currentTarget;drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:el.scrollLeft,top:el.scrollTop};el.setPointerCapture(e.pointerId)}} onPointerMove={e=>{const d=drag.current;if(!d||d.id!==e.pointerId)return;e.currentTarget.scrollLeft=d.left+d.x-e.clientX;e.currentTarget.scrollTop=d.top+d.y-e.clientY}} onLostPointerCapture={()=>{drag.current=null}}>
-        <div className="gh-canvas" data-count={graph.points.length} data-offset={pageStart} style={{width:graph.width,height:graph.height}}><div className="gh-paint-tile" style={{left:paint.left,top:paint.top,width:paint.width,height:paint.height}}><svg aria-hidden="true" width={paint.width} height={paint.height} className="gh-lines" viewBox={[paint.left,paint.top,paint.width,paint.height].join(" ")}>
+  return <div ref={scroller} className="gh-scroll">
+        <div ref={canvas} className="gh-canvas"
+          onPointerDown={e=>{
+            // The browser owns the scrollbar. Only canvas descendants may start a pan.
+            const el=scroller.current;if(!el||e.pointerType!=="mouse"||e.button!==0||!e.isPrimary||(e.target as Element).closest("button"))return;
+            if(drag.current)finishPan(e.currentTarget,drag.current.id);
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:el.scrollLeft,top:el.scrollTop};
+            e.currentTarget.dataset.panning="true";
+          }}
+          onPointerMove={e=>{
+            const d=drag.current,el=scroller.current;if(!d||!el||d.id!==e.pointerId)return;
+            // Some native/window interactions do not deliver mouseup or lost capture.
+            if((e.buttons&1)===0){finishPan(e.currentTarget,e.pointerId);return}
+            el.scrollLeft=d.left+d.x-e.clientX;el.scrollTop=d.top+d.y-e.clientY;
+          }}
+          onPointerUp={e=>finishPan(e.currentTarget,e.pointerId)}
+          onPointerCancel={e=>finishPan(e.currentTarget,e.pointerId)}
+          onLostPointerCapture={e=>finishPan(e.currentTarget,e.pointerId)}
+          data-count={graph.points.length} data-offset={pageStart} style={{width:graph.width,height:graph.height}}><div className="gh-paint-tile" style={{left:paint.left,top:paint.top,width:paint.width,height:paint.height}}><svg aria-hidden="true" width={paint.width} height={paint.height} className="gh-lines" viewBox={[paint.left,paint.top,paint.width,paint.height].join(" ")}>
           {visible.edges.map(e=><path key={e.child+e.parent} d={e.d} stroke={laneColor(e.lane)} strokeDasharray={e.clipped?"4 5":undefined}/>)}</svg>
           {visible.points.map(p=>{const current=p.commit.id===selected,head=p.commit.id===headOid,merge=p.commit.parents.length>1;
             return <button type="button" data-oid={p.commit.id} className={"gh-point"+(current?" selected":"")+(merge?" merge":"")+(head?" head":"")}
