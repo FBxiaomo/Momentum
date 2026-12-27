@@ -7,6 +7,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,21 +28,23 @@ private val previewModels = listOf("自动", "GPT-5", "Claude Sonnet", "Gemini P
 @Composable
 fun OptionBar(options: ChatOptions, onPick: (Picker) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { onPick(Picker.Model) }, modifier = Modifier.weight(1f, fill = false)) {
-            Icon(Icons.Rounded.Layers, "选择模型", Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(options.model, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp))
+    val shield = when (options.permission) {
+        Permission.ReadOnly -> R.drawable.ic_permission_readonly
+        Permission.Standard -> R.drawable.ic_permission_standard
+        Permission.Full -> R.drawable.ic_permission_full
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { onPick(Picker.Permission) }) {
+            Icon(painterResource(shield), "会话权限，${options.permission.label}", Modifier.size(22.dp),
+                tint = if (options.permission == Permission.Full) colors.error else colors.onSurfaceVariant)
         }
-        TextButton(onClick = { onPick(Picker.Permission) }, colors = ButtonDefaults.textButtonColors(
-            contentColor = if (options.permission == Permission.Full) colors.error else colors.onSurfaceVariant
-        )) {
-            Icon(Icons.Rounded.Shield, "会话权限", Modifier.size(17.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(options.permission.label)
-            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            TextButton(onClick = { onPick(Picker.Model) },
+                modifier = Modifier.semantics { contentDescription = "选择模型" },
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface)) {
+                Text(options.model, style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

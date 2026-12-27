@@ -1,7 +1,9 @@
 package com.momentum.mobile
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,17 +40,21 @@ fun Composer(
     onAction: () -> Unit, onProjects: (() -> Unit)? = null,
     onExpand: (() -> Unit)? = null, editorFocus: FocusRequester? = null,
     selection: TextRange = TextRange(value.length), onSelection: (TextRange) -> Unit = {},
-    controls: (@Composable ColumnScope.() -> Unit)? = null
+    showControls: Boolean = false, controls: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     var editing by remember { mutableStateOf(TextFieldValue(value, selection)) }
     val fieldValue = if (editing.text == value) editing else TextFieldValue(value, selection)
+    var menu by remember { mutableStateOf(false) }
+    // M3 expressive default spatial spring. Keep the field mounted throughout the transition.
+    val progress by animateFloatAsState(if (showControls) 1f else 0f,
+        spring(dampingRatio = .8f, stiffness = 700f), label = "输入框展开")
+    val inset = (48 - 36 * progress.coerceIn(0f, 1f)).dp
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), shadowElevation = 2.dp) {
-        Column {
-            Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (onProjects != null) {
-                    IconButton(onClick = onProjects) { Icon(Icons.Rounded.Add, "项目列表") }
-                } else Spacer(Modifier.width(14.dp))
+        Box(Modifier.padding(4.dp)) {
+            Box(Modifier.fillMaxWidth().padding(start = inset, end = inset,
+                bottom = (44 * progress).coerceAtLeast(0f).dp).heightIn(min = 48.dp),
+                contentAlignment = Alignment.CenterStart) {
                 BasicTextField(
                     value = fieldValue,
                     onValueChange = {
@@ -57,7 +62,7 @@ fun Composer(
                         onSelection(it.selection)
                         if (it.text != value) onValue(it.text)
                     },
-                    modifier = Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 4.dp)
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp)
                         .then(if (editorFocus != null) Modifier.focusRequester(editorFocus) else Modifier),
                     textStyle = TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 23.sp),
                     cursorBrush = SolidColor(colors.primary), maxLines = 4,
@@ -68,16 +73,29 @@ fun Composer(
                         }
                     }
                 )
-                if (onExpand != null && value.isNotEmpty()) {
-                    IconButton(onClick = onExpand) {
-                        Icon(Icons.Rounded.OpenInFull, "全屏编辑", Modifier.size(19.dp))
+            }
+            Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    IconButton(onClick = { if (onProjects != null) onProjects() else menu = true }) {
+                        Icon(Icons.Rounded.Add, if (onProjects != null) "项目列表" else "更多操作", Modifier.size(28.dp))
                     }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("全屏编辑") }, onClick = {
+                            menu = false
+                            onExpand?.invoke()
+                        })
+                    }
+                }
+                Box(Modifier.weight(1f).graphicsLayer {
+                    alpha = progress.coerceIn(0f, 1f)
+                    translationY = (1f - progress) * 8.dp.toPx()
+                }) {
+                    if (progress > .35f) controls?.invoke()
                 }
                 FilledIconButton(onClick = onAction, enabled = value.isNotBlank()) {
                     Icon(Icons.Rounded.ArrowUpward, actionLabel)
                 }
             }
-            controls?.invoke(this)
         }
     }
 }
@@ -216,12 +234,10 @@ fun ChatScreen(
                 selection = TextRange.Zero
                 onSend()
             }, onExpand = { expanded = true }, editorFocus = editorFocus,
-                selection = selection, onSelection = { selection = it }) {
-                AnimatedVisibility(visible = showControls) {
-                    OptionBar(options) {
-                        keyboard?.hide()
-                        picker = it
-                    }
+                selection = selection, onSelection = { selection = it }, showControls = showControls) {
+                OptionBar(options) {
+                    keyboard?.hide()
+                    picker = it
                 }
             }
         }

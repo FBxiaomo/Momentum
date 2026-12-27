@@ -79,6 +79,7 @@ def open_chat():
 
 
 try:
+    time.sleep(6)  # Let System UI finish booting before changing display metrics.
     start("1080x2400", 440, "no")
     capture("01-home")
     tap("Mlin")
@@ -99,17 +100,23 @@ try:
     raised = find("android.widget.EditText")
     assert raised[3] < initial[3] - 100, (raised, initial)
     find("自动")
-    find("标准")
+    plus = find("更多操作")
+    shield = find("会话权限，标准")
+    model = find("自动")
+    send = find("发送")
+    assert plus[0] < shield[0] < model[0] < send[0]
+    assert model[0] > (plus[0] + send[0]) / 2
+    assert max(abs(sum(b[1::2]) - sum(send[1::2])) for b in (plus, shield, model)) < 24
     capture("06-keyboard")
     tap("选择模型")
     find("GPT-5")
     capture("06a-models")
     tap("GPT-5")
-    tap("会话权限")
+    tap("会话权限，标准")
     find("只读")
     capture("06b-permissions")
     tap("只读")
-    find("只读")
+    find("会话权限，只读")
     find("GPT-5")
     assert draft_text() == "Momentum"
     assert find("android.widget.EditText")[3] < initial[3] - 100
@@ -128,6 +135,7 @@ try:
     capture("07-multiline")
     original = draft_text()
     assert "Momentum" in original and original.count("draft") == 5
+    tap("更多操作")
     tap("全屏编辑")
     find("编辑草稿")
     assert draft_text() == original
@@ -150,6 +158,10 @@ try:
     start("720x1520", 320, "yes")
     open_chat()
     capture("09-dark-compact")
+    tap("android.widget.EditText")
+    shell("input", "text", "Momentum")
+    find("会话权限，标准")
+    capture("10-dark-composer")
 except Exception:
     capture("failure")
     (OUT / "failure.xml").write_bytes(ET.tostring(tree(), encoding="utf-8"))
