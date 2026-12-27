@@ -4,6 +4,7 @@ import { SubagentIcon } from "./ui/SubagentIcon";
 import { subscribeChatStream } from "../lib/chat-stream";
 import { measureChatMarkdown, monitorChatRendering, recordChatCommit, sampleChatPaint } from "../lib/render-metrics";
 import { ProjectWorktreeAction, useInterruptedTask } from "./TaskRecovery";
+import type { WorkspaceManagementOpener } from "./settings/git-workspaces-events";
 import { SquadCard, useSquadReceipts } from "./squad/SquadReceipt";
 import { useSquadReference } from "./squad/reference";
 import type { MemoryMode } from "@shared/memory";
@@ -111,6 +112,7 @@ interface ChatPanelProps {
   onOpenInlineFile?: (path: string, name: string, line?: number) => void;
   /** 拖入本地文件夹时交由宿主页面直接作为项目打开（不误当作聊天附件上传） */
   onDropDirectory?: (dirPath: string) => void;
+  onManageWorkspaces?: WorkspaceManagementOpener;
 }
 
 /** 命令实时输出累积上限(超出保留尾部):巨型字符串会拖慢渲染,完整输出仍在模型上下文与日志 */
@@ -296,7 +298,7 @@ export function WorkspaceChatPanel(props: ChatPanelProps): JSX.Element | null {
   return mounted ? <ChatPanel {...props} onIdleEvict={evict} restoringHistory={!!sessionId && evictedHistory.current === sessionId} /> : null;
 }
 
-export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onOpenInlineFile, onDropDirectory }: ChatPanelProps): JSX.Element {
+export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onOpenInlineFile, onDropDirectory, onManageWorkspaces }: ChatPanelProps): JSX.Element {
   const activeRef = useRef(active);
   activeRef.current = active;
   useEffect(() => {
@@ -3516,7 +3518,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       </aside>}
       {/* 执行步骤条（Mint 执行追踪，用户只读）——todo_write 广播实时更新 */}
       <TodoStrip key={sid} sessionId={sid} running={busy} />
-      {active && !isMlinChat && projectId && <ProjectWorktreeAction root={projectPath} projectId={projectId} sessionId={sid.startsWith("__new_")?undefined:sid} choice={workspaceChoice} busy={busy||preparingWorkspace} onChoose={choice=>{if(!workspacePreparing.current){preparedWorkspace.current=undefined;workspaceRequest.current=undefined;setWorkspaceDraft({scope:workspaceDraftScope,choice})}}} />}
+      {active && !isMlinChat && projectId && <ProjectWorktreeAction root={projectPath} projectId={projectId} sessionId={sid.startsWith("__new_")?undefined:sid} choice={workspaceChoice} busy={busy||preparingWorkspace} onManage={onManageWorkspaces} onChoose={choice=>{if(!workspacePreparing.current){preparedWorkspace.current=undefined;workspaceRequest.current=undefined;setWorkspaceDraft({scope:workspaceDraftScope,choice})}}} />}
       <ChatInput
         active={active}
         waiting={!!pendingAsk}

@@ -9,17 +9,18 @@ it("uses compact choices and separate pickers; no workspace is created before se
  const workspaces=Array.from({length:12},(_,i)=>({key:"w"+i,current:false,head:"abc",branch:"feature-"+i,name:"folder-"+i,directory:"/checkouts/"+i}));
  const project={hasGit:async()=>true,workspaceLocation:async()=>({directory:"/project",branch:"main",key:null}),historyWorkspaces:async()=>[{key:"root",current:true,head:"abc"},...workspaces],historyBranches:async()=>[{kind:"local",name:"main"},{kind:"local",name:"design"}],workspacePrepare:vi.fn(),workspaceIsManaged:async()=>true};
  const openProject=vi.fn();Object.assign(window,{electronAPI:{project,window:{openProject}}});
- const el=document.createElement("div"),root=createRoot(el),onChoose=vi.fn();document.body.appendChild(el);
+ const el=document.createElement("div"),root=createRoot(el),onChoose=vi.fn(),onManage=vi.fn(()=>true);document.body.appendChild(el);
  const trigger=()=>el.querySelector<HTMLButtonElement>(".ws-trigger")!;
  const rows=()=>Array.from(el.querySelectorAll<HTMLButtonElement>(".ws-row"));
  const click=async(b:HTMLElement)=>act(async()=>b.click());
  const escape=async()=>act(async()=>document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true})));
  try{
- const props={projectId:"id",root:"/project",onChoose};
+ const props={projectId:"id",root:"/project",onChoose,onManage};
  await act(async()=>root.render(createElement(ProjectWorktreeAction,props)));
  await click(trigger());
  expect(rows()).toHaveLength(4);expect(el.querySelector(".ws-panel select,.ws-panel input")).toBeNull();
  expect(el.querySelector(".ws-panel")!.textContent).not.toContain("/project");
+ await click(rows()[3]!);expect(onManage).toHaveBeenCalledWith({projectId:"id",sessionId:undefined,workspaceKey:undefined});expect(el.querySelector(".ws-panel")).toBeNull();await click(trigger());
  await click(rows()[1]!);
  expect(el.querySelector(".ws-panel")?.getAttribute("data-view")).toBe("existing");
  const search=el.querySelector<HTMLInputElement>(".ws-search")!;expect(search).toBeTruthy();
@@ -36,7 +37,7 @@ it("uses compact choices and separate pickers; no workspace is created before se
  await click(trigger());expect(rows()).toHaveLength(1);expect(el.querySelectorAll("button[aria-pressed]").length).toBe(0);
  const manageEvent=new CustomEvent("momentum:git-manage-workspaces",{cancelable:true,detail:{projectId:"id",sessionId:"fixed",branch:"design"}});
  await act(async()=>window.dispatchEvent(manageEvent));
- expect(manageEvent.defaultPrevented).toBe(true);expect(el.querySelector(".ws-panel")?.getAttribute("data-view")).toBe("manage");
- expect(el.querySelector("select")?.value).toBe("design");
+ expect(manageEvent.defaultPrevented).toBe(true);expect(el.querySelector(".ws-panel")).toBeNull();
+ expect(onManage).toHaveBeenCalledWith({projectId:"id",sessionId:"fixed",branch:"design"});
  }finally{await act(async()=>root.unmount());el.remove();Object.assign(window,{electronAPI:prev});vi.unstubAllGlobals()}
 });

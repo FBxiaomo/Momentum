@@ -17,6 +17,7 @@ import { DelegateDialog } from "../components/squad/DelegateDialog";
 import { SquadNotice } from "../components/squad/SquadNotice";
 import { shouldRememberProject } from "@shared/project-window";
 import type { SettingsTab } from "../components/SettingsDialog";
+import type { WorkspaceManagementRequest } from "../components/settings/git-workspaces-events";
 import type { MlinStatus } from "@shared/mlin";
 import { isImagePath } from "@shared/image-files";
 import { confirmDialog } from "../components/ui/ConfirmDialog";
@@ -66,6 +67,13 @@ export function ProjectPage(): JSX.Element {
   const [showSettings, setShowSettings] = useState(false);
   const [environmentTarget, setEnvironmentTarget] = useState<string>();
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
+  const [workspaceManagementSeed,setWorkspaceManagementSeed]=useState<WorkspaceManagementRequest>();
+  const openWorkspaceManagement = useCallback((request:WorkspaceManagementRequest)=>{
+    if(!projectId||request.projectId!==projectId||showSettings)return false;
+    setWorkspaceManagementSeed(request);
+    setEnvironmentTarget(undefined);setSettingsTab("gitWorkspaces");setShowSettings(true);
+    return true;
+  },[projectId,showSettings]);
   const [showNewProject, setShowNewProject] = useState(false);
   const [projectPath, setProjectPath] = useState("");
   const [loadedProject, setLoadedProject] = useState<string>();
@@ -771,6 +779,7 @@ export function ProjectPage(): JSX.Element {
                   onOpenFile={tab.isMlin ? undefined : handleFileClick}
                   onOpenInlineFile={!tab.isMlin && toolsAvailable ? handleInlineFileClick : undefined}
                   onDropDirectory={(dir) => { void openDroppedDirectory(dir); }}
+                  onManageWorkspaces={!tab.isMlin?openWorkspaceManagement:undefined}
                 /></div>
               </div>
             );
@@ -903,8 +912,9 @@ export function ProjectPage(): JSX.Element {
         <React.Suspense fallback={null}>
           <SettingsDialog
             open={showSettings}
-            onClose={() => { setShowSettings(false); setEnvironmentTarget(undefined); setSettingsTab(undefined); }}
+            onClose={() => { setShowSettings(false); setEnvironmentTarget(undefined); setSettingsTab(undefined); setWorkspaceManagementSeed(undefined); }}
             initialTab={settingsTab}
+            workspaceManagementSeed={workspaceManagementSeed}
             environmentTarget={environmentTarget}
             projectId={projectId}
             projectPath={projectPath}

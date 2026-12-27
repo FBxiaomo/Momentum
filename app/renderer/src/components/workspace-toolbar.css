@@ -62,11 +62,4 @@
 .ws-bound>span {min-width:0;display:grid;gap:2px}
 .ws-bound strong {font-size:12px;font-weight:500}
 .ws-bound small {color:var(--color-text-secondary,currentColor);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ws-manage-form {display:grid;gap:6px;padding:3px 7px 6px}
-.ws-manage-form label {display:grid;gap:4px;font-size:11px;color:var(--color-text-muted,currentColor)}
-.ws-manage-form select {width:100%;color:var(--color-text-primary,inherit);background:var(--color-surface-alt,#292929);border-radius:5px;border:1px solid var(--color-border,#8887);padding:5px}
-.ws-manage-form .ws-remove {text-align:center;min-height:28px;border:1px solid var(--color-border,#8884);border-radius:5px;color:var(--color-danger,#ce6565);font-size:11px}
-.ws-manage-form .ws-remove:hover:not(:disabled) {background:#ce656511}
 .ws-error {color:var(--color-danger,#ce6565);padding:3px 7px;font-size:11px;overflow-wrap:anywhere}
-[data-theme="dark"] .ws-panel select {color-scheme:dark}
-.ws-panel select option {color:var(--color-text-primary);background:var(--color-surface-alt)}

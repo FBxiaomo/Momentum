@@ -19,10 +19,12 @@ import { MemoryTab } from "./settings/MemoryTab";
 import { CapabilitiesTab, ConversationTab, ProvidersTab } from "./settings/ProvidersTab";
 import { AboutTab } from "./settings/AboutTab";
 import { useDiscardChanges } from "./settings/useDiscardChanges";
+import { GitWorkspacesPage } from "./settings/GitWorkspacesPage";
+import type { WorkspaceManagementRequest } from "./settings/git-workspaces-events";
 
 const GROUPS = [
   { label: "settings.navigation.preferences", pages: ["general", "appearance", "notifications", "labs"] },
-  { label: "settings.navigation.workspace", pages: ["project", "runs", "files"] },
+  { label: "settings.navigation.workspace", pages: ["project", "gitWorkspaces", "runs", "files"] },
   { label: "settings.navigation.ai", pages: ["providers", "conversation", "memory", "capabilities", "plugins"] },
   { label: "settings.navigation.system", pages: ["maintenance", "data", "about"] },
 ] as const;
@@ -36,6 +38,7 @@ interface SettingsDialogProps {
   environmentTarget?: string;
   projectId?: string;
   projectPath?: string;
+  workspaceManagementSeed?: WorkspaceManagementRequest;
   onProjectNameChanged?: (id: string, name: string) => void;
   onDeleteProject?: (projectId: string) => void;
   /** 新建项目（列表页的「添加项目」） */
@@ -56,6 +59,7 @@ function SettingsPanel({
   initialTab,
   projectId,
   projectPath,
+  workspaceManagementSeed,
   onProjectNameChanged,
   onDeleteProject,
   onAddProject,
@@ -111,6 +115,7 @@ function SettingsPanel({
         onRequestClose={() => void requestClose()}
       />
     ),
+    gitWorkspaces: () => <GitWorkspacesPage key={projectId??"no-project"} projectId={projectId} projectPath={projectPath} seed={workspaceManagementSeed} onSavingChange={setSaving} />,
     runs: () => <Workbench page="runs" />,
     files: () => <Workbench page="files" />,
     data: () => <DataTab />,

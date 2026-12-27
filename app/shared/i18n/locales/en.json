@@ -863,6 +863,7 @@
   "settings.navigation.system": "System",
   "settings.navigation.general": "General",
   "settings.navigation.project": "Projects",
+  "settings.navigation.gitWorkspaces": "Workspaces & branches",
   "settings.navigation.appearance": "Appearance & reading",
   "settings.navigation.notifications": "Notifications",
   "settings.navigation.labs": "Labs",

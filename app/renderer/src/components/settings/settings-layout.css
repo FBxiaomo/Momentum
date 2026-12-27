@@ -249,6 +249,7 @@
   margin: 0 0 8px 2px; color: var(--color-text-secondary);
   font-size: var(--text-xs); line-height: 1.5; font-weight: 600;
 }
+.settings-group-description { margin:-3px 0 10px 2px; font-size:var(--text-xs); color:var(--color-text-secondary); line-height:1.5; }
 .settings-group-body {
   container: settings-rows / inline-size;
   min-width: 0; padding-inline: clamp(12px, 2vw, 18px);
@@ -412,8 +413,13 @@
     display: none;
   }
 
+  .settings-header h1 { flex:0 0 auto; white-space:nowrap; }
+  .settings-header .dialog-close-button { flex-shrink:0; }
   .settings-page-select {
-    display: block;
+    display: flex;
+    align-items: center;
+    width: auto;
+    flex: 1 1 0;
     min-width: 0;
     min-height: 34px;
     padding: 4px 8px;

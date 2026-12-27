@@ -863,6 +863,7 @@
   "settings.navigation.system": "系统维护",
   "settings.navigation.general": "通用",
   "settings.navigation.project": "项目管理",
+  "settings.navigation.gitWorkspaces": "工作区与分支",
   "settings.navigation.appearance": "外观与阅读",
   "settings.navigation.notifications": "通知",
   "settings.navigation.labs": "实验室",
