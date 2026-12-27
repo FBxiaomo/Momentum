@@ -1,6 +1,6 @@
 package com.momentum.mobile
 
-import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,12 +14,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -29,16 +35,27 @@ import kotlinx.coroutines.launch
 @Composable
 fun Composer(
     value: String, onValue: (String) -> Unit, hint: String, actionLabel: String,
-    onAction: () -> Unit, onProjects: (() -> Unit)? = null
+    onAction: () -> Unit, onProjects: (() -> Unit)? = null,
+    onExpand: (() -> Unit)? = null, editorFocus: FocusRequester? = null,
+    selection: TextRange = TextRange(value.length), onSelection: (TextRange) -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
+    var editing by remember { mutableStateOf(TextFieldValue(value, selection)) }
+    val fieldValue = if (editing.text == value) editing else TextFieldValue(value, selection)
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), shadowElevation = 2.dp) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onProjects != null) {
                 IconButton(onClick = onProjects) { Icon(Icons.Rounded.Add, "项目列表") }
             } else Spacer(Modifier.width(14.dp))
             BasicTextField(
-                value, onValue, Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 4.dp),
+                value = fieldValue,
+                onValueChange = {
+                    editing = it
+                    onSelection(it.selection)
+                    if (it.text != value) onValue(it.text)
+                },
+                modifier = Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 4.dp)
+                    .then(if (editorFocus != null) Modifier.focusRequester(editorFocus) else Modifier),
                 textStyle = TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 23.sp),
                 cursorBrush = SolidColor(colors.primary), maxLines = 4,
                 decorationBox = { field ->
@@ -48,6 +65,11 @@ fun Composer(
                     }
                 }
             )
+            if (onExpand != null && value.isNotEmpty()) {
+                IconButton(onClick = onExpand) {
+                    Icon(Icons.Rounded.OpenInFull, "全屏编辑", Modifier.size(19.dp))
+                }
+            }
             FilledIconButton(onClick = onAction, enabled = value.isNotBlank()) {
                 Icon(Icons.Rounded.ArrowUpward, actionLabel)
             }
@@ -97,6 +119,19 @@ fun ChatScreen(
     onSend: () -> Unit, onBack: () -> Unit
 ) {
     val state = rememberLazyListState()
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var selection by remember { mutableStateOf(TextRange(draft.length)) }
+    val editorFocus = remember { FocusRequester() }
+    var restoreFocus by remember { mutableStateOf(false) }
+    fun closeEditor() {
+        expanded = false
+        restoreFocus = true
+    }
+    BackHandler(enabled = expanded) { closeEditor() }
+    LaunchedEffect(expanded) {
+        if (expanded || restoreFocus) editorFocus.requestFocus()
+        restoreFocus = false
+    }
     val scope = rememberCoroutineScope()
     val showJump by remember { derivedStateOf { state.canScrollForward } }
     suspend fun jumpToEnd() {
@@ -108,6 +143,29 @@ fun ChatScreen(
             withFrameNanos { }
             jumpToEnd()
         }
+    }
+    if (expanded) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("编辑草稿", Modifier.weight(1f), fontWeight = FontWeight.Medium, fontSize = 17.sp)
+                TextButton(onClick = { closeEditor() }) { Text("完成") }
+            }
+            var editor by remember { mutableStateOf(TextFieldValue(draft, selection)) }
+            BasicTextField(
+                value = editor,
+                onValueChange = {
+                    editor = it
+                    selection = it.selection
+                    if (it.text != draft) onDraft(it.text)
+                },
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 12.dp)
+                    .focusRequester(editorFocus),
+                textStyle = TextStyle(color = MaterialTheme.colorScheme.onBackground,
+                    fontSize = 17.sp, lineHeight = 27.sp),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
+            )
+        }
+        return
     }
     Column(Modifier.fillMaxSize()) {
         PageHeader(title, onBack)
@@ -131,7 +189,11 @@ fun ChatScreen(
             }
         }
         Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Composer(draft, onDraft, "输入消息", "发送", onSend)
+            Composer(draft, onDraft, "输入消息", "发送", onAction = {
+                selection = TextRange.Zero
+                onSend()
+            }, onExpand = { expanded = true }, editorFocus = editorFocus,
+                selection = selection, onSelection = { selection = it })
         }
     }
 }

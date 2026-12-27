@@ -37,15 +37,17 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          avdmanager create avd -n momentum -k "system-images;android-35;google_apis;x86_64" <<< no
+          df -h "$HOME"
+          avdmanager create avd --name momentum --package "system-images;android-35;google_apis;x86_64" <<< no
           adb start-server
-          emulator -avd momentum -port 5554 -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          trap 'adb -s emulator-5554 emu kill || true' EXIT
+          "$ANDROID_HOME/emulator/emulator" -avd momentum -port 5554 -accel on -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 </dev/null &
+          pid=$!
+          trap 'tail -100 "$RUNNER_TEMP/emulator.log"; adb -s emulator-5554 emu kill || true' EXIT
           export ANDROID_SERIAL=emulator-5554
-          timeout 300 adb wait-for-device
-          for _ in {1..120}; do
-            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
-            sleep 2
+          for _ in {1..145}; do
+            kill -0 "$pid" || exit 1
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 3
           done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
           adb shell cmd connectivity airplane-mode enable

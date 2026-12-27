@@ -44,6 +44,13 @@ def tap(label):
     shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
 
 
+def draft_text():
+    fields = [n for n in tree().iter("node") if n.get("package") == PACKAGE
+              and n.get("class") == "android.widget.EditText"]
+    assert len(fields) == 1
+    return fields[0].get("text", "")
+
+
 def capture(name):
     data = adb("exec-out", "screencap", "-p")
     assert data.startswith(b"\x89PNG") and len(data) > 5000
@@ -98,6 +105,19 @@ try:
     multi = find("android.widget.EditText")
     assert multi[3] - multi[1] > raised[3] - raised[1]
     capture("07-multiline")
+    original = draft_text()
+    assert "Momentum" in original and original.count("draft") == 5
+    tap("全屏编辑")
+    find("编辑草稿")
+    assert draft_text() == original
+    shell("input", "text", "More")
+    edited = draft_text()
+    assert edited == original + "More"
+    capture("07a-expanded")
+    tap("完成")
+    find("发送")
+    assert draft_text() == edited
+    capture("07b-restored")
     tap("发送")
     find("离线演示 · 消息仅保留在本机内存")
     shell("input", "keyevent", "BACK")
