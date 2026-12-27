@@ -114,9 +114,6 @@ html:root[data-labs-fluid-frost="true"] {
     background: none;
     box-shadow: var(--frost-depth);
     --frost-reflection: var(--frost-rim);
-    &:focus-within {
-      --frost-reflection: color-mix(in srgb, var(--frost-violet) 42%, var(--frost-rim));
-    }
     &::before {
       content: "";
       position: absolute;
@@ -211,7 +208,7 @@ html:root[data-labs-fluid-frost="true"]:not([data-theme="dark"]) {
         transition: box-shadow 200ms ease;
       }
       &:hover { --card-edge: rgb(69 65 103 / 15%); --card-depth: 9%; }
-      &:focus-within { --card-edge: rgb(108 95 171 / 35%); --card-depth: 11%; }
+      &:focus-within { --card-depth: 11%; }
     }
   }
 }
