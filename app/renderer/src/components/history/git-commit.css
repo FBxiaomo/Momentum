@@ -69,9 +69,14 @@
   box-shadow: 0 20px 56px rgb(15 15 25 / 16%), 0 0 0 1px rgb(15 15 25 / 6%);
   font-family: var(--font-sans, "MiSans VF", "MiSans", system-ui, sans-serif);
   color-scheme: inherit;
+  transition: width var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default);
   animation:
     gc-dialog-scale-in var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default) both,
     gc-dialog-fade-in var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast) both;
+}
+
+.gc-dialog[data-compact="true"] {
+  width: min(440px, calc(100vw - 32px));
 }
 
 [data-theme="dark"] .gc-dialog {
@@ -162,6 +167,11 @@
   color: var(--gc-mark);
 }
 
+.gc-head-icon[data-state="success"] {
+  background: color-mix(in srgb, var(--color-success, #22c55e) 15%, transparent);
+  color: var(--color-success, #22c55e);
+}
+
 .gc-head h2 {
   margin: 0;
   font-weight: 650;
@@ -246,7 +256,7 @@
 
 .gc-close {
   flex: none;
-  margin-left: 4px;
+  margin-left: auto;
   width: 30px;
   height: 30px;
   padding: 0;
@@ -255,6 +265,10 @@
   border-color: transparent;
   background: transparent;
   color: var(--gc-dim);
+}
+
+.gc-branch + .gc-close {
+  margin-left: 4px;
 }
 
 .gc-close:hover:not(:disabled) {
@@ -330,16 +344,35 @@
 .gc-alert span { flex: 1; }
 
 .gc-result {
-  padding: 20px var(--gc-inset);
+  padding: 18px var(--gc-inset);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gc-result p {
+  margin: 0;
+  color: var(--gc-text);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.gc-result-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--gc-dim);
 }
 
 .gc-result code {
-  margin-left: 6px;
-  padding: 2px 7px;
+  margin-left: 0;
+  padding: 3px 8px;
   border-radius: 6px;
   background: var(--gc-field);
   color: var(--gc-text);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font: 500 12px/1.4 var(--font-mono, ui-monospace, monospace);
+  user-select: text;
 }
 
 /* ── 2. 双栏文件列表与 Diff 预览（40% / 60% 同心圆角容器）── */
@@ -967,5 +1000,6 @@
   .gc-overlay,
   .gc-dialog {
     animation: none;
+    transition: none;
   }
 }

@@ -247,6 +247,8 @@ export function GitCommitDialog({ projectId, sessionId, touched, onClose }: Prop
     });
   };
 
+  const isCompact = !!commit || !snapshot || !files.length;
+
   return (
     <Modal
       tier="modal"
@@ -258,19 +260,26 @@ export function GitCommitDialog({ projectId, sessionId, touched, onClose }: Prop
     >
       <section
         className="gc-dialog"
+        data-compact={isCompact || undefined}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={!commit && files.length ? hintId : undefined}
       >
         <header className="gc-head">
-          <span className="gc-head-icon" aria-hidden="true">
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-              <circle cx="4" cy="3.5" r="1.7" />
-              <circle cx="4" cy="12.5" r="1.7" />
-              <circle cx="12" cy="5" r="1.7" />
-              <path d="M4 5.2v5.6m8-4.1c0 2.8-2.8 3.3-8 3.3" />
-            </svg>
+          <span className="gc-head-icon" data-state={commit ? "success" : undefined} aria-hidden="true">
+            {commit ? (
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m3.2 8.5 3.1 3.1 6.5-6.8" />
+              </svg>
+            ) : (
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                <circle cx="4" cy="3.5" r="1.7" />
+                <circle cx="4" cy="12.5" r="1.7" />
+                <circle cx="12" cy="5" r="1.7" />
+                <path d="M4 5.2v5.6m8-4.1c0 2.8-2.8 3.3-8 3.3" />
+              </svg>
+            )}
           </span>
           <h2 id={titleId}>{commit ? copy.success : copy.review}</h2>
           {!commit && (
@@ -301,7 +310,10 @@ export function GitCommitDialog({ projectId, sessionId, touched, onClose }: Prop
           <>
             <div className="gc-result" role="status">
               <p>{copy.saved}</p>
-              <span>{copy.key}</span> <code>{commit.slice(0, 12)}</code>
+              <div className="gc-result-meta">
+                <span>{copy.key}</span>
+                <code>{commit.slice(0, 12)}</code>
+              </div>
             </div>
             <footer className="gc-actions">
               <button type="button" onClick={onClose}>

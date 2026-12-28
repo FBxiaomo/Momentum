@@ -932,7 +932,7 @@ export function DiffView({ text, filePath: fp, presentation, format = "numbered"
   return (
     // 封顶 12 行(行高 1.625)超出滚动;px-2 与 DiffLine 的 -mx-2 抵消,保持原缩进
     <div
-      className={`font-mono leading-relaxed overflow-y-auto overscroll-contain px-2${numbered ? "" : " whitespace-pre overflow-x-auto x-thin-scroll"}`}
+      className={`font-mono leading-relaxed overflow-y-auto overscroll-contain px-2${numbered ? "" : " whitespace-pre overflow-x-auto"}`}
       style={{ fontSize: "var(--text-code)", maxHeight: "calc(var(--text-code) * 19.5)" }}
     >
       {headOmitted && <div className="text-text-muted">...</div>}
