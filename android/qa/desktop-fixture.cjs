@@ -15,8 +15,17 @@ async function main() {
   // SAN for its own loopback connection to the same test relay.
   execFileSync('openssl', ['req','-x509','-new','-key',key,'-days','2','-subj','/CN=10.0.2.2',
     '-addext','subjectAltName=IP:10.0.2.2,IP:127.0.0.1','-out',cert], {stdio:'ignore'})
+  // Keep both the disposable relay and desktop listener independent of host services.
+  const relayPort = await new Promise((resolve, reject) => {
+    const reservation = require('node:net').createServer()
+    reservation.once('error', reject)
+    reservation.listen(0, '127.0.0.1', () => {
+      const port = reservation.address().port
+      reservation.close(error => error ? reject(error) : resolve(port))
+    })
+  })
   const relay = {desktop:randomBytes(32).toString('base64url'),phone:randomBytes(32).toString('base64url'),
-    key,cert,port:48443,bind:'127.0.0.1'}
+    key,cert,port:relayPort,bind:'127.0.0.1'}
   const config = path.join(tmp,'relay-server.json')
   const desktopConfig = path.join(tmp,'relay-desktop.json')
   fs.writeFileSync(config, JSON.stringify(relay))
@@ -94,7 +103,7 @@ async function main() {
         return {sessionId:'pc-session'}
       default: throw Error(payload.command)
     }
-  }, {port:47778,pairedFile:path.join(tmp,'qa-devices.json'),relayFile:desktopConfig})
+  }, {port:0,pairedFile:path.join(tmp,'qa-devices.json'),relayFile:desktopConfig})
   const offer = await service.createPairingOffer('10.0.2.2')
   // Terminate the disposable relay process to reproduce a real WSS transport interruption.
   // Restore it on the exact same address/certificate; the desktop and Android must both reconnect.
