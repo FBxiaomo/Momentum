@@ -29,19 +29,19 @@ def bounds(node):
     return list(map(int, re.findall(r"-?\d+", node.get("bounds"))))
 
 
-def find(label):
+def find(label, package=PACKAGE):
     for _ in range(6):
         root = tree()
         for node in root.iter("node"):
-            if node.get("package") != PACKAGE:
+            if node.get("package") != package:
                 continue
             if label in (node.get("text"), node.get("content-desc"), node.get("class")) or label in node.get("text", "").splitlines():
                 return bounds(node)
     raise AssertionError(f"Missing {label}")
 
 
-def tap(label):
-    x, y, right, bottom = find(label)
+def tap(label, package=PACKAGE):
+    x, y, right, bottom = find(label, package)
     shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
 
 
@@ -191,6 +191,26 @@ try:
     shell("input", "text", "Momentum")
     find("会话权限，标准")
     capture("10-dark-composer")
+    start(1080, 440, "no")
+    shell("pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
+    tap("我的")
+    tap("演示任务动态")
+    time.sleep(1)
+    capture("10a-task-mode")
+    shell("input", "keyevent", "HOME")
+    time.sleep(1)
+    capture("11-task-status-bar")
+    shell("cmd", "statusbar", "expand-notifications")
+    find("示例任务进行中", "com.android.systemui")
+    capture("11-task-running")
+    tap("Momentum · 任务动态演示", "com.android.systemui")
+    find("返回")
+    find("Momentum")
+    # Wait for the offline demo to replace its running notification with the completion notice.
+    time.sleep(25)
+    shell("cmd", "statusbar", "expand-notifications")
+    find("示例任务已完成", "com.android.systemui")
+    capture("12-task-completed")
 except Exception:
     capture("failure")
     (OUT / "failure.xml").write_bytes(ET.tostring(tree(), encoding="utf-8"))

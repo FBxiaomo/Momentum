@@ -1,6 +1,7 @@
 package com.momentum.mobile
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -37,9 +38,11 @@ import java.util.Calendar
 
 class MainActivity : ComponentActivity() {
     private val workspace by viewModels<WorkspaceState>()
+    private var previewNavigation by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) openFromNotification(intent)
         enableEdgeToEdge()
         setContent {
             val dark = isSystemInDarkTheme()
@@ -52,10 +55,20 @@ class MainActivity : ComponentActivity() {
             )
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize(), color = colors.background) {
-                    Workspace(workspace)
+                    Workspace(workspace, previewNavigation)
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openFromNotification(intent)
+    }
+
+    private fun openFromNotification(intent: Intent) {
+        if (intent.action == TaskLivePreview.OPEN_ACTION) previewNavigation++
     }
 }
 
@@ -93,13 +106,21 @@ class WorkspaceState : ViewModel() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Workspace(workspace: WorkspaceState) {
+private fun Workspace(workspace: WorkspaceState, previewNavigation: Int) {
     var tab by rememberSaveable { mutableStateOf(Tab.Projects) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var conversation by rememberSaveable { mutableStateOf<String?>(null) }
     var homeDraft by rememberSaveable { mutableStateOf("") }
     val active = conversation
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(previewNavigation) {
+        if (previewNavigation > 0) {
+            focus.clearFocus()
+            choosing = false
+            tab = Tab.Projects
+            conversation = TaskLivePreview.PROJECT
+        }
+    }
     val openDrawer = {
         focus.clearFocus()
         choosing = true
@@ -235,6 +256,7 @@ private fun Profile(onMlin: () -> Unit) {
                     ListItem(headlineContent = { Text("Mlin") },
                         leadingContent = { Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(25.dp)) })
                 }
+                TaskPreviewSetting()
                 ListItem(headlineContent = { Text("关于 Momentum") }, supportingContent = { Text("Android · 体验版") },
                     leadingContent = { Icon(Icons.Rounded.Info, null) })
             }
