@@ -92,8 +92,7 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
     val work = if (pc.online && pc.homeProjectListReady) homeOverview(pc.homeSessions()) else homeOverview(emptyList())
     val cards = buildList {
         work.waiting.firstOrNull()?.let { entry ->
-            add(HomeCard("等待确认 · ${work.waiting.size}", "${entry.project.name} · ${entry.session.name}
-请在电脑端完成确认。", "查看会话",
+            add(HomeCard("等待确认 · ${work.waiting.size}", "${entry.project.name} · ${entry.session.name}\n请在电脑端完成确认。", "查看会话",
                 MomentumGlyph.Activity, !pc.busy) { open(entry.project, entry.session) })
         }
         work.running.firstOrNull()?.let { entry ->
