@@ -12,11 +12,14 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        // Supply the approved scene identifier only for a registered application ID.
+        resValue("string", "xiaomi_task_business",
+            providers.gradleProperty("momentum.xiaomiTaskBusiness").orNull.orEmpty().trim())
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; resValues = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

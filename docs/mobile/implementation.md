@@ -28,14 +28,16 @@ Momentum 与 Motide 共用 Ubuntu 服务器，各自使用独立源码与服务�
 
 ## Android 系统任务动态
 
-原生原型可以从「我的 → 演示任务动态」启动一条离线示例。Android 16 及以上在系统允许时请求 Live Updates，由系统决定是否显示在状态栏和锁屏。其他情况使用系统通知。点按通知回到 Momentum 示例会话，也可直接关闭演示。完成后同一条通知更新为可清除的完成提示。
+从「我的 → 演示任务动态」启动 25 秒的离线示例。百分比来自演示计时，每 2.5 秒更新同一条通知。点击通知回到 Momentum 示例会话，点击「关闭演示」停止更新。完成后同一条通知改为可清除的普通提示。演示依赖应用进程存活，尚未接入桌面任务事件。
+
+「我的」页显示本次通知的状态。Android 16 及以上只有在系统返回 `FLAG_PROMOTED_ONGOING` 后才显示「实时通知」。厂商请求只标记为「已请求」，设备最终呈现的位置和形态需要真机确认。未获提升时保留普通进度通知。系统或通知渠道被禁用时提示用户打开设置。
 
 正式版在用户主动跟踪有时效的后台任务时，随真实任务事件更新动态。任务需要确认、成功或失败时退出持续状态，按需留下可点按的通知。系统通知只显示简短状态，项目名、消息和任务正文在应用内查看。
 
 | 平台 | 接入和验证 |
 | --- | --- |
 | 系统支持 Live Updates 的 Android 16+ | 先验证标准系统能力，再用 Pixel、三星等真机确认状态栏、锁屏和通知栏的表现。[Android 开发者文档](https://developer.android.com/develop/ui/views/notifications/live-update) |
-| 小米、Redmi | 验证澎湃 OS 焦点通知的业务场景和接入资格，通过后接入厂商接口。[焦点通知开发指南](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2131) |
+| 小米、Redmi、POCO | 已实现本地通知扩展。授权后按协议 2 使用焦点通知，协议 3 及以上附加超级岛大小岛数据。未配置业务、权限关闭或查询异常时走系统通道。[焦点通知开发指南](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2131) |
 | OPPO、一加 | 按 ColorOS 机型和版本验证流体云，确认服务及模板接入。[OPPO 开放平台](https://open.oppomobile.com/documentation/page/info?id=12965) |
 | vivo、iQOO | 验证 OriginOS 原子岛对标准实时通知的支持，确认厂商开放能力后再增加专用适配。 |
 | 荣耀 | 确认 Magic Live 的接入资格，验证灵动胶囊与通知回跳。[荣耀开发者服务平台](https://developer.honor.com/cn/docs/white_paper/guides/introduction) |
@@ -43,3 +45,9 @@ Momentum 与 Motide 共用 Ubuntu 服务器，各自使用独立源码与服务�
 | iOS 后续 | 通过 ActivityKit 验证锁屏实况活动和支持机型的灵动岛。[Apple 开发者文档](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities) |
 
 GitHub Android QA 覆盖 API 35 和 36，检查进行中、通知回跳和完成状态，并保留模拟器截图。厂商验收记录机型、系统版本和通知设置，检查实际状态栏展示、锁屏展示、关闭跟踪、完成退出以及禁用实时通知后的普通通知回退。
+
+### 厂商联调
+
+小米默认不发送厂商扩展。按[官方申请说明](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2146)确认业务和包名，获批后在对应构建环境用 Gradle 属性 `momentum.xiaomiTaskBusiness` 填入核定场景。调试包为 `com.momentum.mobile.debug`，正式包为 `com.momentum.mobile`，分别确认权限。客户端还会查询系统的 `notification_focus_protocol` 和 `canShowFocus`。不填其他行业的示例场景。
+
+其余 Android 厂商目前使用 [Android 实时通知](https://developer.android.com/develop/ui/views/notifications/live-update)和普通通知。在每台真机分别记录系统是否提升通知和厂商是否展示胶囊。OPPO、一加的流体云，vivo、iQOO 的原子岛，荣耀 Magic Live 和华为实况窗尚未验证专用通道。华为需确认 AppGallery Connect 实况窗权限与场景。iOS 需独立的原生 App 与 Widget Extension，当前 Android 工程不包含该目标。

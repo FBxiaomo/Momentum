@@ -18,13 +18,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun TaskPreviewSetting() {
     val context = LocalContext.current
     var notificationsBlocked by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var starting by remember { mutableStateOf(false) }
+    fun begin() {
+        if (starting) return
+        starting = true
+        scope.launch {
+            try { notificationsBlocked = !TaskLivePreview.start(context) }
+            finally { starting = false }
+        }
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        notificationsBlocked = !granted || !TaskLivePreview.start(context)
+        if (granted) begin() else notificationsBlocked = true
     }
     Surface(onClick = {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -32,12 +43,12 @@ internal fun TaskPreviewSetting() {
         ) {
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            notificationsBlocked = !TaskLivePreview.start(context)
+            begin()
         }
     }) {
         ListItem(
             headlineContent = { Text("演示任务动态") },
-            supportingContent = { Text("在系统通知中查看示例任务") },
+            supportingContent = { Text(TaskLivePreview.status.value) },
             leadingContent = { Icon(Icons.Rounded.Notifications, null) }
         )
     }
