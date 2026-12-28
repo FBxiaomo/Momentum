@@ -155,10 +155,15 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int, desktop
         focus.clearFocus()
         choosing = true
     }
-    BackHandler(enabled = desktop.project != null || active != null || choosing || tab != Tab.Projects) {
+    val backFromDesktop = {
+        desktop.leave()
+        choosing = true
+        tab = Tab.Projects
+    }
+    BackHandler(enabled = desktop.session != null || active != null || choosing || tab != Tab.Projects) {
         when {
             choosing -> choosing = false
-            desktop.project != null -> desktop.back()
+            desktop.session != null -> backFromDesktop()
             active != null -> conversation = null
             else -> tab = Tab.Projects
         }
@@ -167,11 +172,14 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int, desktop
         onConnect = { choosing = false; devices = true },
         onHome = { desktop.leave(); conversation = null; tab = Tab.Projects; choosing = false },
         onProfile = { desktop.leave(); conversation = null; tab = Tab.Profile; choosing = false },
-        onRemote = { target ->
-            choosing = false
-            conversation = null
-            tab = Tab.Projects
-            desktop.select(target, homeDraft) { homeDraft = "" }
+        onRemote = { target, item ->
+            val transfer = if (item.id.isEmpty()) homeDraft else ""
+            desktop.openFromFolder(target, item, transfer) {
+                choosing = false
+                conversation = null
+                tab = Tab.Projects
+                if (transfer.isNotBlank()) homeDraft = ""
+            }
         },
         onProject = { name ->
             desktop.leave()
@@ -183,8 +191,8 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int, desktop
             choosing = false
         }) {
         Column(Modifier.fillMaxSize()) {
-            if (desktop.project != null) {
-                DesktopPage(desktop, openDrawer)
+            if (desktop.session != null) {
+                DesktopPage(desktop, openDrawer, backFromDesktop)
                 return@Column
             }
             if (active != null) {

@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -22,6 +23,9 @@ private fun JSONArray.activeSessions() = rows().filter { it.optLong("archivedAt"
         running = it.optString("status") == "running")
 }
 
+internal fun toggleExpandedProject(ids: Set<String>, projectId: String): Set<String> =
+    if (projectId in ids) ids - projectId else ids + projectId
+
 internal fun reconnectDelayMillis(failures: Int): Long =
     (1_000L shl failures.coerceIn(0, 5)).coerceAtMost(30_000L)
 
@@ -34,6 +38,15 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private var listPoll: Job? = null
     private var device: JSONObject? = runCatching { vault.load() }.getOrNull()
     private var foreground = false
+    private var drawerVisible = false
+    private var visibleFolders = emptySet<String>()
+    private val pendingFolders = linkedSetOf<String>()
+    private val folderWake = Channel<Unit>(Channel.CONFLATED)
+    private val folderSessions = mutableStateMapOf<String, List<PcItem>>()
+    private val folderLoading = mutableStateMapOf<String, Boolean>()
+    private val folderErrors = mutableStateMapOf<String, Boolean>()
+    var expandedProjects by mutableStateOf(emptySet<String>())
+        private set
     private var dirty = false
     private var sendingKey: Pair<String?, String?>? = null
     private val uncertain = mutableStateMapOf<Pair<String?, String?>, Boolean>()
@@ -50,8 +63,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         private set
     var projects by mutableStateOf(emptyList<PcItem>())
     var project by mutableStateOf<PcItem?>(null)
-    var sessions by mutableStateOf(emptyList<PcItem>())
     var session by mutableStateOf<PcItem?>(null)
+    var chatViewGeneration by mutableIntStateOf(0)
+        private set
     var lines by mutableStateOf(emptyList<PcLine>())
     var options by mutableStateOf(ChatOptions())
     var models by mutableStateOf(emptyList<String>())
@@ -68,7 +82,46 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
 
     fun setForeground(value: Boolean) {
         foreground = value
-        if (value && online) scheduleRefresh()
+        if (value && online) {
+            scheduleRefresh()
+            if (drawerVisible) queueFolders(visibleFolders)
+        }
+    }
+
+    fun folderItems(id: String): List<PcItem>? = folderSessions[id]
+    fun isFolderLoading(id: String): Boolean = folderLoading[id] == true
+    fun folderFailed(id: String): Boolean = folderErrors[id] == true
+
+    private fun queueFolders(ids: Set<String>) {
+        pendingFolders.addAll(ids.intersect(expandedProjects))
+        folderWake.trySend(Unit)
+    }
+
+    fun setDrawerVisible(value: Boolean) {
+        drawerVisible = value
+        if (value) queueFolders(visibleFolders)
+        else {
+            visibleFolders = emptySet()
+            pendingFolders.clear()
+        }
+    }
+
+    fun setVisibleFolders(ids: Set<String>) {
+        val incoming = ids - visibleFolders
+        visibleFolders = ids
+        if (drawerVisible && incoming.isNotEmpty()) queueFolders(incoming)
+    }
+
+    fun toggleFolder(target: PcItem) {
+        expandedProjects = toggleExpandedProject(expandedProjects, target.id)
+        if (target.id in expandedProjects) queueFolders(setOf(target.id))
+        else pendingFolders.remove(target.id)
+    }
+
+    fun retryFolder(target: PcItem) {
+        if (!online || target.id !in expandedProjects) return
+        folderErrors.remove(target.id)
+        queueFolders(setOf(target.id))
     }
 
     private fun cancelOperations() {
@@ -76,6 +129,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         updates = null
         listPoll?.cancel()
         listPoll = null
+        folderLoading.clear()
         sendingKey?.let { uncertain[it] = true }
         sendingKey = null
         operation?.cancel()
@@ -100,6 +154,11 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             vault.clear()
             device = null
             projects = emptyList()
+            expandedProjects = emptySet()
+            pendingFolders.clear()
+            folderSessions.clear()
+            folderLoading.clear()
+            folderErrors.clear()
             drafts.clear()
             uncertain.clear()
             paired = false
@@ -147,7 +206,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         // The new authenticated link must restore subscriptions and snapshots,
                         // not just the project picker. Never replay a mutation such as session.send.
                         load { restore(it) }
-                        pollVisibleList(link)
+                        pollVisibleFolders(link)
                     }, { scheduleRefresh() })
                 } catch (e: Exception) {
                     if (!isActive) return@launch
@@ -182,6 +241,12 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         projects = (link.command("project.list") as JSONArray).rows().map {
             PcItem(it.getString("id"), it.getString("name"), it.optBoolean("open", true))
         }
+        val visibleIds = projects.mapTo(mutableSetOf()) { it.id }
+        expandedProjects = expandedProjects.intersect(visibleIds)
+        folderSessions.keys.filterNot { it in visibleIds }.forEach { folderSessions.remove(it) }
+        folderErrors.keys.filterNot { it in visibleIds }.forEach { folderErrors.remove(it) }
+        pendingFolders.retainAll(visibleIds)
+        if (drawerVisible) queueFolders(visibleFolders)
         val p = project?.id ?: return
         val sid = session?.id
         val current = projects.find { it.id == p }
@@ -189,9 +254,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         // but require a deliberate tap before opening a desktop window again.
         projectClosed = current?.open != true
         if (projectClosed) return
-        val refreshed = readSessions(link, p)
         if (project?.id != p) return
-        sessions = refreshed
         project = current
         if (!sid.isNullOrBlank() && key == (p to sid)) {
             applySnapshot(link.command("session.snapshot", p, sid) as JSONObject)
@@ -207,22 +270,55 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun pollVisibleList(link: DesktopLink) {
+    private fun updateFolder(id: String, rows: List<PcItem>) {
+        folderSessions[id] = rows
+        if (project?.id == id) {
+            rows.find { it.id == session?.id }?.let { session = it }
+        }
+    }
+
+    private fun updateCurrentRow() {
+        val id = project?.id ?: return
+        val item = session?.takeIf { it.id.isNotBlank() } ?: return
+        val rows = folderSessions[id].orEmpty()
+        folderSessions[id] = if (rows.any { it.id == item.id }) {
+            rows.map { if (it.id == item.id) item else it }
+        } else listOf(item) + rows
+    }
+
+    private fun pollVisibleFolders(link: DesktopLink) {
         listPoll?.cancel()
         listPoll = viewModelScope.launch {
             while (isActive && client === link && online) {
-                delay(3_000)
-                if (!foreground || projectClosed || session != null || operation?.isActive == true) continue
-                val p = project?.id ?: continue
-                try {
-                    val refreshed = readSessions(link, p)
-                    if (client === link && online && project?.id == p && session == null) sessions = refreshed
-                } catch (_: Exception) {
-                    if (!isActive) break
-                    // A polling failure must not interrupt the UI with a dialog.
+                val signaled = withTimeoutOrNull(3_000) { folderWake.receive(); true } ?: false
+                if (!foreground || !drawerVisible) continue
+                val ids = if (signaled) pendingFolders.toList()
+                    else expandedProjects.intersect(visibleFolders).toList()
+                pendingFolders.removeAll(ids.toSet())
+                // One sequential read worker for the drawer. Only visible expanded folders
+                // are periodically refreshed; opening a folder queues its initial load.
+                for (id in ids) {
+                    if (!isActive || client !== link || !drawerVisible || !foreground) break
+                    if (id !in expandedProjects) continue
+                    operation?.join()
+                    if (!isActive || client !== link || !drawerVisible || id !in expandedProjects) continue
+                    if (folderSessions[id] == null) folderLoading[id] = true
+                    try {
+                        val rows = readSessions(link, id)
+                        if (client === link && online && projects.any { it.id == id }) {
+                            updateFolder(id, rows)
+                            folderErrors.remove(id)
+                        }
+                    } catch (_: Exception) {
+                        if (!isActive) break
+                        if (client === link && online) folderErrors[id] = true
+                    } finally {
+                        if (client === link) folderLoading.remove(id)
+                    }
                 }
             }
         }
+        if (drawerVisible) queueFolders(visibleFolders)
     }
 
     private fun load(block: suspend (DesktopLink) -> Unit) {
@@ -251,60 +347,61 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         project = null
         session = null
         lines = emptyList()
-        sessions = emptyList()
     }
-    fun back() {
-        val p = project
-        if (session != null && p != null) {
-            sendingKey?.let { uncertain[it] = true }
-            sendingKey = null
-            operation?.cancel()
+
+    // The folder row only changes expansion. A concrete session or the project-local
+    // new-session button is the only action that opens a chat/desktop window.
+    fun openFromFolder(target: PcItem, item: PcItem, text: String, opened: () -> Unit) {
+        if (!online || busy) return
+        if (item.id.isNotBlank() && key == (target.id to item.id) && !projectClosed) {
+            opened()
+            return
+        }
+        load { link ->
+            val latest = projects.find { it.id == target.id } ?: return@load
+            if (!latest.open) link.command("project.open", target.id)
+            val cap = link.command("capability.models") as JSONObject
+            val provider = cap.optJSONArray("providers")?.optJSONObject(0)
+            val availableModels = provider?.optJSONArray("models")?.rows()?.map { it.getString("id") }.orEmpty()
+            val data = if (item.id.isEmpty()) link.command("session.create", target.id) as JSONObject
+                else link.command("session.snapshot", target.id, item.id) as JSONObject
+            val cache = data.optJSONObject("cache") ?: data
+            val model = cache.optString("model").ifEmpty { provider?.optString("currentModel").orEmpty() }
+            val settings = ChatOptions(model.ifEmpty { "默认模型" },
+                Permission.entries.find { it.wire() == cache.optString("permissionMode") } ?: Permission.Standard)
+            currentCoroutineContext().ensureActive()
+            // Do not clear the previous conversation or dismiss the drawer before the selected
+            // chat is ready; a disconnection during loading preserves the existing selection.
             updates?.cancel()
             updates = null
             dirty = false
-            busy = false
-            session = null
+            project = latest.copy(open = true)
+            projects = projects.map { if (it.id == target.id) it.copy(open = true) else it }
+            projectClosed = false
+            expandedProjects = expandedProjects + target.id
+            models = availableModels
+            options = settings
             lines = emptyList()
-            if (online && !projectClosed) load { link -> sessions = readSessions(link, p.id) }
-        } else leave()
-    }
-    fun select(target: PcItem, text: String, transferred: () -> Unit) {
-        if (!online) return
-        leave()
-        project = target
-        load { link ->
-            if (!target.open) link.command("project.open", target.id)
-            project = target.copy(open = true)
-            sessions = readSessions(link, target.id)
-            if (text.isNotBlank()) {
-                enter(link, PcItem("", "新会话"))
+            chatViewGeneration++
+            session = item
+            applySnapshot(data)
+            if (item.id.isEmpty() && text.isNotBlank()) {
                 draft = listOf(draft, text).filter { it.isNotBlank() }.joinToString("\n")
-                transferred()
             }
+            opened()
         }
     }
-    fun open(item: PcItem) = load { enter(it, item) }
-    private suspend fun enter(link: DesktopLink, item: PcItem) {
-        val p = requireNotNull(project).id
-        val cap = link.command("capability.models") as JSONObject
-        val provider = cap.optJSONArray("providers")?.optJSONObject(0)
-        models = provider?.optJSONArray("models")?.rows()?.map { it.getString("id") }.orEmpty()
-        val data = if (item.id.isEmpty()) link.command("session.create", p) as JSONObject
-            else link.command("session.snapshot", p, item.id) as JSONObject
-        val cache = data.optJSONObject("cache") ?: data
-        val model = cache.optString("model").ifEmpty { provider?.optString("currentModel").orEmpty() }
-        options = ChatOptions(model.ifEmpty { "默认模型" },
-            Permission.entries.find { it.wire() == cache.optString("permissionMode") } ?: Permission.Standard)
-        lines = emptyList()
-        session = item
-        applySnapshot(data)
-    }
+
     private fun applySnapshot(data: JSONObject) {
         val item = session ?: return
         if (data.has("status")) {
             val updated = item.copy(running = data.optString("status") == "running")
             session = updated
-            sessions = sessions.map { if (it.id == updated.id) updated else it }
+            // An already archived active chat stays readable, but must not reappear in the drawer.
+            val id = project?.id
+            if (id != null) folderSessions[id]?.let { rows ->
+                folderSessions[id] = rows.map { if (it.id == updated.id) updated else it }
+            }
         }
         data.optJSONObject("cache")?.let { cache ->
             options = ChatOptions(cache.optString("model").ifBlank { options.model },
@@ -360,6 +457,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 session = if (sid == null) PcItem(newId, text.take(32), running = true) else session?.copy(running = true)
                 draft = extra
                 lines = lines + PcLine(true, text)
+                if (sid == null) updateCurrentRow()
+                else folderSessions[p]?.let { rows ->
+                    folderSessions[p] = rows.map { if (it.id == sid) it.copy(running = true) else it }
+                }
                 scheduleRefresh()
             } catch (e: Exception) {
                 // This may have reached the PC before the acknowledgement was lost.

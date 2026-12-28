@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { BrowserWindow } from "electron";
 import { z } from "zod";
-import type { RemoteCommandEnvelope } from "../../shared/remote-protocol";
+import { isSessionSummaryRequest, type RemoteCommandEnvelope } from "../../shared/remote-protocol";
 import type { AgentService } from "./agent-service";
 import { getPendingAskSnapshots, respondAsk } from "./agent-service";
 import { backgroundShellRegistry } from "./background-shell/registry";
@@ -116,8 +116,7 @@ export class RemoteCommandRouter {
       return { ok: true, projectId };
     }
     if (name === "session.list") {
-      const data = command.payload.data as { summaryOnly?: unknown } | undefined;
-      return data?.summaryOnly === true
+      return isSessionSummaryRequest(command)
         ? this.coordinator.listProjectSessions(requireProjectId(command), true)
         : this.coordinator.listProjectSessions(requireProjectId(command));
     }

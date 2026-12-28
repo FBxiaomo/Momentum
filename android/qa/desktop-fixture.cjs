@@ -39,11 +39,34 @@ async function main() {
   const flag = name => fs.existsSync(path.join(tmp,name))
   let sending = false
   let sendCount = 0
-  const service = new RemoteTerminalService(async (_, {payload}) => {
+  let projectOpenCount = 0
+  const openedProjects = new Set(['pc-project'])
+  const projectRows = [
+    {id:'pc-project',name:'桌面联调项目'},
+    {id:'secondary-project',name:'辅助项目'},
+    {id:'bulk-project',name:'长列表项目'},
+  ]
+  fs.writeFileSync(path.join(tmp,'qa-project-open-count'),'0')
+  const service = new RemoteTerminalService(async (_, {payload,projectId}) => {
     switch(payload.command) {
-      case 'project.list': return [{id:'pc-project', name:'桌面联调项目', open:true}]
+      case 'project.list': return projectRows.map(project => ({...project,open:openedProjects.has(project.id)}))
+      case 'project.open':
+        if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
+        if (!openedProjects.has(projectId)) {
+          openedProjects.add(projectId)
+          fs.writeFileSync(path.join(tmp,'qa-project-open-count'),String(++projectOpenCount))
+        }
+        return {ok:true,projectId}
       case 'session.list':
         if (payload.data?.summaryOnly !== true) throw Error('Expected lightweight mobile session list')
+        if (projectId === 'secondary-project') return [
+          {sessionId:'secondary-session',title:'辅助项目会话',status:'idle'},
+          {sessionId:'secondary-archive',title:'辅助项目已归档',archivedAt:Date.now(),status:'idle'},
+        ]
+        if (projectId === 'bulk-project') return Array.from({length:48},(_,index) => ({
+          sessionId:'bulk-'+index,title:'历史会话'+String(index+1).padStart(2,'0'),status:'idle',
+        }))
+        if (projectId !== 'pc-project') throw Error('Unknown project')
         return [
           {sessionId:'pc-session',title:'跨端连接检查',status:sending && !flag('qa-send-complete') ? 'running' : 'idle'},
           {sessionId:'pc-task',title:'执行中任务',status:flag('qa-task-complete') ? 'idle' : 'running',
@@ -52,9 +75,17 @@ async function main() {
           {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle'},
         ]
       case 'capability.models': return {providers:[{currentModel:'QA',models:[{id:'QA'}]}]}
-      case 'session.snapshot': return {messages, status:sending && !flag('qa-send-complete') ? 'running' : 'idle',
-        cache:{permissionMode:'readonly',model:'QA'}}
+      case 'session.create':
+        if (!openedProjects.has(projectId)) throw Error('Creating a session requires an opened project')
+        return {draftId:'qa-draft',permissionMode:'readonly',model:'QA'}
+      case 'session.snapshot':
+        if (!openedProjects.has(projectId)) throw Error('Snapshot requires an opened project')
+        return {messages:projectId === 'pc-project' ? messages :
+          [{type:'assistant',message:{content:'辅助项目的会话内容'}}],
+          status:projectId === 'pc-project' && sending && !flag('qa-send-complete') ? 'running' : 'idle',
+          cache:{permissionMode:'readonly',model:'QA'}}
       case 'session.send':
+        if (projectId !== 'pc-project') throw Error('Sent to incorrect project')
         if (payload.data.text !== 'hello' || payload.data.permissionMode !== 'readonly') throw Error('Unexpected request')
         if (++sendCount !== 1) throw Error('Unexpected duplicate send')
         sending = true

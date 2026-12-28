@@ -5,6 +5,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionRecoveryTest {
+    @Test fun expandingAndCollapsingFoldersAreIndependentOfOneAnother() {
+        var opened = toggleExpandedProject(emptySet(), "first")
+        opened = toggleExpandedProject(opened, "second")
+        assertEquals(setOf("first", "second"), opened)
+        opened = toggleExpandedProject(opened, "first")
+        assertEquals(setOf("second"), opened)
+        assertEquals(setOf("second", "first"), toggleExpandedProject(opened, "first"))
+        assertEquals(emptySet<String>(), toggleExpandedProject(opened, "second"))
+    }
+
     @Test fun retryIsBoundedAndNeverDisappearsAfterManyFailures() {
         assertEquals(listOf(1000L, 2000L, 4000L, 8000L, 16000L, 30000L, 30000L),
             (0..6).map(::reconnectDelayMillis))

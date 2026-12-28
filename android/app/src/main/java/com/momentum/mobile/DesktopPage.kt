@@ -10,8 +10,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -21,12 +19,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
@@ -93,7 +88,7 @@ internal fun sessionDotLift(phase: Float): Float = when {
 }
 
 @Composable
-private fun RunningDots(label: String? = null) {
+internal fun RunningDots(label: String? = null) {
     val clock by rememberInfiniteTransition(label = "会话执行中").animateFloat(
         initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1320, easing = LinearEasing), RepeatMode.Restart),
@@ -130,45 +125,11 @@ fun ConnectionNotice(pc: DesktopState) {
 }
 
 @Composable
-fun DesktopPage(pc: DesktopState, drawer: () -> Unit) {
-    val project = pc.project ?: return
-    val selected = pc.session
-    if (selected == null) {
-        val colors = MaterialTheme.colorScheme
-        Column(Modifier.fillMaxSize()) {
-            PageHeader(project.name, pc::back, drawer)
-            if (!pc.online || pc.projectClosed) ConnectionNotice(pc)
-            if (pc.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("会话", Modifier.weight(1f), color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelLarge)
-                TextButton(onClick = { pc.open(PcItem("", "新会话")) },
-                    enabled = !pc.busy && pc.online && !pc.projectClosed) { Text("＋ 新建会话") }
-            }
-            if (pc.sessions.isEmpty() && !pc.busy && pc.online && !pc.projectClosed) {
-                Text("当前项目还没有会话", Modifier.padding(18.dp), color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium)
-            }
-            LazyColumn(Modifier.fillMaxWidth()) {
-                items(pc.sessions, key = { it.id }) { item ->
-                    Surface(onClick = { pc.open(item) }, enabled = !pc.busy && pc.online && !pc.projectClosed,
-                        color = Color.Transparent, contentColor = colors.onBackground) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 49.dp).padding(horizontal = 18.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            // Reserve the slot even when idle; titles never jump as a task starts/ends.
-                            Box(Modifier.width(13.dp), Alignment.Center) {
-                                if (item.running && pc.online && !pc.projectClosed) RunningDots("任务执行中")
-                            }
-                            Text(item.name, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
-    } else {
+fun DesktopPage(pc: DesktopState, drawer: () -> Unit, back: () -> Unit) {
+    val selected = pc.session ?: return
+    // The drawer is the only project/session list. The main surface hosts the selected chat.
+    key(pc.chatViewGeneration) {
         ChatScreen(selected.name, emptyList(), pc.draft, { pc.draft = it }, pc.options, pc::configure,
-            pc::send, pc::back, drawer, pc)
+            pc::send, back, drawer, pc)
     }
 }

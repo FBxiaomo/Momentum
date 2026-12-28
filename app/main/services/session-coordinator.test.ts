@@ -42,15 +42,43 @@ describe("手机会话列表", () => {
     ];
     vi.mocked(listSessions).mockResolvedValue(rows);
     const coordinator = new SessionCoordinator(
-      { get: () => ({ id: "project-1", path: "/tmp/p", exists: true }) } as unknown as ProjectService,
+      {
+        get: () => ({ id: "project-1", path: "/tmp/p", exists: true }),
+        list: () => [{ id: "project-1", name: "Project", status: "setup", exists: true }],
+      } as unknown as ProjectService,
       { getChatStatus: (id: string) => id === "run" ? "running" : "idle" } as unknown as AgentService,
     );
     expect(await coordinator.listProjectSessions("project-1", true)).toEqual([
-      { ...rows[0], status: "running" }, { ...rows[1], status: "idle" },
+      { sessionId: "run", title: "running", status: "running" },
     ]);
     expect(listSessions).toHaveBeenLastCalledWith("/tmp/p", { includePreview: false });
-    await coordinator.listProjectSessions("project-1");
+    expect(await coordinator.listProjectSessions("project-1")).toEqual([
+      { ...rows[0], status: "running" }, { ...rows[1], status: "idle" },
+    ]);
     expect(listSessions).toHaveBeenLastCalledWith("/tmp/p", { includePreview: true });
     expect(rows[0]).not.toHaveProperty("status");
+  });
+
+  it("只允许已经由 project.list 公开的已存在项目读取紧凑摘要，未开窗项目不能读完整列表/快照", async () => {
+    const known = { id: "closed-project", name: "Closed", status: "setup", path: "/tmp/closed", exists: true };
+    const get = vi.fn((id: string) => id === known.id ? known : { id, path: "/tmp/private", exists: true });
+    const coordinator = new SessionCoordinator(
+      { get, list: () => [known] } as unknown as ProjectService,
+      { getChatStatus: () => "idle" } as unknown as AgentService,
+    );
+    vi.mocked(listSessions).mockResolvedValue([{
+      sessionId: "visible", title: "Visible", createdAt: 1, updatedAt: 2, messageCount: 1,
+      lastMessage: "private message", pinnedAt: 3,
+    }]);
+    expect(await coordinator.listProjectSessions(known.id, true)).toEqual([
+      { sessionId: "visible", title: "Visible", status: "idle" },
+    ]);
+    expect(listSessions).toHaveBeenLastCalledWith(known.path, { includePreview: false });
+    vi.mocked(listSessions).mockClear();
+    await expect(coordinator.listProjectSessions("unknown-project", true)).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
+    expect(get).not.toHaveBeenCalledWith("unknown-project");
+    expect(listSessions).not.toHaveBeenCalled();
+    await expect(coordinator.listProjectSessions(known.id)).rejects.toMatchObject({ code: "PROJECT_NOT_OPEN" });
+    await expect(coordinator.getSessionSnapshot(known.id, "visible")).rejects.toMatchObject({ code: "PROJECT_NOT_OPEN" });
   });
 });

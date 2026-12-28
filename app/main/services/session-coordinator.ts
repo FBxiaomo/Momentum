@@ -61,13 +61,26 @@ export class SessionCoordinator {
   }
 
   async listProjectSessions(projectId: string, summaryOnly = false) {
+    if (summaryOnly) {
+      // A folder expansion is a read-only preview of a project already visible to this paired
+      // device via project.list. It must not open a desktop window or accept arbitrary paths/IDs.
+      if (!this.listProjects().some((project) => project.id === projectId)) {
+        throw new RemoteAccessError("PROJECT_NOT_FOUND", "项目不可见或路径不可用");
+      }
+      const project = this.projectService.get(projectId);
+      if (!project?.exists) throw new RemoteAccessError("PROJECT_NOT_FOUND", "项目不存在或路径不可用");
+      const rows = await listSessions(project.path, { includePreview: false });
+      // Native drawer needs only titles/IDs/run-state. Exclude archive rows at source and
+      // never send preview bodies. Old desktops can still send archivedAt; Android filters too.
+      return rows.filter((row) => !row.archivedAt).map(({ sessionId, title }) => ({
+        sessionId, title, status: this.agentService.getChatStatus(sessionId),
+      }));
+    }
+    // The full Web list/archives and all snapshots/mutations retain the open-project boundary.
     const project = this.getOpenProject(projectId);
-    const sessions = await listSessions(project.path, { includePreview: !summaryOnly });
-    // The native session list has no previews and uses the authoritative desktop run state.
-    // Keep archivedAt in the wire rows (the web client has its own archive screen).
+    const sessions = await listSessions(project.path, { includePreview: true });
     return sessions.map((session) => ({
-      ...session,
-      status: this.agentService.getChatStatus(session.sessionId),
+      ...session, status: this.agentService.getChatStatus(session.sessionId),
     }));
   }
 

@@ -62,6 +62,12 @@ export const remoteCommandEnvelopeSchema = remoteEnvelopeSchema.extend({
 
 export type RemoteCommandEnvelope = z.infer<typeof remoteCommandEnvelopeSchema>;
 
+/** Native drawer metadata read. Unlike browsing a web project, it never selects a project. */
+export function isSessionSummaryRequest(command: RemoteCommandEnvelope): boolean {
+  const data = command.payload.data as { summaryOnly?: unknown } | undefined;
+  return command.payload.command === "session.list" && data?.summaryOnly === true;
+}
+
 export interface RemoteOpenProject {
   id: string;
   name: string;

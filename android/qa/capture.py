@@ -56,6 +56,19 @@ def wait_label(label, present=True, timeout=45):
     raise AssertionError(f"Expected {label!r} present={present}")
 
 
+def scroll_drawer_to(label, downward=True):
+    # Swipes stay inside the native drawer; the main chat is not scrolled or navigated.
+    for _ in range(14):
+        if has_label(label):
+            return
+        if downward:
+            shell("input", "swipe", 230, 1900, 230, 520, 420)
+        else:
+            shell("input", "swipe", 230, 550, 230, 1950, 420)
+        time.sleep(.25)
+    raise AssertionError(f"Cannot reach {label} by scrolling drawer")
+
+
 def tap(label, package=PACKAGE):
     x, y, right, bottom = find(label, package)
     shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
@@ -88,7 +101,7 @@ def runner_pixels(marker):
     x, y, right, bottom = marker
     if right - x > 100:  # Compose may merge Canvas semantics into its clickable parent.
         density = width / 1080 * 440 / 160
-        x, right = int(x + 16 * density), int(x + 32 * density)
+        x, right = int(x + 10 * density), int(x + 28 * density)
         center = (y + bottom) // 2
         y, bottom = center - int(6 * density), center + int(6 * density)
     return b"".join(raw[offset + (row * width + x) * 4: offset + (row * width + right) * 4]
@@ -110,7 +123,7 @@ def start(width, density, mode):
 
 def open_chat():
     tap("浏览项目")
-    find("选择项目")
+    find("项目与会话")
     tap("Momentum")
     header = find("返回")
     message = find("帮我梳理一下手机聊天页的改进方案。")
@@ -150,7 +163,7 @@ try:
     initial = open_chat()
     capture("05-chat")
     tap("浏览项目")
-    find("选择项目")
+    find("项目与会话")
     capture("05a-project-drawer")
     tap("关闭项目侧栏")
     assert find("android.widget.EditText") == initial
@@ -270,10 +283,14 @@ try:
     (tmp / "qa-approve").touch()
     tap("完成")
     tap("浏览项目")
+    find("项目与会话")
     find("桌面联调项目")
-    capture("13-paired")
+    assert not has_label("跨端连接检查"), "Initially collapsed folder leaked its children"
+    capture("13-paired-folders-collapsed")
     tap("桌面联调项目")
-    active = find("执行中任务")
+    find("项目与会话")  # same sidebar, no second-level screen
+    find("关闭项目侧栏")
+    find("执行中任务")
     marker = find("任务执行中")
     assert not has_label("已归档历史"), "Archived session leaked into list"
     frames = []
@@ -282,14 +299,63 @@ try:
         frames.append(runner_pixels(marker))
         time.sleep(.21)
     assert len(set(frames)) >= 2, "Running marker had no actual compositor pixel changes"
+
+    tap("辅助项目")
+    find("辅助项目会话")
+    find("跨端连接检查")
+    assert not has_label("辅助项目已归档")
+    assert (tmp / "qa-project-open-count").read_text() == "0", "Folder expansion opened a desktop window"
+    capture("13e-two-folders-expanded")
+    tap("桌面联调项目")
+    wait_label("跨端连接检查", present=False)
+    find("辅助项目会话")
+    capture("13f-collapse-one-folder")
+    tap("桌面联调项目")
+    find("跨端连接检查")
+    find("辅助项目会话")
+    tap("辅助项目：新建会话")
+    find("新会话")
+    find("返回")
+    assert not has_label("项目与会话"), "Selecting new chat did not dismiss drawer"
+    assert (tmp / "qa-project-open-count").read_text() == "1", "Explicit new chat did not open the selected project"
+    capture("13g-new-chat-direct")
+    tap("返回")
+    find("项目与会话")
+    find("跨端连接检查")
+    find("辅助项目会话")
+    tap("辅助项目会话")
+    find("辅助项目的会话内容")
+    assert not has_label("项目与会话"), "Selecting a chat did not directly open the main chat surface"
+    capture("13h-existing-chat-direct")
+    tap("返回")
+    find("项目与会话")
+    active = find("执行中任务")
     (tmp / "qa-task-complete").touch()
     wait_label("任务执行中", present=False)
     assert find("执行中任务") == active, "Runner state must not shift row layout"
-    capture("13e-list-idle")
+    capture("13i-list-idle")
     (tmp / "qa-archive-task").touch()
     wait_label("执行中任务", present=False)
     assert not has_label("已归档历史")
-    capture("13f-list-archive-filtered")
+    capture("13j-list-archive-filtered")
+
+    # Many sessions are in the same virtualized list, not another screen or nested scroller.
+    tap("桌面联调项目")
+    tap("辅助项目")
+    tap("长列表项目")
+    find("历史会话01")
+    scroll_drawer_to("历史会话48")
+    find("项目与会话")
+    capture("13k-long-folder-tail")
+    assert (tmp / "qa-project-open-count").read_text() == "1", "Browsing long history opened an extra desktop window"
+    scroll_drawer_to("长列表项目", downward=False)
+    tap("长列表项目")
+    scroll_drawer_to("桌面联调项目", downward=False)
+    tap("桌面联调项目")
+    find("跨端连接检查")
+    tap("辅助项目")
+    find("辅助项目会话")
+    capture("13l-restored-folders")
     tap("跨端连接检查")
     find("已读取电脑端会话")
     tap("android.widget.EditText")
@@ -316,15 +382,18 @@ try:
     assert (tmp / "qa-send-count").read_text() == "1", "A send was replayed on reconnect"
     capture("14b-same-chat-restored")
     tap("返回")
+    find("项目与会话")
     find("跨端连接检查")
+    find("辅助项目会话")
     find("任务执行中")
     capture("14c-running-after-reconnect")
     (tmp / "qa-send-complete").touch()
     wait_label("任务执行中", present=False)
     capture("14d-task-finished")
     (OUT / "session-recovery.txt").write_text(
-        "PASS: archived exclusion and live archive refresh; runner marker animated actual compositor pixels/clears without row shift; "
-        "real relay process cut/restored, same conversation and unsent draft preserved; missed desktop snapshot recovered; no duplicate send.\n",
+        "PASS: inline independent folders, collapse/reopen, direct new/existing chat, 48-row long history scroll, "
+        "no desktop window opened on folder browse; archived exclusion and live archive refresh; runner marker animated actual compositor pixels/clears without row shift; "
+        "real relay process cut/restored, same conversation/expanded folders and unsent draft preserved; missed desktop snapshot recovered; no duplicate send.\n",
         encoding="utf-8")
     start(1080, 440, "yes")
     tap("浏览项目")
@@ -336,7 +405,10 @@ try:
     find("任务执行中")
     assert not has_label("已归档历史")
     assert not has_label("执行中任务")
-    capture("15b-dark-session-list")
+    tap("辅助项目")
+    find("辅助项目会话")
+    assert not has_label("辅助项目已归档")
+    capture("15b-dark-inline-folders")
     (tmp / "qa-revoke").touch()
     find("配对已失效，请重新扫码")
     capture("15a-revoked")
