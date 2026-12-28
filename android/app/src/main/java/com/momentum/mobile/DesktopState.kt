@@ -47,6 +47,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     init { if (paired) connect() }
 
     fun stop(forget: Boolean = false) {
+        updates?.cancel()
+        operation?.cancel()
+        busy = false
         connection?.cancel()
         client?.close()
         client = null
@@ -100,7 +103,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                     error = "配对已失效，请重新扫码"
                 } else {
                     stop()
-                    error = (e as? LinkError)?.detail ?: "连接失败，请检查同一局域网、App 访问开关和配对码"
+                    error = (e as? LinkError)?.detail ?: "连接失败，请检查网络、电脑端 App 通道和配对二维码"
                 }
             }
         }
@@ -132,6 +135,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         if (session != null && p != null && online) select(p, "") {} else leave()
     }
     fun select(target: PcItem, text: String, transferred: () -> Unit) {
+        if (!online) { error = "电脑已离线，请重新连接"; return }
         leave()
         project = target
         load { link ->
@@ -177,17 +181,23 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             if (text.isBlank()) null else PcLine(role == "user", text)
         }
     }
+    private var dirty = false
     private fun scheduleRefresh() {
-        if (session == null || updates?.isActive == true) return
+        if (session == null) return
+        dirty = true
+        if (updates?.isActive == true) return
         updates = viewModelScope.launch {
+          while (dirty) {
             delay(800)
             operation?.join()
+            dirty = false
             val p = project?.id ?: return@launch
             val sid = session?.id?.takeIf { it.isNotBlank() } ?: return@launch
             try {
                 val data = client?.command("session.snapshot", p, sid) as? JSONObject ?: return@launch
                 if (key == (p to sid)) applySnapshot(data)
             } catch (_: Exception) { if (isActive && online) error = "同步失败，请重新打开会话" }
+          }
         }
     }
     fun send() {

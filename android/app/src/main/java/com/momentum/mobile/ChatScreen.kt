@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun Composer(
@@ -198,7 +200,17 @@ fun ChatScreen(
         return
     }
     picker?.let { activePicker ->
-        OptionsSheet(activePicker, options, onOptions, pc?.models) {
+        // Let the activity finish its IME resize before the modal takes window focus.
+        val ime = WindowInsets.ime
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        var ready by remember(activePicker) { mutableStateOf(false) }
+        LaunchedEffect(activePicker) {
+            keyboard?.hide()
+            withTimeoutOrNull(800) { snapshotFlow { ime.getBottom(density) }.first { it == 0 } }
+            withFrameNanos { }
+            ready = true
+        }
+        if (ready) OptionsSheet(activePicker, options, onOptions, pc?.models) {
             picker = null
             scope.launch {
                 withFrameNanos { }
@@ -247,7 +259,6 @@ fun ChatScreen(
             }, onExpand = { expanded = true }, editorFocus = editorFocus,
                 selection = selection, onSelection = { selection = it }, showControls = showControls) {
                 OptionBar(options) {
-                    keyboard?.hide()
                     picker = it
                 }
             }

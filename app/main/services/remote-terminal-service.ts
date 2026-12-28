@@ -25,6 +25,7 @@ import type { AppEvent } from "./app-event-bus";
 import { appEventBus } from "./app-event-bus";
 import { emHome } from "../utils/paths";
 import { removeMobileConnection } from "./session-visibility";
+import { MobileRelay, readRelayConfig } from "./mobile-relay";
 
 const DEFAULT_PORT = 47_778;
 const OFFER_TTL_MS = 60_000;
@@ -217,14 +218,22 @@ export class RemoteTerminalService extends EventEmitter {
   private lastSessionSelection = new Map<string, { connectionId: string; sequence: number }>();
   private readonly pcId: string;
 
+  private readonly relay?: MobileRelay;
+
   constructor(
     private readonly commandHandler: RemoteCommandHandler,
     // port 需要在变端口时改写（setPort 先 close 再换值），所以不能是 readonly
-    private options: { port?: number; pairedFile?: string } = {},
+    private options: { port?: number; pairedFile?: string; relayFile?: string } = {},
   ) {
     super();
     this.pcId = crypto.createHash("sha256").update(`${os.hostname()}:${os.userInfo().username}`).digest("hex").slice(0, 32);
     this.loadDevices();
+    if (options.relayFile) {
+      try {
+        const config = readRelayConfig(options.relayFile);
+        if (config) this.relay = new MobileRelay(config, socket => this.handleConnection(socket, true));
+      } catch { console.warn("Momentum 中继配置读取失败，请检查 mobile-relay.json"); }
+    }
   }
 
   async ensureStarted(): Promise<void> {
@@ -246,6 +255,7 @@ export class RemoteTerminalService extends EventEmitter {
         server.off("error", onError);
         server.on("error", (error) => this.emit("error", error));
         this.server = server;
+        if (this.accessPolicy.allowApp) this.relay?.start();
         this.startPromise = null;
         // Windows 防火墙:不监听就没提示,但这里监听是懒启动(点「扫码配对」才 listen),
         // 所以提示发在 listening 之后——否则用户点了配对、端口被拦,界面上什么都没有。
@@ -294,8 +304,11 @@ export class RemoteTerminalService extends EventEmitter {
       throw new Error("手机访问已关闭");
     }
     await this.ensureStarted();
+    if (this.relay && !this.relay.online) {
+      await this.relay.waitUntilOnline();
+    }
     this.pruneExpired();
-    const offer = this.buildOffer(preferredHost);
+    const offer = this.buildOffer(preferredHost ?? (this.relay ? "127.0.0.1" : undefined));
     // 二维码只放「地址 + 端口 + 6 位短码」：完整载荷（公钥 44 + token 32 + pcId 32 …）
     // 塞进码里会让模块数翻倍，比浏览器二维码密一倍，扫起来明显更吃力。
     const host = offer.addresses[0] ?? "";
@@ -306,7 +319,7 @@ export class RemoteTerminalService extends EventEmitter {
       throw new Error("电脑没有可用的局域网地址");
     }
     const code = this.registerCompactOffer(host, offer.token);
-    offer.uri = `momentum://pair?h=${encodeURIComponent(host)}&p=${offer.port}&c=${code}`;
+    offer.uri = this.relay ? this.relay.uri(code) : `momentum://pair?h=${encodeURIComponent(host)}&p=${offer.port}&c=${code}`;
     return this.publicOffer(offer);
   }
 
@@ -517,6 +530,8 @@ export class RemoteTerminalService extends EventEmitter {
     const unchanged = policy.allowApp === this.accessPolicy.allowApp
       && policy.allowWeb === this.accessPolicy.allowWeb;
     this.accessPolicy = { ...policy };
+    if (policy.allowApp && this.server) this.relay?.start();
+    else this.relay?.stop();
     if (unchanged && this.pendingPairs.size === 0) {
       // 端口已在监听时 syncBridge 会被反复调用；没变化就别广播 devices-changed，
       // 否则面板每秒重取一次状态，用户正在输入的端口框会被冲掉。
@@ -571,6 +586,7 @@ export class RemoteTerminalService extends EventEmitter {
    * 收到它已经关掉的会话的事件。
    */
   close(): void {
+    this.relay?.stop();
     for (const pending of this.pendingPairs.values()) clearTimeout(pending.timer);
     this.pendingPairs.clear();
     this.offers.clear();
@@ -591,7 +607,7 @@ export class RemoteTerminalService extends EventEmitter {
     this.startPromise = null;
   }
 
-  private handleConnection(socket: WebSocket): void {
+  private handleConnection(socket: WebSocket, relayed = false): void {
     if (this.connections.size >= MAX_CONNECTIONS) {
       socket.close(1013, "too many connections");
       return;
@@ -600,6 +616,11 @@ export class RemoteTerminalService extends EventEmitter {
       if (typeof raw !== "string" && !Buffer.isBuffer(raw) && !Array.isArray(raw)) return;
       let message: Record<string, unknown>;
       try { message = JSON.parse(raw.toString()) as Record<string, unknown>; } catch { return; }
+      if (!message || typeof message !== "object") return;
+      if (relayed && (!this.accessPolicy.allowApp || String(message.deviceId ?? "").startsWith("web-"))) {
+        socket.close(1008, "channel disabled");
+        return;
+      }
       const connection = this.connections.get(socket);
       if (connection) {
         void this.handleAuthenticatedMessage(connection, message);

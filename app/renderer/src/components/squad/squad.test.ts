@@ -1,7 +1,7 @@
-// @vitest-environment happy-dom
+// @vitest-environment node
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SquadApi, SquadChange, SquadProject } from "@shared/squad";
 import { SquadStore } from "../../../../main/services/squad/store";
 import { uiI18n, uiText } from "../../lib/i18n";
@@ -9,6 +9,13 @@ import { useTabStore } from "../../stores/tab-store";
 import { ProjectTreePanel } from "../ProjectTreePanel";
 import { DelegateDialog } from "./DelegateDialog";
 import SquadTasks from "./SquadTasks";
+
+// Keep real SQLite in Node while installing the same DOM environment used by the renderer tests.
+const dom = await vi.hoisted(async () => {
+  const { builtinEnvironments } = await import("vitest/runtime");
+  return builtinEnvironments["happy-dom"].setup(globalThis, {});
+});
+afterAll(() => dom.teardown(globalThis));
 
 // 委派入口暂停，独立保留旧交付和回流逻辑的回归覆盖。
 vi.mock("./availability", () => ({ SQUAD_TASKS_ENABLED: true }));

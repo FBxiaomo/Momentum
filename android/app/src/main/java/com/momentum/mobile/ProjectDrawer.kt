@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun ProjectDrawer(
-    open: Boolean, current: String?, desktop: DesktopState, onClose: () -> Unit, onHome: () -> Unit,
+    open: Boolean, current: String?, desktop: DesktopState, onClose: () -> Unit, onConnect: () -> Unit, onHome: () -> Unit,
     onProfile: () -> Unit, onRemote: (PcItem) -> Unit, onProject: (String) -> Unit, content: @Composable () -> Unit
 ) {
     val focus = LocalFocusManager.current
@@ -74,15 +74,17 @@ fun ProjectDrawer(
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                     if (!search) {
                         DrawerItem("首页", current == null, { Icon(Icons.Rounded.Home, null) }, onHome)
+                        if (!desktop.online) DrawerItem(if (desktop.paired) "重新连接" else "连接电脑", false,
+                            { Icon(Icons.Rounded.Devices, null) }, onConnect)
                         DrawerItem("Mlin", current == "Mlin", {
                             Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(25.dp))
                         }) { onProject("Mlin") }
                         HorizontalDivider(Modifier.padding(vertical = 12.dp))
                     }
-                    Text(if (desktop.paired) desktop.name else "示例工作区", Modifier.padding(12.dp), style = MaterialTheme.typography.labelLarge,
+                    if (desktop.paired || BuildConfig.DEBUG) Text(if (desktop.paired) desktop.name else "示例工作区", Modifier.padding(12.dp), style = MaterialTheme.typography.labelLarge,
                         color = colors.onSurfaceVariant)
-                    val projects = if (desktop.paired) desktop.projects else
-                        listOf("Momentum", "Motide", "数码图鉴").map { PcItem(it, it) }
+                    val projects = if (desktop.paired) desktop.projects else if (BuildConfig.DEBUG)
+                        listOf("Momentum", "Motide", "数码图鉴").map { PcItem(it, it) } else emptyList()
                     val results = projects.filter { it.name.contains(query.trim(), ignoreCase = true) }
                     results.forEach { project ->
                         DrawerItem(project.name, current == project.id, { Icon(Icons.Rounded.FolderOpen, null) }) {
@@ -90,7 +92,8 @@ fun ProjectDrawer(
                             if (desktop.paired) onRemote(project) else onProject(project.name)
                         }
                     }
-                    if (desktop.paired && !desktop.online) Text("电脑离线，请在「我的」中重连", Modifier.padding(12.dp))
+                    if (!desktop.paired && !BuildConfig.DEBUG) Text("连接电脑后，这里会显示你的项目。", Modifier.padding(12.dp))
+                    else if (desktop.paired && !desktop.online) Text("电脑离线，请重新连接", Modifier.padding(12.dp))
                     else if (results.isEmpty()) Text("没有匹配的项目", Modifier.padding(12.dp))
                 }
                 HorizontalDivider()

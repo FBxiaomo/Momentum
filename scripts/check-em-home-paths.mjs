@@ -108,6 +108,7 @@ const DECLARED = [
   { entry: "device-id.json", klass: "none", why: "本机标识" },
   { entry: "paired-devices.json", klass: "credential", also: "persistence", why: "含配对密钥，写入还会改变设备认证" },
   { entry: "paired-mobile-devices.json", klass: "credential", also: "persistence", why: "含 sharedSecret，写入还会改变设备认证" },
+  { entry: "mobile-relay.json", klass: "credential", also: "persistence", why: "含中继连接授权与TLS证书，改写会改变设备连接信任" },
   { entry: "wechat-ilink", klass: "credential", also: "persistence", why: "含 iLink bot_token 与 context_token；改写可换绑到他人 bot 或伪造游标导致消息丢失/重放" },
   { entry: "skills", klass: "none", why: "技能目录按普通路径处理" },
   { entry: "runtime-tools", klass: "persistence", why: "内置可执行运行时，改写会影响后续命令执行" },

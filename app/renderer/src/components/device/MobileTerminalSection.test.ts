@@ -108,6 +108,7 @@ it("点击手机浏览器的扫码连接会开启通道并展示浏览器二维�
   await flush();
   expect(webEnabled).toBe(true);
   expect(container.querySelector("img")?.getAttribute("alt")).toBe(uiText("ui.MobileWebTab.qrAltWeb"));
+  expect(container.querySelector("details")?.textContent ?? "").not.toContain("ABCDEF");
   expect(card("browser").textContent).toContain(uiText("ui.MobileTerminalSection.showQr"));
   await act(async () => buttonByText(container, uiText("ui.MobileTerminalSection.closeQr")).click());
   expect(container.querySelector("img")).toBeNull();
@@ -117,6 +118,8 @@ it("点击手机 App 的查看二维码展示 App 码，不影响浏览器通道
   await act(async () => buttonByText(card("phone"), uiText("ui.MobileTerminalSection.showQr")).click());
   await flush();
   expect(container.querySelector("img")?.getAttribute("alt")).toBe(uiText("ui.MobileWebTab.qrAltApp"));
+  expect(container.querySelector("details")?.textContent).toContain("192.168.1.8:47778");
+  expect(container.querySelector("details")?.textContent).toContain("ABCDEF");
   expect(webEnabled).toBe(false);
 });
 

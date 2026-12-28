@@ -318,7 +318,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
         }
         return commandRouter.handle(deviceId, command);
       },
-      { port: store.getSettings().mobileAppPort ?? 47_778 },
+      { port: store.getSettings().mobileAppPort ?? 47_778, relayFile: path.join(emHome(), "mobile-relay.json") },
     );
     appEventBus.subscribe((event) => remoteTerminalService.forwardAppEvent(event));
     sharedServices = {

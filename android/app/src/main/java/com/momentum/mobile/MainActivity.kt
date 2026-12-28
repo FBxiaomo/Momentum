@@ -76,6 +76,12 @@ class MainActivity : ComponentActivity() {
 
     private fun openFromNotification(intent: Intent) {
         if (intent.action == TaskLivePreview.OPEN_ACTION) previewNavigation++
+        if (BuildConfig.DEBUG) {
+            intent.getStringExtra("qaPairingUri")?.let {
+                intent.removeExtra("qaPairingUri")
+                desktop.connect(it)
+            }
+        }
     }
 }
 
@@ -148,6 +154,7 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int, desktop
         }
     }
     ProjectDrawer(choosing, desktop.project?.id ?: active, desktop, onClose = { choosing = false },
+        onConnect = { choosing = false; devices = true },
         onHome = { desktop.leave(); conversation = null; tab = Tab.Projects; choosing = false },
         onProfile = { desktop.leave(); conversation = null; tab = Tab.Profile; choosing = false },
         onRemote = { target ->

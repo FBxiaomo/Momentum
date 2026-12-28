@@ -19,6 +19,11 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.crypto.*
 import javax.crypto.spec.*
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 
 internal fun obj(vararg pairs: Pair<String, Any?>) = JSONObject().also { json ->
     pairs.forEach { (key, value) -> if (value != null) json.put(key, value) }
@@ -108,13 +113,36 @@ internal class DesktopLink {
         pending.values.toList().forEach { it.completeExceptionally(LinkError("连接中断，请检查电脑")) }
         pending.clear()
     }
-    private suspend fun connect(host: String, port: Int) {
+    private suspend fun connect(host: String, port: Int, relay: JSONObject? = null) {
         val parts = host.split('.')
         require(parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 && it.toInt().toString() == it })
-        require((host.startsWith("192.168.") || host.startsWith("10.") ||
-            (parts[0] == "172" && parts[1].toInt() in 16..31)) && port in 1..65535)
+        require(port in 1..65535)
+        val request = Request.Builder()
+        val client = if (relay == null) {
+            require(host.startsWith("192.168.") || host.startsWith("10.") ||
+                (parts[0] == "172" && parts[1].toInt() in 16..31))
+            request.url("ws://$host:$port/")
+            http
+        } else {
+            val route = relay.getString("r")
+            require(route.matches(Regex("[A-Za-z0-9_-]{43}")))
+            val der = Base64.decode(relay.getString("cert"), Base64.URL_SAFE)
+            val certificate = CertificateFactory.getInstance("X.509")
+                .generateCertificate(der.inputStream()) as X509Certificate
+            certificate.checkValidity()
+            val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+                load(null, null)
+                setCertificateEntry("momentum", certificate)
+            }
+            val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+                .apply { init(store) }.trustManagers.filterIsInstance<X509TrustManager>().single()
+            val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+            request.url("wss://$host:$port/phone").header("Authorization", "Bearer $route")
+            http.newBuilder().sslSocketFactory(ssl.socketFactory, trust)
+                .certificatePinner(CertificatePinner.Builder().add(host, CertificatePinner.pin(certificate)).build()).build()
+        }
         val ready = CompletableDeferred<Unit>()
-        ws = http.newWebSocket(Request.Builder().url("ws://$host:$port/").build(), object : WebSocketListener() {
+        ws = client.newWebSocket(request.build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { ready.complete(Unit) }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (!frames.trySend(text).isSuccess) webSocket.cancel()
@@ -140,12 +168,15 @@ internal class DesktopLink {
         val port = uri.getQueryParameter("p")?.toIntOrNull() ?: 0
         val code = uri.getQueryParameter("c").orEmpty().uppercase()
         require(code.matches(Regex("[A-Z2-9]{6}")))
-        connect(host, port)
+        val relay = if (uri.getQueryParameter("r") != null)
+            obj("r" to uri.getQueryParameter("r"), "cert" to uri.getQueryParameter("cert")) else null
+        connect(host, port, relay)
         write(obj("type" to "mobile-pair-lookup", "code" to code))
         val lookup = withTimeout(8000) { read() }
         if (lookup.optString("type") != "mobile-pair-offer") throw LinkError("配对码已过期或电脑未开启 App 访问")
         val offer = JSONArray(String(Base64.decode(lookup.getString("payload"), Base64.URL_SAFE), Charsets.UTF_8))
-        require(offer.getInt(0) == 1 && offer.getLong(7) > System.currentTimeMillis())
+        require(offer.getInt(0) == 1 && offer.getLong(7) > System.currentTimeMillis() &&
+            (relay != null || offer.getInt(5) == port))
         val token = offer.getString(1)
         val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         val pub = pair.public as ECPublicKey
@@ -166,10 +197,10 @@ internal class DesktopLink {
         require(ack.getString("pcId") == offer.getString(2))
         keys.verify(ack, "pair-accepted:$token:$device")
         return obj("deviceId" to device, "deviceName" to name, "pcName" to offer.getString(3),
-            "host" to host, "port" to port, "secret" to secret.b64())
+            "host" to host, "port" to port, "relay" to relay, "secret" to secret.b64())
     }
     suspend fun listen(credential: JSONObject, connected: () -> Unit, changed: () -> Unit) {
-        connect(credential.getString("host"), credential.getInt("port"))
+        connect(credential.getString("host"), credential.getInt("port"), credential.optJSONObject("relay"))
         keys = Keys(credential.getString("secret").bytes64())
         val device = credential.getString("deviceId")
         val nonce = id()

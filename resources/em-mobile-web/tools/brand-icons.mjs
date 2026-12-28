@@ -101,7 +101,7 @@ function encodePng(width, height, rgba) {
   ]);
 }
 
-// ── 透明角按最近的不透明像素扩散填充 ───────────────────────────
+// 保留标志边缘的抗锯齿，透明像素使用白底。
 function flattenCorners({ width, height, ch, data }) {
   const rgba = Buffer.alloc(width * height * 4, 255);
   for (let i = 0; i < width * height; i++) {

@@ -5,6 +5,25 @@ const tmp = process.env.RUNNER_TEMP
 if (process.env.GITHUB_ACTIONS !== 'true' || !tmp) throw Error('Requires disposable runner')
 const esbuild = require(path.join(tmp, 'node_modules/esbuild'))
 async function main() {
+  const { randomBytes } = require('node:crypto')
+  const { spawn, execFileSync } = require('node:child_process')
+  const key = path.join(tmp, 'relay.key')
+  const cert = path.join(tmp, 'relay.crt')
+  execFileSync('openssl', ['req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-days','2',
+    '-subj','/CN=10.0.2.2','-addext','subjectAltName=IP:10.0.2.2','-keyout',key,'-out',cert], {stdio:'ignore'})
+  // The emulator's 10.0.2.2 forwards to the host loopback. The desktop client uses a separate IP
+  // SAN for its own loopback connection to the same test relay.
+  execFileSync('openssl', ['req','-x509','-new','-key',key,'-days','2','-subj','/CN=10.0.2.2',
+    '-addext','subjectAltName=IP:10.0.2.2,IP:127.0.0.1','-out',cert], {stdio:'ignore'})
+  const relay = {desktop:randomBytes(32).toString('base64url'),phone:randomBytes(32).toString('base64url'),
+    key,cert,port:48443,bind:'127.0.0.1'}
+  const config = path.join(tmp,'relay-server.json')
+  const desktopConfig = path.join(tmp,'relay-desktop.json')
+  fs.writeFileSync(config, JSON.stringify(relay))
+  fs.writeFileSync(desktopConfig,JSON.stringify({...relay,host:'127.0.0.1',certificate:fs.readFileSync(cert,'utf8')}))
+  const relayProcess = spawn(process.execPath, ['mobile-relay/server.cjs',config],
+    {env:{...process.env,NODE_PATH:path.join(tmp,'node_modules')},stdio:'inherit'})
+  process.on('exit', () => relayProcess.kill())
   await esbuild.build({
     entryPoints: ['app/main/services/remote-terminal-service.ts'],
     platform: 'node', bundle: true, outfile: path.join(tmp, 'desktop.cjs'),
@@ -28,9 +47,17 @@ async function main() {
         return {sessionId:'pc-session'}
       default: throw Error(payload.command)
     }
-  }, {port:47778,pairedFile:path.join(tmp,'qa-devices.json')})
+  }, {port:47778,pairedFile:path.join(tmp,'qa-devices.json'),relayFile:desktopConfig})
   const offer = await service.createPairingOffer('10.0.2.2')
-  fs.writeFileSync(path.join(tmp,'qa-code'), new URL(offer.uri).searchParams.get('c'))
+  const revoke = setInterval(() => {
+    if (fs.existsSync(path.join(tmp,'qa-revoke'))) {
+      clearInterval(revoke)
+      service.revokeDevice(service.listDevices()[0].id)
+    }
+  }, 200)
+  const uri = new URL(offer.uri)
+  uri.searchParams.set('h','10.0.2.2')
+  fs.writeFileSync(path.join(tmp,'qa-uri'), uri.toString())
   service.on('pair-request', req => {
     fs.writeFileSync(path.join(tmp,'qa-check'), req.verificationCode)
     const timer = setInterval(() => {

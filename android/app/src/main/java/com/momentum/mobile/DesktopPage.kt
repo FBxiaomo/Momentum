@@ -42,7 +42,7 @@ fun DeviceSheet(pc: DesktopState, close: () -> Unit) {
                 else Button(onClick = { pc.connect() }) { Text("重新连接") }
                 TextButton(onClick = { pc.stop(true) }) { Text("在本机移除配对") }
             } else {
-                Text("手机和电脑连接同一局域网，在电脑端开启手机访问，选择 App 配对。")
+                Text("在电脑端打开「连接手机」，扫描 App 二维码。已配置中继时可直接使用手机流量。")
                 Button(onClick = { scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                     .setBeepEnabled(false).setOrientationLocked(false).setPrompt("扫描 Momentum 电脑端的 App 二维码")) },
                     modifier = Modifier.fillMaxWidth()) {
@@ -52,6 +52,7 @@ fun DeviceSheet(pc: DesktopState, close: () -> Unit) {
                 }
                 TextButton(onClick = { manual = !manual }) { Text("手动配对") }
                 if (manual) {
+                    Text("仅限同一局域网，公网中继请扫码。")
                     OutlinedTextField(host, { host = it.trim() }, singleLine = true, label = { Text("电脑局域网 IP") })
                     OutlinedTextField(port, { port = it.take(5) }, singleLine = true, label = { Text("端口") })
                     OutlinedTextField(token, { token = it.trim().take(6) }, singleLine = true, label = { Text("配对码") })

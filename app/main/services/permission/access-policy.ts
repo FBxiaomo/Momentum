@@ -102,6 +102,7 @@ export function protectedCredentialPaths(platform: NodeJS.Platform = process.pla
     // `sharedSecret`（派生会话密钥的根）。读到它 = 能接入用户的设备通道，属凭据而非普通状态。
     path.join(emHome(), "paired-devices.json"),
     path.join(emHome(), "paired-mobile-devices.json"),
+    path.join(emHome(), "mobile-relay.json"),
     // 微信 ClawBot 通道凭证：含 iLink bot_token（等于能冒充用户 bot 收发消息）与
     // context_token（等于能往该会话推送）。与上面两条配对凭据同性质。
     path.join(emHome(), "wechat-ilink"),
@@ -148,6 +149,7 @@ export function protectedPersistencePaths(cwd: string, platform: NodeJS.Platform
     // 配对记录可读性按凭据档处理；改写它们会持久改变设备认证，完全访问也不放开写入。
     path.join(emHome(), "paired-devices.json"),
     path.join(emHome(), "paired-mobile-devices.json"),
+    path.join(emHome(), "mobile-relay.json"),
     // 微信通道游标与去重状态：改写游标会导致消息重放或跳过，改写凭证则持久改变 bot 归属。
     path.join(emHome(), "wechat-ilink"),
     // 自定义系统提示词会成为后续会话的 system prompt，不能只按普通会话状态处理。

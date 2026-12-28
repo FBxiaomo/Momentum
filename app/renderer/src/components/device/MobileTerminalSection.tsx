@@ -13,6 +13,7 @@ type Device = Awaited<ReturnType<typeof window.electronAPI.mobileTerminal.listDe
 
 interface QrPair {
   appQr: string;
+  appManual?: { address: string; code: string };
   webQr: string;
   webUrl: string;
   expiresAt: number;
@@ -116,11 +117,18 @@ export function MobileTerminalSection(): JSX.Element {
       // 通道关着就不生成对应码：createPairingOffer 会顺带 ensureStarted()，
       // 关掉开关却因为「刷新二维码」把 47778 又听起来，等于开关没生效。
       let appQr: { qr: string; expiresAt: number } | null = null;
+      let appManual: QrPair["appManual"];
       let appError = "";
       if (appEnabled) {
         try {
           const offer = await window.electronAPI.mobileTerminal.createOffer(hostRef.current || undefined);
-          appQr = { qr: await QRCode.toDataURL(offer.uri, opts), expiresAt: offer.expiresAt };
+          const params = new URL(offer.uri).searchParams;
+          const relay = params.has("r");
+          appQr = { qr: await QRCode.toDataURL(offer.uri, relay ? { ...opts, width: 720, margin: 4 } : opts), expiresAt: offer.expiresAt };
+          const code = params.get("c");
+          if (!relay && params.get("h") && params.get("p") && code && /^[A-Z2-9]{6}$/.test(code)) {
+            appManual = { address: `${params.get("h")}:${params.get("p")}`, code };
+          }
         } catch (e) {
           appError = message(e);
         }
@@ -146,7 +154,7 @@ export function MobileTerminalSection(): JSX.Element {
       }
       setPairs(expiresAt
         ? {
-            appQr: appQr?.qr ?? "", webQr, webUrl, webCode, expiresAt,
+            appQr: appQr?.qr ?? "", appManual, webQr, webUrl, webCode, expiresAt,
             port: s.port, appPort: appStatusRef.current?.port ?? 0, host: urlHost,
           }
         : null);
@@ -482,11 +490,18 @@ export function MobileTerminalSection(): JSX.Element {
                 <img
                   src={currentQr}
                   alt={qrKind === "web" ? uiText("ui.MobileWebTab.qrAltWeb") : uiText("ui.MobileWebTab.qrAltApp")}
-                  className="w-[220px] h-[220px] rounded-md"
+                  className={qrKind === "app" && !pairs?.appManual ? "w-[340px] max-w-full aspect-square rounded-md" : "w-[220px] h-[220px] rounded-md"}
                 />
                 <div className="text-[length:var(--text-2xs)] text-text-secondary mt-2 text-center">
                   {qrKind === "web" ? uiText("ui.MobileWebTab.webQrHint") : uiText("ui.MobileWebTab.appQrHint")}
                 </div>
+                {qrKind === "app" && !qrStale && pairs?.appManual && (
+                  <details className="mt-2 text-center text-xs text-text-secondary">
+                    <summary className="cursor-pointer">{uiText("ui.MobileWebTab.pairCodeLabel")}</summary>
+                    <div className="select-text font-mono mt-1">{pairs.appManual.address}</div>
+                    <strong className="select-text font-mono tracking-widest">{pairs.appManual.code}</strong>
+                  </details>
+                )}
                 <div className="text-[length:var(--text-2xs)] text-text-muted mt-0.5">
                   {uiText("ui.MobileWebTab.expiresIn", { v0: secondsLeft })}
                 </div>
@@ -668,7 +683,7 @@ export function MobileTerminalSection(): JSX.Element {
                 </div>
               )}
 
-              {pairs?.webCode && (
+              {qrKind === "web" && pairs?.webCode && (
                 <div className="rounded-[var(--radius-lg)] border border-border bg-surface-alt px-3 py-2 space-y-1.5">
                   <div className="text-[length:var(--text-2xs)] text-text-muted">{uiText("ui.MobileWebTab.pairCodeLabel")}</div>
                   <div className="flex items-center justify-between gap-2">

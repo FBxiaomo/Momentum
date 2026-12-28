@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import re
+import shlex
 import struct
 import subprocess
 import sys
@@ -94,7 +95,11 @@ try:
     left = find("项目")
     mid = find("Mlin")
     y = (left[1] + left[3]) // 2
-    shell("input", "draganddrop", (left[0]+left[2])//2, y, (mid[0]+mid[2])//2, y, 700)
+    drag = subprocess.Popen(["adb", "-s", "emulator-5554", "shell", "input", "draganddrop",
+                             str((left[0]+left[2])//2), str(y), str((mid[0]+mid[2])//2), str(y), "1800"])
+    time.sleep(1.45)
+    capture("01a-sliding")
+    assert drag.wait(timeout=10) == 0
     find("打开示例对话")
     capture("02-mlin")
     tap("我的")
@@ -223,20 +228,14 @@ try:
     find("会话权限，标准")
     capture("10-dark-composer")
     start(1080, 440, "no")
-    tap("设备管理")
-    tap("手动配对")
-    time.sleep(.7)
-    fields = [bounds(n) for n in tree().iter("node") if n.get("class") == "android.widget.EditText"]
-    assert len(fields) == 3
     tmp = Path(os.environ["RUNNER_TEMP"])
-    for field, value in [(fields[0], "10.0.2.2"), (fields[2], (tmp / "qa-code").read_text())]:
-        shell("input", "tap", field[0]+25, (field[1]+field[3])//2)
-        shell("input", "text", value)
-        shell("input", "keyevent", "BACK")
-        time.sleep(.8)
-    tap("发起配对")
+    # Supply the disposable QR payload through the debug-only scan-result entry point.
+    shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity",
+          "--es", "qaPairingUri", shlex.quote((tmp / "qa-uri").read_text()))
+    tap("设备管理")
     find("核对两端的 6 位数字，完全一致后再在电脑上确认。")
     find((tmp / "qa-check").read_text())
+    capture("13a-relay-verification")
     (tmp / "qa-approve").touch()
     tap("完成")
     tap("浏览项目")
@@ -254,6 +253,9 @@ try:
     tap("浏览项目")
     find("桌面联调项目")
     capture("15-reconnected")
+    (tmp / "qa-revoke").touch()
+    find("配对已失效，请重新扫码")
+    capture("15a-revoked")
     shell("am", "start", "-W", "-a", "android.settings.APPLICATION_DETAILS_SETTINGS", "-d", "package:" + PACKAGE)
     time.sleep(2)
     capture("16-app-icon")

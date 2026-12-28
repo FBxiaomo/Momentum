@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['qa/momentum-android-*']
-    paths: ['android/**', '.github/workflows/qa-android.yml']
+    paths: ['android/**', 'mobile-relay/**', 'app/main/services/mobile-relay.ts', 'app/main/services/remote-terminal-service.ts', '.github/workflows/qa-android.yml']
 permissions:
   contents: read
 concurrency:
