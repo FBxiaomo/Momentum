@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Desktop RoundedIcon.check. -->
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="2.35"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="m4.5 12.4 4.24 4.24q.76.76 1.52 0l9.24-9.5" />
+</vector>

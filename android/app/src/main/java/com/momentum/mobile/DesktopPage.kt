@@ -12,8 +12,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -60,7 +58,7 @@ fun DeviceSheet(pc: DesktopState, close: () -> Unit) {
                 Button(onClick = { scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                     .setBeepEnabled(false).setOrientationLocked(false).setPrompt("扫描 Momentum 电脑端的 App 二维码")) },
                     modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.QrCodeScanner, null)
+                    MomentumIcon(MomentumGlyph.Scan, null)
                     Spacer(Modifier.width(8.dp))
                     Text("扫码连接")
                 }

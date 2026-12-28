@@ -15,8 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -81,7 +79,7 @@ fun ProjectDrawer(
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("项目与会话", Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
                     IconButton(onClick = { search = !search; query = "" }) {
-                        Icon(if (search) Icons.Rounded.Close else Icons.Rounded.Search,
+                        MomentumIcon(if (search) MomentumGlyph.Close else MomentumGlyph.Search,
                             if (search) "结束搜索" else "搜索项目")
                     }
                 }
@@ -93,10 +91,10 @@ fun ProjectDrawer(
                 val results = projects.filter { it.name.contains(query.trim(), ignoreCase = true) }
                 LazyColumn(Modifier.weight(1f), state = listState) {
                     if (!search) {
-                        item("home") { DrawerItem("首页", current == null, { Icon(Icons.Rounded.Home, null) }, onHome) }
+                        item("home") { DrawerItem("首页", current == null, { MomentumIcon(MomentumGlyph.Home, null) }, onHome) }
                         if (!desktop.online && !desktop.connecting) {
                             item("connect") { DrawerItem(if (desktop.paired) "重新连接" else "连接电脑", false,
-                                { Icon(Icons.Rounded.Devices, null) }, onConnect) }
+                                { MomentumIcon(MomentumGlyph.Devices, null) }, onConnect) }
                         }
                         item("mlin") {
                             DrawerItem("Mlin", current == "Mlin", {
@@ -118,7 +116,7 @@ fun ProjectDrawer(
                         if (!desktop.paired) {
                             // Offline development examples have no registered desktop session list.
                             item("demo|${Uri.encode(project.id)}") {
-                                DrawerItem(project.name, current == project.id, { Icon(Icons.Rounded.FolderOpen, null) }) {
+                                DrawerItem(project.name, current == project.id, { MomentumIcon(MomentumGlyph.FolderOpen, null) }) {
                                     focus.clearFocus()
                                     onProject(project.name)
                                 }
@@ -168,7 +166,7 @@ fun ProjectDrawer(
                     }
                 }
                 HorizontalDivider()
-                DrawerItem("我的", false, { Icon(Icons.Rounded.AccountCircle, null) }, onProfile)
+                DrawerItem("我的", false, { MomentumIcon(MomentumGlyph.Profile, null) }, onProfile)
             }
         }
         // Keep the original page at its full width and retain its editor and list state.
@@ -205,7 +203,7 @@ private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canO
             contentColor = colors.onSurface) {
             Row(Modifier.fillMaxWidth().heightIn(min = 49.dp).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(if (expanded) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
+                MomentumIcon(if (expanded) MomentumGlyph.FolderOpen else MomentumGlyph.Folder,
                     contentDescription = null, modifier = Modifier.size(23.dp), tint = colors.onSurfaceVariant)
                 Text(project.name, Modifier.weight(1f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -214,7 +212,7 @@ private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canO
         // On a touch screen reveal it for expanded folders instead of relying on hover.
         if (expanded) {
             IconButton(onClick = create, enabled = canOpen, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.Add, "${project.name}：新建会话", Modifier.size(22.dp), tint =
+                MomentumIcon(MomentumGlyph.Compose, "${project.name}：新建会话", Modifier.size(22.dp), tint =
                     if (canOpen) colors.primary else colors.onSurfaceVariant.copy(alpha = .38f))
             }
         }

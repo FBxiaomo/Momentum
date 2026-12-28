@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="32" android:viewportHeight="32">
+    <!-- Desktop composer-send.css send-morph; tint follows Android button state. -->
+    <path android:fillColor="#FF000000"
+        android:pathData="M8.6 21.15 Q8.6 21.15 9.3 20.45 L17.7 11.75 Q18.1 11.3 17.5 11.3 L13.9 11.3 Q12.25 11.3 12.25 9.55 L12.25 9.55 Q12.25 7.8 14 7.8 L21.8 7.8 Q24.2 7.8 24.2 10.2 L24.2 18 Q24.2 19.75 22.45 19.75 L22.45 19.75 Q20.7 19.75 20.7 18.1 L20.7 14.5 Q20.7 13.9 20.25 14.3 L11.15 23.7 Q9.85 25 8.6 23.7 L8.6 23.7 Q7.3 22.45 8.6 21.15 Z" />
+</vector>

@@ -3,8 +3,6 @@ package com.momentum.mobile
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.res.painterResource
@@ -80,7 +78,7 @@ fun OptionsSheet(picker: Picker, options: ChatOptions, onOptions: (ChatOptions) 
                             if (!model) Text(choice.permission.detail, style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (choice == options) Icon(Icons.Rounded.Check, "已选中", tint = MaterialTheme.colorScheme.primary)
+                        if (choice == options) MomentumIcon(MomentumGlyph.Check, "已选中", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }

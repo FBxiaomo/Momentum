@@ -24,9 +24,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -263,8 +260,8 @@ private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
                         contentAlignment = Alignment.Center) {
                         when (item) {
                             Tab.Mlin -> Icon(painterResource(R.drawable.ic_mai), item.title, tint = tint)
-                            Tab.Projects -> Icon(Icons.Rounded.Folder, item.title, Modifier.size(27.dp), tint)
-                            Tab.Profile -> Icon(Icons.Rounded.Person, item.title, Modifier.size(27.dp), tint)
+                            Tab.Projects -> MomentumIcon(MomentumGlyph.Folder, item.title, Modifier.size(27.dp), tint)
+                            Tab.Profile -> MomentumIcon(MomentumGlyph.Profile, item.title, Modifier.size(27.dp), tint)
                         }
                     }
                 }
@@ -279,11 +276,11 @@ private fun Home(draft: String, onDraft: (String) -> Unit, projects: () -> Unit,
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             FilledIconButton(onClick = projects, modifier = Modifier.size(48.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Icon(Icons.Rounded.Menu, "浏览项目", tint = MaterialTheme.colorScheme.onSurface)
+                MomentumIcon(MomentumGlyph.Menu, "浏览项目", tint = MaterialTheme.colorScheme.onSurface)
             }
             FilledIconButton(onClick = devices, modifier = Modifier.size(48.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Icon(Icons.Rounded.Devices, "设备管理", tint = MaterialTheme.colorScheme.onSurface)
+                MomentumIcon(MomentumGlyph.Devices, "设备管理", tint = MaterialTheme.colorScheme.onSurface)
             }
         }
         Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
@@ -302,10 +299,10 @@ private fun Home(draft: String, onDraft: (String) -> Unit, projects: () -> Unit,
 fun PageHeader(title: String, onBack: () -> Unit, onProjects: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
+        IconButton(onClick = onBack) { MomentumIcon(MomentumGlyph.Back, "返回") }
         Text(title, fontWeight = FontWeight.Medium, fontSize = 17.sp, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        IconButton(onClick = onProjects) { Icon(Icons.Rounded.Menu, "浏览项目") }
+        IconButton(onClick = onProjects) { MomentumIcon(MomentumGlyph.Menu, "浏览项目") }
     }
 }
 
@@ -316,7 +313,7 @@ private fun Profile(desktop: DesktopState, devices: () -> Unit, onMlin: () -> Un
         Spacer(Modifier.height(22.dp))
         Surface(onClick = devices, shape = RoundedCornerShape(20.dp)) {
             ListItem(headlineContent = { Text("我的电脑") }, supportingContent = { Text(desktop.status) },
-                leadingContent = { Icon(Icons.Rounded.Computer, null) })
+                leadingContent = { MomentumIcon(MomentumGlyph.Desktop, null) })
         }
         Spacer(Modifier.height(22.dp))
         Surface(shape = RoundedCornerShape(20.dp)) {

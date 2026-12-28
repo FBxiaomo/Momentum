@@ -13,10 +13,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -79,7 +75,7 @@ fun Composer(
             Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter), verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     IconButton(onClick = { if (onProjects != null) onProjects() else menu = true }) {
-                        Icon(Icons.Rounded.Add, if (onProjects != null) "项目列表" else "更多操作", Modifier.size(28.dp))
+                        MomentumIcon(MomentumGlyph.Add, if (onProjects != null) "项目列表" else "更多操作", Modifier.size(28.dp))
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("全屏编辑") }, onClick = {
@@ -95,7 +91,7 @@ fun Composer(
                     if (progress > .35f) controls?.invoke()
                 }
                 FilledIconButton(onClick = onAction, enabled = value.isNotBlank() && actionEnabled) {
-                    Icon(Icons.Rounded.ArrowUpward, actionLabel)
+                    MomentumIcon(MomentumGlyph.Send, actionLabel, Modifier.size(30.dp))
                 }
             }
         }
@@ -257,7 +253,7 @@ fun ChatScreen(
             if (showJump) Surface(onClick = { scope.launch { jumpToEnd() } },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(44.dp),
                 shape = CircleShape, shadowElevation = 4.dp) {
-                Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.ArrowDownward, "回到最新消息") }
+                Box(contentAlignment = Alignment.Center) { MomentumIcon(MomentumGlyph.Latest, "回到最新消息") }
             }
         }
         Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {

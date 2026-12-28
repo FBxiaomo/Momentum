@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Mobile-only computer and phone; desktop monitor/phone corner treatment. -->
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12.7 17.4H6.7q-3.7 0-3.7-3.7V7.2q0-3.7 3.7-3.7h10.6Q21 3.5 21 7.2v1.1M9.7 17.4v3.2M6.4 20.6H13" />
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M17 10H19.5a2 2 0 0 1 2 2V19.5a2 2 0 0 1 -2 2H17a2 2 0 0 1 -2 -2V12a2 2 0 0 1 2 -2Z" />
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M18.05 18.7h.4" />
+</vector>
