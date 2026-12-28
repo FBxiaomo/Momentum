@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       api:
-        description: 'Android API (all runs both; camera runs only API35 QR smoke)'
+        description: 'Android API (all runs both; camera runs only API35 QR smoke; home runs only API36 focused home QA)'
         required: true
         type: choice
         default: 'all'
@@ -12,6 +12,7 @@ on:
           - '35'
           - '36'
           - 'camera'
+          - 'home'
   push:
     branches: ['qa/momentum-android-*']
     paths: ['android/**', 'mobile-relay/**', 'app/main/services/mobile-relay.ts', 'app/main/services/remote-terminal-service.ts', '.github/workflows/qa-android.yml']
@@ -27,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == '36' && '[36]' || '[35,36]') }}
+        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || (inputs.api == '36' || inputs.api == 'home') && '[36]' || '[35,36]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -52,6 +53,8 @@ jobs:
       - name: Run native interaction checks
         if: inputs.api != 'camera'
         timeout-minutes: 15
+        env:
+          QA_HOME_ONLY: ${{ inputs.api == 'home' }}
         run: |
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm

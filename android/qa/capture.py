@@ -43,7 +43,7 @@ def find(label, package=PACKAGE):
 
 
 def has_label(label):
-    return any(label in (n.get("text"), n.get("content-desc"))
+    return any(label in (n.get("text"), n.get("content-desc")) or label in n.get("text", "").splitlines()
                for n in tree().iter("node") if n.get("package") == PACKAGE)
 
 
@@ -158,8 +158,94 @@ def open_chat():
     return editor
 
 
+def home_only():
+    start(1080, 440, "no")
+    find("展开工作卡片")
+    assert not any(n.get("class") == "android.widget.EditText" and n.get("package") == PACKAGE for n in tree().iter("node"))
+    capture("home-01-unpaired-light")
+    tap("展开工作卡片")
+    find("工作总览")
+    find("设备管理")
+    capture("home-02-expanded-light")
+    shell("input", "keyevent", "BACK")
+    find("展开工作卡片")
+    # Small gesture springs back; actual rightward drag from inside the page, not the OS edge.
+    shell("input", "swipe", 250, 500, 320, 500, 400)
+    time.sleep(.5)
+    assert not has_label("项目与会话")
+    shell("input", "swipe", 240, 500, 850, 500, 650)
+    find("项目与会话")
+    find("关闭项目侧栏")
+    shell("input", "keyevent", "BACK")
+    find("展开工作卡片")
+    # Vertical motion may scroll, but cannot open the horizontal drawer.
+    shell("input", "swipe", 500, 1000, 500, 450, 550)
+    assert not has_label("项目与会话")
+    tmp = Path(os.environ["RUNNER_TEMP"])
+    (tmp / "qa-home-pending").touch()
+    shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity",
+          "--es", "qaPairingUri", shlex.quote((tmp / "qa-uri").read_text()))
+    tap("设备管理")
+    find("核对两端的 6 位数字，完全一致后再在电脑上确认。")
+    (tmp / "qa-approve").touch()
+    tap("完成")
+    wait_label("等待确认 · 1")
+    assert not has_label("已归档历史")
+    capture("home-03-paired-compact")
+    tap("展开工作卡片")
+    find("工作总览")
+    find("等待确认 · 1")
+    find("正在进行 · 1")
+    capture("home-04-paired-expanded")
+    assert (tmp / "qa-project-open-count").read_text() == "0", "Home opened a desktop window in background"
+    # Show lower cards without opening any project and confirm genuine idle activity label.
+    for _ in range(4):
+        if has_label("最近活动"): break
+        shell("input", "swipe", 600, 1600, 600, 600, 400)
+    find("最近活动")
+    capture("home-05-recent")
+    assert not has_label("已归档历史")
+    # New-task CTA must navigate to the existing real project picker.
+    for _ in range(5):
+        if has_label("选择项目"): break
+        shell("input", "swipe", 600, 1600, 600, 600, 400)
+    tap("选择项目")
+    find("项目与会话")
+    find("桌面联调项目")
+    shell("input", "keyevent", "BACK")
+    start(720, 320, "yes")
+    wait_label("等待确认 · 1")
+    capture("home-06-dark-compact")
+    tap("展开工作卡片")
+    find("工作总览")
+    find("等待确认 · 1")
+    capture("home-07-dark-expanded")
+    (tmp / "qa-cut-relay").touch()
+    wait_label("正在恢复连接，任务状态暂不可用。")
+    assert not has_label("正在进行 · 1")
+    capture("home-08-offline")
+    (tmp / "qa-restore-relay").touch()
+    wait_label("等待确认 · 1", timeout=80)
+    assert (tmp / "qa-project-open-count").read_text() == "0"
+    # Card is not a mock: it opens the actual registered conversation.
+    for _ in range(4):
+        if has_label("查看进度"): break
+        shell("input", "swipe", 350, 1200, 350, 550, 400)
+    tap("查看进度")
+    find("已读取电脑端会话")
+    find("android.widget.EditText")
+    capture("home-09-real-chat")
+    (OUT / "home-ui.txt").write_text(
+        "PASS: no homepage composer, collapsed/expanded cards, small/right/vertical gestures, light/dark handheld view, "
+        "authorized real home summaries w/no project opens and no archives, pending/running/recent, new-task picker, "
+        "actual relay cut/recover and real chat card navigation.\n", encoding="utf-8")
+
+
 try:
     time.sleep(6)  # Let System UI finish booting before changing display metrics.
+    if os.environ.get("QA_HOME_ONLY") == "true":
+        home_only()
+        sys.exit(0)
     start(1080, 440, "no")
     capture("01-home")
     left = find("项目")

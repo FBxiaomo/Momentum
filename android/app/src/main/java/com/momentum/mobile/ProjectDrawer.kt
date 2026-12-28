@@ -4,10 +4,13 @@ import android.net.Uri
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
@@ -36,7 +39,8 @@ import kotlinx.coroutines.flow.collect
 
 @Composable
 fun ProjectDrawer(
-    open: Boolean, current: String?, desktop: DesktopState, onClose: () -> Unit, onConnect: () -> Unit, onHome: () -> Unit,
+    open: Boolean, current: String?, desktop: DesktopState, onClose: () -> Unit,
+    enableHomeSwipe: Boolean, onOpen: () -> Unit, onConnect: () -> Unit, onHome: () -> Unit,
     onProfile: () -> Unit, onRemote: (PcItem, PcItem) -> Unit, onProject: (String) -> Unit, content: @Composable () -> Unit
 ) {
     val focus = LocalFocusManager.current
@@ -55,8 +59,8 @@ fun ProjectDrawer(
         val pixels = with(LocalDensity.current) { width.toPx() }
         var drag by remember(open) { mutableStateOf<Float?>(null) }
         val slide by animateFloatAsState(drag ?: if (open) 1f else 0f,
-            spring(dampingRatio = .9f, stiffness = 620f), label = "项目侧栏")
-        val progress = slide.coerceIn(0f, 1f)
+            if (drag != null) snap() else spring(dampingRatio = .9f, stiffness = 620f), label = "项目侧栏")
+        val progress = (drag ?: slide).coerceIn(0f, 1f)
         val x = width * progress
         val gap = 7.dp * progress
         val visiblePage = maxWidth - x - gap
@@ -70,6 +74,25 @@ fun ProjectDrawer(
                 drag = null
             }
         )
+        val latestOpen by rememberUpdatedState(onOpen)
+        // Horizontal recognition waits for touch slop and yields to vertical card scrolling.
+        // Keeping the same pointer-input node during the drag avoids losing the ongoing gesture.
+        val openSwipe = if (enableHomeSwipe && !open) Modifier.pointerInput(pixels) {
+            detectHorizontalDragGestures(
+                onDragStart = { drag = 0f },
+                onDragCancel = { drag = null },
+                onDragEnd = {
+                    if ((drag ?: 0f) >= .35f) {
+                        focus.clearFocus()
+                        latestOpen()
+                    }
+                    drag = null
+                }
+            ) { change, delta ->
+                drag = ((drag ?: 0f) + delta / pixels.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                change.consume()
+            }
+        } else Modifier
         if (open || progress > 0f) {
             Column(Modifier.offset(x = x - width).width(width).fillMaxHeight().clip(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp)).then(swipe)
                 .background(colors.surface).padding(horizontal = 14.dp)) {
@@ -174,7 +197,7 @@ fun ProjectDrawer(
             Surface(modifier = Modifier.fillMaxSize(),
                 shape = RoundedCornerShape(topStart = 30.dp * progress, bottomStart = 30.dp * progress),
                 shadowElevation = 0.dp, color = colors.background) {
-                Box(Modifier.fillMaxSize().then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) { content() }
+                Box(Modifier.fillMaxSize().then(if (open) Modifier.clearAndSetSemantics {} else Modifier).then(openSwipe)) { content() }
                 if (open || progress > 0f) {
                     Box(Modifier.fillMaxHeight().width(visiblePage).background(Color.Black.copy(alpha = .36f * progress))
                         .semantics { contentDescription = "关闭项目侧栏" }

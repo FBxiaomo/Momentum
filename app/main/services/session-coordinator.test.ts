@@ -4,7 +4,7 @@ import { getSessionInfo, getSessionMessages, listSessions } from "./session-serv
 import type { AgentService } from "./agent-service";
 import type { ProjectService } from "./project-service";
 
-vi.mock("./agent-service", () => ({ getPendingAskSnapshots: () => [] }));
+vi.mock("./agent-service", () => ({ getPendingAskSnapshots: (sessionId?: string) => sessionId ? [] : [{ sessionId: "run" }] }));
 vi.mock("./window-manager", () => ({ listOpenProjectIds: () => ["project-1"] }));
 vi.mock("./session-service", () => ({
   getSessionInfo: vi.fn(),
@@ -49,7 +49,7 @@ describe("手机会话列表", () => {
       { getChatStatus: (id: string) => id === "run" ? "running" : "idle" } as unknown as AgentService,
     );
     expect(await coordinator.listProjectSessions("project-1", true)).toEqual([
-      { sessionId: "run", title: "running", status: "running" },
+      { sessionId: "run", title: "running", updatedAt: 2, status: "running", awaitingInput: true },
     ]);
     expect(listSessions).toHaveBeenLastCalledWith("/tmp/p", { includePreview: false });
     expect(await coordinator.listProjectSessions("project-1")).toEqual([
@@ -71,7 +71,7 @@ describe("手机会话列表", () => {
       lastMessage: "private message", pinnedAt: 3,
     }]);
     expect(await coordinator.listProjectSessions(known.id, true)).toEqual([
-      { sessionId: "visible", title: "Visible", status: "idle" },
+      { sessionId: "visible", title: "Visible", updatedAt: 2, status: "idle", awaitingInput: false },
     ]);
     expect(listSessions).toHaveBeenLastCalledWith(known.path, { includePreview: false });
     vi.mocked(listSessions).mockClear();

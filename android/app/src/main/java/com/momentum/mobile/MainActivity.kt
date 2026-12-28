@@ -37,7 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Calendar
 
 class MainActivity : ComponentActivity() {
     private val desktop by viewModels<DesktopState>()
@@ -130,9 +129,10 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int, desktop
     var tab by rememberSaveable { mutableStateOf(Tab.Projects) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var conversation by rememberSaveable { mutableStateOf<String?>(null) }
-    var homeDraft by rememberSaveable { mutableStateOf("") }
     val active = conversation
+    val homeVisible = tab == Tab.Projects && active == null && desktop.session == null
     var devices by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(homeVisible, choosing, devices) { desktop.setHomeVisible(homeVisible && !choosing && !devices) }
     if (devices) DeviceSheet(desktop) { devices = false }
     desktop.error?.let { message ->
         AlertDialog(onDismissRequest = { desktop.error = null }, title = { Text("电脑连接") },
@@ -165,25 +165,21 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int, desktop
             else -> tab = Tab.Projects
         }
     }
+    val openRemote: (PcItem, PcItem) -> Unit = { target, item ->
+        desktop.openFromFolder(target, item, "") {
+            choosing = false
+            conversation = null
+            tab = Tab.Projects
+        }
+    }
     ProjectDrawer(choosing, desktop.project?.id ?: active, desktop, onClose = { choosing = false },
+        enableHomeSwipe = homeVisible && !devices && desktop.error == null, onOpen = openDrawer,
         onConnect = { choosing = false; devices = true },
         onHome = { desktop.leave(); conversation = null; tab = Tab.Projects; choosing = false },
         onProfile = { desktop.leave(); conversation = null; tab = Tab.Profile; choosing = false },
-        onRemote = { target, item ->
-            val transfer = if (item.id.isEmpty()) homeDraft else ""
-            desktop.openFromFolder(target, item, transfer) {
-                choosing = false
-                conversation = null
-                tab = Tab.Projects
-                if (transfer.isNotBlank()) homeDraft = ""
-            }
-        },
+        onRemote = openRemote,
         onProject = { name ->
             desktop.leave()
-            if (active == null && homeDraft.isNotBlank() && name != "Mlin") {
-                workspace.addTask(name, homeDraft)
-                homeDraft = ""
-            }
             conversation = name
             choosing = false
         }) {
@@ -206,7 +202,7 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int, desktop
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
-                    Tab.Projects -> Home(homeDraft, { homeDraft = it }, openDrawer, { devices = true })
+                    Tab.Projects -> Home(desktop, !choosing && !devices, openDrawer, { devices = true }, openRemote)
                     Tab.Mlin -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center) {
                         Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(58.dp))
@@ -267,31 +263,6 @@ private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun Home(draft: String, onDraft: (String) -> Unit, projects: () -> Unit, devices: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            FilledIconButton(onClick = projects, modifier = Modifier.size(48.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                MomentumIcon(MomentumGlyph.Menu, "浏览项目", tint = MaterialTheme.colorScheme.onSurface)
-            }
-            FilledIconButton(onClick = devices, modifier = Modifier.size(48.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                MomentumIcon(MomentumGlyph.Devices, "设备管理", tint = MaterialTheme.colorScheme.onSurface)
-            }
-        }
-        Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center) {
-            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-            Text(when (hour) { in 6..11 -> "早上好"; in 12..17 -> "下午好"; else -> "晚上好" },
-                fontSize = 22.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.height(5.dp))
-            Text("今天想推进哪件事？", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 21.sp)
-        }
-        Composer(draft, onDraft, "写下你的任务", "选择项目", projects, projects)
     }
 }
 

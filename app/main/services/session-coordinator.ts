@@ -70,10 +70,12 @@ export class SessionCoordinator {
       const project = this.projectService.get(projectId);
       if (!project?.exists) throw new RemoteAccessError("PROJECT_NOT_FOUND", "项目不存在或路径不可用");
       const rows = await listSessions(project.path, { includePreview: false });
-      // Native drawer needs only titles/IDs/run-state. Exclude archive rows at source and
+      // Mobile drawer/home need only metadata and live status. Exclude archive rows at source and
       // never send preview bodies. Old desktops can still send archivedAt; Android filters too.
-      return rows.filter((row) => !row.archivedAt).map(({ sessionId, title }) => ({
-        sessionId, title, status: this.agentService.getChatStatus(sessionId),
+      const waiting = new Set(getPendingAskSnapshots().map((ask) => ask.sessionId));
+      return rows.filter((row) => !row.archivedAt).map(({ sessionId, title, updatedAt }) => ({
+        sessionId, title, updatedAt, status: this.agentService.getChatStatus(sessionId),
+        awaitingInput: waiting.has(sessionId),
       }));
     }
     // The full Web list/archives and all snapshots/mutations retain the open-project boundary.

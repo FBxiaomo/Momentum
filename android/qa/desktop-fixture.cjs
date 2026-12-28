@@ -70,19 +70,20 @@ async function main() {
       case 'session.list':
         if (payload.data?.summaryOnly !== true) throw Error('Expected lightweight mobile session list')
         if (projectId === 'secondary-project') return [
-          {sessionId:'secondary-session',title:'辅助项目会话',status:'idle'},
+          ...(flag('qa-home-pending') ? [{sessionId:'pending',title:'等待用户确认的测试任务',status:'running',updatedAt:5000,awaitingInput:true}] : []),
+          {sessionId:'secondary-session',title:'辅助项目会话',status:'idle',updatedAt:2000},
           {sessionId:'secondary-archive',title:'辅助项目已归档',archivedAt:Date.now(),status:'idle'},
         ]
         if (projectId === 'bulk-project') return Array.from({length:48},(_,index) => ({
-          sessionId:'bulk-'+index,title:'历史会话'+String(index+1).padStart(2,'0'),status:'idle',
+          sessionId:'bulk-'+index,title:'历史会话'+String(index+1).padStart(2,'0'),status:'idle',updatedAt:1000+index,
         }))
         if (projectId !== 'pc-project') throw Error('Unknown project')
         return [
-          {sessionId:'pc-session',title:'跨端连接检查',status:sending && !flag('qa-send-complete') ? 'running' : 'idle'},
-          {sessionId:'pc-task',title:'执行中任务',status:flag('qa-task-complete') ? 'idle' : 'running',
+          {sessionId:'pc-session',title:'跨端连接检查',updatedAt:3000,status:sending && !flag('qa-send-complete') ? 'running' : 'idle'},
+          {sessionId:'pc-task',title:'执行中任务',updatedAt:4000,status:flag('qa-task-complete') ? 'idle' : 'running',
             ...(flag('qa-archive-task') ? {archivedAt:Date.now()} : {})},
           {sessionId:'archived',title:'已归档历史',archivedAt:Date.now(),status:'idle'},
-          {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle'},
+          {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle',updatedAt:1500},
         ]
       case 'capability.models': return {currentProvider:'qa-provider',providers:[{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
         {id:'QA',name:'QA',thinkingLevels:['low','medium','high']},
