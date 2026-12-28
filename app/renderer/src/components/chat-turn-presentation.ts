@@ -229,17 +229,13 @@ export function createPresentationSelector() {
   };
 }
 
-/** Mlin 顶部已表达思考状态。只有可回看的操作、说明或中断才需要过程入口。 */
+/** Mlin 成功完成后只展示答复，保留失败、中断和模型切换的详情入口。 */
 export function hasMlinReplay(messages: readonly ChatMessage[], turn: TurnPresentation): boolean {
   if (turn.active) return false;
   if (turn.preserveSegments) return false;
   if (turn.hasModelChange) return true;
   if (turn.interrupted || turn.failed) return true;
-  return turn.indices.some(index => {
-    const row = messages[index]!;
-    const final = turn.finalEntries.get(index);
-    return row.customType || row.entries?.some(entry => entry.kind !== "thinking" && !final?.includes(entry));
-  });
+  return turn.indices.some(index => messages[index]?.entries?.some(hasVisibleProcessFailure));
 }
 
 /** 只延续本次刚刚显示过的公开说明，历史轮次和失败步骤仍默认收起。 */

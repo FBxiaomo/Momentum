@@ -2,22 +2,6 @@
 .pt-session-item {
   position: relative;
 }
-.pt-session-icon {
-  position: absolute;
-  inset-inline-start: 9px;
-  top: calc(50% - 7px);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
-}
-.pt-session-item:is(:hover, :focus-visible) .pt-session-icon { opacity: .72; }
-.pt-session-item.active .pt-session-icon { opacity: 1; }
-@starting-style {
-  .pt-session-item:is(:hover, :focus-visible, .active) .pt-session-icon { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pt-session-icon { transition: none; }
-}
 .sidebar-session-indicator {
   position: absolute;
   inset-inline-start: 9px;

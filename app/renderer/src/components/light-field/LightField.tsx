@@ -15,7 +15,7 @@ export function LightField({ size, session, active }: { size: number; session: s
     const root = document.documentElement;
     // Project the actual edge pixels into the shell. A tiny, smoothly upscaled
     // texture diffuses the light without a second shader or a full-window blur.
-    const shell = preset.id === 'marble' ? stage.closest<HTMLElement>('.shell-v3') : null;
+    const shell = stage.closest<HTMLElement>('.shell-v3');
     const spill = shell ? document.createElement('canvas') : null;
     const light = spill?.getContext('2d');
     if (spill && light) {
@@ -84,7 +84,7 @@ export function LightField({ size, session, active }: { size: number; session: s
         ctx.drawImage(image, 0, 0);
         image.close();
       }
-      if (shell && spill && light && scene.theme === 'light' && edgeX > 0 && performance.now() - lastSpill >= 125) {
+      if (shell && spill && light && edgeX > 0 && performance.now() - lastSpill >= 125) {
         lastSpill = performance.now();
         // Overlap the hidden area by a few texels so interpolation at the
         // rounded corner never samples a transparent pixel.
@@ -95,7 +95,7 @@ export function LightField({ size, session, active }: { size: number; session: s
         if (!spill.isConnected) shell.append(spill);
       }
       darkInk = luminance > (darkInk === undefined ? .178 : darkInk ? .162 : .194);
-      stage.style.setProperty('--field-ink', darkInk ? '#141418' : '#faf7fb');
+      stage.style.setProperty('--field-ink', darkInk ? (luminance > .46 ? '#454653' : '#141418') : '#faf7fb');
       stage.style.setProperty('--field-shadow', luminance > .32 || luminance < .08 ? 'transparent' : darkInk ? '#ffffff36' : '#00000055');
       art.dataset.renderer = image instanceof ImageData ? 'cpu' : 'webgl';
       art.dataset.theme = scene.theme;

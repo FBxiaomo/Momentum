@@ -22,7 +22,7 @@ describe("completed turn presentation", () => {
     expect(select(done, false)).toEqual(buildChatPresentation(done, false));
     expect(select(done, false).finalAnswerEntries.get(3)).toEqual([text("result")]);
   });
-  it("keeps Mlin thinking in the header and retains reviewable tool history", () => {
+  it("hides successful Mlin tool history while keeping failures reviewable", () => {
     const thinking: StreamEntry = { kind: "thinking", text: "private", timestamp: 0 };
     const answer = text("hello", "final_answer");
     const reply = [question, ai(2, [thinking, answer])];
@@ -30,6 +30,10 @@ describe("completed turn presentation", () => {
     expect(hasMlinReplay(reply, turn)).toBe(false);
     expect(turn.finalEntries.get(1)).toEqual([answer]);
     const tool: StreamEntry = { kind: "tool_result", toolUseId: "read", content: "error", isError: true, timestamp: 0 };
+    const success = [question, ai(2, [thinking, text("checking", "commentary"), { ...tool, content: "ok", isError: false }], { fromHistory: true }), ai(3, [answer], { fromHistory: true })];
+    const completed = buildTurnPresentations(success, false).get(1)!;
+    expect(hasMlinReplay(success, completed)).toBe(false);
+    expect(completed.finalEntries.get(2)).toEqual([answer]);
     const history = [question, ai(2, [thinking, tool]), ai(3, [answer])];
     expect(hasMlinReplay(history, buildTurnPresentations(history, false).get(1)!)).toBe(true);
     expect(hasMlinReplay(history, buildTurnPresentations(history, true).get(1)!)).toBe(false);

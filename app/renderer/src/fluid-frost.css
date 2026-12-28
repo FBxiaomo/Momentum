@@ -77,11 +77,11 @@ html:root[data-labs-fluid-frost="true"] {
   ) { border-radius: var(--frost-radius-card); }
   & :is(.msg-bubble-user, .sq-message > .sq-text) { border-radius: var(--frost-radius-card) var(--frost-radius-card) 8px var(--frost-radius-card); }
 
-  /* 灵感光场仅绘制在新对话舞台内，底部露出原有的输入区底色。 */
+  /* 新对话光场，底部露出原有的输入区底色。 */
   & .chat-empty-brand-stage:has(.inspiration-field) {
     isolation: isolate;
     overflow: clip;
-    gap: clamp(35px, 8vh, 68px);
+    gap: clamp(29px, 6.6vh, 56px);
     & .inspiration-field {
       position: absolute;
       inset: 0;
@@ -93,8 +93,9 @@ html:root[data-labs-fluid-frost="true"] {
     & .inspiration-field:not([data-field]) { visibility: hidden; }
     & .field-logo { flex: none; }
     & .chat-empty-greeting {
-      font-size: clamp(20px, 1.8vw, 24px);
-      font-weight: 600;
+      font-size: clamp(19px, 1.68vw, 22px);
+      font-weight: 500;
+      letter-spacing: .03em;
       opacity: 1;
       @media (forced-colors: none) {
         color: var(--field-ink, var(--color-text-primary));
@@ -186,29 +187,29 @@ html:root[data-labs-fluid-frost="true"] {
     & .input-card[data-frost-lit]:active::before { --frost-light: calc(var(--frost-tint) * 1.8); }
   }
 }
-html:root[data-labs-fluid-frost="true"]:not([data-theme="dark"]) {
+html:root[data-labs-fluid-frost="true"] {
   @media (forced-colors: none) {
-    & .chat-empty-brand-stage:has(.inspiration-field[data-field="marble"]) {
-      @media (height > 540px) { gap: clamp(29px, 6.6vh, 56px); }
-      & .inspiration-field { mask-image: linear-gradient(black 60%, transparent 100%); }
-      & .chat-empty-greeting {
-        color: #454653;
-        font-size: clamp(19px, 1.68vw, 22px);
-        font-weight: 500;
-        letter-spacing: .03em;
-        text-shadow: none;
-      }
+    &[data-theme="light"] .inspiration-field[data-field="marble"] {
+      mask-image: linear-gradient(black 60%, transparent 100%);
     }
-    & .chat-workspace:has(.inspiration-field[data-field="marble"]) .input-card {
-      --card-edge: rgb(69 65 103 / 10%);
+    & .chat-workspace:has(.inspiration-field) .input-card {
+      --card-rim: 69 65 103;
+      --card-shadow: 30 35 55;
+      --card-edge: 10%;
       --card-depth: 7.5%;
-      box-shadow: 0 0 0 1px var(--card-edge), 0 2px 5px rgb(30 35 55 / 3.5%),
-        0 10px 32px rgb(30 35 55 / var(--card-depth));
+      box-shadow: 0 0 0 1px rgb(var(--card-rim) / var(--card-edge)), 0 2px 5px rgb(var(--card-shadow) / 3.5%),
+        0 10px 32px rgb(var(--card-shadow) / var(--card-depth));
       @media (prefers-reduced-motion: no-preference) {
-        transition: box-shadow 200ms ease;
+        transition: box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
       }
-      &:hover { --card-edge: rgb(69 65 103 / 15%); --card-depth: 9%; }
+      &:hover { --card-edge: 15%; --card-depth: 9%; }
       &:focus-within { --card-depth: 11%; }
+    }
+    &[data-theme="dark"] .chat-workspace:has(.inspiration-field) .input-card {
+      --card-rim: 224 221 250;
+      --card-shadow: 0 0 0;
+      --card-depth: 30%;
+      &:focus-within { --card-depth: 40%; }
     }
   }
 }
@@ -218,7 +219,7 @@ html:root[data-labs-fluid-frost="true"]:not([data-theme="dark"]) {
 /* The shell receives the same frame as the welcome stage, fading outward from its edge. */
 .field-spill { display: none; }
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) and (width > 780px) {
-  html:root[data-labs-fluid-frost="true"][data-theme="light"]
+  html:root[data-labs-fluid-frost="true"]
     .shell-v3:has(> .field-spill):has(> .sidebar:not(.sidebar-collapsed)) {
     isolation: isolate;
     & > :is(.sidebar, .main-area) { background: transparent; }
@@ -234,7 +235,8 @@ html:root[data-labs-fluid-frost="true"]:not([data-theme="dark"]) {
         linear-gradient(to bottom, #0006, black var(--shell-title-height), black 36%, transparent 83%);
       mask-composite: intersect;
     }
-    & .workspace-surface:has(.inspiration-field[data-field="marble"]) {
+    &:where([data-theme="dark"] *) > .field-spill { opacity: .48; }
+    & .workspace-surface:has(.inspiration-field) {
       border-color: rgb(255 255 255 / 14%);
     }
   }

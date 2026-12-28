@@ -110,9 +110,9 @@ export function SessionStatsPopup({ sessionId, projectPath, onClose, onCompress,
               { label: uiText("ui.SessionStatsPopup.toolCalls"), value: count(stats?.toolCalls) },
               { label: uiText("ui.SessionStatsPopup.totalMessages"), value: count(stats?.totalMessages) },
             ].map(({ label, value }) => (
-              <div key={label} className="bg-surface-alt rounded-[var(--radius-lg)] p-2.5">
-                <div className="text-text-secondary mb-0.5">{label}</div>
-                {value ? <div className="text-text-primary font-medium">{value}</div> : null}
+              <div key={label} className="flex items-baseline justify-between gap-2 bg-surface-alt rounded-[var(--radius-lg)] px-2.5 py-2">
+                <span className="text-text-secondary">{label}</span>
+                {value ? <span className="text-text-primary font-medium tabular-nums">{value}</span> : null}
               </div>
             ))}
           </div>
@@ -134,14 +134,30 @@ export function SessionStatsPopup({ sessionId, projectPath, onClose, onCompress,
             </div>
           </div>
 
-          {stats?.contextUsage && (
-            <div className="border-t border-border pt-3 space-y-1">
-              <div className="text-text-secondary mb-1">{uiText("ui.SessionStatsPopup.contextUsage")}</div>
-              <Row label={uiText("ui.SessionStatsPopup.share")} value={stats.contextUsage.percent == null ? undefined : fmtPct(stats.contextUsage.percent)} />
-              <Row label={uiText("ui.SessionStatsPopup.used")} value={tokens(stats.contextUsage.tokens)} />
-              <Row label={uiText("ui.SessionStatsPopup.limit")} value={formatTokenWindow(stats.contextUsage.contextWindow)} />
-            </div>
-          )}
+          {stats?.contextUsage && (() => {
+            const { percent, tokens: used, contextWindow } = stats.contextUsage;
+            const pct = percent == null ? null : Math.max(0, Math.min(100, percent));
+            const fill = pct === null ? undefined : pct >= 88 ? "bg-danger" : pct >= 75 ? "bg-warning" : "bg-accent";
+            const usedText = tokens(used);
+            const limitText = formatTokenWindow(contextWindow);
+            const summary = [
+              usedText && limitText ? `${usedText} / ${limitText}` : usedText ?? limitText,
+              percent == null ? undefined : fmtPct(percent),
+            ].filter(Boolean).join(" · ");
+            return (
+              <div className="border-t border-border pt-3 space-y-1.5">
+                <div className="text-text-secondary">{uiText("ui.SessionStatsPopup.contextUsage")}</div>
+                <div
+                  className="h-1.5 w-full overflow-hidden rounded-full bg-surface-alt"
+                  role="progressbar" aria-label={uiText("ui.SessionStatsPopup.contextUsage")}
+                  aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct === null ? undefined : Math.round(pct * 100) / 100}
+                >
+                  {fill && <div className={`h-full rounded-full ${fill}`} style={{ width: `${pct}%` }} />}
+                </div>
+                {summary ? <div className="text-text-primary tabular-nums">{summary}</div> : null}
+              </div>
+            );
+          })()}
           {last && (route || response || last.requestBytes != null || last.foldedToolResults > 0 || last.firstOutputMs != null || last.waitForHeadersMs != null || last.lastGatewayStatus) && (
             <div className="border-t border-border pt-3 space-y-1">
               <p className="text-text-secondary mb-1">{uiText("context.lastRequest")}</p>

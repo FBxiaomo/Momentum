@@ -79,17 +79,17 @@ describe("sidebar loading dots use the real per-session running store",()=>{
     expect(row("Beta").classList.contains("active")).toBe(true);
     expect(row("Inventory sync").querySelector(".pt-pin-dot")).not.toBeNull();
   });
-  it("matches the open folder to the tree state and swaps the chat icon for the activity indicator", async () => {
+  it("matches the open folder to the tree state and shows only activity dots beside session titles", async () => {
     const project = screen.querySelector<HTMLButtonElement>(".pt-project-main")!;
     const folder = () => project.querySelector(".pt-folder-icon")?.getAttribute("data-icon");
     const message = () => row("Beta").querySelector('[data-icon="chat"]');
     expect(folder()).toBe("folderOpen");
-    expect(message()?.getAttribute("aria-hidden")).toBe("true");
+    expect(message()).toBeNull();
     await act(async () => useTabStore.getState().setSessionRunning("dots-b", true));
     expect(message()).toBeNull();
     expect(dots("Beta")).not.toBeNull();
     await act(async () => useTabStore.getState().setSessionRunning("dots-b", false));
-    expect(message()).not.toBeNull();
+    expect(message()).toBeNull();
     await act(async () => project.click());
     expect(folder()).toBe("folder");
     await act(async () => project.click());

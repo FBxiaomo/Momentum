@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import { RoundedIcon } from "./ui/RoundedIcon";
 import { useIndicatorTransition } from "./ui/useIndicatorTransition";
 import "./sidebar-session-loading-dots.css";
 
@@ -19,10 +18,10 @@ function RunningDots({ naming }: { naming: boolean }) {
   );
 }
 
-/** 状态与会话图标共用标题前的留白，切换时不移动文字或置顶标记。 */
+/** 状态点使用标题前的留白，切换时不移动文字或置顶标记。 */
 export function SidebarSessionLoadingDots({ running, naming = false }: { running: boolean; naming?: boolean }) {
   const { ref, shown, exiting } = useIndicatorTransition(naming ? "naming" : running ? "reply" : null);
-  if (!shown) return <RoundedIcon name="chat" size={14} className="pt-session-icon" />;
+  if (!shown) return null;
   return (
     <span key={shown} ref={ref} className="activity-indicator sidebar-session-indicator"
       data-mode={shown} data-exiting={exiting ? "" : undefined} aria-hidden="true">
