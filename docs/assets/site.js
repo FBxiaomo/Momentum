@@ -4,8 +4,8 @@
   const repo = 'FBxiaomo/Momentum'
   const android = document.querySelector('#android')
 
-  async function latest(repository) {
-    const response = await fetch('https://api.github.com/repos/' + repository + '/releases/latest', {
+  async function latest() {
+    const response = await fetch('https://api.github.com/repos/' + repo + '/releases/latest', {
       cache: 'no-cache', signal: AbortSignal.timeout(8000)
     })
     if (response.status === 404) return null
@@ -14,28 +14,27 @@
   }
 
   async function loadRelease() {
-    const desktop = latest(repo)
-    desktop.then(release => {
+    try {
+      const release = await latest()
       if (release?.tag_name) document.querySelector('[data-version]').textContent = release.tag_name
-    }).catch(() => {}) // Stable desktop URLs also work without API access.
-    if (!android) return
-    const results = await Promise.allSettled([desktop, latest(repo + 'Mobile')])
-    for (const [index, result] of results.entries()) {
-      const packages = result.value?.assets?.filter(asset =>
+      if (!android) return
+      const packages = release?.assets?.filter(asset =>
         /\.apk$/i.test(asset.name) && !/debug|unsigned/i.test(asset.name) && asset.size > 0)
-      if (!packages?.length) continue
+      if (!packages?.length) {
+        android.textContent = '暂未发布公开 APK'
+        return
+      }
       android.replaceChildren()
       for (const asset of packages) {
         const link = document.createElement('a')
-        link.href = 'https://github.com/' + repo + (index ? 'Mobile' : '') +
-          '/releases/latest/download/' + encodeURIComponent(asset.name)
-        link.textContent = (packages.length === 1 ? '下载 APK ' + result.value.tag_name : asset.name) + ' ↓'
+        link.href = 'https://github.com/' + repo + '/releases/latest/download/' + encodeURIComponent(asset.name)
+        link.textContent = (packages.length === 1 ? '下载 APK ' + release.tag_name : asset.name) + ' ↓'
         android.append(link)
       }
-      return
+    } catch {
+      // Desktop links resolve through GitHub even when its API is unavailable.
+      if (android) android.textContent = '暂时无法查询 APK，请稍后重试'
     }
-    android.textContent = results.some(r => r.status === 'rejected')
-      ? '暂时无法查询 APK，请稍后重试' : '暂未发布公开 APK'
   }
 
   function initDownloads() {
@@ -48,18 +47,6 @@
           (index ? name.replace('Momentum-', 'Momentum-Lite-') : name)
       })
     }))
-    const keys = document.querySelector('.keys')
-    if (!keys) return
-    for (const row of ['esc 1 2 3 4 5 6 7 8 9 0 - + ⌫','tab Q W E R T Y U I O P [ ] ׀','caps A S D F G H J K L : “ ↵','shift Z X C V B N M , . / shift','fn ⌃ ⌥ ⌘ _ ⌘ ⌥ ◀ ▲ ▶']) {
-      const line = document.createElement('div')
-      for (const label of row.split(' ')) {
-        const key = document.createElement('span')
-        if (label === '_') key.style.flex = 6
-        else key.textContent = label
-        line.append(key)
-      }
-      keys.append(line)
-    }
   }
 
   function initNavigation() {
@@ -88,12 +75,19 @@
   }
 
   function initGallery() {
+    const choices = document.querySelectorAll('[data-shot]')
+    choices.forEach(choice => choice.addEventListener('click', () => {
+      choices.forEach(button => button.setAttribute('aria-pressed', String(button === choice)))
+      const shot = choice.closest('.scene').querySelector('.preview img')
+      shot.src = 'assets/' + choice.dataset.shot + '.png?v=14'
+      shot.alt = 'Momentum 新聊天 · ' + choice.textContent
+    }))
     const dialog = document.querySelector('dialog')
     const image = dialog.querySelector('img')
     for (const button of document.querySelectorAll('.screen, .preview')) {
       button.addEventListener('click', () => {
         const source = button.querySelector('img')
-        image.src = source.src
+        image.src = button.dataset.full || source.src
         image.alt = source.alt
         dialog.showModal()
       })
@@ -103,12 +97,66 @@
     })
   }
 
+  function initLaunch(reduced) {
+    const end = document.querySelector('.end')
+    if (reduced.matches) return
+    const heading = end.querySelector('h2')
+    const label = heading.textContent
+    heading.setAttribute('aria-label', label)
+    heading.replaceChildren(...Array.from(label, (letter, i) => {
+      const span = document.createElement('span')
+      span.setAttribute('aria-hidden','true')
+      span.style.setProperty('--n', i)
+      span.textContent = letter
+      return span
+    }))
+    end.classList.add('waiting')
+    const reveal = () => {
+      observer.disconnect()
+      end.classList.remove('waiting')
+      if (!reduced.matches) end.classList.add('launched')
+      end.removeEventListener('focusin', reveal)
+      reduced.removeEventListener('change', reveal)
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && entry.intersectionRatio >= .32) reveal()
+    }, {threshold:.32})
+    observer.observe(end)
+    end.addEventListener('focusin', reveal)
+    reduced.addEventListener('change', reveal)
+  }
+
+
   function initMotion() {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    initLaunch(reduced)
     const track = document.querySelector('.track')
     const copy = track.cloneNode(true)
     copy.setAttribute('aria-hidden', 'true')
     track.after(copy)
+
+    // Change the playback rate of the whole loop, keeping its current position.
+    const belt = track.parentElement
+    let rate = 1
+    let ramp = 0
+    function glide(target) {
+      cancelAnimationFrame(ramp)
+      const start = performance.now()
+      const from = rate
+      const loops = belt.getAnimations({subtree:true}).filter(a => a.animationName === 'slide')
+      function tick(now) {
+        const t = Math.min(1, Math.max(0, (now - start) / 480))
+        rate = from + (target - from) * t * (2 - t)
+        for (const loop of loops) loop.playbackRate = rate
+        if (t < 1) ramp = requestAnimationFrame(tick)
+      }
+      ramp = requestAnimationFrame(tick)
+    }
+    belt.addEventListener('pointerenter', e => {
+      if (e.pointerType !== 'touch' && !reduced.matches) glide(.2)
+    })
+    belt.addEventListener('pointerleave', () => glide(1))
+    reduced.addEventListener('change', () => glide(1))
     const headings = document.querySelectorAll('.reveal')
     const observer = new IntersectionObserver(entries => {
       for (const {target, isIntersecting} of entries) {
@@ -139,7 +187,7 @@
       frame = 0
       const motion = !reduced.matches && innerHeight > 630
       const offset = Math.min(1, Math.max(0, scrollY / innerHeight))
-      machine.style.translate = motion && innerWidth > 650 ? '0 ' + (-offset * 95) + 'px' : ''
+      machine.style.translate = motion && innerWidth > 650 ? '0 ' + (-offset * 62) + 'px' : ''
       const bounds = cards.map(card => card.getBoundingClientRect())
       const anchor = innerHeight * (innerWidth > 900 ? .08 : .04)
       cards.forEach((card, i) => {

@@ -1,0 +1,47 @@
+name: Momentum website
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/index.html'
+      - 'docs/download.html'
+      - 'docs/assets/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            docs/assets
+      - name: Stage the public site only
+        shell: bash
+        run: |
+          mkdir -p _site/assets/providers
+          cp docs/{index,download}.html _site/
+          cp docs/assets/{site.css,site.js,chat-fields.js,hero-field.js} _site/assets/
+          cp docs/assets/{mark,wordmark,prompt}.svg docs/assets/laptop.webp _site/assets/
+          cp docs/assets/{new-chat,new-chat-light,workspace,mlin,squad,models,theme}.png _site/assets/
+          cp docs/assets/providers/* _site/assets/providers/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

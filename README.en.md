@@ -11,6 +11,8 @@
 
 <p align="center">An open-source desktop AI coding workspace powered by Pi Coding Agent</p>
 
+<p align="center"><a href="https://fbxiaomo.github.io/Momentum/">Website</a> · <a href="https://fbxiaomo.github.io/Momentum/download.html">Download</a></p>
+
 <p align="center">
   <a href="https://github.com/FBxiaomo/Momentum/releases/latest"><img src="https://img.shields.io/github/v/release/FBxiaomo/Momentum?style=flat-square&amp;color=16a34a" alt="Latest public release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT license" /></a>
@@ -46,7 +48,7 @@ To check for updates, open **About & updates** in Settings. Windows portable ZIP
 - **Mlin.** Continue separate topics in its own window, schedule one-time tasks, or connect WeChat by QR code in Settings and continue Mlin’s main conversation in a private chat.
 - **Models and tools.** Select models per conversation, configure provider concurrency and retries, and connect MCP, Agent Skills, web search, and a separate vision model as needed.
 - **Desktop notifications.** Configure alerts for completed turns, permission requests, and questions from an agent, and choose a notification sound.
-- **Mobile access.** Pair the mobile app or a phone browser with the desktop over the local network to continue project chats, answer questions, and follow progress. [MomentumMobile](https://github.com/FBxiaomo/MomentumMobile)
+- **Mobile access.** Pair the mobile app or a phone browser with the desktop over the local network to continue project chats, answer questions, and follow progress.
 
 ## Data and permissions
 
