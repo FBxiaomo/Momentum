@@ -42,7 +42,7 @@ fun Composer(
     onAction: () -> Unit, onProjects: (() -> Unit)? = null,
     onExpand: (() -> Unit)? = null, editorFocus: FocusRequester? = null,
     selection: TextRange = TextRange(value.length), onSelection: (TextRange) -> Unit = {},
-    showControls: Boolean = false, controls: (@Composable () -> Unit)? = null
+    showControls: Boolean = false, actionEnabled: Boolean = true, controls: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     var editing by remember { mutableStateOf(TextFieldValue(value, selection)) }
@@ -94,7 +94,7 @@ fun Composer(
                 }) {
                     if (progress > .35f) controls?.invoke()
                 }
-                FilledIconButton(onClick = onAction, enabled = value.isNotBlank()) {
+                FilledIconButton(onClick = onAction, enabled = value.isNotBlank() && actionEnabled) {
                     Icon(Icons.Rounded.ArrowUpward, actionLabel)
                 }
             }
@@ -222,7 +222,15 @@ fun ChatScreen(
     val showControls = WindowInsets.isImeVisible || picker != null
     Column(Modifier.fillMaxSize()) {
         PageHeader(title, onBack, onProjects)
-        if (pc != null && !pc.online) Text("电脑已断开，请返回「我的」重连", Modifier.padding(12.dp))
+        if (pc != null && (!pc.online || pc.projectClosed)) ConnectionNotice(pc)
+        if (pc?.sendUnconfirmed == true) {
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("上次发送未确认，草稿已保留。请先检查会话记录。", Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = pc::acknowledgeUnconfirmed, enabled = pc.online && !pc.busy) { Text("已检查") }
+            }
+        }
         if (pc?.busy == true) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), state = state,
@@ -257,7 +265,8 @@ fun ChatScreen(
                 selection = TextRange.Zero
                 onSend()
             }, onExpand = { expanded = true }, editorFocus = editorFocus,
-                selection = selection, onSelection = { selection = it }, showControls = showControls) {
+                selection = selection, onSelection = { selection = it }, showControls = showControls,
+                actionEnabled = pc == null || (pc.online && !pc.projectClosed && !pc.busy && !pc.sendUnconfirmed)) {
                 OptionBar(options) {
                     picker = it
                 }

@@ -115,7 +115,12 @@ export class RemoteCommandRouter {
       await this.openProject(projectId);
       return { ok: true, projectId };
     }
-    if (name === "session.list") return this.coordinator.listProjectSessions(requireProjectId(command));
+    if (name === "session.list") {
+      const data = command.payload.data as { summaryOnly?: unknown } | undefined;
+      return data?.summaryOnly === true
+        ? this.coordinator.listProjectSessions(requireProjectId(command), true)
+        : this.coordinator.listProjectSessions(requireProjectId(command));
+    }
     if (name === "session.snapshot") {
       return this.coordinator.getSessionSnapshot(requireProjectId(command), requireSessionId(command));
     }

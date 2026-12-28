@@ -78,6 +78,8 @@ export interface SessionListItem {
   lastMessage?: string;
   pinnedAt?: number;
   archivedAt?: number;
+  /** 桌面端实时会话状态（旧桌面版本可能省略）。 */
+  status?: 'running' | 'idle';
   /** PC 侧由 sessionAgentTypes 标记的会话类型（mint/builder/evaluator/designer） */
   agentType?: string;
 }

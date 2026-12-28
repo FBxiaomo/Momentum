@@ -21,9 +21,10 @@ async function main() {
   const desktopConfig = path.join(tmp,'relay-desktop.json')
   fs.writeFileSync(config, JSON.stringify(relay))
   fs.writeFileSync(desktopConfig,JSON.stringify({...relay,host:'127.0.0.1',certificate:fs.readFileSync(cert,'utf8')}))
-  const relayProcess = spawn(process.execPath, ['mobile-relay/server.cjs',config],
+  const startRelay = () => spawn(process.execPath, ['mobile-relay/server.cjs',config],
     {env:{...process.env,NODE_PATH:path.join(tmp,'node_modules')},stdio:'inherit'})
-  process.on('exit', () => relayProcess.kill())
+  let relayProcess = startRelay()
+  process.on('exit', () => relayProcess?.kill())
   await esbuild.build({
     entryPoints: ['app/main/services/remote-terminal-service.ts'],
     platform: 'node', bundle: true, outfile: path.join(tmp, 'desktop.cjs'),
@@ -35,20 +36,52 @@ async function main() {
   })
   const {RemoteTerminalService} = require(path.join(tmp, 'desktop.cjs'))
   const messages = [{type:'assistant', message:{content:'已读取电脑端会话'}}]
+  const flag = name => fs.existsSync(path.join(tmp,name))
+  let sending = false
+  let sendCount = 0
   const service = new RemoteTerminalService(async (_, {payload}) => {
     switch(payload.command) {
       case 'project.list': return [{id:'pc-project', name:'桌面联调项目', open:true}]
-      case 'session.list': return [{sessionId:'pc-session',title:'跨端连接检查'}]
+      case 'session.list':
+        if (payload.data?.summaryOnly !== true) throw Error('Expected lightweight mobile session list')
+        return [
+          {sessionId:'pc-session',title:'跨端连接检查',status:sending && !flag('qa-send-complete') ? 'running' : 'idle'},
+          {sessionId:'pc-task',title:'执行中任务',status:flag('qa-task-complete') ? 'idle' : 'running',
+            ...(flag('qa-archive-task') ? {archivedAt:Date.now()} : {})},
+          {sessionId:'archived',title:'已归档历史',archivedAt:Date.now(),status:'idle'},
+          {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle'},
+        ]
       case 'capability.models': return {providers:[{currentModel:'QA',models:[{id:'QA'}]}]}
-      case 'session.snapshot': return {messages, cache:{permissionMode:'readonly',model:'QA'}}
+      case 'session.snapshot': return {messages, status:sending && !flag('qa-send-complete') ? 'running' : 'idle',
+        cache:{permissionMode:'readonly',model:'QA'}}
       case 'session.send':
         if (payload.data.text !== 'hello' || payload.data.permissionMode !== 'readonly') throw Error('Unexpected request')
+        if (++sendCount !== 1) throw Error('Unexpected duplicate send')
+        sending = true
+        fs.writeFileSync(path.join(tmp,'qa-send-count'),String(sendCount))
         messages.push({type:'user',message:{content:payload.data.text}}, {type:'assistant',message:{content:'电脑端已收到消息'}})
         return {sessionId:'pc-session'}
       default: throw Error(payload.command)
     }
   }, {port:47778,pairedFile:path.join(tmp,'qa-devices.json'),relayFile:desktopConfig})
   const offer = await service.createPairingOffer('10.0.2.2')
+  // Terminate the disposable relay process to reproduce a real WSS transport interruption.
+  // Restore it on the exact same address/certificate; the desktop and Android must both reconnect.
+  let cut = false
+  const disruption = setInterval(() => {
+    if (!cut && flag('qa-cut-relay')) {
+      cut = true
+      messages.push({type:'assistant',message:{content:'断线期间的桌面任务更新'}})
+      const previous = relayProcess
+      relayProcess = undefined
+      previous.once('exit', () => fs.writeFileSync(path.join(tmp,'qa-relay-cut'),'1'))
+      previous.kill()
+    }
+    if (cut && !relayProcess && flag('qa-relay-cut') && flag('qa-restore-relay')) {
+      relayProcess = startRelay()
+      clearInterval(disruption)
+    }
+  }, 150)
   const revoke = setInterval(() => {
     if (fs.existsSync(path.join(tmp,'qa-revoke'))) {
       clearInterval(revoke)

@@ -8,7 +8,7 @@ import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class PcItem(val id: String, val name: String, val open: Boolean = true)
+data class PcItem(val id: String, val name: String, val open: Boolean = true, val running: Boolean = false)
 data class PcLine(val user: Boolean, val text: String)
 private fun JSONArray.rows() = (0 until length()).mapNotNull { optJSONObject(it) }
 private fun Permission.wire() = when (this) {
@@ -16,6 +16,14 @@ private fun Permission.wire() = when (this) {
     Permission.Full -> "full"
     Permission.Standard -> "standard"
 }
+// Older desktop versions omit status; archivedAt is already present in protocol v1.
+private fun JSONArray.activeSessions() = rows().filter { it.optLong("archivedAt", 0L) == 0L }.map {
+    PcItem(it.getString("sessionId"), it.optString("title").ifBlank { "未命名会话" },
+        running = it.optString("status") == "running")
+}
+
+internal fun reconnectDelayMillis(failures: Int): Long =
+    (1_000L shl failures.coerceIn(0, 5)).coerceAtMost(30_000L)
 
 class DesktopState(app: Application) : AndroidViewModel(app) {
     private val vault = DesktopVault(app)
@@ -23,7 +31,12 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private var client: DesktopLink? = null
     private var operation: Job? = null
     private var updates: Job? = null
+    private var listPoll: Job? = null
     private var device: JSONObject? = runCatching { vault.load() }.getOrNull()
+    private var foreground = false
+    private var dirty = false
+    private var sendingKey: Pair<String?, String?>? = null
+    private val uncertain = mutableStateMapOf<Pair<String?, String?>, Boolean>()
     var paired by mutableStateOf(device != null)
     var online by mutableStateOf(false)
     var status by mutableStateOf("连接电脑")
@@ -31,6 +44,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     var error by mutableStateOf<String?>(null)
     var code by mutableStateOf("")
     var connecting by mutableStateOf(false)
+    var pairingInProgress by mutableStateOf(false)
+        private set
+    var retrying by mutableStateOf(false)
+        private set
     var projects by mutableStateOf(emptyList<PcItem>())
     var project by mutableStateOf<PcItem?>(null)
     var sessions by mutableStateOf(emptyList<PcItem>())
@@ -39,22 +56,44 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     var options by mutableStateOf(ChatOptions())
     var models by mutableStateOf(emptyList<String>())
     var busy by mutableStateOf(false)
+    var projectClosed by mutableStateOf(false)
+        private set
     private val drafts = mutableStateMapOf<Pair<String?,String?>,String>()
     private val key get() = project?.id to session?.id
+    val sendUnconfirmed get() = uncertain[key] == true
     var draft: String
         get() = drafts[key].orEmpty()
         set(text) { drafts[key] = text }
     init { if (paired) connect() }
 
-    fun stop(forget: Boolean = false) {
+    fun setForeground(value: Boolean) {
+        foreground = value
+        if (value && online) scheduleRefresh()
+    }
+
+    private fun cancelOperations() {
         updates?.cancel()
+        updates = null
+        listPoll?.cancel()
+        listPoll = null
+        sendingKey?.let { uncertain[it] = true }
+        sendingKey = null
         operation?.cancel()
+        operation = null
+        dirty = false
         busy = false
+    }
+
+    fun stop(forget: Boolean = false) {
         connection?.cancel()
+        connection = null
+        online = false
+        cancelOperations()
         client?.close()
         client = null
-        online = false
         connecting = false
+        pairingInProgress = false
+        retrying = false
         code = ""
         if (forget) {
             leave()
@@ -62,6 +101,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             device = null
             projects = emptyList()
             drafts.clear()
+            uncertain.clear()
             paired = false
             name = ""
         }
@@ -70,40 +110,116 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
 
     fun connect(uri: String? = null) {
         stop()
+        error = null
         connecting = true
+        pairingInProgress = uri != null
         status = "正在连接电脑…"
         connection = viewModelScope.launch {
-            try {
-                if (uri != null) {
-                    val pairing = DesktopLink()
-                    val saved = try { pairing.pair(uri) { code = it; status = "等待电脑确认" } }
-                        finally { pairing.close() }
+            if (uri != null) {
+                val pairing = DesktopLink()
+                try {
+                    val saved = pairing.pair(uri) { code = it; status = "等待电脑确认" }
                     vault.save(saved)
                     device = saved
                     paired = true
                     name = saved.getString("pcName")
                     code = ""
-                }
-                val link = DesktopLink()
-                client = link
-                link.listen(requireNotNull(device), {
-                    connecting = false
-                    online = true
-                    status = "已连接 · $name"
-                    load {
-                        projects = (link.command("project.list") as JSONArray).rows().map {
-                            PcItem(it.getString("id"), it.getString("name"), it.optBoolean("open", true))
-                        }
-                    }
-                }, { scheduleRefresh() })
-            } catch (e: Exception) {
-                if (!isActive) return@launch
-                if (e is Revoked) {
-                    stop(true)
-                    error = "配对已失效，请重新扫码"
-                } else {
+                    pairingInProgress = false
+                } catch (e: Exception) {
+                    if (!isActive) return@launch
                     stop()
                     error = (e as? LinkError)?.detail ?: "连接失败，请检查网络、电脑端 App 通道和配对二维码"
+                    return@launch
+                } finally { pairing.close() }
+            }
+            val credential = device ?: run { stop(); return@launch }
+            var failures = 0
+            while (isActive) {
+                val link = DesktopLink()
+                client = link
+                try {
+                    link.listen(credential, {
+                        failures = 0
+                        connecting = false
+                        retrying = false
+                        online = true
+                        status = "已连接 · $name"
+                        // The new authenticated link must restore subscriptions and snapshots,
+                        // not just the project picker. Never replay a mutation such as session.send.
+                        load { restore(it) }
+                        pollVisibleList(link)
+                    }, { scheduleRefresh() })
+                } catch (e: Exception) {
+                    if (!isActive) return@launch
+                    if (e is Revoked) {
+                        stop(true)
+                        error = "配对已失效，请重新扫码"
+                        return@launch
+                    }
+                } finally {
+                    if (client === link) {
+                        online = false
+                        cancelOperations()
+                        client = null
+                    }
+                    link.close()
+                }
+                if (!isActive) break
+                // Each attempt has a new socket, nonce, sequence and authenticated hello.
+                connecting = true
+                retrying = true
+                status = "连接中断，正在自动重连…"
+                delay(reconnectDelayMillis(failures))
+                failures = (failures + 1).coerceAtMost(5)
+            }
+        }
+    }
+
+    private suspend fun readSessions(link: DesktopLink, p: String): List<PcItem> =
+        (link.command("session.list", p, data = obj("summaryOnly" to true)) as JSONArray).activeSessions()
+
+    private suspend fun restore(link: DesktopLink) {
+        projects = (link.command("project.list") as JSONArray).rows().map {
+            PcItem(it.getString("id"), it.getString("name"), it.optBoolean("open", true))
+        }
+        val p = project?.id ?: return
+        val sid = session?.id
+        val current = projects.find { it.id == p }
+        // A desktop user may have explicitly closed a window while offline; preserve the page,
+        // but require a deliberate tap before opening a desktop window again.
+        projectClosed = current?.open != true
+        if (projectClosed) return
+        val refreshed = readSessions(link, p)
+        if (project?.id != p) return
+        sessions = refreshed
+        project = current
+        if (!sid.isNullOrBlank() && key == (p to sid)) {
+            applySnapshot(link.command("session.snapshot", p, sid) as JSONObject)
+        }
+    }
+
+    fun reopenProject() {
+        val id = project?.id ?: return
+        if (!online || busy) return
+        load { link ->
+            link.command("project.open", id)
+            restore(link)
+        }
+    }
+
+    private fun pollVisibleList(link: DesktopLink) {
+        listPoll?.cancel()
+        listPoll = viewModelScope.launch {
+            while (isActive && client === link && online) {
+                delay(3_000)
+                if (!foreground || projectClosed || session != null || operation?.isActive == true) continue
+                val p = project?.id ?: continue
+                try {
+                    val refreshed = readSessions(link, p)
+                    if (client === link && online && project?.id == p && session == null) sessions = refreshed
+                } catch (_: Exception) {
+                    if (!isActive) break
+                    // A polling failure must not interrupt the UI with a dialog.
                 }
             }
         }
@@ -111,20 +227,27 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
 
     private fun load(block: suspend (DesktopLink) -> Unit) {
         val link = client
-        if (!online || link == null) { error = "电脑已离线，请重新连接"; return }
+        if (!online || link == null) return
         operation?.cancel()
         operation = viewModelScope.launch {
             busy = true
             try { block(link) }
             catch (e: Exception) {
-                if (isActive) error = (e as? LinkError)?.detail ?: "操作未确认，请刷新会话后检查结果"
+                // Transport loss is handled once by the connection loop; don't stack modal errors.
+                if (isActive && online && e !is LinkInterrupted)
+                    error = (e as? LinkError)?.detail ?: "操作未确认，请刷新会话后检查结果"
             } finally { if (isActive) busy = false }
         }
     }
     fun leave() {
+        sendingKey?.let { uncertain[it] = true }
+        sendingKey = null
         operation?.cancel()
         updates?.cancel()
+        updates = null
+        dirty = false
         busy = false
+        projectClosed = false
         project = null
         session = null
         lines = emptyList()
@@ -132,18 +255,27 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
     fun back() {
         val p = project
-        if (session != null && p != null && online) select(p, "") {} else leave()
+        if (session != null && p != null) {
+            sendingKey?.let { uncertain[it] = true }
+            sendingKey = null
+            operation?.cancel()
+            updates?.cancel()
+            updates = null
+            dirty = false
+            busy = false
+            session = null
+            lines = emptyList()
+            if (online && !projectClosed) load { link -> sessions = readSessions(link, p.id) }
+        } else leave()
     }
     fun select(target: PcItem, text: String, transferred: () -> Unit) {
-        if (!online) { error = "电脑已离线，请重新连接"; return }
+        if (!online) return
         leave()
         project = target
         load { link ->
             if (!target.open) link.command("project.open", target.id)
             project = target.copy(open = true)
-            sessions = (link.command("session.list", target.id) as JSONArray).rows().map {
-                PcItem(it.getString("sessionId"), it.optString("title").ifBlank { "未命名会话" })
-            }
+            sessions = readSessions(link, target.id)
             if (text.isNotBlank()) {
                 enter(link, PcItem("", "新会话"))
                 draft = listOf(draft, text).filter { it.isNotBlank() }.joinToString("\n")
@@ -168,6 +300,16 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         applySnapshot(data)
     }
     private fun applySnapshot(data: JSONObject) {
+        val item = session ?: return
+        if (data.has("status")) {
+            val updated = item.copy(running = data.optString("status") == "running")
+            session = updated
+            sessions = sessions.map { if (it.id == updated.id) updated else it }
+        }
+        data.optJSONObject("cache")?.let { cache ->
+            options = ChatOptions(cache.optString("model").ifBlank { options.model },
+                Permission.entries.find { it.wire() == cache.optString("permissionMode") } ?: options.permission)
+        }
         val entries = data.optJSONArray("messages") ?: return
         lines = entries.rows().mapNotNull { row ->
             val role = row.optString("type")
@@ -181,45 +323,55 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             if (text.isBlank()) null else PcLine(role == "user", text)
         }
     }
-    private var dirty = false
     private fun scheduleRefresh() {
-        if (session == null) return
+        if (session?.id.isNullOrBlank() || !online || projectClosed) return
         dirty = true
         if (updates?.isActive == true) return
         updates = viewModelScope.launch {
-          while (dirty) {
-            delay(800)
-            operation?.join()
-            dirty = false
-            val p = project?.id ?: return@launch
-            val sid = session?.id?.takeIf { it.isNotBlank() } ?: return@launch
-            try {
-                val data = client?.command("session.snapshot", p, sid) as? JSONObject ?: return@launch
-                if (key == (p to sid)) applySnapshot(data)
-            } catch (_: Exception) { if (isActive && online) error = "同步失败，请重新打开会话" }
-          }
+            while (dirty) {
+                delay(800)
+                operation?.join()
+                dirty = false
+                val p = project?.id ?: return@launch
+                val sid = session?.id?.takeIf { it.isNotBlank() } ?: return@launch
+                val link = client ?: return@launch
+                try {
+                    val data = link.command("session.snapshot", p, sid) as JSONObject
+                    if (client === link && key == (p to sid)) applySnapshot(data)
+                } catch (_: Exception) { /* next event or reconnect will recover the snapshot */ }
+            }
         }
     }
     fun send() {
-        if (busy || draft.isBlank()) return
+        if (busy || !online || projectClosed || draft.isBlank() || sendUnconfirmed) return
         val text = draft
         val previous = key
         load { link ->
             val p = requireNotNull(project).id
             val sid = session?.id?.takeIf { it.isNotBlank() }
-            val response = link.command("session.send", p, sid, obj("text" to text,
-                "permissionMode" to options.permission.wire(), "model" to options.model.takeUnless { it == "默认模型" })) as JSONObject
-            val newId = response.getString("sessionId")
-            val extra = draft.takeUnless { it == text }.orEmpty()
-            drafts.remove(previous)
-            if (sid == null) session = PcItem(newId, text.take(32))
-            draft = extra
-            lines = lines + PcLine(true, text)
-            scheduleRefresh()
+            sendingKey = previous
+            try {
+                val response = link.command("session.send", p, sid, obj("text" to text,
+                    "permissionMode" to options.permission.wire(), "model" to options.model.takeUnless { it == "默认模型" })) as JSONObject
+                val newId = response.getString("sessionId")
+                val extra = draft.takeUnless { it == text }.orEmpty()
+                drafts.remove(previous)
+                uncertain.remove(previous)
+                session = if (sid == null) PcItem(newId, text.take(32), running = true) else session?.copy(running = true)
+                draft = extra
+                lines = lines + PcLine(true, text)
+                scheduleRefresh()
+            } catch (e: Exception) {
+                // This may have reached the PC before the acknowledgement was lost.
+                // Preserve the draft and require explicit acknowledgement before another send.
+                if (paired && e !is LinkError) uncertain[previous] = true
+                throw e
+            } finally { if (sendingKey == previous) sendingKey = null }
         }
     }
+    fun acknowledgeUnconfirmed() { uncertain.remove(key) }
     fun configure(next: ChatOptions) {
-        if (busy || next == options) return
+        if (busy || !online || projectClosed || next == options) return
         val sid = session?.id.orEmpty()
         if (sid.isEmpty()) { options = next; return }
         load { link ->

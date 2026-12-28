@@ -60,9 +60,15 @@ export class SessionCoordinator {
       .map(({ id, name, status }) => ({ id, name, status, open: open.has(id) }));
   }
 
-  async listProjectSessions(projectId: string) {
+  async listProjectSessions(projectId: string, summaryOnly = false) {
     const project = this.getOpenProject(projectId);
-    return listSessions(project.path);
+    const sessions = await listSessions(project.path, { includePreview: !summaryOnly });
+    // The native session list has no previews and uses the authoritative desktop run state.
+    // Keep archivedAt in the wire rows (the web client has its own archive screen).
+    return sessions.map((session) => ({
+      ...session,
+      status: this.agentService.getChatStatus(session.sessionId),
+    }));
   }
 
   async getSessionSnapshot(projectId: string, sessionId: string): Promise<RemoteSessionSnapshot> {

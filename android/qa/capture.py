@@ -42,6 +42,20 @@ def find(label, package=PACKAGE):
     raise AssertionError(f"Missing {label}")
 
 
+def has_label(label):
+    return any(label in (n.get("text"), n.get("content-desc"))
+               for n in tree().iter("node") if n.get("package") == PACKAGE)
+
+
+def wait_label(label, present=True, timeout=45):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if has_label(label) == present:
+            return
+        time.sleep(.35)
+    raise AssertionError(f"Expected {label!r} present={present}")
+
+
 def tap(label, package=PACKAGE):
     x, y, right, bottom = find(label, package)
     shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
@@ -62,6 +76,23 @@ def capture(name):
     print("Captured", name, actual, flush=True)
     if name != "failure":
         assert actual == expected_size, (name, actual, expected_size, shell("wm", "size"))
+
+
+def runner_pixels(marker):
+    """Read the actual Android compositor pixels in the marker's 13dp slot."""
+    raw = adb("exec-out", "screencap")
+    width, height, fmt = struct.unpack("<III", raw[:12])
+    assert (width, height) == expected_size and fmt in (1, 2), (width, height, fmt)
+    offset = len(raw) - width * height * 4
+    assert offset in (12, 16), offset
+    x, y, right, bottom = marker
+    if right - x > 100:  # Compose may merge Canvas semantics into its clickable parent.
+        density = width / 1080 * 440 / 160
+        x, right = int(x + 16 * density), int(x + 32 * density)
+        center = (y + bottom) // 2
+        y, bottom = center - int(6 * density), center + int(6 * density)
+    return b"".join(raw[offset + (row * width + x) * 4: offset + (row * width + right) * 4]
+                    for row in range(y, bottom))
 
 
 def start(width, density, mode):
@@ -242,6 +273,23 @@ try:
     find("桌面联调项目")
     capture("13-paired")
     tap("桌面联调项目")
+    active = find("执行中任务")
+    marker = find("任务执行中")
+    assert not has_label("已归档历史"), "Archived session leaked into list"
+    frames = []
+    for label in ("13b-list-running-frame1", "13c-list-running-frame2", "13d-list-running-frame3"):
+        capture(label)
+        frames.append(runner_pixels(marker))
+        time.sleep(.21)
+    assert len(set(frames)) >= 2, "Running marker had no actual compositor pixel changes"
+    (tmp / "qa-task-complete").touch()
+    wait_label("任务执行中", present=False)
+    assert find("执行中任务") == active, "Runner state must not shift row layout"
+    capture("13e-list-idle")
+    (tmp / "qa-archive-task").touch()
+    wait_label("执行中任务", present=False)
+    assert not has_label("已归档历史")
+    capture("13f-list-archive-filtered")
     tap("跨端连接检查")
     find("已读取电脑端会话")
     tap("android.widget.EditText")
@@ -249,10 +297,46 @@ try:
     tap("发送")
     find("电脑端已收到消息")
     capture("14-desktop")
-    start(1080, 440, "no")
+    tap("android.widget.EditText")
+    shell("input", "text", "draft")
+    assert draft_text() == "draft"
+    shell("input", "keyevent", "BACK")
+    (tmp / "qa-cut-relay").touch()
+    wait_label("连接中断，正在自动重连…")
+    find("跨端连接检查")
+    find("电脑端已收到消息")
+    assert draft_text() == "draft", "Draft was discarded by reconnect"
+    capture("14a-same-chat-reconnecting")
+    assert (tmp / "qa-relay-cut").exists()
+    (tmp / "qa-restore-relay").touch()
+    wait_label("断线期间的桌面任务更新", timeout=75)
+    find("跨端连接检查")
+    assert not has_label("连接中断，正在自动重连…")
+    assert draft_text() == "draft"
+    assert (tmp / "qa-send-count").read_text() == "1", "A send was replayed on reconnect"
+    capture("14b-same-chat-restored")
+    tap("返回")
+    find("跨端连接检查")
+    find("任务执行中")
+    capture("14c-running-after-reconnect")
+    (tmp / "qa-send-complete").touch()
+    wait_label("任务执行中", present=False)
+    capture("14d-task-finished")
+    (OUT / "session-recovery.txt").write_text(
+        "PASS: archived exclusion and live archive refresh; runner marker animated actual compositor pixels/clears without row shift; "
+        "real relay process cut/restored, same conversation and unsent draft preserved; missed desktop snapshot recovered; no duplicate send.\n",
+        encoding="utf-8")
+    start(1080, 440, "yes")
     tap("浏览项目")
     find("桌面联调项目")
     capture("15-reconnected")
+    (tmp / "qa-send-complete").unlink()
+    tap("桌面联调项目")
+    find("跨端连接检查")
+    find("任务执行中")
+    assert not has_label("已归档历史")
+    assert not has_label("执行中任务")
+    capture("15b-dark-session-list")
     (tmp / "qa-revoke").touch()
     find("配对已失效，请重新扫码")
     capture("15a-revoked")

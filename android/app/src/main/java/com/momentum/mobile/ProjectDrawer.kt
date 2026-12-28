@@ -74,7 +74,7 @@ fun ProjectDrawer(
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                     if (!search) {
                         DrawerItem("首页", current == null, { Icon(Icons.Rounded.Home, null) }, onHome)
-                        if (!desktop.online) DrawerItem(if (desktop.paired) "重新连接" else "连接电脑", false,
+                        if (!desktop.online && !desktop.connecting) DrawerItem(if (desktop.paired) "重新连接" else "连接电脑", false,
                             { Icon(Icons.Rounded.Devices, null) }, onConnect)
                         DrawerItem("Mlin", current == "Mlin", {
                             Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(25.dp))
@@ -93,7 +93,7 @@ fun ProjectDrawer(
                         }
                     }
                     if (!desktop.paired && !BuildConfig.DEBUG) Text("连接电脑后，这里会显示你的项目。", Modifier.padding(12.dp))
-                    else if (desktop.paired && !desktop.online) Text("电脑离线，请重新连接", Modifier.padding(12.dp))
+                    else if (desktop.paired && !desktop.online) Text(if (desktop.connecting) "正在自动连接电脑…" else "电脑离线", Modifier.padding(12.dp), color = colors.onSurfaceVariant)
                     else if (results.isEmpty()) Text("没有匹配的项目", Modifier.padding(12.dp))
                 }
                 HorizontalDivider()
