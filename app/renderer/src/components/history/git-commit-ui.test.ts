@@ -30,7 +30,7 @@ const type=()=>act(async()=>{const box=document.querySelector("textarea")!;
  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(box,"  my version  ");
  box.dispatchEvent(new Event("input",{bubbles:true}));});
 beforeEach(async()=>{
- vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);vi.stubGlobal("electronAPI",{platform:"win32",project:{commitStatus:status,commitDiff:diff,commitSelected:save,commitGenerateMessage:generate,commitCancelMessage:cancel}});
+ vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);vi.stubGlobal("electronAPI",{platform:"win32",project:{pushPreview:vi.fn(),commitStatus:status,commitDiff:diff,commitSelected:save,commitGenerateMessage:generate,commitCancelMessage:cancel}});
  vi.clearAllMocks();await uiI18n.changeLanguage("en");host=document.body.appendChild(document.createElement("main"));root=createRoot(host);
 });
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals()});
@@ -135,6 +135,7 @@ it("requires confirmation and a message, saves once and only navigates on demand
  expect(save).not.toHaveBeenCalled();
  await toggleFirst();expect(primary().disabled).toBe(true);await toggleFirst();
  await act(async()=>{primary().click();primary().click()});expect(save).toHaveBeenCalledExactlyOnceWith("project",{revision:"rev",files:[{path:"src/a",revision:"a-rev"}],message:"my version"},"session");
+ expect(document.querySelector(".gc-actions")?.textContent).not.toContain("Review push");
  expect(confirmed).toHaveBeenCalledOnce();expect(opened).not.toHaveBeenCalled();expect(document.querySelector(".gc-result")).not.toBeNull();
  await act(async()=>primary().click());expect(opened).toHaveBeenCalledOnce();
  }finally{window.removeEventListener(COMMITTED,confirmed);window.removeEventListener(OPEN_COMMIT,opened)}

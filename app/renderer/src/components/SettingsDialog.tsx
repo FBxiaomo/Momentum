@@ -190,7 +190,7 @@ function SettingsPanel({
         </nav>
         <section className="settings-content" aria-labelledby={pageId}>
           <h2 className="settings-page-heading" id={pageId}>{pageLabel(activeTab)}</h2>
-          <div className={`settings-body settings-page-body${hasNavigated ? " settings-page-enter" : ""}`} key={activeTab}>
+          <div className={`settings-body settings-page-body${activeTab === "about" ? " settings-page-body--about" : ""}${hasNavigated ? " settings-page-enter" : ""}`} key={activeTab}>
             {pages[activeTab]()}
           </div>
           <div className="settings-footer" />

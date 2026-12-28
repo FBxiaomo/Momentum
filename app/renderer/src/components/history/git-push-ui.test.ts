@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GitPushPreview } from "@shared/git-push";
 import copies from "@shared/i18n/git-push-ui.json";
 import { uiI18n } from "../../lib/i18n";
+import { GitHistory } from "./GitHistory";
+import { WorkspaceCommitIndicator } from "./WorkspaceCommitIndicator";
 import { GitPushDialog } from "./GitPushDialog";
 
 const ready: GitPushPreview = {
@@ -17,6 +19,7 @@ const pushPreview = vi.fn(async () => ready);
 const pushConfirm = vi.fn(async () => {});
 const onRefresh = vi.fn();
 const onClose = vi.fn();
+let host: HTMLElement;
 let root: Root;
 const mount = (sessionId = "session") => act(async () => {
   root.render(createElement(GitPushDialog, { projectId: "project", sessionId, onClose, onRefresh }));
@@ -33,11 +36,35 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("electronAPI", { project: { pushPreview, pushConfirm } });
   await uiI18n.changeLanguage("en");
-  root = createRoot(document.createElement("main"));
+  host = document.body.appendChild(document.createElement("main"));
+  root = createRoot(host);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  host.remove();
   vi.unstubAllGlobals();
+});
+
+it("only queries outgoing commits in history, then refreshes the count after explicit confirmation", async () => {
+  const pushCount = vi.fn(async () => 2).mockResolvedValueOnce(2).mockResolvedValueOnce(0);
+  const history = vi.fn(async () => ({ branch: "main", commits: [], head: null, hasMore: false }));
+  Object.assign(window.electronAPI.project, { pushCount, history, historyWorkspaces: async () => [], commitCount: async () => 1 });
+  const scope = { projectId: "project", sessionId: "session" };
+  await act(async () => root.render(createElement(WorkspaceCommitIndicator, scope)));
+  expect(pushCount).not.toHaveBeenCalled();
+  expect(host.querySelector('button[title]')).toBeNull();
+  await act(async () => root.render(createElement(GitHistory, { ...scope, onClose })));
+  const entry = document.querySelector<HTMLButtonElement>('.gh-header .gm-button[aria-haspopup="dialog"]')!;
+  expect(entry.textContent).toContain("2");
+  expect(pushCount).toHaveBeenCalledWith("project", "session");
+  expect(pushPreview).not.toHaveBeenCalled();
+  await act(async () => { entry.click(); await vi.dynamicImportSettled(); });
+  expect(pushPreview).toHaveBeenCalledWith("project", "session");
+  expect(pushConfirm).not.toHaveBeenCalled();
+  await act(async () => document.querySelector<HTMLButtonElement>(".gp-dialog .gc-primary")!.click());
+  expect(pushConfirm).toHaveBeenCalledOnce();
+  expect(history).toHaveBeenCalledTimes(2);
+  expect(entry.textContent).toContain("0");
 });
 
 it("reviews the exact scope and commits, locks sending and refreshes only on success", async () => {

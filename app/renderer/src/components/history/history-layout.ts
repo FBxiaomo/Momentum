@@ -1,54 +1,133 @@
 import type { HistoryCommit } from "../../../../shared/project-history";
 export const COLUMN = 146;
-export const ROW = 87;
+export const ROW = 94;
 export const PAD = 78;
 export interface HistoryPoint { commit:HistoryCommit; x:number; y:number; lane:number }
 export interface HistoryEdge { child:string; parent:string; d:string; lane:number; clipped:boolean; fromX:number; toX:number; minY:number; maxY:number }
-/** Input is Git's topo-order (children first). Reserve each outstanding parent's lane until it arrives. */
+/**
+ * 先按 DAG 最长路径分层计算列号（允许同一竖坐标放置多个无因果依赖的并行提交），
+ * 再按列从右到左分配通道，确保同列节点互不重叠、所有父子边严格左旧右新且不穿过无关节点。
+ */
 export function historyTopology(commits:HistoryCommit[],head?:string|null) {
-  const slots:(string|null)[]=[], points:HistoryPoint[]=[];
-  // Keep HEAD's first-parent chain straight even when Git visits the side branch first.
-  const objects=new Map(commits.map(c=>[c.id,c]));
-  const primary=new Set<string>();
-  let cursor=head&&objects.has(head)?head:commits[0]?.id;
-  while(cursor&&!primary.has(cursor)){primary.add(cursor);cursor=objects.get(cursor)?.parents[0];}
-  const allocate=()=>{for(let i=1;i<slots.length;i++)if(slots[i]==null)return i;return Math.max(1,slots.length)};
-  const assigned = new Map<string,number>();
-  // 副道从主线分出时，保留该通道直到主线父节点出现，避免后续分支复用通道导致分叉边穿过其他节点。
-  const deferredRelease = new Map<string,number[]>();
-  const reserveUntil = (parent:string, lane:number) => {
-    slots[lane] = `fork:${parent}`;
-    const list = deferredRelease.get(parent);
-    if (list) list.push(lane); else deferredRelease.set(parent, [lane]);
-  };
-  for(const [idx,commit] of commits.entries()){
-    const lane=primary.has(commit.id)?0:assigned.get(commit.id)??allocate();
-    assigned.delete(commit.id);
-    if (slots[lane] === commit.id) slots[lane] = null;
-    const toFree = deferredRelease.get(commit.id);
-    if (toFree) {
-      for (const l of toFree) {
-        if (slots[l] === `fork:${commit.id}`) slots[l] = null;
-      }
-      deferredRelease.delete(commit.id);
+  if (!commits.length) return { points: [] as HistoryPoint[], assigned: new Map<string, number>(), lanes: 0 };
+
+  const objects = new Map(commits.map(c => [c.id, c]));
+  const primary = new Set<string>();
+  let cursor = head && objects.has(head) ? head : commits[0]?.id;
+  while (cursor && !primary.has(cursor)) {
+    primary.add(cursor);
+    cursor = objects.get(cursor)?.parents[0];
+  }
+
+  // 1. 逆序（旧 → 新）计算每个提交的最早合法列号，使并行分支共享同一竖坐标。
+  const colOf = new Map<string, number>();
+  let maxCol = 0;
+  for (let i = commits.length - 1; i >= 0; i--) {
+    const commit = commits[i]!;
+    let col = 0;
+    for (const parent of commit.parents) {
+      const parentCol = colOf.get(parent);
+      if (parentCol !== undefined && parentCol + 1 > col) col = parentCol + 1;
     }
-    points.push({commit,x:commits.length-idx-1,y:42+lane*ROW,lane});
-    let primaryParent:string|undefined;
-    for(const [i,parent] of commit.parents.entries()){
-      if(primary.has(parent)){
-        if(!primaryParent) primaryParent = parent;
-        if(!assigned.has(parent)){ slots[0]=parent; assigned.set(parent,0); }
-        continue;
-      }
-      if(assigned.has(parent)) continue;
-      const next=i===0&&lane!==0&&slots[lane]==null?lane:allocate();
-      slots[next]=parent; assigned.set(parent,next);
-    }
-    if(lane!==0 && primaryParent && slots[lane]==null){
-      reserveUntil(primaryParent, lane);
+    colOf.set(commit.id, col);
+    if (col > maxCol) maxCol = col;
+  }
+
+  // 2. 按列号分桶（每列内主线优先，其余保持原 topo-order 顺序）。
+  const buckets: HistoryCommit[][] = Array.from({ length: maxCol + 1 }, () => []);
+  for (const commit of commits) {
+    buckets[colOf.get(commit.id)!]!.push(commit);
+  }
+  for (const bucket of buckets) {
+    if (bucket.length > 1) {
+      bucket.sort((a, b) => Number(primary.has(b.id)) - Number(primary.has(a.id)));
     }
   }
-  return {points,assigned,lanes:slots.length};
+
+  // 3. 按列从右到左（maxCol → 0）分批分配通道，确保视觉 X 轴上的通道生命周期严格不重叠。
+  const slots: (string | null)[] = [];
+  const assigned = new Map<string, number>();
+  const deferredRelease = new Map<string, number[]>();
+  const points: HistoryPoint[] = [];
+
+  const allocate = (blocked: Set<number>) => {
+    for (let i = 1; i < slots.length; i++) {
+      if (slots[i] == null && !blocked.has(i)) return i;
+    }
+    let next = Math.max(1, slots.length);
+    while (blocked.has(next)) next++;
+    return next;
+  };
+
+  const reserveUntil = (parent: string, lane: number) => {
+    slots[lane] = `fork:${parent}`;
+    const list = deferredRelease.get(parent);
+    if (list) list.push(lane);
+    else deferredRelease.set(parent, [lane]);
+  };
+
+  for (let col = maxCol; col >= 0; col--) {
+    const columnCommits = buckets[col]!;
+    if (!columnCommits.length) continue;
+
+    // 预释放：起点在本列 lane 0 的分叉边向右延伸，不经过本列副道节点，本列可复用这些通道。
+    for (const commit of columnCommits) {
+      const toFree = deferredRelease.get(commit.id);
+      if (toFree) {
+        for (const l of toFree) {
+          if (slots[l] === `fork:${commit.id}`) slots[l] = null;
+        }
+        deferredRelease.delete(commit.id);
+      }
+    }
+
+    // 第一阶段：为本列所有提交确定各自通道（同列内绝不复用同一通道）。
+    const usedInCol = new Set<number>();
+    const placed: Array<{ commit: HistoryCommit; lane: number }> = [];
+    for (const commit of columnCommits) {
+      let lane: number;
+      if (primary.has(commit.id)) {
+        lane = 0;
+      } else {
+        const preset = assigned.get(commit.id);
+        lane = preset !== undefined && !usedInCol.has(preset) ? preset : allocate(usedInCol);
+      }
+      usedInCol.add(lane);
+      if (lane >= slots.length) slots.length = lane + 1;
+      placed.push({ commit, lane });
+    }
+
+    // 第二阶段：释放到达本列的占位，并写入节点坐标。
+    for (const { commit, lane } of placed) {
+      assigned.delete(commit.id);
+      if (slots[lane] === commit.id) slots[lane] = null;
+      points.push({ commit, x: col, y: 42 + lane * ROW, lane });
+    }
+
+    // 第三阶段：为本列所有提交的父节点预留通道。
+    for (const { commit, lane } of placed) {
+      let primaryParent: string | undefined;
+      for (const [i, parent] of commit.parents.entries()) {
+        if (primary.has(parent)) {
+          if (!primaryParent) primaryParent = parent;
+          if (!assigned.has(parent)) {
+            slots[0] = parent;
+            assigned.set(parent, 0);
+          }
+          continue;
+        }
+        if (assigned.has(parent)) continue;
+        const next = i === 0 && lane !== 0 && slots[lane] == null ? lane : allocate(usedInCol);
+        slots[next] = parent;
+        assigned.set(parent, next);
+      }
+      if (lane !== 0 && primaryParent && slots[lane] == null) {
+        reserveUntil(primaryParent, lane);
+      }
+    }
+  }
+
+  return { points, assigned, lanes: slots.length };
 }
 /** Changing scale projects existing lanes, without walking Git ancestry again. */
 export function projectHistory(topology:ReturnType<typeof historyTopology>,scale=1){
@@ -76,7 +155,8 @@ export function projectHistory(topology:ReturnType<typeof historyTopology>,scale
       `M ${x} ${y} H ${child.x-elbow*2} C ${child.x-elbow} ${y},${child.x-elbow} ${child.y},${child.x} ${child.y}`;
     return {child:child.commit.id,parent,d,lane:fork?child.lane:lane,clipped:!node,fromX:x,toX:child.x,minY:Math.min(y,child.y),maxY:Math.max(y,child.y)};
   }));
-  return {points,edges,width:PAD*2+Math.max(0,points.length-1)*column,height:Math.max(180,lanes*ROW+76),lanes};
+  const maxCol = topology.points.reduce((m, p) => Math.max(m, p.x), 0);
+  return {points,edges,width:PAD*2+maxCol*column,height:Math.max(180,lanes*ROW+76),lanes};
 }
 
 export const layoutHistory=(commits:HistoryCommit[],scale=1,head?:string|null)=>projectHistory(historyTopology(commits,head),scale);

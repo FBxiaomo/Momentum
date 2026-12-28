@@ -2,7 +2,15 @@ import { RoundedIcon } from "./ui/RoundedIcon";
 import { navigateMenu, useAnchoredPanel } from "./ui/menu";
 import { useTranslation } from "react-i18next";
 import "../lib/i18n";
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useRef, type CSSProperties } from "react";
+import {
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  clampSidebarWidth,
+  readSidebarWidth,
+  writeSidebarWidth,
+} from "./sidebar-width";
 import { ProjectTreePanel } from "./ProjectTreePanel";
 import { ToolboxPanel } from "./toolbox/ToolboxPanel";
 import { DevicePanel } from "./device/DevicePanel";
@@ -68,7 +76,21 @@ export function Sidebar({
   const [collapsed, setCollapsed] = useState(
     () => typeof window !== "undefined" && window.matchMedia("(max-width: 780px)").matches,
   );
+  const [sidebarWidth, setSidebarWidth] = useState<number | undefined>(() => readSidebarWidth());
+  const [resizing, setResizing] = useState(false);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const dragOffsetRef = useRef(0);
   const isOverlayOpen = narrowViewport && !collapsed;
+
+  // 拖动结束后持久化用户偏好宽度；窗口变窄时仅由 CSS 临时收窄，不覆盖持久化偏好
+  useEffect(() => {
+    if (resizing) return;
+    writeSidebarWidth(sidebarWidth);
+  }, [sidebarWidth, resizing]);
+
+  useEffect(() => {
+    if (collapsed || narrowViewport) setResizing(false);
+  }, [collapsed, narrowViewport]);
 
   // 窄窗（<= 780px）自动折叠侧边栏，拉宽后自动恢复宽屏态，让半屏/小窗拥有充裕的对话宽度
   useEffect(() => {
@@ -179,7 +201,12 @@ export function Sidebar({
       {/* 窄窗下常驻 48px 占位，侧边栏始终悬浮固定定位，避免展开/收起过渡时挤动对话页面 */}
       {narrowViewport && <div className="sidebar-overlay-spacer" aria-hidden="true" />}
       {isOverlayOpen && <div className="sidebar-overlay-scrim" aria-hidden="true" onClick={() => setCollapsed(true)} />}
-      <aside className={`sidebar${narrowViewport ? " sidebar-narrow" : ""}${collapsed ? " sidebar-collapsed" : ""}${isOverlayOpen ? " sidebar-overlay" : ""}`}>
+      <aside
+        ref={sidebarRef}
+        className={`sidebar${narrowViewport ? " sidebar-narrow" : ""}${collapsed ? " sidebar-collapsed" : ""}${isOverlayOpen ? " sidebar-overlay" : ""}`}
+        data-resizing={resizing || undefined}
+        style={sidebarWidth !== undefined ? ({ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties) : undefined}
+      >
         <div className="sb-drag-strip">
           <span role="img" aria-label="Momentum" className={collapsed ? "sb-brand sb-brand-mark" : "sb-brand sb-brand-wordmark"} />
         </div>
@@ -411,6 +438,40 @@ export function Sidebar({
         />
         <DevicePanel open={devicePanelOpen} onClose={() => setDevicePanelOpen(false)} />
         {!IS_LITE && <MobileTerminalPanel open={mobilePanelOpen} onClose={() => setMobilePanelOpen(false)} />}
+        {!collapsed && !narrowViewport && (
+          <div
+            className="sidebar-resize"
+            role="separator"
+            aria-orientation="vertical"
+            tabIndex={0}
+            aria-label={t("nav.resizeSidebar")}
+            aria-valuemin={SIDEBAR_MIN_WIDTH}
+            aria-valuemax={SIDEBAR_MAX_WIDTH}
+            aria-valuenow={Math.round(sidebarRef.current?.clientWidth || sidebarWidth || SIDEBAR_DEFAULT_WIDTH)}
+            onDoubleClick={() => setSidebarWidth(undefined)}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+              e.preventDefault();
+              const currentWidth = sidebarRef.current?.clientWidth ?? sidebarWidth ?? SIDEBAR_DEFAULT_WIDTH;
+              const delta = e.key === "ArrowRight" ? 24 : -24;
+              setSidebarWidth(clampSidebarWidth(currentWidth + delta, window.innerWidth));
+            }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              const rect = sidebarRef.current?.getBoundingClientRect();
+              dragOffsetRef.current = (rect?.right ?? e.clientX) - e.clientX;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setResizing(true);
+            }}
+            onPointerMove={(e) => {
+              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+              const left = sidebarRef.current?.getBoundingClientRect().left ?? 0;
+              setSidebarWidth(clampSidebarWidth(e.clientX + dragOffsetRef.current - left, window.innerWidth));
+            }}
+            onLostPointerCapture={() => setResizing(false)}
+          />
+        )}
       </aside>
     </>
   );

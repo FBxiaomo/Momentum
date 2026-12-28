@@ -35,6 +35,7 @@ import { HistoryDetailPanel } from "./HistoryDetailPanel";
 import { HistoryScope } from "./HistoryScope";
 import { HistoryWorkspaces, WorkspaceGlyph } from "./HistoryWorkspaces";
 import { GitGraphGuide } from "./GitGraphGuide";
+import { useCommitCopy } from "./git-commit-events";
 import { useMergeCopy } from "./merge-copy";
 import { useGitHistoryData } from "./use-git-history";
 import "./git-history.css";
@@ -42,6 +43,7 @@ import "./git-merge.css";
 
 export { parseCommitRefs, type CommitRefChip } from "./history-refs";
 
+const PushDialog = lazy(async () => ({ default: (await import("./GitPushDialog")).GitPushDialog }));
 const MergePanel = lazy(() => import("./GitMergePanel").then((m) => ({ default: m.GitMergePanel })));
 
 function BranchGlyph() {
@@ -155,6 +157,21 @@ export function GitHistory({
   }, []);
 
   const h = useGitHistoryData(projectId, sessionId, initialCommit);
+  const pushCopy = useCommitCopy();
+  const pushAvailable = typeof window.electronAPI.project.pushPreview === "function";
+  const [pushOpen, setPushOpen] = useState(false);
+  const [outgoing, setOutgoing] = useState<number | null>(null);
+  // The checked-out branch is the push source, not a selected graph node or branch filter.
+  useEffect(() => {
+    let active = true;
+    const api = window.electronAPI.project;
+    if (!pushAvailable || !api.pushCount) return;
+    void api.pushCount(projectId, sessionId).then(
+      count => { if (active) setOutgoing(count); },
+      () => { if (active) setOutgoing(null); },
+    );
+    return () => { active = false; };
+  }, [projectId, sessionId, h.epoch, pushAvailable]);
 
   const topology = useMemo(() => historyTopology(h.data?.commits ?? [], h.data?.head), [h.data]);
   const graph = useMemo(() => projectHistory(topology, scale), [topology, scale]);
@@ -257,7 +274,7 @@ export function GitHistory({
   // 全局快捷键：/ 搜索、H 回到 HEAD、G/L 切视图、+/-/0 缩放
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (guide || merge) return;
+      if (guide || merge || pushOpen) return;
       const activeEl = document.activeElement as HTMLElement | null;
       const tag = activeEl?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || activeEl?.isContentEditable) return;
@@ -288,7 +305,7 @@ export function GitHistory({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [guide, merge, locateHead, switchView, viewMode, changeZoom, resetZoom]);
+  }, [guide, merge, pushOpen, locateHead, switchView, viewMode, changeZoom, resetZoom]);
 
   function manage(selection: { branch?: string; workspaceKey?: string }) {
     const received = !window.dispatchEvent(
@@ -405,14 +422,19 @@ export function GitHistory({
               <h2 id="gh-title">{t("gitHistory.title")}</h2>
               <span className="gh-header-meta">
                 <span className="gh-branch-pill">{h.data?.branch ?? t("gitHistory.detached")}</span>
-                <span className="gh-readonly-badge" title={mt("intro")}>
+                {!pushAvailable && <span className="gh-readonly-badge" title={mt("intro")}>
                   {t("gitHistory.readonlyTag")}
-                </span>
+                </span>}
               </span>
               <span className="gh-sr-only">{mt("intro")}</span>
             </div>
           </div>
           <div className="gm-tools">
+            {pushAvailable && (
+              <button type="button" className="gm-button" aria-haspopup="dialog" title={pushCopy.cached} onClick={() => setPushOpen(true)}>
+                {outgoing === null ? pushCopy.pushReview : pushCopy.outgoing.replace("{n}", String(outgoing))}
+              </button>
+            )}
             <button className="gm-help" type="button" onClick={() => showGuide(true)} aria-label={mt("guide")} title={mt("guide")}>
               ?
             </button>
@@ -701,6 +723,11 @@ export function GitHistory({
           </div>
         </div>
 
+        {pushOpen && (
+          <Suspense fallback={null}>
+            <PushDialog projectId={projectId} sessionId={sessionId} onClose={() => setPushOpen(false)} onRefresh={h.refresh} />
+          </Suspense>
+        )}
         {guide && (
           <Modal onClose={() => showGuide(false)} tier="modal" overlayClassName="gh-overlay">
             <section className="gh-dialog gm-panel gm-guide-panel" role="dialog" aria-modal="true" aria-labelledby="gh-guide-title">

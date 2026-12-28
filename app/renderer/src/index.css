@@ -560,13 +560,42 @@ html[data-chat-width="wide"] .main-area {
 
 /* ── Sidebar ──────────────────────────────────── */
 .sidebar {
-  width: 280px; flex-shrink: 0; position: relative;
+  --sidebar-default-width: 280px;
+  width: clamp(200px, var(--sidebar-width, var(--sidebar-default-width)), min(480px, calc(100vw - 380px)));
+  flex-shrink: 0; position: relative;
   display: flex; flex-direction: column;
   background: var(--color-sidebar);
   -webkit-app-region: drag;
   user-select: none; -webkit-user-select: none;
   transition: width var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default);
 }
+.sidebar[data-resizing="true"] { transition: none; }
+.shell-v3:has(.sidebar[data-resizing="true"]) iframe { pointer-events: none; }
+.sidebar-resize {
+  cursor: col-resize;
+  position: absolute;
+  inset: 0 -4px 0 auto;
+  width: 9px;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+.sidebar-resize::after {
+  content: "";
+  width: 3px;
+  height: 34px;
+  border-radius: 3px;
+  background: transparent;
+  transition: background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+.sidebar-resize:is(:hover, :focus-visible)::after,
+.sidebar[data-resizing="true"] .sidebar-resize::after {
+  background: var(--color-accent);
+}
+.sidebar-resize:focus-visible { outline: none; }
 .sb-body-layout { display: contents; }
 .sb-body-layout[hidden], .sidebar-collapsed .sb-project-switch { display: none; }
 .sidebar.sidebar-collapsed { width: 56px; }
@@ -577,7 +606,7 @@ html[data-chat-width="wide"] .main-area {
 .sb-collapse-toggle:focus-visible, .sb-menu-btn:focus-visible { outline: 2px solid var(--color-text-secondary); outline-offset: -2px; }
 /* 中等分屏（<= 1040px）：侧边栏自动温和收窄，给主工作区留出更多空间 */
 @media (max-width: 1040px) {
-  .sidebar:not(.sidebar-collapsed):not(.sidebar-overlay) { width: 236px; }
+  .sidebar:not(.sidebar-collapsed):not(.sidebar-overlay) { --sidebar-default-width: 236px; }
 }
 /* 窄窗（<= 780px）：侧边栏始终以固定浮层呈现（配合 48px 占位），无论展开还是收起动画均不挤压主区 */
 @media (max-width: 780px) {
@@ -616,7 +645,7 @@ html[data-chat-width="wide"] .main-area {
   mask-size: contain;
 }
 .sb-brand-wordmark {
-  width: 142px; height: 24px;
+  width: 142px; max-width: calc(100% - 16px); height: 24px;
   mask-image: url("./assets/momentum-wordmark.svg");
 }
 .sb-brand-mark {

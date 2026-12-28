@@ -14,7 +14,10 @@ it("marks missing parents as clipped rather than inventing nodes or roots",()=>{
 });
 it("handles disconnected roots and octopus merges without inventing edges",()=>{
  const g=layoutHistory([c("X"),c("M","A","B","C"),c("A"),c("B"),c("C")],1,"M");
- expect(g.edges).toHaveLength(3);expect(g.lanes).toBe(3);expect(g.points.find(p=>p.commit.id==="X")!.commit.parents).toEqual([]);
+ expect(g.edges).toHaveLength(3);expect(g.lanes).toBe(4);expect(g.points.find(p=>p.commit.id==="X")!.commit.parents).toEqual([]);
+ // 四个独立根并列在最左同一列，不同通道互不重叠
+ const rootCols=new Set(["A","B","C","X"].map(id=>g.points.find(p=>p.commit.id===id)!.x));
+ expect(rootCols.size).toBe(1);
 });
 
 it("keeps selected nodes and crossing edges while culling off-screen nodes",()=>{
@@ -80,11 +83,11 @@ it("does not route fork edges through unrelated branch nodes sharing the same ba
 });
 
 it("handles side-branch back-merge from primary without passing through side-branch parents",()=>{
- const commits=[c("M2","M1"),c("S2","S1","M1"),c("S1","P0"),c("M1","P0"),c("P0")];
+ // S2 在副道上合并更早的主线节点 P0，中间隔着同通道的 S1，不应走沿 S2 通道水平延伸的 fork 路径
+ const commits=[c("M2","M1"),c("S2","S1","P0"),c("S1","P0"),c("M1","P0"),c("P0")];
  const graph=layoutHistory(commits,1,"M2");
  const byId=new Map(graph.points.map(p=>[p.commit.id,p]));
- const backMerge=graph.edges.find(e=>e.child==="S2"&&e.parent==="M1")!;
- // S2->M1 之间有同通道的 S1，不应走沿 S2 通道水平延伸的 fork 路径
+ const backMerge=graph.edges.find(e=>e.child==="S2"&&e.parent==="P0")!;
  expect(backMerge.d.endsWith(` H ${byId.get("S2")!.x}`)).toBe(false);
 });
 
@@ -94,6 +97,9 @@ it("reuses a deferred fork lane after the primary base commit appears",()=>{
  const byId=new Map(graph.points.map(p=>[p.commit.id,p]));
  expect(byId.get("A1")!.lane).toBe(1);
  expect(byId.get("B1")!.lane).toBe(1);
+ // M1 与 B1 共享第 1 列，M2 与 A1 共享第 2 列，大幅提升信息密度
+ expect(byId.get("M1")!.x).toBe(byId.get("B1")!.x);
+ expect(byId.get("M2")!.x).toBe(byId.get("A1")!.x);
 });
 
 it("gives distinct lanes to parallel one-commit branches forked from the same base",()=>{
@@ -102,6 +108,8 @@ it("gives distinct lanes to parallel one-commit branches forked from the same ba
  const lanes=["t0","t1","t2"].map(id=>graph.points.find(p=>p.commit.id===id)!.lane);
  expect(new Set(lanes).size).toBe(3);
  expect(graph.lanes).toBe(4);
+ // 并行分支共享同一竖坐标，画布只需 2 列宽
+ expect(new Set(["H","t0","t1","t2"].map(id=>graph.points.find(p=>p.commit.id===id)!.x)).size).toBe(1);
 });
 
 it("steps between adjacent lanes by nearest x coordinate",()=>{
@@ -109,14 +117,14 @@ it("steps between adjacent lanes by nearest x coordinate",()=>{
  const graph=layoutHistory(commits,1,"M2");
  expect(stepLane(graph.points,"M2",1)).toBe("A2");
  expect(stepLane(graph.points,"A2",1)).toBe("B2");
- expect(stepLane(graph.points,"B2",-1)).toBe("A1");
+ expect(stepLane(graph.points,"B2",-1)).toBe("A2");
  expect(stepLane(graph.points,"M2",-1)).toBeUndefined();
 });
 
 it("projects vertical list graph from newest at top to oldest at bottom",()=>{
  const topology=historyTopology([c("D","A","C"),c("C","B"),c("A","B"),c("B","outside")],"D");
  const vertical=projectVerticalHistory(topology);
- expect(vertical.points.map(p=>p.commit.id)).toEqual(["D","C","A","B"]);
+ expect(vertical.points.map(p=>p.commit.id)).toEqual(["D","A","C","B"]);
  expect(vertical.points[0]!.y).toBeLessThan(vertical.points[3]!.y);
  expect(vertical.edges.filter(e=>e.clipped)).toHaveLength(1);
 });
