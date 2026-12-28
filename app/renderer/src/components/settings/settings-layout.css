@@ -132,6 +132,38 @@
   transition: var(--md-control-feedback);
 }
 
+.settings-nav-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--nav-icon-color, var(--color-text-secondary));
+}
+
+.settings-nav-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-nav-icon[data-tint="violet"] { --nav-icon-color: #7e5bef; }
+.settings-nav-icon[data-tint="blue"] { --nav-icon-color: #3b82f6; }
+.settings-nav-icon[data-tint="sky"] { --nav-icon-color: #0ea5e9; }
+.settings-nav-icon[data-tint="amber"] { --nav-icon-color: #d97706; }
+.settings-nav-icon[data-tint="green"] { --nav-icon-color: #10b981; }
+.settings-nav-icon[data-tint="pink"] { --nav-icon-color: #ec4899; }
+.settings-nav-icon[data-tint="teal"] { --nav-icon-color: #14b8a6; }
+.settings-nav-icon[data-tint="orange"] { --nav-icon-color: #f59e0b; }
+
+[data-theme="dark"] .settings-nav-icon[data-tint="violet"] { --nav-icon-color: #a88bff; }
+[data-theme="dark"] .settings-nav-icon[data-tint="blue"] { --nav-icon-color: #6ea8ff; }
+[data-theme="dark"] .settings-nav-icon[data-tint="sky"] { --nav-icon-color: #5cc8ff; }
+[data-theme="dark"] .settings-nav-icon[data-tint="amber"] { --nav-icon-color: #f0a23c; }
+[data-theme="dark"] .settings-nav-icon[data-tint="green"] { --nav-icon-color: #34d399; }
+[data-theme="dark"] .settings-nav-icon[data-tint="pink"] { --nav-icon-color: #f472b6; }
+[data-theme="dark"] .settings-nav-icon[data-tint="teal"] { --nav-icon-color: #2dd4bf; }
+[data-theme="dark"] .settings-nav-icon[data-tint="orange"] { --nav-icon-color: #fbbf24; }
+
 .settings-nav-button:hover:not(:disabled):not([aria-current="page"]) {
   background: var(--color-surface-hover);
 }

@@ -6,6 +6,7 @@ import { useSettingsStore } from "../stores/settings-store";
 import { readVersion, markRead } from "../lib/update-notice";
 import { useAppUpdate } from "../lib/use-app-update";
 import { DialogCloseButton } from "./ui/DialogCloseButton";
+import { RoundedIcon, type RoundedIconName } from "./ui/RoundedIcon";
 import { Modal } from "./ui/Modal";
 import { SelectionIndicator } from "./ui/SelectionIndicator";
 import { Workbench } from "./settings/Workbench";
@@ -30,6 +31,25 @@ const GROUPS = [
 ] as const;
 
 export type SettingsTab = (typeof GROUPS)[number]["pages"][number];
+
+const NAV_ICONS: Record<SettingsTab, { name: RoundedIconName; tint: string }> = {
+  general: { name: "settings", tint: "violet" },
+  appearance: { name: "palette", tint: "pink" },
+  notifications: { name: "bell", tint: "amber" },
+  labs: { name: "flask", tint: "teal" },
+  project: { name: "folder", tint: "sky" },
+  gitWorkspaces: { name: "branch", tint: "blue" },
+  runs: { name: "gauge", tint: "green" },
+  files: { name: "archive", tint: "orange" },
+  providers: { name: "cpu", tint: "violet" },
+  conversation: { name: "shield", tint: "green" },
+  memory: { name: "brain", tint: "pink" },
+  capabilities: { name: "image", tint: "sky" },
+  plugins: { name: "toolbox", tint: "teal" },
+  maintenance: { name: "terminal", tint: "amber" },
+  data: { name: "database", tint: "blue" },
+  about: { name: "info", tint: "blue" },
+};
 
 interface SettingsDialogProps {
   open: boolean;
@@ -157,7 +177,10 @@ function SettingsPanel({
                 {group.pages.map(page => (
                   <button key={page} type="button" className="settings-nav-button" aria-current={page === activeTab ? "page" : undefined}
                     disabled={saving} onClick={() => void selectPage(page)}>
-                    {pageLabel(page)}
+                    <span className="settings-nav-icon" data-tint={NAV_ICONS[page].tint}>
+                      <RoundedIcon name={NAV_ICONS[page].name} size={15} />
+                    </span>
+                    <span className="settings-nav-text">{pageLabel(page)}</span>
                     {page === "about" && aboutDot && <span className="tab-update-dot" role="img" aria-label={t("settings.navigation.updateAvailable")} />}
                   </button>
                 ))}
