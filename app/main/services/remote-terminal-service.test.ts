@@ -48,8 +48,9 @@ interface PhoneConnection {
 async function connectPhone(
   service: RemoteTerminalService,
   offer: Awaited<ReturnType<RemoteTerminalService["createPairingOffer"]>>,
-): Promise<PhoneConnection> {
-  const deviceId = "phone-1";
+  capabilities?: string[],
+  deviceId = "phone-1",
+): Promise<PhoneConnection & { ack: Record<string, unknown> }> {
   const phone = generateRemoteKeyPair();
   const keys = deriveRemoteKeys(computeRemoteSecret(phone.privateKey, offer.publicKey));
   const pairSocket = new WebSocket(`ws://127.0.0.1:${offer.port}`);
@@ -80,11 +81,12 @@ async function connectPhone(
     connectionId,
     nonce,
     proof: remoteProof(keys.auth, `hello:${deviceId}:${connectionId}:${nonce}`),
+    ...(capabilities ? { capabilities } : {}),
   }));
   const ack = await ackPromise;
   expect(ack.type).toBe("mobile-hello-ack");
   pairSocket.close();
-  return { socket, keys, connectionId };
+  return { socket, keys, connectionId, ack };
 }
 
 /** 发一条加密命令并解出结果信封（服务端按 connectionId/sequence 校验，两者由此处统一回填） */
@@ -670,4 +672,65 @@ describe("RemoteTerminalService", () => {
     await expect(service.createPairingOffer()).rejects.toThrow();
     expect(service.isRunning()).toBe(false);
   });
+});
+
+it("订阅会话后增量编码只发给声明能力的设备；ping/pong 不影响双向加密序号", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-delta2-"));
+  const service = new RemoteTerminalService(vi.fn(async () => ({ sessionId: "s", messages: [] })), {
+    port: 0, pairedFile: path.join(dir, "paired.json"),
+  });
+  service.on("error", () => {});
+  cleanup.push(() => { service.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  const modern = await connectPhone(service, await service.createPairingOffer(), ["stream-delta"], "phone-modern");
+  const legacy = await connectPhone(service, await service.createPairingOffer(), undefined, "phone-legacy");
+  expect(modern.ack.capabilities).toEqual(["stream-delta"]);
+  expect(legacy.ack.capabilities).toBeUndefined();
+
+  for (const conn of [modern, legacy]) {
+    await sendCommand(conn, 1, {
+      version: 1, sentAt: Date.now(), kind: "command", requestId: `sub-${conn.connectionId}-${conn.socket.url}`,
+      projectId: "project-1", sessionId: "s1", payload: { command: "session.snapshot", data: {} },
+    });
+  }
+
+  const makeFrame = (text: string, seq: number) => ({
+    sequence: seq, channel: "agent:stream" as const,
+    data: { sessionId: "s1", projectId: "project-1", type: "message", partial: true, chatId: "c", runId: "r", timestamp: 1, blocks: [{ type: "text", text }] },
+    emittedAt: Date.now(),
+  });
+  const firstText = "你好，这是一段初始回复正文，用来建立全量基线帧";
+  const secondText = "你好，这是一段初始回复正文，用来建立全量基线帧；现在继续追加一段明显更长的增量内容，让增量收益足够覆盖字段开销";
+
+  // 先挂好两端接收监听器再推送：once('message') 若在 await 另一端期间收到本端帧会无人消费而丢弃
+  const mFirstP = receiveEvent(modern);
+  const lFirstP = receiveEvent(legacy);
+  service.forwardAppEvent(makeFrame(firstText, 10));
+  expect((await mFirstP).payload.data).toHaveProperty("blocks");
+  expect((await lFirstP).payload.data).toHaveProperty("blocks");
+
+  const mSecondP = receiveEvent(modern);
+  const lSecondP = receiveEvent(legacy);
+  service.forwardAppEvent(makeFrame(secondText, 11));
+  const modernSecond = await mSecondP;
+  expect(modernSecond.payload.data).toHaveProperty("streamDelta");
+  expect(modernSecond.payload.data).not.toHaveProperty("blocks");
+  const legacySecond = await lSecondP;
+  expect(legacySecond.payload.data).toHaveProperty("blocks");
+  expect(legacySecond.payload.data).not.toHaveProperty("streamDelta");
+
+  // 明文 ping → pong（proof 正确），不占双向加密帧序号
+  const pongPromise = waitForMessage(modern.socket);
+  modern.socket.send(JSON.stringify({ type: "mobile-ping", connectionId: modern.connectionId, nonce: "abc" }));
+  const pong = await pongPromise;
+  expect(pong.type).toBe("mobile-pong");
+  expect(pong.proof).toBe(remoteProof(modern.keys.auth, `pong:${modern.connectionId}:abc`));
+
+  // 若 ping/pong 错占序号，这里 sequence=2 与下一个下行序号都会错位触发 1008
+  await sendCommand(modern, 2, {
+    version: 1, sentAt: Date.now(), kind: "command", requestId: "after-ping",
+    projectId: "project-1", sessionId: "s1", payload: { command: "session.list", data: {} },
+  });
+  modern.socket.close();
+  legacy.socket.close();
 });

@@ -189,6 +189,10 @@ export class RemoteClient {
   private connectAbort: AbortController | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private lastInboundAt = 0;
+  private lastPingNonce = '';
+  private onlineCleanup: (() => void) | null = null;
   private pending = new Map<string, {
     resolve: (value: unknown) => void;
     reject: (error: Error) => void;
@@ -266,6 +270,7 @@ export class RemoteClient {
           try {
             socket.send(JSON.stringify({ type: 'mobile-hello', deviceId: this.credential.deviceId,
               deviceName: this.credential.deviceName, connectionId, nonce,
+              capabilities: ['stream-delta'],
               proof: proof(this.keys.auth, `hello:${this.credential.deviceId}:${connectionId}:${nonce}`) }));
           } catch { fail(); }
         });
@@ -288,12 +293,24 @@ export class RemoteClient {
     socket.onerror = () => undefined;
     socket.onclose = (event) => this.handleClose(event);
     this.reconnectAttempt = 0;
+    this.startHeartbeat();
+    this.watchOnline();
     this.emitStatus('connected');
+  }
+
+  /** 跳过退避等待立即重连（用于网络恢复 online 事件）；已在连接或已连上时不重复触发。 */
+  reconnectNow(): void {
+    if (this.intentionalClose) return;
+    if (this.socket?.readyState === WebSocket.OPEN) return;
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+    if (this.connectTask) return;
+    void this.connect().catch(() => undefined);
   }
 
   close(): void {
     this.emitAddress(null);
     this.intentionalClose = true;
+    this.stopHeartbeat();
     this.connectAbort?.abort();
     this.connectAbort = null;
     this.connectTask = null;
@@ -339,7 +356,17 @@ export class RemoteClient {
 
   private handleMessage(event: MessageEvent): void {
     const message = parseMessage(event);
+    if (message?.type === 'mobile-pong') {
+      // 明文 pong 带 HMAC 证明：不占加密帧 sequence，也不能被伪造用来喂活半开连接。
+      if (message.connectionId === this.connectionId && message.nonce === this.lastPingNonce
+        && typeof message.proof === 'string'
+        && message.proof === proof(this.keys.auth, `pong:${this.connectionId}:${String(message.nonce)}`)) {
+        this.lastInboundAt = Date.now();
+      }
+      return;
+    }
     if (message?.type !== 'mobile-encrypted') return;
+    this.lastInboundAt = Date.now();
     const sequence = Number(message.sequence);
     if (!Number.isSafeInteger(sequence) || sequence !== this.receiveSequence + 1) {
       this.socket?.close(1008, 'invalid sequence');
@@ -378,6 +405,7 @@ export class RemoteClient {
 
   private handleClose(event?: { code?: number; reason?: string }): void {
     this.emitAddress(null);
+    this.stopHeartbeat();
     this.socket = null;
     this.rejectPending(new Error('与电脑的连接已中断'));
     this.emitStatus('disconnected');
@@ -397,6 +425,44 @@ export class RemoteClient {
       this.reconnectTimer = null;
       void this.connect().catch(() => undefined);
     }, delay);
+  }
+
+  /**
+   * 应用层心跳看门狗：浏览器 WS 无法发原生 ping 帧，Wi-Fi 切换/路由器 NAT 超时后会形成
+   * 「readyState 仍为 OPEN 但永远收不到包」的半开假死。每 15s 发一次明文 ping（带随机 nonce），
+   * 超过 45s 没有任何经过校验的下行数据则主动断开触发重连。
+   */
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.lastInboundAt = Date.now();
+    this.lastPingNonce = '';
+    this.heartbeatTimer = setInterval(() => {
+      if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+      if (this.lastPingNonce && Date.now() - this.lastInboundAt > 45_000) {
+        this.socket.close();
+        return;
+      }
+      this.lastPingNonce = randomId();
+      this.socket.send(JSON.stringify({ type: 'mobile-ping', connectionId: this.connectionId, nonce: this.lastPingNonce }));
+    }, 15_000);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+    this.onlineCleanup?.();
+    this.onlineCleanup = null;
+  }
+
+  private watchOnline(): void {
+    const target = globalThis as unknown as {
+      addEventListener?: (type: string, fn: () => void) => void;
+      removeEventListener?: (type: string, fn: () => void) => void;
+    };
+    if (typeof target.addEventListener !== 'function' || typeof target.removeEventListener !== 'function') return;
+    const onOnline = (): void => this.reconnectNow();
+    target.addEventListener.call(globalThis, 'online', onOnline);
+    this.onlineCleanup = () => target.removeEventListener?.call(globalThis, 'online', onOnline);
   }
 
   private rejectPending(error: Error): void {

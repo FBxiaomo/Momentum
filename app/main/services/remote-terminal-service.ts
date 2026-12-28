@@ -27,6 +27,7 @@ import { appEventBus } from "./app-event-bus";
 import { emHome } from "../utils/paths";
 import { removeMobileConnection } from "./session-visibility";
 import { MobileRelay, readRelayConfig } from "./mobile-relay";
+import { STREAM_DELTA_CAPABILITY, StreamDeltaEncoder } from "./stream-delta";
 
 const DEFAULT_PORT = 47_778;
 const OFFER_TTL_MS = 60_000;
@@ -145,6 +146,9 @@ interface AuthenticatedConnection {
   receivedSequence: number;
   sentSequence: number;
   mlinBinding?: string;
+  /** 客户端在 mobile-hello 中声明支持增量流：只影响发往本连接的 agent:stream 编码 */
+  streamDelta: boolean;
+  streamEncoder: StreamDeltaEncoder;
 }
 
 interface CachedCommandResult {
@@ -505,6 +509,10 @@ export class RemoteTerminalService extends EventEmitter {
       if (payloadHeavy
         ? !sessionAllowed
         : (!sessionAllowed && !projectAllowed && !globalEvent && !filteredTaskEvent)) continue;
+      if (connection.streamDelta && event.channel === "agent:stream" && sessionAllowed
+        && data && typeof data === "object" && !Array.isArray(data)) {
+        data = connection.streamEncoder.encode(String(sessionId), data as Record<string, unknown>, event.sequence);
+      }
       this.sendEncrypted(connection, {
         version: REMOTE_PROTOCOL_VERSION,
         connectionId: connection.connectionId,
@@ -763,6 +771,8 @@ export class RemoteTerminalService extends EventEmitter {
     for (const [existingSocket, connection] of this.connections) {
       if (connection.deviceId === deviceId) existingSocket.close(1000, "replaced by new connection");
     }
+    const streamDelta = Array.isArray(message.capabilities)
+      && (message.capabilities as unknown[]).includes(STREAM_DELTA_CAPABILITY);
     const connection: AuthenticatedConnection = {
       socket,
       deviceId,
@@ -771,6 +781,8 @@ export class RemoteTerminalService extends EventEmitter {
       receivedSequence: 0,
       sentSequence: 0,
       mlinBinding: this.mlinDeviceBinding(deviceId),
+      streamDelta,
+      streamEncoder: new StreamDeltaEncoder(),
     };
     this.connections.set(socket, connection);
     device.lastSeen = Date.now();
@@ -779,6 +791,7 @@ export class RemoteTerminalService extends EventEmitter {
       type: "mobile-hello-ack",
       connectionId,
       proof: remoteProof(keys.auth, `hello-ack:${deviceId}:${connectionId}:${nonce}`),
+      ...(streamDelta ? { capabilities: [STREAM_DELTA_CAPABILITY] } : {}),
     }));
     this.emit("devices-changed");
   }
@@ -787,6 +800,21 @@ export class RemoteTerminalService extends EventEmitter {
     connection: AuthenticatedConnection,
     message: Record<string, unknown>,
   ): Promise<void> {
+    // 应用层保活应答：必须走明文且绝不能递增 sentSequence/receivedSequence，
+    // 否则会占用加密帧序号导致后续业务包被判「invalid sequence」断连。
+    if (message.type === "mobile-ping") {
+      const nonce = typeof message.nonce === "string" ? message.nonce : "";
+      if (nonce && nonce.length <= 128 && message.connectionId === connection.connectionId
+        && connection.socket.readyState === WebSocket.OPEN) {
+        connection.socket.send(JSON.stringify({
+          type: "mobile-pong",
+          connectionId: connection.connectionId,
+          nonce,
+          proof: remoteProof(connection.keys.auth, `pong:${connection.connectionId}:${nonce}`),
+        }));
+      }
+      return;
+    }
     if (message.type !== "mobile-encrypted") return;
     const sequence = Number(message.sequence);
     if (!Number.isSafeInteger(sequence) || sequence !== connection.receivedSequence + 1) {

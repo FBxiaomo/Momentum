@@ -21,14 +21,42 @@ setInterval(() => { attempts = 0 }, 10000).unref()
 function close(socket, code = 1001, reason = '') {
   if (socket?.readyState === WebSocket.OPEN) socket.close(code, reason)
 }
+const HIGH_WATER_BYTES = 4 * 1024 * 1024
+const LOW_WATER_BYTES = 512 * 1024
+// 端到端加密帧带连续 sequence，丢一帧就会触发对端 1008 断连，因此背压期间绝不丢帧。
+// 队列超过 32MB 说明对端持续慢消费且 TCP 背压无法托住内存，才断开该慢连接保护进程。
+const MAX_QUEUE_BYTES = 32 * 1024 * 1024
 function forward(src, dst) {
+  let queue = []
+  let queuedBytes = 0
+  let closed = false
+  const cleanup = () => { closed = true; clearInterval(timer) }
+  const flush = () => {
+    if (closed) return
+    if (dst.readyState !== WebSocket.OPEN) { close(src, 1001); return }
+    while (queue.length && dst.bufferedAmount <= LOW_WATER_BYTES) {
+      const item = queue.shift()
+      queuedBytes -= item.data.length
+      dst.send(item.data, { binary: item.binary })
+    }
+    if (!queue.length && src.readyState === WebSocket.OPEN) src.resume()
+  }
+  const timer = setInterval(flush, 50)
+  timer.unref()
   src.on('message', (data, binary) => {
-    if (binary || dst.readyState !== WebSocket.OPEN || dst.bufferedAmount > 4 * 1024 * 1024) {
-      close(src, 1013)
+    if (closed || dst.readyState !== WebSocket.OPEN) return
+    // 队列非空时必须尾部入队：pause() 生效前已解析的同批帧不能绕过队列直接 send，否则密文乱序。
+    if (queue.length || dst.bufferedAmount > HIGH_WATER_BYTES) {
+      queue.push({ data: Buffer.isBuffer(data) ? data : Buffer.from(data), binary: !!binary })
+      queuedBytes += data.length
+      src.pause()
+      if (queuedBytes > MAX_QUEUE_BYTES) close(src, 1013)
       return
     }
-    dst.send(data, { binary: false })
+    dst.send(data, { binary: !!binary })
   })
+  src.once('close', cleanup)
+  src.once('error', cleanup)
 }
 function register(ws) {
   ws.alive = true

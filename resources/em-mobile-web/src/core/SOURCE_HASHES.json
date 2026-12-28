@@ -17,7 +17,7 @@
   "protocol/remote-client.ts": {
     "source": "connection/remote-client.ts",
     "sha256": "b55a99c868168db5be5e1f3c3beb2a6afc1393c6a6ea9576ddbead91d27b98c2",
-    "localSha256": "4f9535733a52a3a2a0c917039c2e6e35e60ce63dca1b17131f9739432aac439f"
+    "localSha256": "91d3fc0537e48d84e576044dbec7452f933c559b2bb010b56785efa6529a35c6"
   },
   "protocol/credential-store.ts": {
     "source": "security/credential-store.ts",

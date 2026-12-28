@@ -6,6 +6,7 @@
  * Worker 没有 requestAnimationFrame：合并节拍用 setTimeout(16) + 100ms 兜底。
  */
 import { RemoteClient } from '../protocol/remote-client';
+import { StreamDeltaDecoder } from './stream-delta';
 import type { PcCredential, RemoteEnvelope, RemoteEvent } from '../protocol/types';
 import { encodeFiles } from './attachment-codec';
 
@@ -17,6 +18,7 @@ const ctx = self as unknown as {
 };
 
 let client: RemoteClient | null = null;
+const decoder = new StreamDeltaDecoder();
 let pending: BatchItem[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -75,10 +77,17 @@ ctx.onmessage = (event: MessageEvent): void => {
   switch (message.type) {
     case 'init': {
       if (client) client.close();
+      decoder.clear();
       client = new RemoteClient(message.credential as PcCredential);
       client.onStatus((status) => ctx.postMessage({ type: 'status', status }));
       client.onAddress((address) => ctx.postMessage({ type: 'address', address }));
-      client.onEvent((ev, envelope) => enqueue(ev, envelope));
+      client.onEvent((ev, envelope) => {
+        const dataSessionId = ev.data && typeof ev.data === 'object'
+          ? (ev.data as Record<string, unknown>).sessionId : undefined;
+        const sessionId = envelope.sessionId ?? (typeof dataSessionId === 'string' ? dataSessionId : '');
+        const decoded = decoder.decode(sessionId, ev);
+        if (decoded) enqueue(decoded, envelope);
+      });
       client.onPairingRevoked(() => ctx.postMessage({ type: 'revoked' }));
       void client.connect().catch((error) => ctx.postMessage({ type: 'connectError', error: errorBody(error) }));
       break;
