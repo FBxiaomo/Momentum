@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       api:
-        description: 'Android API (all runs both)'
+        description: 'Android API (all runs both; camera runs only API35 QR smoke)'
         required: true
         type: choice
         default: 'all'
@@ -11,6 +11,7 @@ on:
           - 'all'
           - '35'
           - '36'
+          - 'camera'
   push:
     branches: ['qa/momentum-android-*']
     paths: ['android/**', 'mobile-relay/**', 'app/main/services/mobile-relay.ts', 'app/main/services/remote-terminal-service.ts', '.github/workflows/qa-android.yml']
@@ -26,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON(inputs.api == '35' && '[35]' || inputs.api == '36' && '[36]' || '[35,36]') }}
+        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == '36' && '[36]' || '[35,36]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -49,6 +50,7 @@ jobs:
         working-directory: android
         run: bash gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace -Pkotlin.compiler.execution.strategy=in-process
       - name: Run native interaction checks
+        if: inputs.api != 'camera'
         timeout-minutes: 15
         run: |
           test -c /dev/kvm
@@ -96,13 +98,23 @@ jobs:
         timeout-minutes: 7
         # The official imagefile backend is emulator-build-dependent. Keep the
         # mandatory native portrait and relay tests separate from this extra smoke.
-        continue-on-error: true
+        continue-on-error: ${{ inputs.api != 'camera' }}
         run: |
           export ANDROID_USER_HOME="$RUNNER_TEMP/emu-user"
           export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           export ANDROID_SERIAL=emulator-5554
-          mkdir -p "$RUNNER_TEMP/screens"
+          test -c /dev/kvm
+          # The prior emulator shutdown can reset the device-node ACL.
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME" "$RUNNER_TEMP/screens"
+          if [[ ! -s "$ANDROID_AVD_HOME/momentum.ini" ]]; then
+            echo no | avdmanager create avd --name momentum --package "system-images;android-${{ matrix.api }};google_apis;x86_64" --path "$ANDROID_AVD_HOME/momentum.avd"
+            config="$ANDROID_AVD_HOME/momentum.avd/config.ini"
+            sed -i -E '/^(hw\.lcd\.(width|height|density)|skin\.(name|path|dynamic))[[:space:]]*=/d' "$config"
+            printf '%s\n' 'hw.lcd.width=1080' 'hw.lcd.height=2340' 'hw.lcd.density=440' 'skin.dynamic=yes' 'skin.name=1080x2340' 'skin.path=1080x2340' >> "$config"
+          fi
+          adb start-server
           peer_dir="$RUNNER_TEMP/scan-peer"
           mkdir -p "$peer_dir"
           printf '%s\n' 'NOT RUN: imagefile camera fixture did not start or complete.' > "$RUNNER_TEMP/screens/camera-decoding.txt"
@@ -110,7 +122,7 @@ jobs:
             if ! adb devices | grep -q '^emulator-5554[[:space:]]'; then break; fi
             sleep 1
           done
-          npm install --prefix "$RUNNER_TEMP" --ignore-scripts --no-audit --no-fund qrcode@1.5.4
+          npm install --prefix "$RUNNER_TEMP" --ignore-scripts --no-audit --no-fund esbuild@0.25.12 ws@8.18.3 zod@4.1.12 qrcode@1.5.4
           ln -s "$RUNNER_TEMP/node_modules" "$peer_dir/node_modules"
           RUNNER_TEMP="$peer_dir" node android/qa/desktop-fixture.cjs &
           peer=$!
@@ -122,6 +134,7 @@ jobs:
           done
           test -s "$peer_dir/qa-uri"
           node android/qa/camera-image.cjs "$peer_dir/qa-uri" "$RUNNER_TEMP/camera-qr.png"
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           "$ANDROID_HOME/emulator/emulator" -avd momentum -port 5554 -accel on -no-window -no-snapshot -no-audio -no-boot-anim -camera-back "imagefile:$RUNNER_TEMP/camera-qr.png" -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/camera-emulator.log" 2>&1 </dev/null &
           pid=$!
           trap 'tail -60 "$RUNNER_TEMP/camera-emulator.log"; kill "$peer" || true; adb -s emulator-5554 emu kill || true' EXIT
