@@ -1,10 +1,12 @@
-import { useEffect, useId, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useState } from "react";
 import type { TurnFileChangeSummary } from "@shared/turn-file-changes";
 import type { ChatMessage } from "./chat-utils";
 import type { TurnPresentation } from "./chat-turn-presentation";
 import { DiffView } from "./ChatBlocks";
-import { dispatchCommitEvent, REQUEST_COMMIT, useCommitCopy, useHasCommitHost } from "./history/git-commit-events";
+import { useCommitCopy, type CommitReview } from "./history/git-commit-events";
 import { uiText } from "../lib/i18n";
+
+const CommitDialog = lazy(() => import("./history/GitCommitDialog").then(module => ({ default: module.GitCommitDialog })));
 
 const NO_RECORDS: TurnFileChangeSummary[] = [];
 const FILE_PREVIEW_LIMIT = 3;
@@ -75,7 +77,8 @@ export function TurnFileChangesCard({ root, projectId, sessionId, record, summar
 }) {
 
   const commitCopy = useCommitCopy();
-  const canReview = useHasCommitHost(projectId, sessionId);
+  const [review, setReview] = useState<CommitReview>();
+  const canReview = !!window.electronAPI?.project?.commitStatus;
   const [restored, setRestored] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
@@ -116,8 +119,8 @@ export function TurnFileChangesCard({ root, projectId, sessionId, record, summar
   const visibleFiles = showAll ? record.files : record.files.slice(0, FILE_PREVIEW_LIMIT);
   const hiddenCount = record.files.length - FILE_PREVIEW_LIMIT;
 
-  return (
-    <section aria-label={title} className="ml-[var(--chat-content-inset)] mr-[var(--chat-content-inset-right)] mt-2 min-w-0 rounded-[var(--radius-lg)] border border-border bg-surface-alt/50 text-sm">
+  return (<>
+    <section aria-label={title} className="turn-file-changes-card ml-[var(--chat-content-inset)] mr-[var(--chat-content-inset-right)] mt-2 min-w-0 rounded-[var(--radius-lg)] border border-border bg-surface-alt/50 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="font-medium">{title}</span>
@@ -129,14 +132,14 @@ export function TurnFileChangesCard({ root, projectId, sessionId, record, summar
         <div className="ml-auto flex flex-wrap items-center gap-1">
         {hasDiff && (
           <button type="button" aria-controls={filesId} aria-expanded={expanded}
-            className="rounded-[var(--radius-sm)] px-2 py-1 text-xs text-accent hover:bg-accent-bg focus-visible:outline focus-visible:outline-accent"
+            className="turn-file-changes-action rounded-[var(--md-radius-item)] px-2 py-1 text-xs text-accent hover:bg-accent-bg focus-visible:outline focus-visible:outline-accent"
             onClick={() => setExpanded(value => !value)}>
             {uiText(expanded ? "turnFileChanges.hide" : "turnFileChanges.view")}
           </button>
         )}
         {canReview && projectId && <button type="button" aria-haspopup="dialog"
-          className="rounded-[var(--radius-sm)] border border-border px-2 py-1 text-xs text-text-secondary hover:text-accent focus-visible:outline focus-visible:outline-accent"
-          onClick={() => dispatchCommitEvent(REQUEST_COMMIT, { projectId, sessionId, touched: record.files.map(f => f.path) })}>
+          className="turn-file-changes-action rounded-[var(--md-radius-item)] border border-border px-2 py-1 text-xs text-text-secondary hover:text-accent focus-visible:outline focus-visible:outline-accent"
+          onClick={() => setReview({ projectId, sessionId, touched: record.files.map(f => f.path) })}>
           {commitCopy.save}
         </button>}
         </div>
@@ -180,5 +183,8 @@ export function TurnFileChangesCard({ root, projectId, sessionId, record, summar
         </button>
       )}
     </section>
-  );
+    {review && review.projectId === projectId && review.sessionId === sessionId && <Suspense fallback={null}>
+      <CommitDialog {...review} onClose={() => setReview(undefined)} />
+    </Suspense>}
+  </>);
 }

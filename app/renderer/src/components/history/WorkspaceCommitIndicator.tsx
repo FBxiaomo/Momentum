@@ -1,8 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import {
-  COMMITTED, REQUEST_COMMIT, registerCommitHost, sameContext, useCommitCopy,
-  type CommitContext, type CommitEvent, type CommitReview,
-} from "./git-commit-events";
+import { COMMITTED, useCommitCopy, type CommitContext, type CommitEvent } from "./git-commit-events";
 
 const CommitDialog = lazy(() => import("./GitCommitDialog").then(module => ({ default: module.GitCommitDialog })));
 type Props = CommitContext & { refreshKey?: string | number | boolean };
@@ -12,19 +9,7 @@ export function WorkspaceCommitIndicator(props: Props) {
 function BoundIndicator({ projectId, sessionId, refreshKey }: Props) {
   const copy = useCommitCopy();
   const [count, setCount] = useState<number>();
-  const [review, setReview] = useState<CommitReview>();
-  const [reload, tick] = useState(0);
-  useEffect(() => {
-    if (!window.electronAPI?.project?.commitStatus) return;
-    const scope = { projectId, sessionId };
-    const unregister = registerCommitHost(scope);
-    const onReview = (event: Event) => {
-      const detail = (event as CustomEvent<CommitReview>).detail;
-      if (detail && sameContext(detail, scope)) setReview(detail);
-    };
-    window.addEventListener(REQUEST_COMMIT, onReview);
-    return () => { unregister(); window.removeEventListener(REQUEST_COMMIT, onReview); };
-  }, [projectId, sessionId]);
+  const [review, setReview] = useState(false);
   useEffect(() => {
     const api = window.electronAPI?.project;
     if (!api?.commitCount) return;
@@ -52,11 +37,11 @@ function BoundIndicator({ projectId, sessionId, refreshKey }: Props) {
       window.removeEventListener("focus", read);
       window.removeEventListener(COMMITTED, onChange);
     };
-  }, [projectId, sessionId, refreshKey, reload]);
+  }, [projectId, sessionId, refreshKey, review]);
   return <>
     {count !== undefined && count > 0 && <button type="button" aria-haspopup="dialog"
       className="rounded-[var(--radius-sm)] px-1.5 py-1 text-xs text-text-muted hover:text-accent focus-visible:outline focus-visible:outline-accent"
-      onClick={() => setReview({ projectId, sessionId })}>{copy.badge} · {count}</button>}
-    {review && <Suspense fallback={null}><CommitDialog {...review} onClose={() => { setReview(undefined); tick(v => v + 1); }} /></Suspense>}
+      onClick={() => setReview(true)}>{copy.badge} · {count}</button>}
+    {review && <Suspense fallback={null}><CommitDialog projectId={projectId} sessionId={sessionId} onClose={() => setReview(false)} /></Suspense>}
   </>;
 }
