@@ -67,21 +67,70 @@
   left: 0;
   z-index: 0;
   pointer-events: none;
+  overflow: hidden;
   border-radius: calc(var(--radius-lg) + 2px);
-  background: var(--md-selected);
+  /* 流光磨砂胶囊：光场色跟随当前项图标色 --item-color（由侧栏 data-tint 注入） */
+  background:
+    radial-gradient(115% 135% at 4% 0%, color-mix(in srgb, var(--item-color, #7e5bef) 13%, transparent), transparent 62%),
+    radial-gradient(115% 135% at 96% 100%, color-mix(in srgb, var(--item-color, #7e5bef) 10%, transparent), transparent 64%),
+    linear-gradient(155deg, rgba(255, 255, 255, .97), rgba(255, 255, 255, .8));
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, .98),
+    inset 0 -1px 2px rgba(255, 255, 255, .6),
+    inset 0 0 0 .5px rgba(255, 255, 255, .92),
+    0 6px 18px -10px color-mix(in srgb, var(--item-color, #7e5bef) 26%, transparent),
+    0 0 12px -4px color-mix(in srgb, var(--item-color, #7e5bef) 16%, transparent);
   will-change: transform, width, height;
 }
 
-.settings-nav-indicator::before {
+/* 底缘柔光溢出 */
+.settings-nav-indicator::after {
   content: "";
   position: absolute;
-  left: 0;
-  top: 7px;
-  bottom: 7px;
-  width: 3px;
-  border-radius: 9999px;
-  background: var(--color-accent);
+  left: 14px;
+  right: 14px;
+  bottom: 2px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, .98), rgba(255, 255, 255, 0));
+  filter: blur(1.5px);
+  pointer-events: none;
 }
+
+[data-theme="dark"] .settings-nav-indicator {
+  background:
+    radial-gradient(115% 135% at 4% 0%, color-mix(in srgb, var(--item-color, #a88bff) 13%, transparent), transparent 62%),
+    radial-gradient(115% 135% at 96% 100%, color-mix(in srgb, var(--item-color, #a88bff) 11%, transparent), transparent 64%),
+    linear-gradient(155deg, #2b2a31, #252429);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, .13),
+    inset 0 -1px 2px rgba(0, 0, 0, .25),
+    inset 0 0 0 .5px rgba(255, 255, 255, .07),
+    0 8px 20px -10px rgba(0, 0, 0, .6),
+    0 0 12px -5px color-mix(in srgb, var(--item-color, #a88bff) 18%, transparent);
+}
+
+[data-theme="dark"] .settings-nav-indicator::after {
+  opacity: .16;
+}
+
+.settings-navigation[data-tint="violet"] { --item-color: #7e5bef; }
+.settings-navigation[data-tint="blue"] { --item-color: #3b82f6; }
+.settings-navigation[data-tint="sky"] { --item-color: #0ea5e9; }
+.settings-navigation[data-tint="amber"] { --item-color: #d97706; }
+.settings-navigation[data-tint="green"] { --item-color: #10b981; }
+.settings-navigation[data-tint="pink"] { --item-color: #ec4899; }
+.settings-navigation[data-tint="teal"] { --item-color: #14b8a6; }
+.settings-navigation[data-tint="orange"] { --item-color: #f59e0b; }
+
+[data-theme="dark"] .settings-navigation[data-tint="violet"] { --item-color: #a88bff; }
+[data-theme="dark"] .settings-navigation[data-tint="blue"] { --item-color: #6ea8ff; }
+[data-theme="dark"] .settings-navigation[data-tint="sky"] { --item-color: #5cc8ff; }
+[data-theme="dark"] .settings-navigation[data-tint="amber"] { --item-color: #f0a23c; }
+[data-theme="dark"] .settings-navigation[data-tint="green"] { --item-color: #34d399; }
+[data-theme="dark"] .settings-navigation[data-tint="pink"] { --item-color: #f472b6; }
+[data-theme="dark"] .settings-navigation[data-tint="teal"] { --item-color: #2dd4bf; }
+[data-theme="dark"] .settings-navigation[data-tint="orange"] { --item-color: #fbbf24; }
 
 .settings-nav-indicator[data-positioned="true"] {
   transition:
@@ -175,7 +224,7 @@
 .settings-nav-button[aria-current="page"] {
   color: var(--md-on-selected);
   background: var(--md-selected);
-  box-shadow: inset 2px 0 var(--color-accent);
+  box-shadow: none;
   border-radius: calc(var(--radius-lg) + 2px);
   font-weight: 600;
 }
@@ -184,6 +233,14 @@
 .settings-navigation:has(.settings-nav-indicator[data-positioned="true"]) .settings-nav-button[aria-current="page"] {
   background: transparent;
   box-shadow: none;
+}
+
+.settings-nav-button[aria-current="page"] {
+  color: color-mix(in srgb, var(--item-color, var(--color-accent)) 42%, #1d1830);
+}
+
+[data-theme="dark"] .settings-nav-button[aria-current="page"] {
+  color: color-mix(in srgb, var(--item-color, var(--color-accent)) 72%, #ececef);
 }
 
 .settings-nav-button:disabled {

@@ -167,7 +167,7 @@ function SettingsPanel({
           </select>
           <DialogCloseButton disabled={saving} onClick={() => void requestClose()} />
         </header>
-        <nav ref={navigation} className="settings-navigation" aria-label={t("environment.settings")}>
+        <nav ref={navigation} className="settings-navigation" data-tint={NAV_ICONS[activeTab].tint} aria-label={t("environment.settings")}>
           <SelectionIndicator value={activeTab} selector='button[aria-current="page"]' className="settings-nav-indicator" />
           {GROUPS.map(group => {
             const labelId = `${titleId}-${group.pages[0]}`;

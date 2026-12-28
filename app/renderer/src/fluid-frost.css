@@ -48,7 +48,6 @@ html:root[data-labs-fluid-frost="true"] {
     .gh-scope-panel button, .gm-button, .gm-quiet, .gm-primary, .gc-actions button,
     .creation-target-options button, .md-select-options .md-menu-item
   ) { border-radius: var(--radius-full); }
-  & .settings-nav-indicator::before { left: 5px; }
 
   /* 可换行的分段控件在两行时仍保留矩形轮廓。 */
   & .settings-segments { border-radius: var(--md-radius-item); }
@@ -147,7 +146,7 @@ html:root[data-labs-fluid-frost="true"] {
       white-space: nowrap;
     }
   }
-  & :is(.pt-session-item.active, .sb-action[aria-current="page"], .mlin-launcher[data-active="true"], .settings-nav-indicator) {
+  & :is(.pt-session-item.active, .sb-action[aria-current="page"], .mlin-launcher[data-active="true"]) {
     background: var(--frost-selected);
     box-shadow: var(--frost-edge);
   }
