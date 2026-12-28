@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/FBxiaomo/Momentum/releases/latest"><img src="https://img.shields.io/github/v/release/FBxiaomo/Momentum?style=flat-square&amp;color=16a34a" alt="最新公开版本" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT 许可证" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-green?style=flat-square" alt="GPL-3.0-or-later 许可证" /></a>
 </p>
 
 Momentum 把项目文件、AI 会话、运行命令和交付结果放在一个桌面工作台里。可以打开现有代码库直接开始，也可以从新项目出发，用可交互原型确认界面后再实现。应用支持中文和英文，使用 [Pi Coding Agent](https://github.com/earendil-works/pi) 作为编程引擎。
@@ -76,4 +76,4 @@ Windows 源码开发可运行 `node scripts/prepare-windows-runtime.cjs --arch x
 | `npm test` | 运行 Vitest 测试 |
 | `npm run build:ci` | 构建并打包当前平台 |
 
-版本变化见[更新日志](CHANGELOG.md)。问题反馈和功能建议可提交到 [GitHub Issues](https://github.com/FBxiaomo/Momentum/issues)。项目使用 [MIT 许可证](LICENSE)。
+版本变化见[更新日志](CHANGELOG.md)。问题反馈和功能建议可提交到 [GitHub Issues](https://github.com/FBxiaomo/Momentum/issues)。项目使用 [GPL-3.0-or-later 许可证](LICENSE)。

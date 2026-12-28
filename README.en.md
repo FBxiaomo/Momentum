@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/FBxiaomo/Momentum/releases/latest"><img src="https://img.shields.io/github/v/release/FBxiaomo/Momentum?style=flat-square&amp;color=16a34a" alt="Latest public release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT license" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-green?style=flat-square" alt="GPL-3.0-or-later license" /></a>
 </p>
 
 Momentum brings project files, AI conversations, run commands, and deliverables into one desktop workspace. Open an existing codebase to get started, or create a project and try an interactive prototype before implementing it. The interface is available in English and Simplified Chinese. [Pi Coding Agent](https://github.com/earendil-works/pi)
@@ -76,4 +76,4 @@ For Windows development, run `node scripts/prepare-windows-runtime.cjs --arch x6
 | `npm test` | Run the Vitest suite |
 | `npm run build:ci` | Build and package for the current platform |
 
-See the [changelog](CHANGELOG.md) for version history. Report bugs and suggest features in [GitHub Issues](https://github.com/FBxiaomo/Momentum/issues). Momentum is licensed under the [MIT License](LICENSE).
+See the [changelog](CHANGELOG.md) for version history. Report bugs and suggest features in [GitHub Issues](https://github.com/FBxiaomo/Momentum/issues). Momentum is licensed under the [GPL-3.0-or-later License](LICENSE).

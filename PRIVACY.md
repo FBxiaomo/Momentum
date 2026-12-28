@@ -154,7 +154,7 @@ read-only and standard modes refuse to read well-known credential files at all.
 - Clear an API key to disable the corresponding ability (web search, vision) entirely.
 - Switch to read-only mode to keep the agent from writing, executing or reaching the network.
 - Delete `~/.momentum/` and `<project>/.momentum/` to remove all local application data.
-- Momentum is MIT-licensed — the network behaviour described here can be verified in the source.
+- Momentum is licensed under GPL-3.0-or-later — the network behaviour described here can be verified in the source.
 
 ### 7. Contact
 
@@ -292,7 +292,7 @@ Agent 能**读写你项目里的文件**、能**执行 shell 命令**——这�
 - 清空某个 Key 即彻底停用对应能力（联网搜索、视觉识图）。
 - 切到只读模式，Agent 就无法写文件、执行命令或联网。
 - 删除 `~/.momentum/` 与 `<项目>/.momentum/` 即清除全部本地应用数据。
-- 本项目以 MIT 开源——上面描述的联网行为都可以在源码里核对。
+- 本项目以 GPL-3.0-or-later（第 3 版或更高版本）协议开源——上面描述的联网行为都可以在源码里核对。
 
 ### 7. 联系方式
 

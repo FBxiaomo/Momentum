@@ -3,7 +3,7 @@
   "version": "1.6.1",
   "description": "AI 项目工作台 — 基于 Pi Agent Core 的智能编程助手，让不懂技术的人也能构建软件",
   "private": true,
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "repository": "https://github.com/FBxiaomo/Momentum",
   "main": "app/main/dist/main.cjs",
   "bin": {
