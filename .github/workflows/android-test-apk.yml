@@ -25,7 +25,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0"
           version=$(node -p "require('../package.json').version")
           code=$(( $(date +%s) / 60 ))
-          bash gradlew :app:testReleaseUnitTest :app:assembleRelease -PmobileVersionCode="$code" -Pkotlin.compiler.execution.strategy=in-process
+          bash gradlew :app:testDebugUnitTest :app:assembleRelease -PmobileVersionCode="$code" -Pkotlin.compiler.execution.strategy=in-process
           tools="$ANDROID_HOME/build-tools/36.0.0"
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           "$tools/zipalign" -c -P 16 4 "$apk"
