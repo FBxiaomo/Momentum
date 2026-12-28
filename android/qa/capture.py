@@ -1,6 +1,7 @@
 """Offline visual checks for the Momentum debug app on a disposable emulator."""
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -28,19 +29,19 @@ def bounds(node):
     return list(map(int, re.findall(r"-?\d+", node.get("bounds"))))
 
 
-def find(label):
+def find(label, package=PACKAGE):
     for _ in range(6):
         root = tree()
         for node in root.iter("node"):
-            if node.get("package") != PACKAGE:
+            if node.get("package") != package:
                 continue
             if label in (node.get("text"), node.get("content-desc"), node.get("class")) or label in node.get("text", "").splitlines():
                 return bounds(node)
     raise AssertionError(f"Missing {label}")
 
 
-def tap(label):
-    x, y, right, bottom = find(label)
+def tap(label, package=PACKAGE):
+    x, y, right, bottom = find(label, package)
     shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
 
 
@@ -55,10 +56,17 @@ def capture(name):
     data = adb("exec-out", "screencap", "-p")
     assert data.startswith(b"\x89PNG") and len(data) > 5000
     (OUT / (name + ".png")).write_bytes(data)
-    print("Captured", name, flush=True)
+    actual = struct.unpack(">II", data[16:24])
+    print("Captured", name, actual, flush=True)
+    if name != "failure":
+        assert actual == expected_size, (name, actual, expected_size, shell("wm", "size"))
 
 
-def start(size, density, mode):
+def start(width, density, mode):
+    global expected_size
+    # Portrait 9:19.5 reduces to 6:13. Check the raw PNG, not just wm settings.
+    expected_size = (width, width * 13 // 6)
+    size = "%dx%d" % expected_size
     shell("am", "force-stop", PACKAGE)
     shell("wm", "size", size)
     shell("wm", "density", density)
@@ -80,7 +88,7 @@ def open_chat():
 
 try:
     time.sleep(6)  # Let System UI finish booting before changing display metrics.
-    start("1080x2400", 440, "no")
+    start(1080, 440, "no")
     capture("01-home")
     tap("Mlin")
     find("打开示例对话")
@@ -170,7 +178,7 @@ try:
     tap("回到最新消息")
     find("离线演示 · 消息仅保留在本机内存")
     capture("08-latest")
-    start("720x1520", 320, "yes")
+    start(720, 320, "yes")
     open_chat()
     capture("09-dark-compact")
     message = find("帮我梳理一下手机聊天页的改进方案。")
@@ -183,6 +191,22 @@ try:
     shell("input", "text", "Momentum")
     find("会话权限，标准")
     capture("10-dark-composer")
+    start("1080x2400", 440, "no")
+    shell("pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
+    tap("我的")
+    tap("演示任务动态")
+    shell("input", "keyevent", "HOME")
+    shell("cmd", "statusbar", "expand-notifications")
+    find("示例任务进行中", "com.android.systemui")
+    capture("11-task-running")
+    tap("Momentum · 任务动态演示", "com.android.systemui")
+    find("返回")
+    find("Momentum")
+    # Wait for the offline demo to finish. The same notification must lose its ongoing state.
+    time.sleep(25)
+    shell("cmd", "statusbar", "expand-notifications")
+    find("示例任务已完成", "com.android.systemui")
+    capture("12-task-completed")
 except Exception:
     capture("failure")
     (OUT / "failure.xml").write_bytes(ET.tostring(tree(), encoding="utf-8"))

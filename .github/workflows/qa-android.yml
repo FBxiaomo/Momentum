@@ -13,6 +13,10 @@ jobs:
   screenshots:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -25,7 +29,7 @@ jobs:
       - name: Prepare Android SDK
         run: |
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          "$sdk/sdkmanager" --install "platforms;android-35" "build-tools;36.0.0" "platform-tools" emulator "system-images;android-35;google_apis;x86_64"
+          "$sdk/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools" emulator "system-images;android-${{ matrix.api }};google_apis;x86_64"
           echo "$sdk" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
@@ -42,8 +46,12 @@ jobs:
           export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd --name momentum --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/momentum.avd"
+          echo no | avdmanager create avd --name momentum --package "system-images;android-${{ matrix.api }};google_apis;x86_64" --path "$ANDROID_AVD_HOME/momentum.avd"
           test -s "$ANDROID_AVD_HOME/momentum.ini"
+          # Match the physical panel to the 19.5:9 portrait test profiles.
+          config="$ANDROID_AVD_HOME/momentum.avd/config.ini"
+          sed -i -E '/^(hw\.lcd\.(width|height|density)|skin\.(name|path|dynamic))[[:space:]]*=/d' "$config"
+          printf '%s\n' 'hw.lcd.width=1080' 'hw.lcd.height=2340' 'hw.lcd.density=440' 'skin.dynamic=yes' 'skin.name=1080x2340' 'skin.path=1080x2340' >> "$config"
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx momentum
           adb start-server
           "$ANDROID_HOME/emulator/emulator" -avd momentum -port 5554 -accel on -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 > "$RUNNER_TEMP/emulator.log" 2>&1 </dev/null &
@@ -67,7 +75,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: momentum-android-ui
+          name: momentum-android-ui-api-${{ matrix.api }}
           path: ${{ runner.temp }}/screens
           retention-days: 7
           if-no-files-found: warn
