@@ -1,3 +1,4 @@
+import { bootDiagnostics, closeDiagnostics, record, saveDiagnostics } from "./services/diagnostics";
 import os from "node:os";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { powerMonitor } from "electron";
@@ -230,7 +231,16 @@ let sharedServices: {
  * 不自动恢复：崩溃应当被看见，自动重载会把它藏起来（且会与持续崩溃形成重启循环）。
  */
 function watchRendererGone(window: BrowserWindow): void {
+  window.on("unresponsive", () => record("renderer.hung", undefined, window.id));
+  window.on("responsive", () => record("renderer.recovered", undefined, window.id));
+  window.webContents.on("before-input-event", (event, key) => {
+    if (key.type === "keyDown" && !key.isAutoRepeat && (key.control || key.meta) && key.shift && key.key.toLowerCase() === "f12") {
+      event.preventDefault();
+      void saveDiagnostics().catch(() => dialog.showErrorBox("Momentum", t("about.logFailed")));
+    }
+  });
   window.webContents.on("render-process-gone", (_event, details) => {
+    record(details.reason === "oom" ? "renderer.oom" : "renderer.gone", undefined, details.exitCode);
     console.error(`[renderer] 渲染进程退出: reason=${details.reason} exitCode=${details.exitCode}`);
   });
 }
@@ -546,6 +556,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
 }
 
 app.whenReady().then(async () => {
+  bootDiagnostics(EM_HOME);
   // Windows 的桌面通知需要进程带 Application User Model ID，且要与开始菜单快捷方式的 AUMID
   // 一致（electron-builder 的 appId 写的就是 com.momentum.app）。开发态没有安装快捷方式，
   // 用可执行文件路径兜底，否则系统 toast 不会显示。
@@ -706,6 +717,7 @@ app.whenReady().then(async () => {
           label: "Momentum",
           submenu: [
             { role: "about" as const },
+            { label: t("about.getLogs"), click: () => { void saveDiagnostics().catch(() => dialog.showErrorBox("Momentum", t("about.logFailed"))); } },
             { type: "separator" as const },
             { role: "quit" as const },
           ],
@@ -777,6 +789,7 @@ async function runQuitCleanup(): Promise<void> {
     sharedServices.remoteTerminalService.close();
     await shutdown;
   });
+  const logsCleanup = step("diagnostics", closeDiagnostics);
   const draftCleanup = step("草稿", () => composerDrafts.flush());
   const assetCleanup = step("资产预览服务", () => closeAssetPreviews());
   const mobileCleanup = step("手机网页静态服务", () => stopMobileWebService());
@@ -796,7 +809,7 @@ async function runQuitCleanup(): Promise<void> {
   // 子进程还活着时清不安全），又必须排在 MCP 关闭之前（MCP 关闭可能等远端超时，排它后面会被
   // 3s 的清场总预算截断，那就等于没修）。
   await step("沙盒监控", () => releaseSandbox());
-  await Promise.all([mcpCleanup, windowsCleanup, sessionCleanup, assetCleanup, mobileCleanup, wechatCleanup, draftCleanup]);
+  await Promise.all([logsCleanup, mcpCleanup, windowsCleanup, sessionCleanup, assetCleanup, mobileCleanup, wechatCleanup, draftCleanup]);
 }
 
 app.on("before-quit", (event) => {
@@ -856,6 +869,7 @@ const reportGlobalErr = (kind: "uncaughtException" | "unhandledRejection", detai
   const now = Date.now();
   if (now - lastGlobalErr.at < 1000 && key === lastGlobalErr.key) return;
   lastGlobalErr = { at: now, key };
+  record(kind, undefined, undefined, detail instanceof Error ? detail.stack : undefined);
   logGlobalError(kind, detail);
 };
 process.on("uncaughtException", (err) => reportGlobalErr("uncaughtException", err));

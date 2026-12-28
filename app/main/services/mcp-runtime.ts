@@ -1,3 +1,4 @@
+import { record as diagnostic } from "./diagnostic-log";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, InlineExtension, LoadedMcpConfig, McpHostController, McpHostStatus, McpServerEntry, ToolDefinition, ToolInfo } from "@earendil-works/pi-coding-agent";
@@ -358,10 +359,11 @@ async function serverAction(name: string, projectPath: string | undefined, actio
         const definition = current && getMcpServerConfig(name, { projectPath, scope: current.scope });
         if (!current?.enabled || current.pendingApproval || !definition || definitionFingerprint(definition) !== definitionFingerprint(cfg)) throw new Error("MCP 定义或审批已变化");
       });
+    diagnostic(result.ok ? "mcp.connect" : "mcp.failed");
     // A closed diagnostic connection is a passed test, not a live session connection.
     probeStatuses.set(scopeKey(projectPath, name), { name, state: result.ok ? "idle" : result.state === "needs-auth" ? "needs-auth" : "failed", toolCount: result.toolCount, error: result.error });
     return result;
-  } catch (error) { return { ok: false, error: redact((error as Error).message) }; }
+  } catch (error) { diagnostic("mcp.failed"); return { ok: false, error: redact((error as Error).message) }; }
 }
 export const retryMcpServer = (name: string, projectPath?: string) => serverAction(name, projectPath, "reconnect");
 export function loginMcpServer(name: string, projectPath?: string): Promise<{ ok: boolean; error?: string }> {

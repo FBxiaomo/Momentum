@@ -5,7 +5,7 @@ const directory = "dist-electron";
 const tag = process.env.GITHUB_REF_NAME;
 const repository = process.env.GITHUB_REPOSITORY;
 const notes = process.env.CHANGELOG_NOTES;
-if (!/^v\d+\.\d+\.\d+$/.test(tag ?? "") || !repository || !notes) {
+if (!/^v\d+\.\d+\.\d+(?:-rc\.[1-9]\d*)?$/.test(tag ?? "") || !repository || !notes) {
   throw new Error("Missing release tag, repository, or changelog");
 }
 
@@ -53,7 +53,8 @@ const guide = [
 ];
 
 for (const arch of ["x64", "arm64"]) requireAsset(`Momentum-Lite-component-windows-${arch}.zip`);
-for (const manifest of ["latest.yml", "latest-linux.yml", "latest-mac.yml"]) {
+const channel = tag.includes("-rc.") ? "rc" : "latest";
+for (const manifest of [channel + ".yml", channel + "-linux.yml", channel + "-mac.yml"]) {
   requireAsset(manifest);
   const yaml = fs.readFileSync(path.join(directory, manifest), "utf8");
   const version = yaml.match(/^version:\s*(\S+)/m)?.[1];

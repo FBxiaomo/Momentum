@@ -25,6 +25,10 @@ export class UpdateController {
     return { offer: this.offer, visible: this.owner === owner && this.offer !== null };
   }
 
+  get checking(): boolean {
+    return !!this.pending;
+  }
+
   get busy(): boolean {
     return this.offer?.status === "downloading";
   }

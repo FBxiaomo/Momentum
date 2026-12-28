@@ -15,6 +15,9 @@ const labels = {
   skip: ["Skip this version", "跳过此版本"],
   showFile: ["Show downloaded file", "查看已下载文件"],
   check: ["Check for updates", "检查更新"],
+  getLogs: ["Get logs", "获取日志"],
+  saveLogs: ["Save diagnostic bundle", "保存诊断包"],
+  saved: ["Diagnostic bundle saved", "诊断包已保存"],
   settings: ["Settings", "环境设置", "设置"],
   about: ["About & updates", "关于与更新", "关于"],
   current: ["You’re up to date", "当前已是最新版本"],
@@ -24,7 +27,10 @@ const labels = {
 };
 
 async function runElectron(phase, reportDir) {
-  const { app, BrowserWindow } = require("electron");
+  const { app, BrowserWindow, dialog } = require("electron");
+  if (phase === "disabled") dialog.showSaveDialog = async () => ({
+    canceled: false, filePath: path.join(process.env.MOMENTUM_HOME, "diagnostics.zip"),
+  });
   app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1");
   app.commandLine.appendSwitch("no-proxy-server");
   app.disableHardwareAcceleration();
@@ -131,6 +137,18 @@ async function runElectron(phase, reportDir) {
     await settings();
     await press("check");
     await until(phase === "disabled" ? "development status" : "latest-version status", () => hasText(phase === "disabled" ? "disabled" : "current"));
+    if (phase === "disabled") {
+      assert.equal(await js("window.electronAPI.app.support.updatePreferences().then(p=>p.channel)"), version.includes("-rc.") ? "rc" : "stable");
+      assert.equal(await js("window.electronAPI.app.support.updatePreferences({source:'proxy'}).then(p=>p.source)"), "proxy");
+      assert.equal(await js("window.electronAPI.app.support.updatePreferences({channel:'rc'}).then(p=>p.channel)"), "rc");
+      await press("getLogs");
+      await press("saveLogs");
+      await until("saved local diagnostic archive", () => hasText("saved"));
+      const zip = await require("jszip").loadAsync(fs.readFileSync(path.join(process.env.MOMENTUM_HOME, "diagnostics.zip")), { checkCRC32: true });
+      assert.match(await zip.file("REPORT.md").async("string"), /startup/);
+      assert.equal(JSON.parse(await zip.file("environment.json").async("string")).update.source, "proxy");
+      return;
+    }
     if (phase === "manual-status") {
       await press("check");
       await until("manual network error", () => hasText("failed"));

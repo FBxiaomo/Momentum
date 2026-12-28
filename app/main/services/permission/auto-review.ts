@@ -1,3 +1,4 @@
+import { record as diagnostic, traceFor } from "../diagnostic-log";
 /** 自动审查在宿主执行前独立判断敏感操作。硬性禁区由权限服务直接拒绝。 */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -233,6 +234,7 @@ export class AutoReviewService {
         const previous = turn.toolReviews.get(toolCallId);
         turn.toolReviews.set(toolCallId, { reviewMs: (previous?.reviewMs ?? 0) + ms, errorCode: decision.errorCode });
       }
+      diagnostic(decision.allow ? "permission.allow" : "permission.deny", traceFor(request.sessionId)?.trace, Math.round(ms));
       writeMetric("review_metrics", { ...ids, sessionId: ids.sessionId ?? opaqueId(request.sessionId), reviewId, shared, outcome, ms,
         errorCode: decision.errorCode });
       return decision;

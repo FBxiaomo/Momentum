@@ -67,7 +67,10 @@ function mainOptions(overrides = {}) {
     // 提示词含大量中文：默认 ASCII 转义会膨胀约 110KB。Node 原生读取 UTF-8，
     // 保留中文原字节即可降到 1MiB 提示线内，也保留未压缩产物的可读堆栈。
     charset: "utf8",
-    define: { __MOMENTUM_LITE__: String(process.env.MOMENTUM_EDITION === "lite") },
+    define: { __MOMENTUM_COMMIT__: JSON.stringify(process.env.GITHUB_SHA || (() => {
+      try { return require("node:child_process").execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim(); }
+      catch { return "unknown"; }
+    })()), __MOMENTUM_LITE__: String(process.env.MOMENTUM_EDITION === "lite") },
     outfile: path.join(ROOT, "app/main/dist/main.cjs"),
     external: EXTERNALS,
     ...overrides,
@@ -89,6 +92,14 @@ function chatDiagramWorkerOptions(overrides = {}) {
   return mainOptions({
     entryPoints: [path.join(ROOT, "app/main/services/chat-diagram-worker.ts")],
     outfile: path.join(ROOT, "app/main/dist/chat-diagram-worker.cjs"),
+    ...overrides,
+  });
+}
+
+function diagnosticWorkerOptions(overrides = {}) {
+  return mainOptions({
+    entryPoints: [path.join(ROOT, "app/main/services/diagnostic-worker.ts")],
+    outfile: path.join(ROOT, "app/main/dist/diagnostic-worker.cjs"),
     ...overrides,
   });
 }
@@ -126,7 +137,7 @@ function windowsMxcWorkerOptions(overrides = {}) {
     outfile: path.join(ROOT, "app/main/dist/windows-mxc-worker.cjs"), ...overrides,
   });
 }
-module.exports = { EXTERNALS, mainOptions, preloadOptions, windowsSandboxWorkerOptions, windowsMxcWorkerOptions, memoryWorkerOptions, memoryProbeWorkerOptions, chatDiagramWorkerOptions, reportBundle };
+module.exports = { EXTERNALS, mainOptions, preloadOptions, windowsSandboxWorkerOptions, windowsMxcWorkerOptions, memoryWorkerOptions, memoryProbeWorkerOptions, diagnosticWorkerOptions, chatDiagramWorkerOptions, reportBundle };
 
 /**
  * esbuild 会给 **≥ 1 MiB** 的产物加 ⚠️。出处：esbuild `internal/logger/logger.go`
@@ -214,6 +225,7 @@ if (require.main === module) {
       esbuild.build(mainOptions({ logLevel: "info", metafile: true })),
       esbuild.build(windowsMxcWorkerOptions({ logLevel: "info" })),
       esbuild.build(windowsSandboxWorkerOptions({ logLevel: "info", metafile: true })),
+      esbuild.build(diagnosticWorkerOptions({ logLevel: "info", metafile: true })),
       esbuild.build(memoryProbeWorkerOptions({ logLevel: "info", metafile: true })),
       esbuild.build(memoryWorkerOptions({ logLevel: "info", metafile: true })),
       ...(process.env.MOMENTUM_EDITION === "lite" ? [] : [esbuild.build(chatDiagramWorkerOptions({ logLevel: "info", metafile: true }))]),

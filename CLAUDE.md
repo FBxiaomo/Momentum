@@ -116,6 +116,13 @@
 
 在 Momentum 仓库中，“执行 release”“发布 Momentum”或 `/release [版本号]` 表示运行本流程，并授权提交、创建版本标签和推送到项目的 `origin`。用户限定为审查、预演或编写规范时，以该限定为准。默认发布分支为 `main`，用户明确指定时使用指定分支。执行前核对当前分支及 `origin` 是否指向 `FBxiaomo/Momentum`。分支不符或存在无法确定归属的待推送提交时，查清范围后再发版。
 
+### 渠道与编号
+
+- “发布内测”“再发一个内测”“发布内测 X.Y.Z”授权按同一 SOP 提交、创建附注标签并推送，使用 vX.Y.Z-rc.N。下文正式版本格式、提交、日志标题与推送示例中的版本均替换为完整 RC 版本，质量、隐私、三平台附件及应用内自动下载验收保持一致。
+- “发版”“发布正式版”默认正式渠道。已在 RC 周期时移除 -rc.N，只要目标未被正式发布就沿用该目标。正式版标为 Latest。RC 必须为公开 Pre-release 且不能成为 Latest。用 gh release view 检查 isPrerelease，同时核对 releases/latest。
+- 开始新一轮内部开发时准备 X.Y.Z-rc.1。功能升次版本，修复升补丁，不兼容变更升主版本。沿用未结束的 RC 目标，显式指定优先。运行 node scripts/release-version.cjs rc minor 或 node scripts/release-version.cjs stable minor 推算版本，第二参数可为 patch、minor、major 或目标 X.Y.Z。脚本只读本地和远端标签，不改文件。已有 RC 取最大编号加一，已准备未发布的下一个编号直接沿用。失败重跑同一标签不新增 RC。
+- “准备下个开发版本”只同步本地 package.json 与 package-lock.json，不提交、打标签或发布。不要按每次提交递增版本。RC 日志记录相对上一轮测试的变化，正式日志汇总上次正式版以来的最终变化，不漏掉已写入 RC 日志的事项。
+
 ### 1. 工作区整理与隐私审查
 
 - 运行 `git status --short --branch --untracked-files=all`，分别核对已暂存、未暂存和未跟踪文件。检查上一次正式标签后的产品变更和本次待推送提交，保留用户已有的无关修改和暂存内容。

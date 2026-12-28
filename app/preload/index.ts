@@ -22,6 +22,8 @@ const initialPerfTotalMemRaw = Number(readArgValue("--momentum-total-mem-mib="))
 const initialPerfTotalMemMiB = Number.isFinite(initialPerfTotalMemRaw) && initialPerfTotalMemRaw > 0 ? initialPerfTotalMemRaw : 8192;
 const initialPerformanceProfile: PerformanceProfile = buildPerformanceProfileForMode(initialPerfMode, initialPerfTotalMemMiB);
 
+const receivedText = new Set<string>();
+if (typeof window !== "undefined") window.addEventListener("hashchange", () => ipcRenderer.send("app:diagnostic-fault", "navigation"));
 const decoder = desktopCodec();
 const streamMetrics = createStreamMetrics();
 let streamSample: ReturnType<typeof streamMetrics.take> | undefined;
@@ -30,6 +32,15 @@ ipcRenderer.on("agent:stream", (_event, packet: DesktopFrame) => {
   streamMetrics.record(packet);
   const event = decoder.decode(packet);
   if (!event) return;
+  if (event.type === "turn_start") receivedText.delete(event.sessionId);
+  if (event.partial && !receivedText.has(event.sessionId) && event.blocks?.some(b => b.type === "text")) {
+    if (receivedText.size >= 128) receivedText.clear();
+    receivedText.add(event.sessionId);
+    ipcRenderer.send("app:diagnostic-fault", "stream.received", event.sessionId);
+    const sessionId = event.sessionId;
+    if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(() =>
+      ipcRenderer.send("app:diagnostic-fault", "stream.frame", sessionId));
+  }
   for (const listener of streamListeners) {
     try { listener(event); } catch (error) { console.error("[stream]", error); }
   }
@@ -539,6 +550,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
   app: {
     getVersion: () => ipcRenderer.invoke("app:get-version") as Promise<string>,
+    support: {
+      updatePreferences: patch => ipcRenderer.invoke("app:update-preferences", patch),
+      diagnostics: action => ipcRenderer.invoke("app:diagnostics", action),
+      exportLogs: (hours, note) => ipcRenderer.invoke("app:export-logs", hours, note),
+      revealLogs: () => ipcRenderer.invoke("app:reveal-logs"),
+      reportFault: (kind, stack) => ipcRenderer.send("app:diagnostic-fault", kind, stack?.slice(0, 2048)),
+    } satisfies import("../shared/app-update").SupportApi,
     checkUpdate: () => ipcRenderer.invoke("app:check-update") as Promise<UpdateCheckResult>,
     getUpdateState: () => ipcRenderer.invoke("app:get-update-state") as Promise<UpdateSnapshot>,
     updateAction: (version: string, action: UpdateAction) => ipcRenderer.invoke("app:update-action", version, action) as Promise<boolean>,

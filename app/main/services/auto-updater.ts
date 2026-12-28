@@ -4,9 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { app, BrowserWindow, ipcMain, session, shell } from "electron";
+import { registerDiagnostics, record } from "./diagnostics";
 import { valid } from "semver";
 import { IS_LITE, PRODUCT_NAME } from "../../shared/edition";
-import type { UpdateAction, UpdateProgress } from "../../shared/app-update";
+import type { UpdateAction, UpdateProgress, UpdatePreferences } from "../../shared/app-update";
 import {
   fetchGitHubRelease, isReleaseAssetCdn,
   releaseAsset, RELEASES_API, selectDownload,
@@ -68,31 +69,49 @@ async function fileChecksum(file: string): Promise<string> {
   return hash.digest("hex");
 }
 
+class TransportError extends Error {}
+
+export function downloadSources(url: string, source: UpdatePreferences["source"]): string[] {
+  const proxy = "https://gh-proxy.com/" + url;
+  return source === "auto" ? [url, proxy] : [source === "proxy" ? proxy : url];
+}
+
 export async function downloadAsset(
   fetch: UpdateFetch, url: string, size: number, checksum: string, progress: (value: UpdateProgress) => void,
   file: fs.promises.FileHandle,
 ): Promise<void> {
+  const stall = new AbortController();
+  const timeout = setTimeout(() => stall.abort(), 15_000);
   const response = await fetch(url, {
-    signal: AbortSignal.timeout(30 * 60_000),
+    signal: AbortSignal.any([stall.signal, AbortSignal.timeout(30 * 60_000)]),
     redirect: "follow",
     credentials: "omit",
-  });
-  if (!response.ok || !response.body) throw new Error("Update download failed");
+  }).catch(() => { throw new TransportError(); }).finally(() => clearTimeout(timeout));
+  if (!response.ok || !response.body) {
+    void response.body?.cancel().catch(() => {});
+    throw new TransportError();
+  }
+  const idle = setTimeout(() => stall.abort(), 30_000);
+  let lastProgress = -Infinity;
   const reader = response.body.getReader();
   const started = performance.now();
   const hash = createHash("sha256");
   let received = 0;
   try {
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await reader.read().catch(() => { throw new TransportError(); });
+      idle.refresh();
       if (done) break;
       received += value.byteLength;
       if (received > size) throw new Error("Update asset exceeds expected size");
       hash.update(value);
       await file.writeFile(value);
+      if (performance.now() - lastProgress < 250 && received < size) continue;
+      lastProgress = performance.now();
       progress({ percent: Math.floor(received / size * 100), bytesPerSecond: received * 1000 / Math.max(1, performance.now() - started) });
     }
   } finally {
+    clearTimeout(idle);
     void reader.cancel().catch(() => {});
   }
   if (received !== size || hash.digest("hex") !== checksum) throw new Error("Update asset checksum mismatch");
@@ -141,11 +160,27 @@ async function saveReleaseDownload(
   }
 }
 
+let preferences: UpdatePreferences;
+export function readPreferences(file: string, version: string): UpdatePreferences {
+  const defaults: UpdatePreferences = {
+    channel: /-rc\.\d+$/.test(version) || process.env.MOMENTUM_UPDATE_PRERELEASE === "1" ? "rc" : "stable",
+    source: "auto",
+  };
+  try {
+    const p = JSON.parse(fs.readFileSync(file, "utf8"));
+    return validatePreferences(p);
+  } catch { return defaults; }
+}
+
+function validatePreferences(p: UpdatePreferences): UpdatePreferences {
+  if (!["stable", "rc"].includes(p.channel) || !["auto", "github", "proxy"].includes(p.source)) throw new Error("Invalid update settings");
+  return { channel: p.channel, source: p.source };
+}
+
 function createUpdater(mockOrigin: string | undefined): UpdateController {
   const updateSession = session.fromPartition(partition, { cache: false });
   const currentVersion = app.getVersion();
   const apiUrl = mockOrigin ? `${mockOrigin}${new URL(RELEASES_API).pathname}${new URL(RELEASES_API).search}` : RELEASES_API;
-  const allowPrerelease = process.env.MOMENTUM_UPDATE_PRERELEASE === "1";
   const fetch: UpdateFetch = (url, options) => updateSession.fetch(url, options);
   let allowedAsset: string | undefined;
   let remainingAssetRequests = 0;
@@ -164,7 +199,12 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
     currentVersion,
     lookup: async () => {
       if (!mockOrigin) await configureUpdateProxy(updateSession);
-      return fetchGitHubRelease(fetch, apiUrl, currentVersion, allowPrerelease);
+      record(preferences.channel === "rc" ? "check.rc" : "check.stable");
+      try {
+        const release = await fetchGitHubRelease(fetch, apiUrl, currentVersion, preferences.channel === "rc" ? "rc" : false);
+        record(release ? "update.found" : "update.current");
+        return release;
+      } catch (error) { record("check.failed"); throw error; }
     },
     autoOwner: () => {
       const focused = BrowserWindow.getFocusedWindow()?.webContents.id;
@@ -186,12 +226,23 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
       const official = new URL(releaseAsset(release.tag, asset.name));
       const url = mockOrigin ? mockOrigin + official.pathname : official.href;
       const directory = mockOrigin ? path.join(app.getPath("userData"), "update-mock-downloads") : app.getPath("downloads");
-      allowedAsset = url;
-      remainingAssetRequests = 12;
-      try {
-        downloadedFile = await saveReleaseDownload(fetch, release, asset, url, progress, directory);
-      } finally {
-        allowedAsset = undefined;
+      const sources = downloadSources(url, mockOrigin ? "github" : preferences.source);
+      for (const target of sources) {
+        allowedAsset = target;
+        remainingAssetRequests = 12;
+        const source = target === url ? "github" : "proxy";
+        record(source === "github" ? "download.github" : "download.proxy");
+        progress({ source, percent: 0, bytesPerSecond: 0 });
+        try {
+          downloadedFile = await saveReleaseDownload(fetch, release, asset, target, p => progress({ ...p, source }), directory);
+          record("download.verified");
+          return;
+        } catch (error) {
+          record(error instanceof TransportError ? "transport.failed" : "download.failed");
+          if (!(error instanceof TransportError) || target === sources.at(-1)) throw error;
+        } finally {
+          allowedAsset = undefined;
+        }
       }
     },
     showFile: () => {
@@ -223,6 +274,13 @@ export function registerUpdateWindow(window: BrowserWindow, entryUrls: string[])
 
 export function startAutoUpdater(window: BrowserWindow): void {
   const mockOrigin = mockUpdateOrigin(app.isPackaged, process.env.MOMENTUM_UPDATE_MOCK_URL);
+  const file = skipFile(!!mockOrigin).replace("skips.json", "preferences.json");
+  preferences = readPreferences(file, app.getVersion());
+  // Preserve the original install channel when an RC is promoted to stable.
+  if ((app.isPackaged || mockOrigin) && !fs.existsSync(file)) {
+    try { fs.writeFileSync(file, JSON.stringify(preferences), { flag: "wx", mode: 0o600 }); }
+    catch { /* Read-only profiles can still check using in-memory defaults. */ }
+  }
   controller = createUpdater(mockOrigin);
   let manualRequested = false;
   if (app.isPackaged || mockOrigin) {
@@ -231,8 +289,22 @@ export function startAutoUpdater(window: BrowserWindow): void {
     });
   }
 
-  const owned = (event: Electron.IpcMainInvokeEvent) => !!event.senderFrame
+  const owned = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => !!event.senderFrame
     && event.senderFrame === event.sender.mainFrame && canUseUpdater(event.sender.id, event.senderFrame.url);
+  registerDiagnostics(owned, () => preferences);
+  ipcMain.handle("app:update-preferences", (event, patch?: Partial<UpdatePreferences>) => {
+    if (!owned(event)) throw new Error("Invalid window");
+    if (!patch) return preferences;
+    if (controller.busy || controller.checking) throw new Error("Update in progress");
+    const next = validatePreferences({ ...preferences, ...patch });
+    const temp = file + ".tmp";
+    fs.writeFileSync(temp, JSON.stringify(next), { mode: 0o600 });
+    fs.renameSync(temp, file);
+    const changed = preferences.channel !== next.channel;
+    preferences = next;
+    if (changed) controller.reset();
+    return preferences;
+  });
   ipcMain.handle("app:get-version", () => app.getVersion());
   ipcMain.handle("app:check-update", event => {
     if (!owned(event)) return "disabled";

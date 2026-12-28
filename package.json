@@ -1,6 +1,6 @@
 {
   "name": "momentum",
-  "version": "1.6.1",
+  "version": "1.7.0-rc.1",
   "description": "AI 项目工作台 — 基于 Pi Agent Core 的智能编程助手，让不懂技术的人也能构建软件",
   "private": true,
   "license": "GPL-3.0-or-later",
@@ -144,6 +144,7 @@
       "app/main/dist/windows-sandbox-worker.cjs",
       "app/main/dist/windows-mxc-worker.cjs",
       "app/main/dist/memory-worker.cjs",
+      "app/main/dist/diagnostic-worker.cjs",
       "app/main/dist/chat-diagram-worker.cjs",
       "node_modules/@anthropic-ai/sandbox-runtime/vendor/**",
       "node_modules/@earendil-works/pi-tui/native/**",

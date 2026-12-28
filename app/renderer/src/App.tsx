@@ -6,6 +6,10 @@ import { uiText, useUiLocale } from "./lib/i18n";
 import { useState, useEffect, lazy, Suspense } from "react";
 import { HashRouter, Routes, Route } from "react-router-dom";
 import { ProjectPage } from "./pages/ProjectPage";
+if (typeof window !== "undefined") {
+  window.addEventListener("error", e => window.electronAPI?.app?.support?.reportFault("error", e.error instanceof Error ? e.error.stack : undefined));
+  window.addEventListener("unhandledrejection", e => window.electronAPI?.app?.support?.reportFault("rejection", e.reason instanceof Error ? e.reason.stack : undefined));
+}
 const MlinTaskPage = lazy(() => import("./pages/MlinTaskPage").then((mod) => ({ default: mod.MlinTaskPage })));
 const MlinWindowPage = lazy(() => import("./pages/MlinWindowPage").then((mod) => ({ default: mod.MlinWindowPage })));
 const OnboardingPage = lazy(() => import("./pages/OnboardingPage").then((mod) => ({ default: mod.OnboardingPage })));

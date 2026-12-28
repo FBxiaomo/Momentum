@@ -1,3 +1,4 @@
+import { record, traceFor } from "./diagnostic-log";
 import { shrinkRequestImages } from "./image-request";
 import { net } from "electron";
 import { channel } from "node:diagnostics_channel";
@@ -318,6 +319,7 @@ export class RequestRecovery {
     let firstTokenMs: number | null = null;
     let generationMs: number | null = null;
     let retryCount = 0;
+    const diagnosticTrace = traceFor(options.sessionId || metrics?.sessionId || "")?.trace;
     let responseStatus = 0;
     let lastGatewayStatus: number | undefined;
     const signal = AbortSignal.any([options.signal, scope?.signal].filter((s): s is AbortSignal => !!s));
@@ -397,6 +399,7 @@ export class RequestRecovery {
               scope?.onRetry?.();
               if (!visible && retry !== imageRetryAttempt) noticeTimer = setTimeout(() => waiting(0), Math.max(0, waitingSince + 2000 - Date.now()));
             }
+            record(retry ? "request.retry" : "request.start", diagnosticTrace, retry);
             scope?.beforeDispatch?.();
             signal.throwIfAborted();
             retryCount = retry;
@@ -411,6 +414,13 @@ export class RequestRecovery {
             const { output, status, delay, timeoutStage } = physical;
             const result = recoveringReply && startedAt !== undefined
               ? { ...physical.result, timestamp: startedAt } : physical.result;
+            record("request.response", diagnosticTrace, status);
+            if (physical.connectMs != null) record("request.connectMs", diagnosticTrace, Math.round(physical.connectMs));
+            if (physical.headersMs != null) record("request.headersMs", diagnosticTrace, Math.round(physical.headersMs));
+            if (queueMs) record("request.queueMs", diagnosticTrace, Math.round(queueMs));
+            if (result.usage?.input) record("request.inputTokens", diagnosticTrace, result.usage.input);
+            if (physical.firstTokenMs != null) record("request.firstTokenMs", diagnosticTrace, Math.round(physical.firstTokenMs));
+            if (result.usage?.output) record("request.outputTokens", diagnosticTrace, result.usage.output);
             const empty = reply && isEmptyReply(result);
             if (metrics) {
               responseStatus = status;
@@ -546,6 +556,7 @@ export class RequestRecovery {
       } finally { finish(false); }
     };
     void run().catch(error => failure(model, String(error))).then(message => {
+      if (message.stopReason === "error") record("request.failed", diagnosticTrace);
       if (metrics) try {
         for (const block of message.content) {
           if (block.type === "toolCall") metrics.toolRequests.set(block.id, requestId);

@@ -796,6 +796,7 @@ interface ElectronAPI {
   };
   app: {
     getVersion: () => Promise<string>;
+    support: import("../shared/app-update").SupportApi;
     checkUpdate: () => Promise<import("../shared/app-update").UpdateCheckResult>;
     getUpdateState: () => Promise<import("../shared/app-update").UpdateSnapshot>;
     updateAction: (version: string, action: import("../shared/app-update").UpdateAction) => Promise<boolean>;

@@ -4,6 +4,7 @@
  * 消除 agent-service.ts 和 builtin-mcp.ts 中的重复定义。
  */
 
+import { observeEvent, record } from "./diagnostic-log";
 import { BrowserWindow, type WebContents } from "electron";
 import { desktopAudience } from "./session-visibility";
 import { desktopCodec, type DesktopFrame } from "../../shared/desktop-stream";
@@ -22,6 +23,7 @@ export function broadcast(channel: string, data: unknown): void {
 /** 需要将广播事件序号写入快照缓冲的调用点使用此入口。 */
 export function broadcastEvent(channel: string, data: unknown, desktopData = data): AppEvent {
   // 主进程事件先进入统一总线。Electron 窗口和后续手机终端都消费同一份权威事件。
+  observeEvent(channel, data);
   const event = appEventBus.publish(channel, data);
   broadcastDesktop(channel, desktopData);
   return event;
@@ -62,6 +64,7 @@ export function broadcastDesktop(channel: string, data: unknown, audience?: (win
 function reportDeadFrame(webContentsId: number, channel: string, error: unknown): void {
   if (reportedDeadFrames.has(webContentsId)) return;
   reportedDeadFrames.add(webContentsId);
+  record("stream.failed", undefined, webContentsId);
   const reason = error instanceof Error ? error.message : String(error);
   console.error(`[broadcast] 该窗口的渲染帧已不可用，后续事件将跳过它（同类错误不再重复打印）: ${channel} — ${reason}`);
 }

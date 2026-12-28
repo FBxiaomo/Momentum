@@ -67,6 +67,7 @@ function UpdateDialog({ offer }: { offer: UpdateOffer }): JSX.Element {
             <div>
               <div className="flex justify-between gap-3 mb-2 tabular-nums">
                 <span>{t("about.downloading", { version: release.version, percent })}</span>
+                {progress?.source && <span>{progress.source === "proxy" ? "GH-Proxy" : "GitHub"}</span>}
                 <span>{new Intl.NumberFormat(i18n.resolvedLanguage, { maximumFractionDigits: 1 }).format(speed)} MB/s</span>
               </div>
               <div role="progressbar" aria-label={t("about.updateProgress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
@@ -76,7 +77,7 @@ function UpdateDialog({ offer }: { offer: UpdateOffer }): JSX.Element {
             </div>
           )}
           {ready && <p role="status">{t("about.updateReady")}</p>}
-          {status === "error" && <p role="status">{t("about.downloadFailed")}</p>}
+          {status === "error" && <p role="status">{t("about.downloadFailed")} <a className="text-accent" href={`https://github.com/FBxiaomo/Momentum/releases/tag/v${release.version}`} target="_blank" rel="noreferrer">{t("about.manual")}</a></p>}
         </div>
         <footer className="shrink-0 flex flex-wrap items-center justify-end gap-2 px-6 py-4">
           {!downloading &&

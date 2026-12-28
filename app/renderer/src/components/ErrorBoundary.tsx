@@ -19,6 +19,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
+    window.electronAPI?.app?.support?.reportFault("boundary", error.stack);
     console.error("[ErrorBoundary]", error.message, info.componentStack);
   }
 
@@ -37,7 +38,9 @@ export class ErrorBoundary extends Component<Props, State> {
             <p className="text-xs text-text-secondary mb-4">
               {this.state.error?.message || uiText("ui.ErrorBoundary.unknownError")}
             </p>
-            <div className="flex items-center justify-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button type="button" className="settings-action" onClick={() => void window.electronAPI.app.support.exportLogs()
+                .catch(() => window.alert(uiText("about.logFailed")))}>{uiText("about.getLogs")}</button>
               <button
                 type="button"
                 className="px-4 py-1.5 text-xs rounded-[var(--radius-lg)] btn-accent"

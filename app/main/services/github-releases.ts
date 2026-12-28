@@ -27,7 +27,7 @@ export function isReleaseAssetCdn(value: string): boolean {
   ) && /^\/(?:github-production-release-asset|github-production-repository-file)(?:-[a-z0-9]+)?\//.test(url.pathname);
 }
 
-export function parseReleaseList(data: unknown, installed: string, allowPrerelease: boolean): GitHubRelease | null {
+export function parseReleaseList(data: unknown, installed: string, allowPrerelease: boolean | "rc"): GitHubRelease | null {
   const current = valid(installed);
   if (!current || !Array.isArray(data)) throw new Error("Invalid GitHub release response");
   let latest: GitHubRelease | null = null;
@@ -37,6 +37,8 @@ export function parseReleaseList(data: unknown, installed: string, allowPrerelea
     const version = valid(tag);
     if (!version || !gt(version, current) || (latest && !gt(version, latest.version))) continue;
     if (!allowPrerelease && (item.prerelease || prerelease(version))) continue;
+    if (allowPrerelease === "rc" && (item.prerelease || prerelease(version))
+      && !/^v?\d+\.\d+\.\d+-rc\.[1-9]\d*$/.test(tag)) continue;
     const assets = new Map<string, number>();
     const digests = new Map<string, string>();
     for (const asset of Array.isArray(item.assets) ? item.assets : []) {
@@ -93,7 +95,7 @@ export async function fetchUpdateText(fetch: UpdateFetch, url: string, options: 
   return Buffer.concat(chunks).toString("utf8");
 }
 
-export async function fetchGitHubRelease(fetch: UpdateFetch, url: string, installed: string, allowPrerelease: boolean): Promise<GitHubRelease | null> {
+export async function fetchGitHubRelease(fetch: UpdateFetch, url: string, installed: string, allowPrerelease: boolean | "rc"): Promise<GitHubRelease | null> {
   const body = await fetchUpdateText(fetch, url, { api: true, maxBytes: 8 * 1024 * 1024 });
   return parseReleaseList(JSON.parse(body), installed, allowPrerelease);
 }

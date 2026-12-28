@@ -1,3 +1,4 @@
+import { record, traceFor } from "./services/diagnostic-log";
 import { gitReadOnly } from "./services/project-history";
 import { isHiddenMessage } from "../shared/continuation";
 import { registerMemoryIpc } from "./services/memory/ipc";
@@ -401,6 +402,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   });
   const activeChatReport = z.object({ route: nonEmptyString.max(256).optional(), projectId: nonEmptyString.max(256).nullable() });
   ipcMain.on("project:active-chat", (event, input: unknown) => {
+    record("project.open", undefined, event.sender.id);
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return;
     const window = BrowserWindow.fromWebContents(event.sender);
     const report = activeChatReport.safeParse(input);
@@ -639,6 +641,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     return agentService.setModel(sessionId, model, provider);
   });
   ipcMain.handle("agent:sendMessage", async (event, { projectPath, message, sessionId, permissionMode, model, provider, images, thinkingLevel, systemPayload, tabId, memoryMode, workspaceKey, workspaceProjectId }) => {
+    record("ipc.send", traceFor(sessionId)?.trace, event.sender.id);
     if(workspaceKey!==undefined && (sessionId || typeof workspaceKey!=="string" || !/^[a-f0-9]{64}$/.test(workspaceKey) || p.relative(historyRoot(event, workspaceProjectId),p.resolve(resolveHome(projectPath)))!==""))throw Error("Invalid first-send workspace");
     bindPiExtensionWindow(projectPath, event.sender.id);
     try {
@@ -655,6 +658,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
       });
       return result;
     } catch (e) {
+      record("ipc.failed", traceFor(sessionId)?.trace, event.sender.id, e instanceof Error ? e.stack : undefined);
       console.error("[ipc] sendMessage 失败:", (e as Error).message);
       throw e;
     }
@@ -918,7 +922,18 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   ipcMain.handle("conv:listDesign", (_e, { projectPath }) => listDesignSessions(projectPath));
   ipcMain.handle("conv:get", (_e, { id, projectPath }) => getSessionInfo(id, projectPath));
   ipcMain.handle("conv:design-sessions", () => getDesignSessionIds());
-  ipcMain.handle("conv:messages", (_e, { id, projectPath }) => getSessionMessages(id, projectPath));
+  ipcMain.handle("conv:messages", async (_e, { id, projectPath }) => {
+    const trace = traceFor(id)?.trace;
+    const started = performance.now();
+    try {
+      const messages = await getSessionMessages(id, projectPath);
+      record("history.load", trace, Math.round(performance.now() - started));
+      return messages;
+    } catch (error) {
+      record("history.failed", trace, undefined, error instanceof Error ? error.stack : undefined);
+      throw error;
+    }
+  });
   const changeQuery = z.object({ project: pathString, sessionId: nonEmptyString.max(256) });
   const changeSession = async (event: Electron.IpcMainInvokeEvent, projectPath: string, sessionId: string) => {
     const window = BrowserWindow.fromWebContents(event.sender);
@@ -985,6 +1000,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     return { items, nextOffset: offset + page.length < sessions.length ? offset + page.length : null };
   });
   ipcMain.handle("project:has-git", async(event, id: unknown) => {
+    record("git.status");
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window || typeof id !== "string" || event.senderFrame !== event.sender.mainFrame || getWindowProjectId(window.id) !== id) return false;
     const project = projectService.get(id);
