@@ -5,13 +5,14 @@ plugins {
 
 android {
     namespace = "com.momentum.mobile"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.momentum.mobile"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("mobileVersionCode").orNull?.toInt() ?: 1
+        versionName = groovy.json.JsonSlurper().parse(rootProject.file("../package.json"))
+            .let { (it as Map<*, *>)["version"] as String }
     }
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
@@ -24,6 +25,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.core:core:1.17.0")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.material3:material3")
