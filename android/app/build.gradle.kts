@@ -10,9 +10,8 @@ android {
         applicationId = "com.momentum.mobile"
         minSdk = 24
         targetSdk = 35
-        versionCode = providers.gradleProperty("mobileVersionCode").orNull?.toInt() ?: 1
-        versionName = groovy.json.JsonSlurper().parse(rootProject.file("../package.json"))
-            .let { (it as Map<*, *>)["version"] as String }
+        versionCode = 1
+        versionName = "0.1.0"
         // Supply the approved scene identifier only for a registered application ID.
         resValue("string", "xiaomi_task_business",
             providers.gradleProperty("momentum.xiaomiTaskBusiness").orNull.orEmpty().trim())

@@ -138,7 +138,11 @@ internal object TaskLivePreview {
             val rich = when (surface) {
                 TaskSurface.STANDARD -> standard
                 TaskSurface.LIVE -> builder.setRequestPromotedOngoing(true)
-                    .setShortCriticalText("$percent%").build()
+                    .setShortCriticalText("$percent%").build().also {
+                        if (Build.VERSION.SDK_INT >= 36 && percent == 0) {
+                            android.util.Log.i("TaskSurface", "eligible=${it.hasPromotableCharacteristics()}")
+                        }
+                    }
                 else -> standard.clone().also {
                     XiaomiFocus.attach(context, it, business, surface == TaskSurface.ISLAND, percent)
                 }
@@ -158,10 +162,12 @@ internal object TaskLivePreview {
                                 ?.firstOrNull { it.tag == tag && it.id == NOTIFICATION_ID }
                                 ?.notification?.flags?.and(Notification.FLAG_PROMOTED_ONGOING)
                         }.getOrNull()
+                        if (percent == 0) android.util.Log.i("TaskSurface", "promotionFlag=$live")
                         if (live != null && live != 0) status.value = "实时通知 · $percent%"
                     }
                 }, 400)
             }
+            if (percent == 0) android.util.Log.i("TaskSurface", "requested=$surface")
             true
         } catch (_: RuntimeException) {
             if (surface == TaskSurface.STANDARD) return false
