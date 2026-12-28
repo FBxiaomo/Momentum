@@ -8,7 +8,7 @@ import { Icon } from '../components/icons';
 
 /** 一级首页：已配对电脑列表（照 App HomeScreen）。 */
 export function HomeScreen({ devices, activePcId, connection, pairCode, error,
-  onOpenDevice, onAddDevice, onOpenSettings }: {
+  onOpenDevice, onAddDevice, onOpenSettings, onBack }: {
   devices: StoredDevice[];
   activePcId: string | null;
   connection: ConnectionStatus;
@@ -17,6 +17,7 @@ export function HomeScreen({ devices, activePcId, connection, pairCode, error,
   onOpenDevice: (device: StoredDevice) => void;
   onAddDevice: () => void;
   onOpenSettings: () => void;
+  onBack: () => void;
 }): React.ReactElement {
   // 配对中的六位码：整屏接管，只有提示与码
   if (pairCode) {
@@ -30,7 +31,7 @@ export function HomeScreen({ devices, activePcId, connection, pairCode, error,
 
   return (
     <div className="screen">
-      <Header title="设备" right={
+      <Header title="设备" onBack={onBack} right={
         <button type="button" className="header-pill-hit" onClick={onOpenSettings} aria-label="设置">
           <span className="header-pill-inner"><Icon name="settings" size={19} /></span>
         </button>

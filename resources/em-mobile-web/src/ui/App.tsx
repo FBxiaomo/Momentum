@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Dispatch, SetStateAction } from 'react';
 import type {
   ModelCapabilities, OpenProject, PermissionMode, SessionListItem, SessionSnapshot,
 } from '../protocol/types';
@@ -34,7 +33,11 @@ import { electLeader } from '../transport/leader';
 import { AmbientBackground } from './components/AmbientBackground';
 import { Header } from './components/Header';
 import { Icon } from './components/icons';
+import { MainNavigation } from './components/MainNavigation';
+import type { Destination } from './components/MainNavigation';
 import { HomeScreen } from './screens/HomeScreen';
+import { ProjectHomeScreen } from './screens/ProjectHomeScreen';
+import { MlinScreen } from './screens/MlinScreen';
 import { PairGuideScreen } from './screens/PairGuideScreen';
 import { ProjectsScreen } from './screens/ProjectsScreen';
 import { SessionsScreen } from './screens/SessionsScreen';
@@ -53,9 +56,13 @@ const HEALTH_PATH = 'health';
 export default function App(): React.ReactElement {
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const [page, setPage] = useState<Page>('scanner');
+  const [homeDraft, setHomeDraft] = useState('');
+  const [pickingProject, setPickingProject] = useState(false);
+  const [devicesBack, setDevicesBack] = useState<'home' | 'settings'>('settings');
   const [devices, setDevices] = useState<StoredDevice[]>([]);
   const [activePcId, setActivePcId] = useState<string | null>(null);
   const [client, setClient] = useState<TransportClient | null>(null);
+  const projectListRequest = useRef(0);
   const [connection, setConnection] = useState<ConnectionStatus>('disconnected');
   const [connectionAddress, setConnectionAddress] = useState<string | null>(null);
   const [frameRunning, setFrameRunning] = useState(false);
@@ -66,6 +73,8 @@ export default function App(): React.ReactElement {
   const frameGeneration = useRef(0);
   const pageRef = useRef(page);
   pageRef.current = page;
+  const projectPage = useRef<'home' | 'projects' | 'sessions'>('home');
+  if (page === 'home' || page === 'projects' || page === 'sessions') projectPage.current = page;
   useEffect(() => () => { frameGeneration.current++; frameCancel.current?.(); }, []);
   const startFrameDiagnostic = (): void => {
     frameCancel.current?.(); if (frameResult) setPreviousFrameResult(frameResult);
@@ -86,6 +95,7 @@ export default function App(): React.ReactElement {
   const [pairingBusy, setPairingBusy] = useState(false);
   const [error, setError] = useState('');
   const [projects, setProjects] = useState<OpenProject[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState(false);
   const [project, setProject] = useState<OpenProject | null>(null);
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
   const [session, setSession] = useState<SessionListItem | null>(null);
@@ -347,17 +357,20 @@ export default function App(): React.ReactElement {
     const offStatus = next.onStatus(setConnection);
     const offAddress = next.onAddress(setConnectionAddress);
     const offResume = next.onResume(() => {
-      void refreshHomeSessionsRef.current?.();
+      void refreshProjectsRef.current();
     });
     // 电脑端撤销了这台设备：清掉本地凭证并回到配对页。
     // 不清的话，页面会一直认为「已配对」，进设备列表却什么都连不上（电脑上也没有这条记录了）。
     const offRevoked = next.onPairingRevoked(() => {
       void (async () => {
         try {
+          projectListRequest.current++;
           const book = await removeDevice(credential.pcId);
           setDevices(book.devices);
           setActivePcId(book.activePcId);
           setProject(null);
+          setProjects([]);
+          setLoadingProjects(false);
           setSessions([]);
           // 还有别的电脑就回设备列表，一台都不剩才去配对页
           setPage(book.activePcId ? 'home' : 'scanner');
@@ -371,19 +384,25 @@ export default function App(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [credential, isLeader]);
 
-  const openingProjectRef = useRef(false);
-
   const refreshProjects = useCallback(async () => {
     if (!client) return;
-    // 开窗 inflight 时 project:open-windows-changed 也会触发本刷新：只更新列表，
-    // 不切页、不抢 busy，否则会把正在进入会话页的流程拽回项目列表。
-    const opening = openingProjectRef.current;
+    const request = ++projectListRequest.current;
+    setLoadingProjects(true);
     try {
-      if (!opening) setBusy(true);
-      setProjects(await listRemoteProjects(client));
-      if (!opening) setPage('projects');
-    } catch (e) { fail(e); } finally { if (!opening) setBusy(false); }
+      const list = await listRemoteProjects(client);
+      if (request === projectListRequest.current) setProjects(list);
+    } catch (e) {
+      if (request === projectListRequest.current) fail(e);
+    } finally {
+      if (request === projectListRequest.current) setLoadingProjects(false);
+    }
   }, [client, fail]);
+
+  const browseProjects = useCallback((forDraft = false) => {
+    setPickingProject(forDraft);
+    setPage('projects');
+    if (connection === 'connected') void refreshProjects();
+  }, [connection, refreshProjects]);
 
   const refreshSessions = useCallback(async (selected: OpenProject | null = project) => {
     if (!client || !selected) return;
@@ -392,7 +411,6 @@ export default function App(): React.ReactElement {
       let target = selected;
       // 未打开的项目先让桌面端开窗口；project.open 会等窗口登记完成才返回
       if (!target.open) {
-        openingProjectRef.current = true;
         await client.command('project.open', { projectId: target.id });
         target = { ...target, open: true };
         setProjects((prev) => prev.map((item) => (item.id === target.id ? target : item)));
@@ -400,28 +418,11 @@ export default function App(): React.ReactElement {
       setSessions(await client.command<SessionListItem[]>('session.list', { projectId: target.id }));
       setProject(target);
       setPage('sessions');
-    } catch (e) { fail(e); } finally { openingProjectRef.current = false; setBusy(false); }
+    } catch (e) { fail(e); } finally { setBusy(false); }
   }, [client, fail, project]);
 
-  const projectIdRef = useRef<string | null>(project?.id ?? null);
-  projectIdRef.current = project?.id ?? null;
-
-  const refreshHomeSessions = useCallback(async (revealProjects = false) => {
-    if (!client) return;
-    try {
-      const projects = await listRemoteProjects(client);
-      // 首页只拉已打开项目的会话；未打开的从项目列表点进去时会先开窗
-      const selected = projects.find((item) => item.id === projectIdRef.current && item.open)
-        ?? projects.find((item) => item.open) ?? null;
-      setProjects(projects);
-      setProject(selected);
-      setSessions(selected ? await client.command<SessionListItem[]>('session.list', { projectId: selected.id }) : []);
-      // 桌面端没有任何已打开项目时，别把用户丢在空白会话页
-      if (revealProjects && !selected) setPage('projects');
-    } catch (e) { fail(e); }
-  }, [client, fail]);
-  const refreshHomeSessionsRef = useRef(refreshHomeSessions);
-  refreshHomeSessionsRef.current = refreshHomeSessions;
+  const refreshProjectsRef = useRef(refreshProjects);
+  refreshProjectsRef.current = refreshProjects;
 
   const reloadSessions = useCallback(async () => {
     if (!client || !project) return;
@@ -431,9 +432,9 @@ export default function App(): React.ReactElement {
 
   useEffect(() => {
     if (connection !== 'connected' || !credential) return;
-    void refreshHomeSessions(true);
+    void refreshProjects();
     void markDeviceConnected(credential.pcId).catch(() => undefined);
-  }, [connection, credential, refreshHomeSessions]);
+  }, [connection, credential, refreshProjects]);
 
   const streamMessageIds = useRef<Record<string, string | null>>({});
   const activeTurn = useRef<Record<string, boolean>>({});
@@ -478,7 +479,7 @@ export default function App(): React.ReactElement {
 
   useRemoteEvents({
     client, deviceId: credential?.deviceId, page, project, session, streamMessageIds, activeTurn,
-    refreshHome: refreshHomeSessions, refreshProjects, refreshSessions, store: remoteStore,
+    refreshHome: refreshProjects, refreshProjects, refreshSessions, store: remoteStore,
   });
 
   const openSessionMenu = useCallback((item: SessionListItem) => {
@@ -486,13 +487,16 @@ export default function App(): React.ReactElement {
   }, []);
 
   const resetDeviceState = useCallback(() => {
-    setProject(null); setSessions([]); setSession(null); setRuntime({});
+    projectListRequest.current++;
+    setLoadingProjects(false);
+    setProject(null); setProjects([]); setSessions([]); setSession(null); setRuntime({});
+    projectPage.current = 'home';
     streamMessageIds.current = {}; activeTurn.current = {};
   }, []);
 
   const openDevice = useCallback(async (device: StoredDevice) => {
     if (device.pcId === activePcId) {
-      if (connection === 'connected') setPage('sessions');
+      if (connection === 'connected') browseProjects();
       else if (connection === 'connecting') setPendingPcId(device.pcId);
       else void client?.connect().catch(fail);
       return;
@@ -505,14 +509,14 @@ export default function App(): React.ReactElement {
       setActivePcId(book.activePcId);
       setPendingPcId(device.pcId);
     } catch (e) { setConnection('disconnected'); fail(e); }
-  }, [activePcId, client, connection, fail, resetDeviceState]);
+  }, [activePcId, browseProjects, client, connection, fail, resetDeviceState]);
 
   useEffect(() => {
-    if (connection === 'connected' && project && pendingPcId && pendingPcId === activePcId) {
+    if (connection === 'connected' && pendingPcId && pendingPcId === activePcId) {
       setPendingPcId(null);
-      setPage('sessions');
+      browseProjects();
     }
-  }, [activePcId, connection, pendingPcId, project]);
+  }, [activePcId, browseProjects, connection, pendingPcId]);
 
   const forgetPc = useCallback(() => {
     if (!credential) return;
@@ -538,14 +542,31 @@ export default function App(): React.ReactElement {
 
   const goBack = useCallback(() => {
     if (settingsOpen) { setSettingsOpen(false); setMenuSession(null); return; }
-    if (page === 'scanner') { if (devices.length) setPage('home'); return; }
+    if (page === 'scanner') { if (devices.length) setPage('devices'); return; }
+    if (page === 'devices') { setPage(devicesBack); return; }
     if (page === 'chat') {
       if (chatOrigin === 'sessions') { setPage('sessions'); void refreshSessions(project); }
-      else { setPage('home'); void refreshHomeSessions(); }
+      else {
+        if (!session) setHomeDraft(draft);
+        setDraft('');
+        setPage('home');
+        void refreshProjects();
+      }
       return;
     }
     if (page === 'sessions' || page === 'projects' || page === 'settings') setPage('home');
-  }, [chatOrigin, devices.length, page, project, refreshHomeSessions, refreshSessions, settingsOpen]);
+  }, [chatOrigin, devices.length, devicesBack, draft, page, project, refreshProjects, refreshSessions, session, settingsOpen]);
+
+  const navigate = (destination: Destination) => {
+    if (destination === 'projects' && (page === 'home' || page === 'projects' || page === 'sessions')) return;
+    setPage(destination === 'profile' ? 'settings' : destination === 'mlin' ? 'mlin' : projectPage.current);
+  };
+  const manageDevices = (from: 'home' | 'settings') => {
+    setDevicesBack(from);
+    setPage('devices');
+  };
+  const activeDestination = page === 'settings' ? 'profile' : page === 'mlin' ? 'mlin' : 'projects';
+  const showNavigation = page !== 'scanner' && page !== 'chat' && page !== 'devices';
 
   const statusLabel = connection === 'connected' ? t('app.connected') : connection === 'connecting' ? t('app.connecting') : t('app.disconnected');
   const activeModelProvider = useMemo(() => models?.providers.find((item) => item.id === models.currentProvider) ?? null, [models]);
@@ -606,29 +627,41 @@ export default function App(): React.ReactElement {
     onRetry={pairError && pairCode ? retryPair : undefined} retrying={pairingBusy}
     onSubmitCode={(code) => void handlePair(code)} />;
   else if (busy) content = <div className="screen"><Header title="Momentum" /><div className="boot loading">正在加载 Momentum…</div></div>;
-  else if (page === 'home') content = <HomeScreen
+  else if (page === 'home') content = <ProjectHomeScreen
+    connection={connection} draft={homeDraft} statusLabel={statusLabel}
+    onDraftChange={setHomeDraft} onOpenProjects={() => browseProjects()}
+    onChooseProject={() => browseProjects(true)} onManageDevices={() => manageDevices('home')} />;
+  else if (page === 'devices') content = <HomeScreen
     devices={devices} activePcId={activePcId} connection={connection}
     pairCode={pairCode} error={error}
     onOpenDevice={(device) => void openDevice(device)}
     onAddDevice={() => setPage('scanner')}
-    onOpenSettings={() => setPage('settings')} />;
+    onOpenSettings={() => setPage('settings')} onBack={goBack} />;
+  else if (page === 'mlin') content = <MlinScreen deviceId={credential?.pcId}
+    api={client && connection === 'connected' ? {
+      list: () => client.command('mlin.documents.list'),
+      read: (projectId, paths) => client.command('mlin.documents.read', { projectId, data: { paths } }),
+    } : undefined} />;
   else if (page === 'settings') content = <SettingsScreen device={credential} connection={connection}
     connectionAddress={connectionAddress}
     frameRunning={frameRunning} frameResult={frameResult} previousFrameResult={previousFrameResult} computerResources={computerResources} onFrameDiagnostic={startFrameDiagnostic}
     themeMode={themeMode} onThemeMode={setThemeMode}
     onDiagnose={() => client ? client.command('project.listOpen') : Promise.reject(new Error('电脑尚未连接'))}
-    mlinDocuments={client ? {
-      list: () => client.command('mlin.documents.list'),
-      read: (projectId, paths) => client.command('mlin.documents.read', { projectId, data: { paths } }),
-    } : undefined}
-    onBack={() => setPage('home')} onRepair={() => setPage('scanner')} onForget={forgetPc} />;
+    onManageDevices={() => manageDevices('settings')} onRepair={() => setPage('scanner')} onForget={forgetPc} />;
   else if (page === 'projects') content = <ProjectsScreen projects={projects} statusLabel={statusLabel}
-    onBack={() => setPage('home')} onOpenProject={(item) => void refreshSessions(item)} />;
+    loading={loadingProjects} pickingProject={pickingProject} onBack={goBack}
+    onOpenProject={(item) => {
+      if (connection !== 'connected') { setError('请先连接电脑'); return; }
+      if (pickingProject) void actions.startNewSession(item, homeDraft).then((opened) => {
+        if (opened) { setHomeDraft(''); setPickingProject(false); }
+      });
+      else void refreshSessions(item);
+    }} />;
   else if (page === 'sessions') content = <SessionsScreen project={project} sessions={sessions}
-    onOpenArchive={() => setArchiveOpen(true)} onBack={goBack} onSwitchProject={() => void refreshProjects()}
+    onOpenArchive={() => setArchiveOpen(true)} onBack={goBack} onSwitchProject={() => browseProjects()}
     onOpenSession={(item) => void actions.openSession(item)} onLongPressSession={openSessionMenu}
     onNewSession={() => void actions.startNewSession()} />;
-  else content = <ChatScreen key={activeSessionId} title={session?.title ?? t('app.newSession')} connection={connection} messages={messages as DisplayMessage[]}
+  else content = <ChatScreen key={activeSessionId} title={session?.title ?? project?.name ?? t('app.newSession')} connection={connection} messages={messages as DisplayMessage[]}
     pendingAsk={pendingAsk} onAnswerSubmit={submitAsk}
     backgroundShells={backgroundShells} backgroundAgents={backgroundAgents}
     onOpenShellOutput={(shell) => setViewingShell({ id: shell.id, command: shell.command })}
@@ -637,11 +670,12 @@ export default function App(): React.ReactElement {
     running={running} mintStatus={mintStatus} mintIcon={mintIcon} composer={composer} onBack={goBack} />;
 
   return (
-    <div className="app">
+    <div className="app" data-main-navigation={showNavigation}>
       <AmbientBackground />
       <div className="app-shell">
-        {content}
-        {error && !busy && page !== 'scanner' && page !== 'home' && (
+        <div className="app-page">{content}</div>
+        {showNavigation && <MainNavigation active={activeDestination} disabled={busy} onNavigate={navigate} />}
+        {error && !busy && page !== 'scanner' && (
           <div className="remote-error-banner" role="alert" onClick={() => setError('')}>{error}</div>
         )}
         <SessionMenuModal visible={settingsOpen} session={menuSession} renameTitle={renameTitle}

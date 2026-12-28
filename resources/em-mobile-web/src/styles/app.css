@@ -62,6 +62,123 @@ html[data-platform="ios"] .app { height: var(--vvh, 100vh); }
   padding-right: env(safe-area-inset-right);
   display: flex; flex-direction: column;
 }
+.app-page { position: relative; flex: 1; min-height: 0; }
+.app[data-main-navigation="true"] {
+  --main-navigation-space: calc(80px + env(safe-area-inset-bottom));
+}
+.main-navigation {
+  --tab-index: 0;
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(calc(100% - 48px), 420px);
+  margin: 0 auto max(12px, env(safe-area-inset-bottom));
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--elevated);
+  box-shadow: 0 6px 26px rgb(27 30 38 / 8%);
+}
+.main-navigation[data-active="mlin"] { --tab-index: 1; }
+.main-navigation[data-active="profile"] { --tab-index: 2; }
+.main-navigation::before {
+  content: "";
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  width: calc((100% - 8px) / 3);
+  border-radius: inherit;
+  background: var(--surface-alt);
+  pointer-events: none;
+  z-index: -1;
+  transform: translateX(calc(var(--tab-index) * 100%));
+  transition: transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+}
+.main-navigation button {
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  color: var(--text-primary);
+}
+.main-navigation button[aria-current="page"] { color: var(--accent); }
+.main-navigation button:enabled:active { scale: 1; }
+.app[data-main-navigation="true"] .remote-error-banner {
+  bottom: var(--main-navigation-space);
+}
+@media (prefers-reduced-motion: reduce) {
+  .main-navigation::before { transition: none; }
+}
+
+.project-home { padding: var(--safe-top, env(safe-area-inset-top)) var(--chat-inset) 12px; }
+.project-home-header { display: flex; justify-content: space-between; padding-top: var(--s3); }
+.project-home-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--elevated);
+}
+.project-home-status {
+  position: absolute;
+  right: 10px;
+  bottom: 12px;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--elevated);
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.project-home-status[data-connection="connected"] { background: var(--accent); }
+.project-home-status[data-connection="connecting"] { background: var(--warning); }
+.project-home-greeting {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding-bottom: 8vh;
+  overflow: hidden;
+}
+.project-home-greeting h1, .project-home-greeting p { margin: 0; font-size: clamp(20px, 5.6vw, 24px); }
+.project-home-greeting h1 { font-weight: 550; }
+.project-home-greeting p { color: var(--text-secondary); }
+.project-home-greeting .project-home-offline { margin-top: var(--s3); font-size: var(--fs-sm); }
+.project-home-composer {
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  margin: 0 auto;
+  width: min(100%, 480px);
+  border-radius: 999px;
+  background: var(--elevated);
+  box-shadow: 0 3px 12px rgb(27 30 38 / 6%);
+}
+.project-home-composer input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-lg);
+  padding: var(--s2);
+  font-size: 16px;
+}
+.project-home-composer input:placeholder-shown:not(:focus) { text-align: center; }
+.project-home-composer button { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
+.project-home-composer button[type="submit"]:enabled { background: var(--accent); color: var(--text-inverse); }
+.project-home-composer button:disabled { color: var(--text-muted); cursor: default; }
+.mlin-screen-body { width: min(100%, 520px); margin: 0 auto; }
+.mlin-screen-intro { text-align: center; margin: 5vh 0 var(--s6); }
+.mlin-screen-intro svg { color: var(--accent); }
+.mlin-screen-intro h1 { margin: var(--s2) 0 0; }
+.mlin-screen-intro p { margin: var(--s1) 0; color: var(--text-secondary); }
+@media (max-height: 480px) {
+  .project-home-greeting { padding-bottom: 0; }
+  .app:has(.project-home-composer input:focus) .main-navigation { display: none; }
+}
 .ambient { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; background: var(--ambient-base); }
 /* 三团大半径径向渐变铺满整页（照 App AmbientBackground 的 SVG 径向渐变，无纹理层） */
 .ambient-blob { position: absolute; inset: 0; will-change: transform; }

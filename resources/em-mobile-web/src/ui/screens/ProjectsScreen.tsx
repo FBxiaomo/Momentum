@@ -3,17 +3,21 @@ import { Header } from '../components/Header';
 import { Icon } from '../components/icons';
 
 /** 电脑端全部项目（照 App ProjectsScreen：纯文本行，状态显示原值）。 */
-export function ProjectsScreen({ projects, statusLabel, onBack, onOpenProject }: {
+export function ProjectsScreen({ projects, statusLabel, loading, pickingProject, onBack, onOpenProject }: {
   projects: OpenProject[];
   statusLabel: string;
+  loading: boolean;
+  pickingProject: boolean;
   onBack: () => void;
   onOpenProject: (item: OpenProject) => void;
 }): React.ReactElement {
   return (
     <div className="screen">
-      <Header title="项目" onBack={onBack} right={<span className="header-status">{statusLabel}</span>} />
+      <Header title={pickingProject ? '选择项目' : '项目'} onBack={onBack} right={<span className="header-status">{statusLabel}</span>} />
       <div className="screen-body projects-body">
-        {projects.length === 0 && <div className="list-empty">没有可访问的项目</div>}
+        {projects.length === 0 && <div className="list-empty" role="status">
+          {loading ? '正在读取项目…' : '没有可访问的项目'}
+        </div>}
         {projects.map((project, index) => (
           <button key={project.id} type="button" className="project-row" onClick={() => onOpenProject(project)}>
             {index > 0 && <span className="divider-line" />}

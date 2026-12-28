@@ -61,7 +61,7 @@ export type SessionActionsOptions = {
 
 export type SessionActions = {
   openSession: (selected: SessionListItem, selectedProject?: OpenProject, origin?: 'home' | 'sessions') => Promise<void>;
-  startNewSession: () => Promise<void>;
+  startNewSession: (selectedProject?: OpenProject, homeDraft?: string) => Promise<boolean>;
   send: () => Promise<void>;
   stop: () => Promise<void>;
   /** 停止单个后台命令 */
@@ -123,11 +123,15 @@ export function useSessionActions(options: SessionActionsOptions): SessionAction
     } catch (e) { if (seq === openSeq.current) fail(e); } finally { off(); if (seq === openSeq.current) store.setBusy(false); }
   }, [applySnapshot, client, fail, page, project, store]);
 
-  const startNewSession = useCallback(async () => {
-    if (!client || !project) return;
+  const startNewSession = useCallback(async (selectedProject = project, homeDraft?: string) => {
+    if (!client || !selectedProject) return false;
     try {
+      if (homeDraft !== undefined) {
+        store.setBusy(true);
+        if (!selectedProject.open) await client.command('project.open', { projectId: selectedProject.id });
+      }
       const [defaults, capabilities] = await Promise.all([
-        client.command<{ permissionMode: PermissionMode; thinkingLevel: string; model?: string }>('session.create', { projectId: project.id }),
+        client.command<{ permissionMode: PermissionMode; thinkingLevel: string; model?: string }>('session.create', { projectId: selectedProject.id }),
         client.command<ModelCapabilities>('capability.models'),
       ]);
       // 新会话写进草稿格（真实 id 要等 send 才知道）；重置干净，别的会话的格不动
@@ -139,11 +143,18 @@ export function useSessionActions(options: SessionActionsOptions): SessionAction
         model: defaults.model ?? '',
       });
       store.setComposerControl(null); store.setAttachments([]);
-      store.setChatOrigin(page === 'home' ? 'home' : 'sessions'); store.setSession(null);
+      if (homeDraft !== undefined) {
+        store.setProject({ ...selectedProject, open: true });
+        store.setDraft(homeDraft);
+      }
+      store.setChatOrigin(homeDraft !== undefined || page === 'home' ? 'home' : 'sessions');
+      store.setSession(null);
       store.setModels(capabilities); store.setPage('chat');
       // 作废在途的会话切换请求（新会话优先）
       openSeq.current += 1;
-    } catch (e) { fail(e); }
+      return true;
+    } catch (e) { fail(e); return false; }
+    finally { if (homeDraft !== undefined) store.setBusy(false); }
   }, [client, fail, page, project, store]);
 
   const send = useCallback(async () => {

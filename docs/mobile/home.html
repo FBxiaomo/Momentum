@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>Momentum Mobile · 首页交互原型</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e5e5e7;color:#111;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;display:grid;place-items:center;height:100dvh}button,input,textarea{font:inherit;color:inherit}button{background:none;border:0;cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center;gap:10px;-webkit-tap-highlight-color:transparent;transition:background .18s,transform .16s}button:active{transform:scale(.96)}svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.15;stroke-linecap:round;stroke-linejoin:round;flex:none}#app{width:100%;height:100dvh;position:relative;overflow:hidden;background:radial-gradient(ellipse 72% 22% at 0 9%,#eeeef0,transparent),radial-gradient(ellipse 72% 22% at 100% 9%,#efeff0,transparent),#f9f9fa;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 max(12px,env(safe-area-inset-bottom))}
+@media(min-width:600px){#app{width:406px;height:min(900px,96dvh);border-radius:38px;box-shadow:0 16px 70px #0002;border:1px solid #fff;padding:16px 0 20px}}
+header,nav,form,.row{display:flex;align-items:center;justify-content:space-between}header{padding:14px 15px;gap:8px}.circle{width:48px;height:48px;border-radius:50%;background:white;flex:none}#scope{font-size:14px;font-weight:550;max-width:65%;padding:9px;gap:5px}#scope svg{width:15px}#greet{position:absolute;top:47.8%;left:0;right:0;transform:translateY(-50%);text-align:center;font-size:22px;line-height:1.55;letter-spacing:.3px;pointer-events:none}#subtitle{color:#626262}main{flex:1;min-height:0;overflow:auto;padding:0 21px 18px;scrollbar-width:none}form{margin:8px 21px 13px;background:white;border-radius:28px;min-height:52px;box-shadow:0 2px 12px #00000006,0 0 0 1px #00000006;padding:3px}form button{width:46px;height:46px;border-radius:50%;flex:none}textarea{border:none;outline:none;background:none;width:100%;resize:none;line-height:24px;height:24px;padding:0;max-height:120px}textarea::placeholder{color:#909090;text-align:center;font-size:17px}textarea:focus::placeholder{text-align:left}.send{background:#141414;color:white;scale:.87}
+nav{position:relative;isolation:isolate;margin:0 6.4%;padding:4px;flex:none;border-radius:999px;background:#fff;box-shadow:0 6px 26px rgba(27,30,38,.075),0 1px 4px rgba(27,30,38,.025)}
+nav::before{content:"";position:absolute;inset:4px auto 4px 4px;width:calc((100% - 8px)/3);border-radius:999px;background:#efefef;transform:translateX(var(--offset,0%));pointer-events:none;z-index:-1}
+nav button{height:52px;flex:1;color:#343434;border-radius:999px;--cutout:#fff;transition:color 150ms cubic-bezier(.2,0,0,1)}
+nav button[aria-selected=true]{--cutout:#efefef;color:#7e5bef}
+nav button:active{transform:none}nav svg{width:27px;height:27px;fill:currentColor;stroke-width:1.35}
+nav svg.mai{width:29px;height:29px;fill:none;stroke-width:16}nav svg line{stroke:var(--cutout);stroke-width:1.9}
+#veil{position:absolute;inset:0;background:#0003;z-index:3;display:flex;align-items:end}aside{background:#f9f9fa;width:100%;border-radius:26px 26px 0 0;padding:16px 18px max(28px,env(safe-area-inset-bottom));max-height:85%;overflow:auto;animation:rise .2s ease-out}.drawer{width:84%;height:100%;max-height:100%;border-radius:0 24px 24px 0;padding-top:max(25px,env(safe-area-inset-top));animation:slide .2s ease-out}@keyframes slide{from{transform:translateX(-100%)}}@keyframes rise{from{transform:translateY(25px);opacity:0}}h2{font-size:22px;font-weight:600;margin:10px 0 16px}h3{font-size:13px;color:#777;font-weight:400;margin:24px 10px 8px}.item{width:100%;justify-content:flex-start;padding:14px 12px;text-align:left;font-size:15px;border-radius:15px;gap:13px}.item svg{width:21px;height:21px;stroke-width:1.8}.item svg.mai{stroke-width:19.2}.item:hover,.active{background:#ebebed}.item span{flex:1}.item small,small{color:#777;font-size:13px}.group{background:white;border-radius:20px;padding:4px}.bubble{background:#eaeaec;border-radius:22px;padding:10px 16px;margin:22px 0 22px auto;width:fit-content;max-width:86%;white-space:pre-wrap;overflow-wrap:anywhere}.reply{font-size:16px;line-height:1.75;margin:8px 0 20px;white-space:pre-wrap;overflow-wrap:anywhere}#toast{position:absolute;bottom:155px;left:50%;transform:translateX(-50%);border-radius:22px;padding:10px 18px;background:#222;color:white;z-index:5;font-size:14px;white-space:nowrap}.center{text-align:center;padding:20px 0}.center svg{width:49px;height:49px}.primary{background:#161616;color:white;padding:13px;width:100%;border-radius:25px;margin-top:20px}p{font-size:15px;color:#666;line-height:1.7}[hidden]{display:none!important}@media(max-height:510px){#greet{display:none}nav{display:none}}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+</style>
+<div id="app">
+<header><button class="circle" id="menu" aria-label="打开侧栏"></button><button id="scope"></button><button class="circle" id="voice" aria-label="语音对话"></button></header>
+<main><div id="greet"><div id="hello"></div><div id="subtitle"></div></div><div id="feed"></div></main>
+<form><button type="button" id="plus" aria-label="添加内容"></button><textarea rows="1" aria-label="输入消息"></textarea><button id="action" aria-label="语音输入"></button></form>
+<nav aria-label="主导航" role="tablist"><button role="tab" aria-label="项目" title="项目"></button><button role="tab" aria-label="Mlin" title="Mlin"></button><button role="tab" aria-label="我的" title="我的"></button></nav>
+<div id="veil" hidden><aside role="dialog" aria-modal="true"></aside></div><div role="status" id="toast" hidden></div>
+</div>
+<script>
+const $=s=>document.querySelector(s),paths={
+
+menu:'M3 6.5h17M3 12h10M3 17.5h14',
+voice:'M2.5 11v2M7 7v10M12 3v18M17 9v6M21.5 10.5v3',
+plus:'M4 12h16M12 4v16',
+mic:'M8.5 6a3.5 3.5 0 1 1 7 0v5a3.5 3.5 0 0 1-7 0ZM4.5 11.5a7.5 7.5 0 0 0 15 0M12 19v2.5M9 21.5h6',
+home:'M2.5 9V7a2.5 2.5 0 0 1 2.5-2.5h4l2.5 2.6H19A2.5 2.5 0 0 1 21.5 9.6V17a3 3 0 0 1-3 3h-13a3 3 0 0 1-3-3Z',
+
+grid:'M9 6.5a3 3 0 1 1-6 0a3 3 0 1 1 6 0M21 6.5a3 3 0 1 1-6 0a3 3 0 1 1 6 0M9 17.5a3 3 0 1 1-6 0a3 3 0 1 1 6 0M21 17.5a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
+up:'M12 20V4M4.5 11.5L12 4l7.5 7.5',close:'M5 5l14 14M19 5L5 19',down:'M6 9l6 6 6-6',folder:'M2 7Q2 5 4 5H9L12 8H20Q22 8 22 10V18Q22 20 20 20H4Q2 20 2 18Z',chat:'M4 18L3 22L9 19H17Q22 19 22 12Q22 4 12 4Q2 4 2 12Q2 16 4 18Z',pc:'M3 4H21V17H3ZM12 17V21M8 21H16',check:'M4 12l5 5L20 6',user:'M16 7.5a4 4 0 1 1-8 0a4 4 0 1 1 8 0ZM3.5 19.3c0-3.2 4.2-5 8.5-5s8.5 1.8 8.5 5c0 1.6-4.2 1.7-8.5 1.7s-8.5-.1-8.5-1.7Z',file:'M5 2h9l5 5v15H5ZM14 2v6h5M9 13h6M9 17h5'};
+// Desktop MlinLauncher sidebar icon, using MAI_OUTLINE from mlin/cats/art/mai.
+const mai='<svg class="mai" viewBox="0 0 256 256" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"><path d="M19 174 54 76Q62 51 88 51H101Q116 51 122 65L133 90Q135 95 139 91L166 62Q176 51 191 51H208C227 51 237 63 233 82L216 172Q210 205 175 205H43C23 205 13 193 19 174Z"/><g fill="currentColor" stroke="none"><circle cx="96" cy="127" r="13"/><circle cx="169" cy="127" r="13"/></g><path d="M115 149Q132 168 149 149" stroke-width="13"/></svg>';
+const icon=k=>k==='mlin'?mai:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/>'+(k==='home'?'<line x1="6.5" y1="11" x2="17.5" y2="11" stroke-width="1.6"/>':'')+'</svg>',tabs=[...document.querySelectorAll('nav button')],input=$('textarea'),feed=$('#feed'),sheet=$('aside'),main=$('main'),scope=$('#scope'),veil=$('#veil');
+const projects=['Momentum','Motide','数码图鉴'],examples=['优化移动端首页','检查中继服务','整理设备清单','今天的工作安排'],replies=['首页保留两行问候，项目和最近对话放在左上角。','示例电脑已连接。可以继续查看最近的任务。','已整理平板、手机和配件三个分类。','上午确认首页设计，下午体验手机端切换项目的流程。'];
+let tab=0,project=-1,timer,pending=false;const chats={},drafts={},key=()=>tab===1?3:project;
+function el(tag,cls,txt,parent){let a=document.createElement(tag);a.className=cls;a.textContent=txt;parent.append(a);return a}
+function item(parent,i,title,fn,hint=''){let b=el('button','item','',parent);b.innerHTML=icon(i);el('span','',title,b);if(hint)el('small','',hint,b);b.onclick=fn;return b}
+function close(){veil.hidden=true;pending=false}
+function panel(title,drawer=false){veil.hidden=false;sheet.replaceChildren();sheet.className=drawer?'drawer':'';let row=el('div','row','',sheet);el('h2','',title,row);let x=el('button','circle','',row);x.innerHTML=icon('close');x.setAttribute('aria-label','关闭');x.onclick=close;x.focus({preventScroll:true})}
+function note(t){let a=$('#toast');a.textContent=t;a.hidden=false;clearTimeout(timer);timer=setTimeout(()=>a.hidden=true,2000)}
+function info(title,msg,i='voice'){panel(title);el('div','center','',sheet).innerHTML=icon(i);el('p','',msg,sheet);el('button','primary','知道了',sheet).onclick=close}
+function resize(){input.style.height='24px';input.style.height=Math.min(input.scrollHeight,120)+'px';let send=!!input.value.trim();$('#action').innerHTML=icon(send?'up':'mic');$('#action').className=send?'send':'';$('#action').setAttribute('aria-label',send?'发送':'语音输入')}
+function resume(i){chats[i]??=[[examples[i],replies[i]]];if(i===3)switchTab(1);else choose(i)}
+// M3-inspired spatial spring in tab widths. Keep velocity when retargeting.
+const bar=$('nav'), reduceMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+let position=0,velocity=0,target=-1,frame=0,lastTime=0;
+function drawIndicator(){bar.style.setProperty('--offset',position*100+'%')}
+function settle(){
+ cancelAnimationFrame(frame);frame=0;position=target;velocity=0;drawIndicator()
+}
+function animateIndicator(now){
+ const dt=Math.max(0,(now-lastTime)/1000);lastTime=now;
+ const omega=30,damping=.78,decay=omega*damping,freq=omega*Math.sqrt(1-damping*damping);
+ const x=position-target, v=velocity, e=Math.exp(-decay*dt), c=Math.cos(freq*dt), sn=Math.sin(freq*dt)/freq;
+ position=target+e*(x*c+(v+decay*x)*sn);
+ velocity=e*(v*c-(decay*v+omega*omega*x)*sn);
+ if(Math.abs(position-target)<.001&&Math.abs(velocity)<.04)return settle();
+ drawIndicator();frame=requestAnimationFrame(animateIndicator)
+}
+function selectIndicator(next){
+ if(next===target)return;
+ const first=target<0;target=next;
+ if(first||reduceMotion.matches)return settle();
+ if(!frame){lastTime=performance.now();frame=requestAnimationFrame(animateIndicator)}
+}
+reduceMotion.addEventListener?.('change',()=>{if(reduceMotion.matches)settle()});
+function render(){close();selectIndicator(tab);tabs.forEach((b,i)=>b.setAttribute('aria-selected',i===tab));feed.replaceChildren();scope.replaceChildren();$('form').hidden=tab===2;$('header').hidden=tab===2;$('#greet').hidden=tab===2||!!chats[key()]?.length;
+if(tab===2){el('h2','','我的',feed);let group=el('div','group','',feed);item(group,'pc','我的电脑',()=>info('我的电脑','示例设备 · 已连接。此原型不会访问你的电脑或服务器。','pc'),'已连接');item(group,'plus','连接新设备',()=>info('扫码连接','在电脑端打开「连接手机」，用手机相机扫描配对二维码。原型中不发起真实配对。','grid'));el('h3','','偏好设置',feed);group=el('div','group','',feed);item(group,'home','启动页面',()=>{panel('启动页面');['项目','Mlin'].forEach((s,i)=>item(sheet,i?'mlin':'home',s,()=>{try{localStorage.setItem('momentum-demo-start',i)}catch{}close();note('下次打开时进入'+s)}))});item(group,'mlin','Mlin',()=>switchTab(1));item(group,'user','关于 Momentum',()=>info('Momentum Mobile','首页交互原型。示例会话仅在本次打开期间保留。','mlin'));el('p','center','Momentum Mobile · 交互原型',feed);return}
+let d=new Date(),h=d.getHours();$('#hello').textContent=tab?'你好，我是 Mlin':[0,6].includes(d.getDay())?'周末快乐':h<6?'夜深了':h<12?'早上好':h<18?'下午好':'晚上好';$('#subtitle').textContent=tab?'今天想聊点什么？':'在忙什么呢？';
+if(!tab&&project>=0)scope.innerHTML=projects[project]+icon('down');else if(tab&&chats[3]?.length)scope.textContent='Mlin';scope.hidden=!scope.innerHTML;
+input.placeholder=tab?'询问 Mlin':project<0?'询问 Momentum':'发送消息';input.value=drafts[key()]||'';resize();
+for(let [q,a] of chats[key()]||[]){el('div','bubble',q,feed);el('small','', (tab?'Mlin':projects[project])+' · 示例回复',feed);el('div','reply',a,feed)}main.scrollTop=main.scrollHeight}
+function switchTab(i){tab=i;render()}
+function choose(i){const send=pending;project=i;tab=0;if(send){drafts[i]=drafts[-1];drafts[-1]=''}render();if(send)submit()}
+function list(drawer=false,send=false){panel(send?'发送到哪个项目？':'项目',drawer);pending=send;projects.forEach((p,i)=>item(sheet,'folder',p,()=>choose(i),project===i?'当前':'').classList.toggle('active',i===project));if(drawer){el('h3','','最近对话',sheet);projects.forEach((p,i)=>historyItem(i));item(sheet,'plus','新对话',()=>{project=-1;render()})}}
+function historyItem(i,parent=sheet){item(parent,'chat',examples[i],()=>resume(i))}
+function submit(){let q=input.value.trim();if(!q){info('语音输入','这里用于把语音转成文字。原型不会调用麦克风。','mic');return}if(!tab&&project<0){list(false,true);return}let k=key();(chats[k]??=[]).push([q,tab?'Momentum 在调整手机首页，Motide 在检查中继，数码图鉴正在整理设备清单。':'这条消息会发送到「'+projects[k]+'」。你可以切换到 Mlin，再回来查看这段对话。']);drafts[k]='';render()}
+tabs.forEach((b,i)=>{b.innerHTML=icon(['home','mlin','user'][i]);b.onclick=()=>switchTab(i)});
+$('#voice').innerHTML=icon('voice');$('#voice').onclick=()=>info('语音对话','在这里进入连续语音对话。原型只演示入口，不会录音。');$('#menu').innerHTML=icon('menu');$('#menu').onclick=()=>{if(!tab)return list(true);panel('Mlin',true);item(sheet,'plus','新对话',()=>{delete chats[3];render()});el('h3','','最近对话',sheet);historyItem(3)};
+scope.onclick=()=>tab?$('#menu').click():list();$('#plus').innerHTML=icon('plus');$('#plus').onclick=()=>{panel('添加内容');item(sheet,'file','照片与文件',()=>info('照片与文件','原型不会读取或上传本地文件。','file'));item(sheet,'folder',tab?'引用项目':'选择项目',()=>{if(!tab)return list();panel('引用项目');projects.forEach(p=>item(sheet,'folder',p,()=>{input.value+='@'+p+' ';input.oninput();close();input.focus()}))})};
+input.oninput=()=>{drafts[key()]=input.value;resize()};input.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter'&&!e.shiftKey&&input.value.trim()){e.preventDefault();submit()}};$('form').onsubmit=e=>{e.preventDefault();submit()};veil.onclick=e=>{if(e.target===veil)close()};document.onkeydown=e=>{if(e.key==='Escape')close()};try{if(localStorage.getItem('momentum-demo-start')==='1')tab=1}catch{}render()
+</script>
+</html>

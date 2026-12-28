@@ -27,7 +27,7 @@
   "core/types.ts": {
     "source": "types.ts",
     "sha256": "336ed657a7aa8f57b4062b88af3eabd447593307bd43818e92ded722bc44d097",
-    "localSha256": "e15b92277d26ea8772e7bfe36c72ad0b29c4dd424d623a3b5b145a2aa19bf935"
+    "localSha256": "758edff235c4572729298d45bd5c19bd7d170564d0857ca1578cb1d717921da0"
   },
   "core/markdown/parse.ts": {
     "source": "components/markdown/parse.ts",
@@ -112,7 +112,7 @@
   "core/useSessionActions.ts": {
     "source": "session/useSessionActions.ts",
     "sha256": "df281973c258062995ee40057db7a0946439add65a75552b28a559f90ded70fa",
-    "localSha256": "1e4c1cc1814e610cd3d490748b2d5688ce8f51c3b0edc66e736ebc7f45f7ebfb"
+    "localSha256": "d22bb0c05b2f1c1fd363332c357465ec3cf30eb8d79d7729f85acb5a9bdf780c"
   },
   "core/attachments.ts": {
     "source": "session/attachments.ts",
