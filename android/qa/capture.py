@@ -108,6 +108,32 @@ def runner_pixels(marker):
                     for row in range(y, bottom))
 
 
+def scanner_line_y():
+    # Actual compositor pixels, not a synthetic rendering / accessibility assertion.
+    raw = adb("exec-out", "screencap")
+    width, height, fmt = struct.unpack("<III", raw[:12])
+    assert (width, height) == expected_size and fmt in (1, 2)
+    offset = len(raw) - width * height * 4
+    assert offset in (12, 16)
+    # CSS reference's fully saturated bright-green middle; distinguish the narrow
+    # sweep from broad coloured regions in the Android emulated camera feed.
+    candidates = []
+    for y in range(height // 5, 4 * height // 5):
+        i = offset + (y * width + width // 2) * 4
+        r, g, b = raw[i:i+3]
+        if abs(r - 61) <= 10 and g >= 245 and abs(b - 150) <= 12:
+            candidates.append(y)
+    groups = []
+    for y in candidates:
+        if not groups or y != groups[-1][-1] + 1:
+            groups.append([])
+        groups[-1].append(y)
+    narrow = [group for group in groups if 1 <= len(group) <= 14]
+    if len(narrow) == 1:
+        return narrow[0][len(narrow[0]) // 2]
+    return None
+
+
 def start(width, density, mode):
     global expected_size
     # Portrait 9:19.5 reduces to 6:13. Check the raw PNG, not just wm settings.
@@ -161,6 +187,16 @@ try:
     time.sleep(2)
     assert "com.journeyapps.barcodescanner.CaptureActivity" in shell("dumpsys", "activity", "activities")
     capture("03b-scanner-portrait")
+    sweep_positions = []
+    for _ in range(9):
+        y = scanner_line_y()
+        if y is not None:
+            sweep_positions.append(y)
+        time.sleep(.16)
+    assert len(sweep_positions) >= 2 and max(sweep_positions) - min(sweep_positions) >= 100, sweep_positions
+    (OUT / "scanner-frame-motion.txt").write_text(
+        f"PASS: native camera viewfinder green sweep moved through screen Y coordinates {sweep_positions}.\n",
+        encoding="utf-8")
     shell("input", "keyevent", "BACK")
     find("扫码连接")
     capture("03c-scanner-return")
