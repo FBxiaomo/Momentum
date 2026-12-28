@@ -4,6 +4,9 @@ import type { GitWorkbenchApi } from "../shared/git-workbench-api";
 export function gitWorkbenchApi(ipc: Pick<IpcRenderer, "invoke">): GitWorkbenchApi {
   const invoke = ipc.invoke.bind(ipc);
   return {
+    pushCount: (id, session) => invoke("project:push-count", id, session),
+    pushPreview: (id, session) => invoke("project:push-preview", id, session),
+    pushConfirm: (id, preview, session) => invoke("project:push-confirm", id, preview, session),
     commitCount: (id, session) => invoke("project:commit-count", id, session),
     commitStatus: (id, session) => invoke("project:commit-status", id, session),
     commitDiff: (id, file, revision, session) => invoke("project:commit-diff", id, file, revision, session),

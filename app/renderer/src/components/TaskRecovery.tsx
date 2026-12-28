@@ -78,7 +78,7 @@ function WorkspaceToolbar({projectId,root,sessionId,choice={kind:"local"},busy,o
   useEffect(()=>{if(!open)return;let live=true;const api=window.electronAPI.project;setError("");
     void Promise.all([api.historyWorkspaces(projectId),api.historyBranches(projectId)]).then(([ws,refs])=>{if(live){setWorktrees(ws);setBranches(refs.filter(b=>b.kind==="local").map(b=>b.name))}}).catch(()=>{if(live)setError(t.unavailableList)});return()=>{live=false};
   },[open,projectId,t,epoch]);
-  useEffect(()=>{const show=(ev:Event)=>{const d=(ev as CustomEvent<CommitEvent>).detail;if(d&&sameContext({projectId,sessionId},d)){setOpen(false);setHistory({commit:d.commit})}};
+  useEffect(()=>{const show=(ev:Event)=>{const d=(ev as CustomEvent<CommitEvent>).detail;if(d&&sameContext({projectId,sessionId},d)){ev.preventDefault();setOpen(false);setHistory({commit:d.commit})}};
     const manageFromGraph=(ev:Event)=>{
       const detail=(ev as CustomEvent<WorkspaceManagementRequest>).detail;
       if(!detail||!sameContext({projectId,sessionId},detail)||!onManage?.(detail))return;

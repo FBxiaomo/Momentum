@@ -1,0 +1,57 @@
+.gc-dialog.gp-dialog {
+  width: min(560px, calc(100vw - 36px));
+}
+
+.gp-content {
+  padding: 16px var(--gc-inset);
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.gp-content dl,
+.gp-content ol {
+  margin: 0;
+  background: var(--gc-sub);
+  border-radius: 12px;
+}
+
+.gp-content dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  padding: 12px;
+  margin-bottom: 16px;
+}
+
+.gp-content dd {
+  margin: 0;
+  unicode-bidi: isolate;
+}
+
+.gp-content strong {
+  display: block;
+}
+
+.gp-content strong + strong { margin-top: 12px; }
+.gp-content dt,
+.gp-content p,
+.gp-content code { color: var(--gc-dim); }
+.gp-content p { margin: 4px 0 0; }
+
+.gp-content ol {
+  padding: 0 12px;
+  margin-top: 12px;
+  max-height: 32dvh;
+  overflow: auto;
+}
+
+.gp-content li {
+  display: grid;
+  grid-template-columns: 10ch minmax(0, 1fr);
+  gap: 12px;
+  padding: 9px 0;
+}
+
+.gp-content li + li { border-top: 1px solid var(--gc-border); }

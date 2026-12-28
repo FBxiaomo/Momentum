@@ -7,6 +7,7 @@ import { GitCommitDialog } from "./GitCommitDialog";
 import { COMMITTED,OPEN_COMMIT } from "./git-commit-events";
 import type { GitCommitSnapshot } from "@shared/git-commit";
 import { uiI18n } from "../../lib/i18n";
+vi.mock("./GitHistory", () => ({ GitHistory: ({initialCommit}: {initialCommit: string}) => createElement("p", {id:"history-fixture"}, initialCommit) }));
 
 let host:HTMLElement, root:Root;
 const scope={projectId:"project",sessionId:"session"};
@@ -128,7 +129,7 @@ it.each([
  expect(primary().disabled).toBe(false);
 });
 it("requires confirmation and a message, saves once and only navigates on demand",async()=>{
- const confirmed=vi.fn(),opened=vi.fn();window.addEventListener(COMMITTED,confirmed);window.addEventListener(OPEN_COMMIT,opened);
+ const confirmed=vi.fn(),opened=vi.fn((event: Event)=>event.preventDefault());window.addEventListener(COMMITTED,confirmed);window.addEventListener(OPEN_COMMIT,opened);
  try{
  await mount();expect(primary().disabled).toBe(true);await type();expect(primary().disabled).toBe(false);
  expect(save).not.toHaveBeenCalled();
@@ -137,6 +138,11 @@ it("requires confirmation and a message, saves once and only navigates on demand
  expect(confirmed).toHaveBeenCalledOnce();expect(opened).not.toHaveBeenCalled();expect(document.querySelector(".gc-result")).not.toBeNull();
  await act(async()=>primary().click());expect(opened).toHaveBeenCalledOnce();
  }finally{window.removeEventListener(COMMITTED,confirmed);window.removeEventListener(OPEN_COMMIT,opened)}
+});
+it("opens commit history directly if no workspace toolbar handles the request",async()=>{
+ await mount();await type();await act(async()=>primary().click());
+ await act(async()=>{primary().click();await vi.dynamicImportSettled();});
+ expect(document.querySelector("#history-fixture")?.textContent).toBe("a".repeat(40));
 });
 it("a stale diff on an unselected file does not disable saving the selected files",async()=>{
  await mount();await type();

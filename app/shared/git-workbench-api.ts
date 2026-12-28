@@ -4,6 +4,9 @@ import type { MergeAiModel, MergeAiProposal } from "./git-merge-ai";
 
 /** Narrow, typed surface for Git mutations and explicit merge assistance. */
 export interface GitWorkbenchApi extends GitMergeApi {
+  pushCount(id: string, sessionId?: string): Promise<number | null>;
+  pushPreview(id: string, sessionId?: string): Promise<import("./git-push").GitPushPreview>;
+  pushConfirm(id: string, preview: import("./git-push").GitPushPreview, sessionId?: string): Promise<void>;
   commitCount(id: string, sessionId?: string): Promise<number>;
   commitStatus(id: string, sessionId?: string): Promise<GitCommitSnapshot>;
   commitDiff(id: string, file: GitCommitRequest["files"][number], revision: string, sessionId?: string): Promise<GitCommitDiff>;

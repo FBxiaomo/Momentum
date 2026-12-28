@@ -2,6 +2,9 @@
   "en": {
     "save": "Local commit",
     "badge": "Uncommitted",
+    "pushReview": "Review push",
+    "outgoing": "{n} to push",
+    "cached": "Based on the local tracking branch. Open to check the remote.",
     "review": "Review local changes",
     "local": "Local only",
     "target": "Current branch",
@@ -81,6 +84,9 @@
   "zh": {
     "save": "本地提交",
     "badge": "未提交",
+    "pushReview": "查看待推送",
+    "outgoing": "待推送 {n} 个提交",
+    "cached": "按本地跟踪记录估算，点击后联网核对远端。",
     "review": "审查本地改动",
     "local": "仅本地",
     "target": "当前分支",

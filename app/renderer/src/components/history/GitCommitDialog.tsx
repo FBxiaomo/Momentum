@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { GitCommitDiff, GitCommitFile, GitCommitSnapshot } from "@shared/git-commit";
 import { Modal } from "../ui/Modal";
 import { RoundedIcon } from "../ui/RoundedIcon";
@@ -9,6 +9,8 @@ import "./git-commit.css";
 
 type Props = CommitReview & { onClose: () => void };
 const PAGE_SIZE = 40;
+const History = lazy(async () => ({ default: (await import("./GitHistory")).GitHistory }));
+const Push = lazy(async () => ({ default: (await import("./GitPushDialog")).GitPushDialog }));
 
 // Match exact Git paths; on POSIX a backslash can be part of a filename.
 function normalizeTurnPath(path: string) {
@@ -247,6 +249,10 @@ export function GitCommitDialog({ projectId, sessionId, touched, onClose }: Prop
     });
   };
 
+  const [next, setNext] = useState<"history" | "push">();
+  if (next === "history") return <Suspense fallback={null}><History projectId={projectId} sessionId={sessionId} initialCommit={commit} onClose={onClose} /></Suspense>;
+  if (next === "push") return <Suspense fallback={null}><Push projectId={projectId} sessionId={sessionId} onClose={onClose}
+    onRefresh={() => dispatchCommitEvent(COMMITTED, { projectId, sessionId, commit })} /></Suspense>;
   const isCompact = !!commit || !snapshot || !files.length;
 
   return (
@@ -323,12 +329,15 @@ export function GitCommitDialog({ projectId, sessionId, touched, onClose }: Prop
                 type="button"
                 className="gc-primary"
                 onClick={() => {
-                  onClose();
-                  dispatchCommitEvent(OPEN_COMMIT, { projectId, sessionId, commit });
+                  const handled = !window.dispatchEvent(new CustomEvent(OPEN_COMMIT, {
+                    cancelable: true, detail: { projectId, sessionId, commit },
+                  }));
+                  if (handled) onClose(); else setNext("history");
                 }}
               >
                 {copy.history}
               </button>
+              {typeof window.electronAPI.project.pushPreview === "function" && <button type="button" onClick={() => setNext("push")}>{copy.pushReview}</button>}
             </footer>
           </>
         ) : (

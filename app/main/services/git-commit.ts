@@ -67,7 +67,7 @@ async function safeParent(root: string, name: string) {
 async function realGitAdmin(read: Reader) {
   return fs.realpath((await read("rev-parse", "--absolute-git-dir")).trimEnd());
 }
-async function paused(admin: string) {
+export async function gitOperationInProgress(admin: string) {
   const names = ["MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","rebase-apply","rebase-merge","sequencer","BISECT_START"];
   const found = await Promise.all(names.map(async name => {
     try { await fs.lstat(path.join(admin,name)); return true; }
@@ -83,7 +83,7 @@ async function snapshot(read: Reader, paths?: ReadonlySet<string>): Promise<GitC
   ]);
   const branch = ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
   if (head !== null && !OID.test(head)) throw Error("GIT_INVALID_HEAD");
-  const blockedReason = !branch ? "GIT_DETACHED" : (await paused(admin)) || status.some(f => f.status === "conflict") ? "GIT_IN_PROGRESS" : null;
+  const blockedReason = !branch ? "GIT_DETACHED" : (await gitOperationInProgress(admin)) || status.some(f => f.status === "conflict") ? "GIT_IN_PROGRESS" : null;
   const files: GitCommitFile[] = [];
   const candidates = paths ? status.filter(file => paths.has(file.path)) : status;
   if (paths) {

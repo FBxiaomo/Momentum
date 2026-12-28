@@ -21,6 +21,7 @@ import { desk } from "./services/workbench";
 import type { DeskAction } from "../shared/workbench";
 import { registerHistoryIpc } from "./services/project-history-ipc";
 import { registerGitCommitIpc } from "./services/git-commit-ipc";
+import { registerGitPushIpc } from "./services/git-push-ipc";
 import { findPiSessionFile } from "./services/pi-session";
 import { registerMergeIpc } from "./services/git-merge-ipc";
 import { registerGitMergeAiIpc } from "./services/git-merge-ai-ipc";
@@ -1070,7 +1071,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     const releaseAgent = agentService.reserveProjectRemoval(gitMatches(directory));
     return () => { releaseAgent(); release(); };
   };
-  registerGitCommitIpc(ipcMain, async (event, id, session) => {
+  const gitWorkspace = async (event: Electron.IpcMainInvokeEvent, id: unknown, session?: unknown) => {
     const root = historyRoot(event, id);
     if (session !== undefined && (typeof session !== "string" || !isSafeSessionId(session))) throw Error("Invalid session");
     if (typeof session === "string") {
@@ -1080,7 +1081,9 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     const directory = await resolveSessionWorkspacePath(root, typeof session === "string" ? session : undefined, gitBinary());
     if (historyRoot(event, id) !== root) throw Error("Project changed");
     return directory;
-  }, gitBinary, directory => {
+  };
+  registerGitPushIpc(ipcMain, gitWorkspace, gitBinary, directory => projectService.isTrashingDirectory(directory));
+  registerGitCommitIpc(ipcMain, gitWorkspace, gitBinary, directory => {
     if (projectService.isTrashingDirectory(directory)) throw Error("GIT_BUSY");
   }, directory => reserveGitWorkspace(directory, "git-only"), {
     getBackend: async sessionId => {
