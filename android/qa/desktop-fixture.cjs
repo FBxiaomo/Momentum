@@ -46,6 +46,7 @@ async function main() {
   const {RemoteTerminalService} = require(path.join(tmp, 'desktop.cjs'))
   const messages = [{type:'assistant', message:{content:'已读取电脑端会话'}}]
   const flag = name => fs.existsSync(path.join(tmp,name))
+  let chosenModel = "QA", chosenLevel = "medium"
   let sending = false
   let sendCount = 0
   let projectOpenCount = 0
@@ -83,19 +84,35 @@ async function main() {
           {sessionId:'archived',title:'已归档历史',archivedAt:Date.now(),status:'idle'},
           {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle'},
         ]
-      case 'capability.models': return {providers:[{currentModel:'QA',models:[{id:'QA'}]}]}
+      case 'capability.models': return {currentProvider:'qa-provider',providers:[{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
+        {id:'QA',name:'QA',thinkingLevels:['low','medium','high']},
+        {id:'QA-Beta',name:'QA Beta',thinkingLevels:['low','high']},
+        ...Array.from({length:7},(_,index)=>({id:'QA-'+index,name:'QA '+index,thinkingLevels:null}))
+      ]}]}
       case 'session.create':
         if (!openedProjects.has(projectId)) throw Error('Creating a session requires an opened project')
-        return {draftId:'qa-draft',permissionMode:'readonly',model:'QA'}
+        return {draftId:'qa-draft',permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
       case 'session.snapshot':
         if (!openedProjects.has(projectId)) throw Error('Snapshot requires an opened project')
         return {messages:projectId === 'pc-project' ? messages :
           [{type:'assistant',message:{content:'辅助项目的会话内容'}}],
           status:projectId === 'pc-project' && sending && !flag('qa-send-complete') ? 'running' : 'idle',
-          cache:{permissionMode:'readonly',model:'QA'}}
+          cache:{permissionMode:'readonly',model:chosenModel,provider:'qa-provider',thinkingLevel:chosenLevel},
+          thinking:{level:chosenLevel,available:chosenModel==='QA-Beta'?['low','high']:['low','medium','high']}}
+      case 'session.setModel':
+        if (projectId !== 'pc-project' || payload.data.provider !== 'qa-provider' || payload.data.model !== 'QA-Beta') throw Error('Unexpected model selection')
+        chosenModel = payload.data.model
+        chosenLevel = 'low'
+        fs.writeFileSync(path.join(tmp,'qa-chosen-model'),chosenModel)
+        return {ok:true}
+      case 'session.setThinking':
+        if (projectId !== 'pc-project' || chosenModel !== 'QA-Beta' || payload.data.level !== 'high') throw Error('Unexpected thinking selection')
+        chosenLevel = payload.data.level
+        fs.writeFileSync(path.join(tmp,'qa-thinking-level'),chosenLevel)
+        return {ok:true}
       case 'session.send':
         if (projectId !== 'pc-project') throw Error('Sent to incorrect project')
-        if (payload.data.text !== 'hello' || payload.data.permissionMode !== 'readonly') throw Error('Unexpected request')
+        if (payload.data.text !== 'hello' || payload.data.permissionMode !== 'readonly' || payload.data.model !== 'QA-Beta' || payload.data.thinkingLevel !== 'high') throw Error('Unexpected request')
         if (++sendCount !== 1) throw Error('Unexpected duplicate send')
         sending = true
         fs.writeFileSync(path.join(tmp,'qa-send-count'),String(sendCount))

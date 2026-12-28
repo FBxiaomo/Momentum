@@ -76,6 +76,9 @@ desktop = icon("desktop")
 add("desktop", "Desktop RoundedIcon.desktop.",
     [path(rectangle(*attrs(find(desktop, r'(<rect[^>]+>)'), ["x","y","width","height","rx"]))),
      path(paths(desktop)[0])])
+# Exact right chevron from the desktop provider-model menu.
+provider_menu = (COMP / "ProviderModelMenu.tsx").read_text(encoding="utf-8")
+add("chevron", "Desktop ProviderModelMenu Arrow next.", [path(find(provider_menu, r'direction === "next" \? "([^"]+)"'), "2")])
 add("menu", "Desktop ProjectMenuIcon; original asymmetric bars.",
     [path(paths(menu)[0], find(menu, r'strokeWidth="([.\d]+)"'))])
 add("send", "Desktop composer-send.css send-morph; tint follows Android button state.",

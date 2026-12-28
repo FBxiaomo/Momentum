@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -147,6 +148,7 @@ fun ChatScreen(
     val editorFocus = remember { FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     var picker by remember { mutableStateOf<Picker?>(null) }
+    var modelClosing by remember { mutableStateOf(false) }
     var restoreFocus by remember { mutableStateOf(false) }
     fun closeEditor() {
         expanded = false
@@ -195,7 +197,7 @@ fun ChatScreen(
         }
         return
     }
-    picker?.let { activePicker ->
+    picker?.takeIf { it == Picker.Permission }?.let { activePicker ->
         // Let the activity finish its IME resize before the modal takes window focus.
         val ime = WindowInsets.ime
         val density = androidx.compose.ui.platform.LocalDensity.current
@@ -206,7 +208,7 @@ fun ChatScreen(
             withFrameNanos { }
             ready = true
         }
-        if (ready) OptionsSheet(activePicker, options, onOptions, pc?.models) {
+        if (ready) PermissionSheet(options, onOptions, pc == null) {
             picker = null
             scope.launch {
                 withFrameNanos { }
@@ -215,7 +217,10 @@ fun ChatScreen(
             }
         }
     }
-    val showControls = WindowInsets.isImeVisible || picker != null
+    val showControls = WindowInsets.isImeVisible || picker != null || modelClosing
+    LaunchedEffect(pc?.online, pc?.projectClosed) {
+        if (pc != null && (!pc.online || pc.projectClosed)) picker = null
+    }
     Column(Modifier.fillMaxSize()) {
         PageHeader(title, onBack, onProjects)
         if (pc != null && (!pc.online || pc.projectClosed)) ConnectionNotice(pc)
@@ -263,9 +268,28 @@ fun ChatScreen(
             }, onExpand = { expanded = true }, editorFocus = editorFocus,
                 selection = selection, onSelection = { selection = it }, showControls = showControls,
                 actionEnabled = pc == null || (pc.online && !pc.projectClosed && !pc.busy && !pc.sendUnconfirmed)) {
-                OptionBar(options) {
-                    picker = it
-                }
+                OptionBar(options, pc?.modelCatalog, pc?.thinkingLevels,
+                    modelExpanded = picker == Picker.Model,
+                    available = pc == null || (pc.online && !pc.busy && !pc.projectClosed),
+                    onPick = { next ->
+                        picker = if (picker == next) null else next
+                        if (picker == Picker.Model) pc?.refreshModelCatalog()
+                    },
+                    onOptions = onOptions,
+                    onModelClose = {
+                        if (picker == Picker.Model) {
+                            modelClosing = true
+                            picker = null
+                            scope.launch {
+                                // Keep the anchor mounted for the exit animation even if the
+                                // focusable popup temporarily hid the editor's keyboard.
+                                delay(115)
+                                editorFocus.requestFocus()
+                                keyboard?.show()
+                                modelClosing = false
+                            }
+                        }
+                    })
             }
         }
     }

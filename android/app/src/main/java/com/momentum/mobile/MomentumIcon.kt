@@ -15,7 +15,7 @@ internal enum class MomentumGlyph(@DrawableRes val res: Int) {
     Folder(R.drawable.mom_folder), FolderOpen(R.drawable.mom_folder_open),
     Desktop(R.drawable.mom_desktop), Devices(R.drawable.mom_devices), Home(R.drawable.mom_home),
     Profile(R.drawable.mom_profile), Scan(R.drawable.mom_scan), Activity(R.drawable.mom_activity),
-    Send(R.drawable.mom_send), Latest(R.drawable.mom_latest), Compose(R.drawable.mom_compose)
+    Send(R.drawable.mom_send), Latest(R.drawable.mom_latest), Compose(R.drawable.mom_compose), Chevron(R.drawable.mom_chevron)
 }
 
 @Composable
