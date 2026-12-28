@@ -64,8 +64,10 @@ jobs:
             sleep 3
           done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
-          adb shell cmd connectivity airplane-mode enable
-          adb shell svc wifi disable
+          npm install --prefix "$RUNNER_TEMP" --ignore-scripts --no-audit --no-fund esbuild@0.25.12 ws@8.18.3 zod@4.1.12
+          node android/qa/desktop-fixture.cjs &
+          peer=$!
+          trap 'kill "$peer" || true; adb -s emulator-5554 emu kill || true' EXIT
           adb shell settings put secure show_ime_with_hard_keyboard 1
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard

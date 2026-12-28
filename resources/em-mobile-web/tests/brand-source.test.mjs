@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('..',import.meta.url));
 test('home-screen icon builds from a source inside the checkout',()=>{
  const source=readFileSync(new URL('../tools/brand-icons.mjs',import.meta.url),'utf8');
- assert.match(source,/path\.join\(root, 'assets', 'appicon\.png'\)/);
+ assert.ok(source.includes("'assets', 'appicon-light.png'"));
  assert.doesNotMatch(source,/MomentumMobile/);
- assert.ok(existsSync(`${root}/assets/appicon.png`));
+ assert.ok(existsSync(`${root}/../../assets/appicon-light.png`));
 });
