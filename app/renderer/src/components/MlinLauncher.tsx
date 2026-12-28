@@ -44,8 +44,6 @@ export function MlinLauncher({
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const launcher = useRef<HTMLButtonElement>(null);
   const companionRef = useRef<HTMLButtonElement>(null);
-  const [companionHovered, setCompanionHovered] = useState(false);
-  const [companionFocused, setCompanionFocused] = useState(false);
   const visible = !layout.hidden && !active;
   const drag = useMlinLauncherDrag(
     layout.position,
@@ -206,10 +204,6 @@ export function MlinLauncher({
             data-paused={!!contextMenu || appearanceOpen || !!interaction || undefined}
             aria-haspopup="menu"
             onClick={interact}
-            onPointerEnter={() => setCompanionHovered(true)}
-            onPointerLeave={() => setCompanionHovered(false)}
-            onFocus={() => setCompanionFocused(true)}
-            onBlur={() => setCompanionFocused(false)}
             onContextMenu={e => onContextMenu(e, true)}
             onKeyDown={e => onContextKey(e, true)}
           >
@@ -231,7 +225,7 @@ export function MlinLauncher({
       )}
       <SeasonalDockOverlay
         active={visible && layout.docked}
-        paused={!!contextMenu || appearanceOpen || !!interaction || companionHovered || companionFocused}
+        paused={!!contextMenu || appearanceOpen || !!interaction}
         companionSize={layout.size}
         companionStyle={layout.style}
         companionRef={companionRef}

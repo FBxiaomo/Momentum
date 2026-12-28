@@ -1080,7 +1080,18 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     const directory = await resolveSessionWorkspacePath(root, typeof session === "string" ? session : undefined, gitBinary());
     if (historyRoot(event, id) !== root) throw Error("Project changed");
     return directory;
-  }, gitBinary, directory => { if (gitBusy(directory)) throw Error("GIT_BUSY"); }, reserveGit);
+  }, gitBinary, directory => {
+    if (projectService.isTrashingDirectory(directory)) throw Error("GIT_BUSY");
+  }, directory => reserveGitWorkspace(directory, "git-only"), {
+    getBackend: async sessionId => {
+      if (sessionId) return agentService.getSessionBackend(sessionId);
+      const repository = await getNativeConfig(store);
+      const runtime = await repository.getRuntime();
+      const revision = repository.modelConfigRevision(false);
+      return { runtime, model: repository.getDefaultModel(), isCurrent: () => repository.modelConfigRevision(false) === revision };
+    },
+    language: () => getUiLanguageState(store).locale,
+  });
   const merge = registerMergeIpc(ipcMain, historyRoot, gitBinary, p.join(emHome(), "git-merge-drafts"), gitBusy, reserveGit);
   registerGitMergeAiIpc(ipcMain, historyRoot, store, (root, _owner, id, path) => merge.conflict(root, id, path));
   ipcMain.handle("project:workspace-location",(event,id:unknown,sid?:string)=>locateWorkspace(historyRoot(event,id),sid,bundledWindowsToolchain()?.git));

@@ -289,11 +289,12 @@ interface ElectronAPI {
   };
   project: import("../shared/git-workbench-api").GitWorkbenchApi & {
     historyBranches(id: string,sessionId?:string): Promise<import("../shared/project-history").HistoryBranch[]>;
-    history(id: string, limit: number, skip?: number, tip?: string,sessionId?:string): Promise<import("../shared/project-history").ProjectHistory>;
+    history(id: string, limit: number, skip?: number, tip?: string, sessionId?: string, query?: string): Promise<import("../shared/project-history").ProjectHistory>;
     historyWorkspaces(id:string,sessionId?:string): Promise<import("../shared/history-workspaces").HistoryWorkspace[]>;
     historyWorkspaceChanges(id:string,key:string,sessionId?:string): Promise<import("../shared/history-workspaces").WorkspaceChanges>;
     historyWorkspaceProject(id:string,key:string,sessionId?:string): Promise<string>;
     historyDetail(id: string, commit: string,sessionId?:string): Promise<import("../shared/project-history").HistoryDetail>;
+    historyFileDiff(id: string, commit: string, filePath: string, sessionId?: string): Promise<import("../shared/project-history").HistoryFileDiff>;
     hasGit(id: string): Promise<boolean>;
     desk(request: import("../shared/workbench").DeskAction): Promise<import("../shared/workbench").DeskState>;
     workspaceLocation(id:string,sid?:string):Promise<import("../shared/workspace-choice").WorkspaceLocation>;

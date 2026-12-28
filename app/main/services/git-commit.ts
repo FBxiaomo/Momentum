@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { GitCommitDiff, GitCommitFile, GitCommitRequest, GitCommitResult, GitCommitSnapshot } from "../../shared/git-commit";
+import type { GitCommitDiff, GitCommitFile, GitCommitRequest, GitCommitResult, GitCommitSelection, GitCommitSnapshot } from "../../shared/git-commit";
 import { sanitizeInheritedEnvironment } from "./permission/env-sanitizer";
 import { gitReadOnly } from "./project-history";
 import { withGitMutationLock } from "./git-commit-lock";
@@ -34,19 +34,21 @@ function validPath(name: string) {
 }
 // Git's porcelain -z form does not quote newlines or non-ASCII names. Disabling rename
 // detection exposes both concrete paths (deletion + addition) so one cannot capture a hidden path.
-async function statusFiles(read: Reader, untracked: "all" | "no" = "all"): Promise<GitCommitFile[]> {
-  const text = await read("status", "--porcelain=v1", "-z", "--no-renames", `--untracked-files=${untracked}`, "--ignore-submodules=none");
+async function statusFiles(read: Reader, untracked: "all" | "no" = "all"): Promise<Array<Omit<GitCommitFile, "revision"> & { stagedEntry: string }>> {
+  const text = await read("status", "--porcelain=v2", "-z", "--no-renames", `--untracked-files=${untracked}`, "--ignore-submodules=none");
   const records = text.split("\u0000"); records.pop();
   if (records.length > MAX_FILES) throw Error("GIT_TOO_LARGE");
   return records.map(record => {
-    if (record.length < 4 || record[2] !== " ") throw Error("GIT_INVALID_STATUS");
-    const [x, y] = record;
-    const name = record.slice(3), xy = x + y, change = (x === " " ? y : x);
-    const conflict = ["DD", "AU", "UD", "UA", "DU", "AA", "UU"].includes(xy);
-    const reason = !validPath(name) ? "GIT_UNSUPPORTED_PATH" : conflict ? "GIT_CONFLICT" :
-      x !== " " && y !== " " && xy !== "??" ? "GIT_PARTIAL_STAGE" : null;
-    return {path:name, index:x.trim() || ".", worktree:y.trim() || ".",
-      status: conflict ? "conflict" : xy === "??" ? "untracked" : change === "A" ? "added" :
+    const type = record[0];
+    const fields = type === "1" ? 8 : type === "u" ? 10 : type === "?" ? 1 : 0;
+    const header = record.split(" ", fields);
+    if (!fields || header.length !== fields) throw Error("GIT_INVALID_STATUS");
+    const name = record.slice(header.join(" ").length + 1);
+    const [x, y] = header[1] ?? "??", change = x === "." ? y : x;
+    const reason = !validPath(name) ? "GIT_UNSUPPORTED_PATH" : type === "u" ? "GIT_CONFLICT" :
+      type === "1" && x !== "." && y !== "." ? "GIT_PARTIAL_STAGE" : null;
+    return {path:name, index:x, worktree:y, stagedEntry:type === "1" ? `${header[4]}:${header[7]}` : "",
+      status: type === "u" ? "conflict" : type === "?" ? "untracked" : change === "A" ? "added" :
         change === "D" ? "deleted" : change === "M" ? "modified" : "other",
       selectable: !reason, reason};
   });
@@ -73,18 +75,28 @@ async function paused(admin: string) {
   }));
   return found.some(Boolean);
 }
-async function snapshot(read: Reader): Promise<GitCommitSnapshot> {
-  const [head, ref, admin, files] = await Promise.all([
+const fingerprint = (state: unknown) => createHash("sha256").update(JSON.stringify(state)).digest("hex");
+async function snapshot(read: Reader, paths?: ReadonlySet<string>): Promise<GitCommitSnapshot> {
+  const [head, ref, admin, status] = await Promise.all([
     optionalGit(read("rev-parse","--verify","--quiet","HEAD^{commit}"),1),
     optionalGit(read("symbolic-ref","-q","HEAD"),1), realGitAdmin(read), statusFiles(read),
   ]);
   const branch = ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
   if (head !== null && !OID.test(head)) throw Error("GIT_INVALID_HEAD");
-  const [index, active] = await Promise.all([indexFingerprint(path.join(admin,"index")), paused(admin)]);
-  const blockedReason = !branch ? "GIT_DETACHED" : active || files.some(f => f.status === "conflict") ? "GIT_IN_PROGRESS" : null;
-  const hash = createHash("sha256").update(JSON.stringify([head,branch,blockedReason,index]));
-  for (let i = 0; i < files.length; i += 16) {
-    const details = await Promise.all(files.slice(i,i+16).map(async file => {
+  const blockedReason = !branch ? "GIT_DETACHED" : (await paused(admin)) || status.some(f => f.status === "conflict") ? "GIT_IN_PROGRESS" : null;
+  const files: GitCommitFile[] = [];
+  const candidates = paths ? status.filter(file => paths.has(file.path)) : status;
+  if (paths) {
+    // Replacing a directory with a file (or vice versa) must not discard unselected staged entries.
+    const key = (name: string) => process.platform === "win32" ? name.toLowerCase() : name;
+    const selected = [...paths].map(key);
+    if (status.some(file => file.index !== "." && file.index !== "?" && !paths.has(file.path) &&
+      selected.some(name => name.startsWith(key(file.path) + "/") || key(file.path).startsWith(name + "/")))) {
+      throw Error("GIT_UNSELECTABLE");
+    }
+  }
+  for (let i = 0; i < candidates.length; i += 16) {
+    const details = await Promise.all(candidates.slice(i,i+16).map(async ({ stagedEntry, ...file }) => {
       let state = "missing";
       if (validPath(file.path)) try {
         await safeParent(read.cwd,file.path);
@@ -98,11 +110,12 @@ async function snapshot(read: Reader): Promise<GitCommitSnapshot> {
           file.reason = err.message; file.selectable = false;
         } else if (errorCode(err) !== "ENOENT") throw err;
       }
-      return [file.path,file.index,file.worktree,file.reason,state];
+      const revision = fingerprint([file.path,file.index,file.worktree,file.reason,stagedEntry,state]);
+      return { ...file, revision };
     }));
-    hash.update(JSON.stringify(details));
+    files.push(...details);
   }
-  return {head,branch,files,revision:hash.digest("hex"),blockedReason};
+  return {head,branch,files,revision:fingerprint([read.cwd,admin,head,branch,blockedReason]),blockedReason};
 }
 export async function readGitCommitStatus(root: string, git = "git") { return snapshot(await gitReadOnly(root,git)); }
 export async function readGitCommitCount(root: string, git = "git") { return (await statusFiles(await gitReadOnly(root,git), "no")).length; }
@@ -130,12 +143,19 @@ function preview(name: string, bytes: Buffer, cut=false): GitCommitDiff {
   const text=bytes.subarray(0,DIFF_LIMIT).toString("utf8"), binary=bytes.includes(0) || /(^|\n)Binary files .+ differ(\r?\n|$)/.test(text);
   return {path:name,binary,text:binary ? "" : text,truncated:cut || bytes.length>DIFF_LIMIT};
 }
-export async function readGitCommitDiff(root: string, name: unknown, revision: unknown, git = "git"): Promise<GitCommitDiff> {
-  if (typeof name !== "string" || !validPath(name) || typeof revision !== "string" || !HASH.test(revision)) throw Error("GIT_INVALID_REQUEST");
-  const read=await gitReadOnly(root,git), state=await snapshot(read);
-  if (state.revision !== revision) throw Error("GIT_STALE");
-  const file=state.files.find(f=>f.path===name);
-  if (!file || file.reason === "GIT_UNSUPPORTED_PATH" || file.reason === "GIT_SUBMODULE") throw Error("GIT_UNSELECTABLE");
+type FileRevision = GitCommitRequest["files"][number];
+function isFileRevision(value: unknown): value is FileRevision {
+  if (!value || typeof value !== "object") return false;
+  const file = value as Partial<FileRevision>;
+  return typeof file.path === "string" && validPath(file.path) && typeof file.revision === "string" && HASH.test(file.revision);
+}
+export async function readGitCommitDiff(root: string, requested: unknown, revision: unknown, git = "git"): Promise<GitCommitDiff> {
+  if (!isFileRevision(requested) || typeof revision !== "string" || !HASH.test(revision)) throw Error("GIT_INVALID_REQUEST");
+  const name = requested.path;
+  const read=await gitReadOnly(root,git), state=await snapshot(read,new Set([name]));
+  const file=state.files[0];
+  if (state.revision !== revision || file?.revision !== requested.revision) throw Error("GIT_STALE");
+  if (file.reason === "GIT_UNSUPPORTED_PATH" || file.reason === "GIT_SUBMODULE") throw Error("GIT_UNSELECTABLE");
   if (file.status === "untracked") {
     await safeParent(read.cwd,name);
     const full=path.join(read.cwd,name),st=await fs.lstat(full);
@@ -152,19 +172,65 @@ export async function readGitCommitDiff(root: string, name: unknown, revision: u
       return result;
     } finally {await handle.close();}
   }
+  return readTrackedDiff(read, git, file, state.head);
+}
+function readTrackedDiff(read: Reader, git: string, file: GitCommitFile, head: string | null, onlyChanges = false) {
   const args=["diff","--no-color","--no-renames","--no-ext-diff","--no-textconv"];
-  const base=state.head ? [state.head] : ["--cached"];
-  const result=await runGit(read.cwd,git,[...args,...base,"--",name],{diff:true});
-  return preview(name,result.bytes,result.truncated);
+  if (onlyChanges) args.push("--unified=0");
+  const base=head ? [head] : ["--cached"];
+  return runGit(read.cwd,git,[...args,...base,"--",file.path],{diff:true})
+    .then(result => preview(file.path,result.bytes,result.truncated));
+}
+function validateSelection(value: unknown): GitCommitSelection {
+  if (!value || typeof value!=="object") throw Error("GIT_INVALID_REQUEST");
+  const r=value as Partial<GitCommitSelection>;
+  if (typeof r.revision!=="string" || !HASH.test(r.revision) || !Array.isArray(r.files) || !r.files.length ||
+      r.files.length>MAX_SELECTION || ![...r.files].every(isFileRevision) || new Set(r.files.map(file => file.path)).size!==r.files.length)
+    throw Error("GIT_INVALID_REQUEST");
+  return {revision:r.revision,files:r.files.map(({path,revision})=>({path,revision}))};
 }
 function validate(value: unknown): GitCommitRequest {
-  if (!value || typeof value!=="object") throw Error("GIT_INVALID_REQUEST");
-  const r=value as Partial<GitCommitRequest>;
-  if (typeof r.revision!=="string" || !HASH.test(r.revision) || typeof r.message!=="string" || !r.message.trim() ||
-      r.message.includes("\u0000") || Buffer.byteLength(r.message)>8192 || !Array.isArray(r.paths) || !r.paths.length ||
-      r.paths.length>MAX_SELECTION || !r.paths.every(p=>typeof p==="string" && validPath(p)) || new Set(r.paths).size!==r.paths.length)
+  const selection = validateSelection(value);
+  const { message } = value as Partial<GitCommitRequest>;
+  if (typeof message!=="string" || !message.trim() || message.includes("\u0000") || Buffer.byteLength(message)>8192)
     throw Error("GIT_INVALID_REQUEST");
-  return {revision:r.revision,message:r.message.trim(),paths:[...r.paths]};
+  return { ...selection, message: message.trim() };
+}
+function selectionCheck(read: Reader, selection: GitCommitSelection) {
+  const approved = new Map(selection.files.map(file => [file.path, file.revision]));
+  const paths = new Set(approved.keys());
+  return async () => {
+    const state = await snapshot(read, paths);
+    if (state.blockedReason) throw Error(state.blockedReason);
+    if (state.revision !== selection.revision || state.files.length !== approved.size ||
+        state.files.some(file => file.revision !== approved.get(file.path))) throw Error("GIT_STALE");
+    if (state.files.some(file => !file.selectable)) throw Error("GIT_UNSELECTABLE");
+    return state;
+  };
+}
+
+// Never include content of likely credential files, even if someone stages one by mistake.
+const credentialPath = /(?:^|[\\/])(?:\.(?:env(?:\.[^\\/]*)?|ssh|aws|gnupg)|\.npmrc|\.netrc|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.[^\\/]*)?)(?:[\\/]|$)|\.(?:key|pem|p12|pfx|jks)$/i;
+export async function readGitCommitContext(root: string, requested: unknown, signal: AbortSignal, git = "git") {
+  const selection = validateSelection(requested);
+  signal.throwIfAborted();
+  const read = await gitReadOnly(root,git), check = selectionCheck(read, selection);
+  const state = await check();
+  const files = state.files.filter(file => !credentialPath.test(file.path));
+  const entries = files.slice(0,32).map(file => ({ path: file.path.slice(0,240), status: file.status }));
+  const samples: { path: string; changes: string }[] = [];
+  for (const file of files.slice(0,32).filter(file => file.status !== "untracked").slice(0,8)) {
+    signal.throwIfAborted();
+    const { text } = await readTrackedDiff(read,git,file,state.head,true);
+    const start = text.indexOf("\n@@ ");
+    if (start < 0) continue;
+    // Use changed lines only; omit hunk headings and all unchanged context.
+    const changes = text.slice(start).split("\n").filter(line => /^[+-]/.test(line)).join("\n").slice(0,900);
+    if (changes) samples.push({ path: file.path.slice(0,240), changes });
+  }
+  await check();
+  signal.throwIfAborted();
+  return { data: { files: entries, samples, omittedFiles: state.files.length - entries.length }, check };
 }
 async function assertCommitPolicy(read: Reader) {
   // Plumbing commits do not execute commit hooks. Never bypass a project that relies on them.
@@ -188,18 +254,15 @@ export async function saveGitCommit(root: string, payload: unknown, git = "git",
 
 async function saveSelected(root: string, req: GitCommitRequest, git: string, assertWritable: () => void | Promise<void>): Promise<GitCommitResult> {
     await assertWritable();
-    const read=await gitReadOnly(root,git), before=await snapshot(read);
-    if(before.revision!==req.revision) throw Error("GIT_STALE");
-    if(before.blockedReason || !before.branch) throw Error(before.blockedReason || "GIT_DETACHED");
-    const allowed=new Set(before.files.filter(f=>f.selectable).map(f=>f.path));
-    if (!req.paths.every(p=>allowed.has(p))) throw Error("GIT_UNSELECTABLE");
+    const read=await gitReadOnly(root,git), checkSelection=selectionCheck(read,req);
+    const approved = new Set(req.files.map(file => file.path));
+    const before=await checkSelection();
     await assertCommitPolicy(read);
     const admin=await realGitAdmin(read), index=path.join(admin,"index"), lock=index+".lock";
     const scratch=await fs.mkdtemp(path.join(admin,"momentum-save-")), selected=path.join(scratch,"selected"), next=path.join(scratch,"next");
-    const paths=req.paths.join("\u0000")+"\u0000";
+    const paths=[...approved.keys()].join("\u0000")+"\u0000";
     const run=async(args:string[],i?:string,input?:string)=>(await runGit(read.cwd,git,args,{index:i,input})).bytes.toString("utf8").trimEnd();
     try {
-      const original=await indexFingerprint(index);
       await run(["read-tree",...(before.head ? [before.head] : ["--empty"])],selected);
       await run(["add","-A","--pathspec-from-file=-","--pathspec-file-nul"],selected,paths);
       const tree=await run(["write-tree"],selected);
@@ -210,25 +273,24 @@ async function saveSelected(root: string, req: GitCommitRequest, git: string, as
       const commit=await run(["commit-tree",tree,...(before.head ? ["-p",before.head] : []),...(signing==="true"?["-S"]:[]),"-F","-"],undefined,req.message+"\n");
       if(!OID.test(commit)) throw Error("GIT_INVALID_COMMIT");
       const exact = (await read("diff-tree","--root","--no-commit-id","--no-renames","--name-only","-r","-z",commit)).split("\u0000").filter(Boolean);
-      const approved = new Set(req.paths);
       if(!exact.length || exact.some(p=>!approved.has(p))) throw Error("GIT_STALE");
-      if(original) {
-        await fs.copyFile(index,next);
-        if(await indexFingerprint(next)!==original) throw Error("GIT_STALE");
-      } else await run(["read-tree","--empty"],next);
-      // This reset targets only the PRIVATE index in scratch, not HEAD, the actual index or user files.
-      await run(["reset","-q","--no-refresh",commit,"--pathspec-from-file=-","--pathspec-file-nul"],next,paths);
       let lease;
       try {lease=await fs.open(lock,"wx",0o600);} catch(err){if(errorCode(err)==="EEXIST")throw Error("GIT_BUSY");throw err;}
       let keepLock=false;
       try {
-        const verify=await snapshot(read);
-        if(verify.revision!==before.revision) throw Error("GIT_STALE");
-        const actual=await indexFingerprint(index);
-        if(original!==actual) throw Error("GIT_STALE");
-        if(actual) await lease.chmod((await fs.stat(index)).mode & 0o777);
+        // Copy the current index under its lock so unrelated staging made during review survives.
+        const original=await indexFingerprint(index);
+        if(original) {
+          await fs.copyFile(index,next);
+          if(await indexFingerprint(next)!==original) throw Error("GIT_STALE");
+          await lease.chmod((await fs.stat(index)).mode & 0o777);
+        } else await run(["read-tree","--empty"],next);
+        // Reset only the selected entries in the private index, never working files.
+        await run(["reset","-q","--no-refresh",commit,"--pathspec-from-file=-","--pathspec-file-nul"],next,paths);
         await lease.writeFile(createReadStream(next)); await lease.sync(); await lease.close(); lease=undefined;
         await assertWritable();
+        await checkSelection();
+        if(await indexFingerprint(index)!==original) throw Error("GIT_STALE");
         const ref="refs/heads/"+before.branch, old=before.head || "0".repeat(commit.length);
         await run(["update-ref","-m","Momentum: save selected files",ref,commit,old]);
         try {await fs.rename(lock,index); keepLock=true;}

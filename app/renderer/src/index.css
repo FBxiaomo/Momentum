@@ -2749,10 +2749,11 @@ button, a, select {
 
 /* ── Scrollbar ────────────────────────────────────── */
 
-::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar { width: 8px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: var(--radius-lg); }
 ::-webkit-scrollbar-thumb:hover { background: var(--color-text-secondary); }
+::-webkit-scrollbar-corner { background: transparent; }
 
 /* 聊天气泡内代码/结果块的横向滚动条细化:横条高度压到 4px(全局 8px 太粗,盖住代码内容);
    只覆 height 不动 width——垂直条保持 8px 可点,仅横条变细 */
@@ -2760,6 +2761,7 @@ button, a, select {
 .x-thin-scroll::-webkit-scrollbar-track { background: transparent; }
 .x-thin-scroll::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: var(--radius-lg); }
 .x-thin-scroll::-webkit-scrollbar-thumb:hover { background: var(--color-text-secondary); }
+.x-thin-scroll::-webkit-scrollbar-corner { background: transparent; }
 
 /* 工具状态图标:成功对勾——亮色绿 / 暗色灰白(与文字一致,不亮绿;diff 的 +N 仍用 text-success) */
 .state-ok { color: var(--color-success); }

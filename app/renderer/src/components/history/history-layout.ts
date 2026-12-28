@@ -12,16 +12,40 @@ export function historyTopology(commits:HistoryCommit[],head?:string|null) {
   const primary=new Set<string>();
   let cursor=head&&objects.has(head)?head:commits[0]?.id;
   while(cursor&&!primary.has(cursor)){primary.add(cursor);cursor=objects.get(cursor)?.parents[0];}
-  const allocate=()=>{const i=slots.indexOf(null,1);return i<0?Math.max(1,slots.length):i};
+  const allocate=()=>{for(let i=1;i<slots.length;i++)if(slots[i]==null)return i;return Math.max(1,slots.length)};
   const assigned = new Map<string,number>();
+  // 副道从主线分出时，保留该通道直到主线父节点出现，避免后续分支复用通道导致分叉边穿过其他节点。
+  const deferredRelease = new Map<string,number[]>();
+  const reserveUntil = (parent:string, lane:number) => {
+    slots[lane] = `fork:${parent}`;
+    const list = deferredRelease.get(parent);
+    if (list) list.push(lane); else deferredRelease.set(parent, [lane]);
+  };
   for(const [idx,commit] of commits.entries()){
     const lane=primary.has(commit.id)?0:assigned.get(commit.id)??allocate();
-    assigned.delete(commit.id); slots[lane]=null;
+    assigned.delete(commit.id);
+    if (slots[lane] === commit.id) slots[lane] = null;
+    const toFree = deferredRelease.get(commit.id);
+    if (toFree) {
+      for (const l of toFree) {
+        if (slots[l] === `fork:${commit.id}`) slots[l] = null;
+      }
+      deferredRelease.delete(commit.id);
+    }
     points.push({commit,x:commits.length-idx-1,y:42+lane*ROW,lane});
+    let primaryParent:string|undefined;
     for(const [i,parent] of commit.parents.entries()){
+      if(primary.has(parent)){
+        if(!primaryParent) primaryParent = parent;
+        if(!assigned.has(parent)){ slots[0]=parent; assigned.set(parent,0); }
+        continue;
+      }
       if(assigned.has(parent)) continue;
-      const next=primary.has(parent)?0:(i===0&&lane!==0?lane:allocate());
+      const next=i===0&&lane!==0&&slots[lane]==null?lane:allocate();
       slots[next]=parent; assigned.set(parent,next);
+    }
+    if(lane!==0 && primaryParent && slots[lane]==null){
+      reserveUntil(primaryParent, lane);
     }
   }
   return {points,assigned,lanes:slots.length};
@@ -31,17 +55,28 @@ export function projectHistory(topology:ReturnType<typeof historyTopology>,scale
   const column=COLUMN*scale, {assigned,lanes}=topology;
   const points=topology.points.map(p=>({...p,x:PAD+p.x*column}));
   const lookup=new Map(points.map(p=>[p.commit.id,p]));
+  const pointsByLane=new Map<number,number[]>();
+  for(const p of points){
+    const xs=pointsByLane.get(p.lane);
+    if(xs) xs.push(p.x); else pointsByLane.set(p.lane,[p.x]);
+  }
+  const hasObstacleOnLane=(laneIdx:number, minX:number, maxX:number)=>{
+    const xs=pointsByLane.get(laneIdx);
+    if(!xs) return false;
+    for(const px of xs){ if(px>minX && px<maxX) return true; }
+    return false;
+  };
   const edges:HistoryEdge[]=points.flatMap(child=>child.commit.parents.map(parent=>{
     const node=lookup.get(parent), lane=node?.lane??assigned.get(parent)??child.lane;
     const x=node?.x??10,y=42+ROW*lane;
     const elbow=Math.min(column*.40,(child.x-x)*.5);
-    const fork=child.lane!==0 && lane===0;
+    const fork=child.lane!==0 && lane===0 && !hasObstacleOnLane(child.lane, x, child.x);
     const d=child.y===y?`M ${x} ${y} H ${child.x}`:
       fork?`M ${x} ${y} C ${x+elbow} ${y},${x+elbow} ${child.y},${x+2*elbow} ${child.y} H ${child.x}`:
       `M ${x} ${y} H ${child.x-elbow*2} C ${child.x-elbow} ${y},${child.x-elbow} ${child.y},${child.x} ${child.y}`;
     return {child:child.commit.id,parent,d,lane:fork?child.lane:lane,clipped:!node,fromX:x,toX:child.x,minY:Math.min(y,child.y),maxY:Math.max(y,child.y)};
   }));
-  return {points,edges,width:PAD*2+Math.max(0,points.length-1)*column,height:Math.max(156,lanes*ROW+54),lanes};
+  return {points,edges,width:PAD*2+Math.max(0,points.length-1)*column,height:Math.max(180,lanes*ROW+76),lanes};
 }
 
 export const layoutHistory=(commits:HistoryCommit[],scale=1,head?:string|null)=>projectHistory(historyTopology(commits,head),scale);
@@ -69,4 +104,60 @@ export function visibleHistory(graph:ReturnType<typeof layoutHistory>, v:GraphVi
 /** Preserve a still-visible choice; otherwise prefer the requested tip over the current HEAD. */
 export function preferredHistorySelection(commits:HistoryCommit[],previous:string,preferred:string|null){
   return commits.some(c=>c.id===previous)?previous:commits.find(c=>c.id===preferred)?.id??commits[0]?.id??"";
+}
+
+/** 在横向图谱中按 ↑(−1)/↓(+1) 切换到相邻通道里水平位置最近的提交。 */
+export function stepLane(points:HistoryPoint[], currentId:string, direction:-1|1):string|undefined {
+  const cur = points.find(p => p.commit.id === currentId);
+  if (!cur) return undefined;
+  let best: HistoryPoint | undefined;
+  let bestLaneDist = Infinity;
+  let bestXDist = Infinity;
+  for (const p of points) {
+    const laneDiff = (p.lane - cur.lane) * direction;
+    if (laneDiff <= 0) continue;
+    const xDist = Math.abs(p.x - cur.x);
+    if (laneDiff < bestLaneDist || (laneDiff === bestLaneDist && xDist < bestXDist)) {
+      best = p;
+      bestLaneDist = laneDiff;
+      bestXDist = xDist;
+    }
+  }
+  return best?.commit.id;
+}
+
+export const V_ROW = 38;
+export const V_LANE = 16;
+export const V_PAD = 14;
+export interface VerticalHistoryEdge { child:string; parent:string; d:string; lane:number; clipped:boolean }
+export interface VerticalHistoryPoint { commit:HistoryCommit; x:number; y:number; lane:number; index:number }
+
+/** 将同一套拓扑投影为高密度纵向列表（最新在顶，较早在底）。 */
+export function projectVerticalHistory(topology:ReturnType<typeof historyTopology>) {
+  const { assigned, lanes } = topology;
+  const points: VerticalHistoryPoint[] = topology.points.map((p, index) => ({
+    commit: p.commit,
+    lane: p.lane,
+    index,
+    x: V_PAD + p.lane * V_LANE,
+    y: V_ROW / 2 + index * V_ROW,
+  }));
+  const lookup = new Map(points.map(p => [p.commit.id, p]));
+  const height = Math.max(V_ROW, points.length * V_ROW);
+  const width = Math.max(44, V_PAD * 2 + Math.max(0, lanes - 1) * V_LANE);
+  const edges: VerticalHistoryEdge[] = points.flatMap(child => child.commit.parents.map(parent => {
+    const node = lookup.get(parent);
+    const lane = node?.lane ?? assigned.get(parent) ?? child.lane;
+    const px = V_PAD + lane * V_LANE;
+    const py = node ? node.y : height - 4;
+    const elbow = Math.min(V_ROW * 0.5, Math.abs(py - child.y) * 0.45);
+    const fork = child.lane !== 0 && lane === 0;
+    const d = child.x === px
+      ? `M ${child.x} ${child.y} V ${py}`
+      : fork
+        ? `M ${child.x} ${child.y} V ${py - elbow * 2} C ${child.x} ${py - elbow}, ${px} ${py - elbow}, ${px} ${py}`
+        : `M ${child.x} ${child.y} C ${child.x} ${child.y + elbow}, ${px} ${child.y + elbow}, ${px} ${child.y + elbow * 2} V ${py}`;
+    return { child: child.commit.id, parent, d, lane: fork ? child.lane : lane, clipped: !node };
+  }));
+  return { points, edges, width, height, lanes };
 }

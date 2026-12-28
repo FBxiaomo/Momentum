@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { HistoryBlockCache, readProjectHistory, readHistoryBranches, readHistoryDetail } from "./project-history";
+import { HistoryBlockCache, readProjectHistory, readHistoryBranches, readHistoryDetail, readHistoryFileDiff } from "./project-history";
 const root=mkdtempSync(path.join(tmpdir(),"momentum-git-graph-test-"));
 const git=(...args:string[])=>execFileSync("git",["-c","user.name=QA","-c","user.email=qa@example.invalid","-c","commit.gpgSign=false",
   "-c","core.hooksPath="+path.join(root,"unused"),...args],{cwd:root,encoding:"utf8",windowsHide:true}).trim();
@@ -24,6 +24,14 @@ it("bounds history and marks older parents outside the view",async()=>{const h=a
 it("shows a root snapshot and merge diff against first parent, preserving unicode",async()=>{
   expect((await readHistoryDetail(root,first)).files[0]).toEqual({path:"base.txt",added:1,removed:0});
   expect((await readHistoryDetail(root,merge)).files.map(f=>f.path)).toEqual(["侧栏.txt"]);
+  const firstDiff=await readHistoryFileDiff(root,first,"base.txt");
+  expect(firstDiff.binary).toBe(false);expect(firstDiff.truncated).toBe(false);
+  expect(firstDiff.patch).toContain("+base.txt");
+  const mergeDiff=await readHistoryFileDiff(root,merge,"侧栏.txt");
+  expect(mergeDiff.binary).toBe(false);expect(mergeDiff.patch).toContain("+侧栏.txt");
+  await expect(readHistoryFileDiff(root,"--all","base.txt")).rejects.toThrow("Invalid commit id");
+  await expect(readHistoryFileDiff(root,first,"")).rejects.toThrow("Invalid file path");
+  await expect(readHistoryFileDiff(root,first,"a\0b")).rejects.toThrow("Invalid file path");
 });
 it("rejects flags, arbitrary revisions, oversized requests and subdirectories",async()=>{
   await expect(readHistoryDetail(root,"--all")).rejects.toThrow();await expect(readHistoryDetail(root,"main")).rejects.toThrow();
@@ -52,6 +60,13 @@ it("pages history without overlap; a selected tip excludes other branches and re
   }
   for(const bad of [-1,1.25,Number.MAX_SAFE_INTEGER]) await expect(readProjectHistory(root,2,undefined,bad)).rejects.toThrow("offset");
   await expect(readProjectHistory(root,2,undefined,0,"e".repeat(40))).rejects.toThrow();
+  const bySubject=await readProjectHistory(root,10,undefined,0,undefined,"侧栏");
+  expect(bySubject.commits.map(c=>c.id)).toEqual([side]);
+  const bySha=await readProjectHistory(root,10,undefined,0,undefined,first.slice(0,8));
+  expect(bySha.commits.map(c=>c.id)).toContain(first);
+  const byAuthor=await readProjectHistory(root,10,undefined,0,undefined,"author:QA");
+  expect(byAuthor.commits.length).toBeGreaterThanOrEqual(4);
+  await expect(readProjectHistory(root,10,undefined,0,undefined,"a\0b")).rejects.toThrow("query");
 });
 it("reaches an off-page branch among 200 distinct tips and pages beyond the previous 384-record limit",async()=>{
   const tmp=mkdtempSync(path.join(tmpdir(),"momentum-many-refs-"));

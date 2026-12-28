@@ -101,7 +101,7 @@ export function SeasonalSceneLayer({
       style={{ width: `${stageWidth}px`, height: `${stageHeight}px` }}
       aria-hidden="true"
     >
-      <AmbientParticles kind={visual.particle} count={budget.particles} reduced={reduced || paused} />
+      <AmbientParticles kind={visual.particle} count={budget.particles} reduced={reduced} />
 
       {budget.showGround && <GroundTrim kind={visual.ground} width={stageWidth} />}
 

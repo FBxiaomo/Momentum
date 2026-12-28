@@ -6,8 +6,10 @@ export function gitWorkbenchApi(ipc: Pick<IpcRenderer, "invoke">): GitWorkbenchA
   return {
     commitCount: (id, session) => invoke("project:commit-count", id, session),
     commitStatus: (id, session) => invoke("project:commit-status", id, session),
-    commitDiff: (id, path, revision, session) => invoke("project:commit-diff", id, path, revision, session),
+    commitDiff: (id, file, revision, session) => invoke("project:commit-diff", id, file, revision, session),
     commitSelected: (id, request, session) => invoke("project:commit-selected", id, request, session),
+    commitGenerateMessage: (id, selection, requestId, session) => invoke("project:commit-generate-message", id, selection, requestId, session),
+    commitCancelMessage: requestId => invoke("project:commit-cancel-message", requestId),
     mergePreview: (id, source, target) => invoke("project:merge-preview", id, source, target),
     mergeStart: (id, pins, mode) => invoke("project:merge-start", id, pins, mode),
     mergeDrafts: id => invoke("project:merge-drafts", id),

@@ -9,5 +9,6 @@ export interface ProjectHistory {
 }
 export interface HistoryFile { path: string; added: number | null; removed: number | null }
 export interface HistoryDetail { files: HistoryFile[]; total: number }
+export interface HistoryFileDiff { path: string; patch: string; binary: boolean; truncated: boolean }
 export const HISTORY_PAGE = 48;
 export const HISTORY_LIMIT = 384;

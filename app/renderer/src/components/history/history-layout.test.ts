@@ -1,5 +1,5 @@
 import { expect,it } from "vitest";
-import { layoutHistory,historyTopology,projectHistory,viewportTile,graphPaintBounds,visibleHistory,preferredHistorySelection } from "./history-layout";
+import { layoutHistory,historyTopology,projectHistory,projectVerticalHistory,stepLane,viewportTile,graphPaintBounds,visibleHistory,preferredHistorySelection } from "./history-layout";
 const c=(id:string,...parents:string[])=>({id,parents,subject:id,date:"",refs:"",author:""});
 it("draws a real fork and convergence left to right; parent precedes child visually",()=>{
  const graph=layoutHistory([c("D","A","C"),c("C","B"),c("A","B"),c("B")]);
@@ -53,4 +53,70 @@ it("keeps the SVG inside the real canvas near both far edges without clipping th
  const size={width:7018,height:3360},v={left:6130,top:2500,width:888,height:860},bounds=graphPaintBounds(size,viewportTile(v));
  expect(bounds.left+bounds.width).toBe(size.width);expect(bounds.top+bounds.height).toBe(size.height);
  expect(bounds.left).toBeLessThan(v.left);expect(bounds.top).toBeLessThan(v.top);
+});
+
+it("does not route fork edges through unrelated branch nodes sharing the same base",()=>{
+ const commits=[c("M2","M1"),c("A2","A1"),c("A1","P0"),c("B2","B1"),c("B1","P0"),c("M1","P0"),c("P0")];
+ const graph=layoutHistory(commits,1,"M2");
+ const byId=new Map(graph.points.map(p=>[p.commit.id,p]));
+ expect(byId.get("A1")!.lane).not.toBe(byId.get("B1")!.lane);
+ expect(byId.get("A2")!.lane).toBe(byId.get("A1")!.lane);
+ expect(byId.get("B2")!.lane).toBe(byId.get("B1")!.lane);
+ // 断言所有边的水平段不经过任何非端点节点
+ for(const edge of graph.edges){
+  const child=byId.get(edge.child)!;
+  const parent=byId.get(edge.parent);
+  if(!parent) continue;
+  const isFork=edge.d.includes(" C ") && edge.d.endsWith(` H ${child.x}`);
+  const horizontalY=isFork?child.y:parent.y;
+  for(const p of graph.points){
+   if(p.commit.id===edge.child || p.commit.id===edge.parent) continue;
+   if(p.y===horizontalY && p.x>edge.fromX && p.x<edge.toX){
+    // 主线内部直连除外（primary 自身单调）
+    expect(horizontalY===42 && parent.lane===0 && child.lane!==0).toBe(true);
+   }
+  }
+ }
+});
+
+it("handles side-branch back-merge from primary without passing through side-branch parents",()=>{
+ const commits=[c("M2","M1"),c("S2","S1","M1"),c("S1","P0"),c("M1","P0"),c("P0")];
+ const graph=layoutHistory(commits,1,"M2");
+ const byId=new Map(graph.points.map(p=>[p.commit.id,p]));
+ const backMerge=graph.edges.find(e=>e.child==="S2"&&e.parent==="M1")!;
+ // S2->M1 之间有同通道的 S1，不应走沿 S2 通道水平延伸的 fork 路径
+ expect(backMerge.d.endsWith(` H ${byId.get("S2")!.x}`)).toBe(false);
+});
+
+it("reuses a deferred fork lane after the primary base commit appears",()=>{
+ const commits=[c("M2","M1"),c("A1","M1"),c("M1","P0"),c("B1","P0"),c("P0")];
+ const graph=layoutHistory(commits,1,"M2");
+ const byId=new Map(graph.points.map(p=>[p.commit.id,p]));
+ expect(byId.get("A1")!.lane).toBe(1);
+ expect(byId.get("B1")!.lane).toBe(1);
+});
+
+it("gives distinct lanes to parallel one-commit branches forked from the same base",()=>{
+ const commits=[c("H","b0"),c("t0","b0"),c("t1","b0"),c("t2","b0"),c("b0")];
+ const graph=layoutHistory(commits,1,"H");
+ const lanes=["t0","t1","t2"].map(id=>graph.points.find(p=>p.commit.id===id)!.lane);
+ expect(new Set(lanes).size).toBe(3);
+ expect(graph.lanes).toBe(4);
+});
+
+it("steps between adjacent lanes by nearest x coordinate",()=>{
+ const commits=[c("M2","M1"),c("A2","A1"),c("A1","P0"),c("B2","B1"),c("B1","P0"),c("M1","P0"),c("P0")];
+ const graph=layoutHistory(commits,1,"M2");
+ expect(stepLane(graph.points,"M2",1)).toBe("A2");
+ expect(stepLane(graph.points,"A2",1)).toBe("B2");
+ expect(stepLane(graph.points,"B2",-1)).toBe("A1");
+ expect(stepLane(graph.points,"M2",-1)).toBeUndefined();
+});
+
+it("projects vertical list graph from newest at top to oldest at bottom",()=>{
+ const topology=historyTopology([c("D","A","C"),c("C","B"),c("A","B"),c("B","outside")],"D");
+ const vertical=projectVerticalHistory(topology);
+ expect(vertical.points.map(p=>p.commit.id)).toEqual(["D","C","A","B"]);
+ expect(vertical.points[0]!.y).toBeLessThan(vertical.points[3]!.y);
+ expect(vertical.edges.filter(e=>e.clipped)).toHaveLength(1);
 });

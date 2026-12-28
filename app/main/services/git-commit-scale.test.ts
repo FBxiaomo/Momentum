@@ -36,8 +36,9 @@ it.skipIf(process.env.MOMENTUM_GIT_SAVE_SCALE !== "1")("records bounded-workspac
     }
     if(!status)throw Error("No snapshot");
     const name="group-2/item-17.txt";
-    let start=performance.now();const diff=await readGitCommitDiff(root,name,status.revision);const diffMs=round(performance.now()-start);expect(diff.text).toContain("+example");
-    start=performance.now();await saveGitCommit(root,{revision:status.revision,paths:[name],message:"pick exactly one file"});const saveMs=round(performance.now()-start);
+    const file=status.files.find(file=>file.path===name)!;
+    let start=performance.now();const diff=await readGitCommitDiff(root,file,status.revision);const diffMs=round(performance.now()-start);expect(diff.text).toContain("+example");
+    start=performance.now();await saveGitCommit(root,{revision:status.revision,files:[file],message:"pick exactly one file"});const saveMs=round(performance.now()-start);
     expect(git(["diff-tree","--no-commit-id","--name-only","-r","HEAD"])).toBe(name);
     expect(await readGitCommitCount(root)).toBe(1199);expect(git(["rev-list","--count","--all"])).toBe("5201");
     console.info("MOMENTUM_GIT_COMMIT_SCALE",JSON.stringify({branches:200,commits:5200,dirtyFiles:1200,countMs,snapshotMs,diffMs,saveMs,remaining:1199}));

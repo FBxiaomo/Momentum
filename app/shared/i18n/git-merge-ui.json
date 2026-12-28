@@ -364,8 +364,8 @@
     "Dots are committed versions; edges connect actual parents. A double ring marks HEAD. Workspaces can share one commit."
   ],
   "saveBody": [
-    "点击节点看当时的文件改动。工作区是代码所在的目录，不是一条新分支线。「保存版本」是手动本地提交，不是上传。",
-    "Select a node to inspect changed files. A workspace is a directory, not another branch lane. Saving a version commits locally, not remotely."
+    "点击节点看当时的文件改动。工作区是代码所在的目录，不是一条新分支线。「本地提交」只写入本地 Git 历史，不会推送。",
+    "Select a node to inspect changed files. A workspace is a directory, not another branch lane. A local commit does not push to a remote."
   ],
   "mergeBody": [
     "选中分支末端，点「合并到…」。快进沿现有线前移；分叉后合并会生成一个连接两条历史的节点。",

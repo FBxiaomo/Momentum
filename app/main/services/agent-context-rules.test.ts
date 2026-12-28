@@ -13,6 +13,25 @@ describe("public delivery responsibility", () => {
     expect(after.split(AGENT_DELIVERY_RULES)).toHaveLength(2);
     expect(after).toContain("[独立 GLB 模型](public/models/xingya.glb)");
   });
+  it("keeps public progress in the conversation contract without duplicating it in task mode", () => {
+    const conversation = getAgentDeliveryRules("conversation");
+    const task = getAgentDeliveryRules("task");
+    const progress = "多步任务开始时说明当前动作；取得重要发现、出现阻塞或改变方向时，用简短、用户可直接看到的普通回复说明实际进展或下一步，不要只放在内部思考中。重点说明结果、值得介入的决定、关键变化和阻塞，不逐项复述工具流水。用户指定格式及结构化输出协议优先。";
+    expect(conversation.split(progress)).toHaveLength(2);
+    expect(task).not.toContain(progress);
+    expect(task).not.toContain("用户可直接看到的普通回复");
+    for (const rules of [conversation, task]) {
+      expect(rules).toContain("进度与耗时以实际执行为准，不编造。");
+      expect(rules.split("简单问答或单点小改直接完成，不额外列计划")).toHaveLength(2);
+      expect(rules).not.toContain("简单问答和单点小改直接完成");
+      expect(rules).not.toContain("长任务开始说明当前动作");
+    }
+    expect(task).toContain("不自行再委派，不调用面向用户的提问或等待");
+    expect(task).toContain("交接实际改动、验证结果和未验范围");
+    const forced = completeForcedPrompt("JSON-only", "task", [], "", "");
+    expect(forced).toContain("JSON-only");
+    expect(forced).not.toContain(progress);
+  });
   it("provides the task contract without adding a fixed main-role identity or expression style", () => {
     const after = withAgentDeliveryRules("TASK_ONLY", "task");
     expect(after).toContain("TASK_ONLY");

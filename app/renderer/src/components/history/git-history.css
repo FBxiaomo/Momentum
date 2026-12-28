@@ -1,46 +1,2294 @@
-.gh-dialog {
-  --gh-bg:var(--color-surface-elevated,#202126);--gh-text:var(--color-text-primary,#e8e8ef);--gh-muted:var(--color-text-secondary,#aaaab9);
-  --gh-line:var(--color-border,#444453);--gh-violet:var(--color-accent,#977cff);--gh-teal:#47a47b;--gh-amber:#c4924e;--gh-blue:#658acf;
-  width:min(1190px,calc(100vw - 48px));max-height:calc(100dvh - 60px);overflow:auto;color:var(--gh-text);background:var(--gh-bg);
-  border:1px solid var(--gh-line);border-radius:18px;box-shadow:0 16px 58px #0003;display:flex;flex-direction:column;
+/* ════════════════════════════════════════════════════════════════════════════
+   Momentum Git 历史图谱（GitHistory）主样式
+   对齐 Momentum v3 色差分层、MiSans VF 字体与 M3 Expressive Motion Physics 体系
+   ════════════════════════════════════════════════════════════════════════════ */
+
+.gh-overlay {
+  background: rgb(15 18 28 / 34%);
+  backdrop-filter: blur(4px);
+  animation: gh-overlay-in var(--md-spring-effects-default-dur) var(--md-spring-effects-default) both;
 }
-.gh-overlay{background:#11121b63}
-.gh-header{padding:23px 27px 16px;display:flex;align-items:flex-start;justify-content:space-between}
-.gh-kicker{display:flex;align-items:center;gap:7px;font:650 10px/1.5 ui-monospace,Consolas,monospace;letter-spacing:.13em;color:var(--gh-muted);margin:0 0 8px}
-.gh-header h2,.gh-summary h3{margin:0;font-weight:650;color:var(--gh-text);line-height:1.3}
-.gh-header h2{font-size:clamp(23px,3vw,32px);letter-spacing:-.04em}.gh-subtitle,.gh-meta,.gh-readonly{color:var(--gh-muted);font-size:13px;margin:6px 0 0}
-.gh-close,.gh-refresh,.gh-caption button{background:transparent;color:var(--gh-muted);border:1px solid var(--gh-line);border-radius:8px;cursor:pointer}
-.gh-close{min-width:32px;height:32px;font-size:22px;line-height:1}.gh-refresh,.gh-caption button{font-size:12px;padding:4px 10px}
-.gh-dialog button:hover{color:var(--gh-text)}.gh-dialog button:focus-visible{outline:2px solid var(--gh-violet);outline-offset:2px}
-.gh-graphbox{margin:0 20px;min-width:0;border:1px solid var(--gh-line);border-radius:12px;overflow:hidden;flex:none}
-.gh-top,.gh-caption,.gh-files-head{display:flex;align-items:center;gap:12px}
-.gh-top{padding:12px 16px;border-bottom:1px solid var(--gh-line)}.gh-heading,.gh-files-head{font-size:13px;font-weight:650}
-.gh-branch,.gh-tags span{display:inline-flex;align-items:center;gap:5px;max-width:70%;overflow-wrap:anywhere;border-radius:6px;padding:2px 7px;font:500 11px/1.5 ui-monospace,Consolas,monospace;background:color-mix(in srgb,var(--gh-violet) 11%,transparent)}
-.gh-refresh{margin-left:auto}.gh-refresh:disabled{opacity:.5}
-.gh-scroll{scrollbar-width:thin;scrollbar-color:var(--gh-line) transparent;overflow:auto;overscroll-behavior:contain;max-height:min(38vh,340px);min-height:148px;background:radial-gradient(circle at 1px 1px,color-mix(in srgb,var(--gh-line) 72%,transparent) .8px,transparent 1px);background-size:18px 18px}
-.gh-zoom{display:flex;gap:2px;margin-left:auto;border:1px solid var(--gh-line);border-radius:7px;padding:1px}.gh-zoom button{width:24px;height:24px;color:var(--gh-text);border:0;background:none;border-radius:5px;cursor:pointer}.gh-zoom button:disabled{opacity:.35}.gh-zoom+.gh-refresh{margin-left:0}
-.gh-ref{position:absolute;bottom:calc(100% + 6px);background:var(--gh-bg);color:var(--gh-muted);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid var(--gh-line);border-radius:5px;padding:1px 6px;font:10px/1.4 ui-monospace,Consolas,monospace}.gh-point.head .gh-dot{outline:1px solid currentColor;outline-offset:3px}
-.gh-canvas{position:relative;min-width:100%}.gh-paint-tile{position:absolute;contain:strict;overflow:clip}.gh-lines{position:absolute;inset:0;overflow:hidden;fill:none;stroke-width:2;pointer-events:none}
-.gh-point{position:absolute;transform:translate(-50%,-9px);width:136px;border:0;background:none;text-align:center;display:flex;flex-direction:column;align-items:center;cursor:pointer;padding:0 2px 4px;outline-offset:1px}
-.gh-dot{width:18px;height:18px;border:2.5px solid currentColor;border-radius:50%;background:var(--gh-bg);display:grid;place-items:center;box-sizing:border-box}
-.gh-point.merge .gh-dot:after{content:"";width:6px;height:6px;border:1px solid currentColor;border-radius:50%}
-.gh-point.selected .gh-dot{box-shadow:0 0 0 5px color-mix(in srgb,currentColor 20%,transparent);background:currentColor}
-.gh-point.selected.merge .gh-dot:after{border-color:var(--gh-bg)}
-.gh-node-name,.gh-node-meta{max-width:100%;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.gh-node-name{margin-top:9px;font-size:12px;color:var(--gh-text);font-weight:560}.gh-node-meta{font:10px/1.6 ui-monospace,Consolas,monospace;color:var(--gh-muted)}
-.gh-caption{border-top:1px solid var(--gh-line);padding:7px 14px;justify-content:space-between;flex-wrap:wrap;font-size:11px;color:var(--gh-muted)}.gh-caption button{margin-left:9px}
-.gh-detail{display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr);gap:25px;padding:23px 26px 26px;min-height:0;overflow:auto}
-.gh-summary h3{font-size:20px;overflow-wrap:anywhere}.gh-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.gh-readonly{margin-top:18px;font-size:12px}
-.gh-files{min-width:0;border-left:1px solid var(--gh-line);padding-left:22px}.gh-files-head b{color:var(--gh-muted);font:12px ui-monospace,Consolas,monospace}
-.gh-files ul{padding:0;list-style:none;margin:6px 0 0;overflow:auto;max-height:145px}.gh-files li{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--gh-line);padding:7px 0}
-.gh-files li span{font:12px/1.5 ui-monospace,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gh-files em,.gh-files i{font:11px/1.5 ui-monospace,Consolas,monospace;white-space:nowrap}.gh-files em{color:var(--gh-muted)}.gh-files i{color:var(--gh-teal)}
-.gh-files p,.gh-files small,.gh-message{font-size:12px;color:var(--gh-muted)}.gh-message{padding:18px}
-@media(max-width:700px){.gh-dialog{width:calc(100vw - 16px);max-height:calc(100dvh - 24px)}.gh-header{padding:16px}.gh-graphbox{margin:0 10px}.gh-detail{grid-template-columns:1fr;padding:16px;gap:15px}.gh-files{border-left:0;border-top:1px solid var(--gh-line);padding:12px 0 0}.gh-readonly{margin-top:9px}}
 
-.gh-canvas{overflow:clip}.gh-lines{inset:auto;overflow:hidden}.gh-top{flex-wrap:wrap;gap:7px 11px}.gh-heading,.gh-zoom{flex-shrink:0}.gh-scope{display:contents}.gh-scope-toggle,.gh-scope-panel button,.gh-files-more{font:inherit;color:var(--gh-text);border:1px solid var(--gh-line);border-radius:6px;background:transparent;cursor:pointer}.gh-scope-toggle{display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:min(280px,45%);padding:3px 8px;font-size:12px}.gh-scope-toggle span:first-child,.gh-scope-item{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gh-scope-panel{order:99;flex:1 0 100%;min-width:0;border-top:1px solid var(--gh-line);padding-top:10px}.gh-scope-search{display:flex;gap:8px}.gh-scope-input{flex:1;min-width:0;padding:6px 8px;border:1px solid var(--gh-line);border-radius:5px;background:transparent;color:var(--gh-text)}.gh-scope-panel p{color:var(--gh-muted);font-size:12px;margin:6px 0}.gh-scope-results{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:5px;max-height:112px;overflow:auto}.gh-scope-panel button,.gh-files-more{padding:4px 8px;font-size:12px}.gh-scope-item{text-align:left}.gh-scope-item[aria-pressed=true]{border-color:var(--gh-violet)}.gh-scope-more{grid-column:1/-1}.gh-files-more{margin-top:5px}.gh-tags,.gh-tags span{min-width:0}.gh-tags span{max-width:100%}.gh-caption button:disabled{opacity:.45;cursor:default}
+[data-theme="dark"] .gh-overlay {
+  background: rgb(0 0 0 / 56%);
+}
 
-.gh-inspect-prompt{color:var(--gh-muted);font-size:13px;margin:0;padding:24px 27px;min-height:96px;display:flex;align-items:flex-start}
+@keyframes gh-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 
-.gh-scope-item{display:flex;justify-content:space-between;align-items:center;gap:7px;min-width:0}.gh-scope-name{overflow:hidden;text-overflow:ellipsis;min-width:0}.gh-scope-kind{font-size:10px;color:var(--gh-muted);flex:none}
+@keyframes gh-panel-scale-in {
+  from { transform: translate3d(0, 10px, 0) scale(0.965); }
+  to { transform: translate3d(0, 0, 0) scale(1); }
+}
 
-@media (pointer:fine){.gh-canvas{cursor:grab}.gh-canvas[data-panning=true],.gh-canvas[data-panning=true] *{cursor:grabbing;user-select:none}}
+@keyframes gh-panel-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes gh-tab-enter {
+  from { opacity: 0; translate: 0 6px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes gh-spin-once {
+  from { rotate: 0deg; }
+  to { rotate: 360deg; }
+}
+
+/* ── 主弹窗容器（亮色默认，暗色在下方 [data-theme="dark"] 覆写）── */
+.gh-dialog {
+  /* 表面与文字分层 */
+  --gh-bg: var(--modal-fill, #fafafa);
+  --gh-surface-sub: color-mix(in oklab, var(--modal-fill, #fafafa), var(--color-surface-alt, #f0f0f0) 55%);
+  --gh-canvas-bg: var(--color-content, #f6f6f8);
+  --gh-card-bg: var(--color-card, #ffffff);
+  --gh-field-idle: var(--field-idle, #ebebee);
+  --gh-field-focus: var(--field-focus, #e4e4e8);
+  --gh-border-subtle: var(--color-border-light, #e8e8ec);
+  --gh-line: var(--color-border, #dcdce2);
+  --gh-text: var(--color-text-primary, #1a1a1d);
+  --gh-muted: var(--color-text-secondary, #5a5a66);
+  --gh-faint: var(--color-text-muted, #8f8f9c);
+
+  /* 品牌强调与语义层 */
+  --gh-violet: var(--color-accent, #7e5bef);
+  --gh-violet-soft: var(--color-accent-soft, rgb(126 91 239 / 11%));
+  --gh-violet-border: var(--color-accent-border-strong, rgb(126 91 239 / 28%));
+  --gh-ring: var(--color-accent-ring, rgb(126 91 239 / 22%));
+  --gh-red: var(--color-danger, #dc2626);
+  --gh-success: var(--color-success, #17a34a);
+  --gh-warning: var(--color-warning, #d97706);
+
+  /* 亮色 6 色泳道板（通透高辨识） */
+  --gh-teal: #169c6d;
+  --gh-blue: #2f74e0;
+  --gh-amber: #c77c15;
+  --gh-coral: #d94f5c;
+  --gh-cyan: #0e91a8;
+  --gh-olive: #6c9624;
+
+  /* 亮色 Diff 语义底色 */
+  --gh-diff-bg: var(--color-code-block-bg, #fafafc);
+  --gh-diff-add-bg: var(--color-diff-add, #dff5e6);
+  --gh-diff-add-fg: #157a3c;
+  --gh-diff-del-bg: var(--color-diff-del, #fde2e2);
+  --gh-diff-del-fg: #c81e1e;
+  --gh-diff-hunk-bg: #eef4ff;
+  --gh-diff-hunk-fg: #2563eb;
+
+  /* 滑块与微投影 */
+  --gh-seg-thumb: #ffffff;
+  --gh-seg-shadow: 0 1px 3px rgb(0 0 0 / 8%), 0 0 0 0.5px rgb(0 0 0 / 5%);
+  --gh-dialog-shadow: 0 20px 56px rgb(15 15 25 / 16%), 0 0 0 1px rgb(15 15 25 / 6%);
+
+  width: min(1280px, calc(100vw - 44px));
+  height: min(860px, calc(100dvh - 48px));
+  max-height: calc(100dvh - 40px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  color: var(--gh-text);
+  background: var(--gh-bg);
+  border: 1px solid var(--gh-border-subtle);
+  border-radius: 14px;
+  box-shadow: var(--gh-dialog-shadow);
+  font-family: var(--font-sans, "MiSans VF", "MiSans", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+  animation:
+    gh-panel-scale-in var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default) both,
+    gh-panel-fade-in var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast) both;
+}
+
+[data-theme="dark"] .gh-dialog {
+  --gh-bg: var(--modal-fill, #1c1c1c);
+  --gh-surface-sub: color-mix(in oklab, var(--modal-fill, #1c1c1c), var(--color-surface-alt, #242424) 60%);
+  --gh-canvas-bg: var(--color-content, #151517);
+  --gh-card-bg: var(--color-card, #232327);
+  --gh-field-idle: var(--field-idle, #17171a);
+  --gh-field-focus: var(--field-focus, #131316);
+  --gh-border-subtle: var(--color-border-light, #2e2e34);
+  --gh-line: var(--color-border, #3e3e46);
+  --gh-text: var(--color-text-primary, #e4e4ea);
+  --gh-muted: var(--color-text-secondary, #9494a3);
+  --gh-faint: var(--color-text-muted, #6c6c7a);
+
+  --gh-violet: var(--color-accent, #a78bfa);
+  --gh-violet-soft: var(--color-accent-soft, #252033);
+  --gh-violet-border: var(--color-accent-border-strong, #493f66);
+  --gh-ring: rgb(167 139 250 / 26%);
+  --gh-red: var(--color-danger, #ef4444);
+  --gh-success: var(--color-success, #22c55e);
+  --gh-warning: var(--color-warning, #f59e0b);
+
+  /* 暗色 6 色泳道板（柔亮发光、不沉闷） */
+  --gh-teal: #34d399;
+  --gh-blue: #60a5fa;
+  --gh-amber: #f5b041;
+  --gh-coral: #f4727a;
+  --gh-cyan: #22d3ee;
+  --gh-olive: #a3cc52;
+
+  /* 暗色 Diff 语义底色 */
+  --gh-diff-bg: var(--color-code-block-bg, #151519);
+  --gh-diff-add-bg: var(--color-diff-add, rgb(34 197 94 / 13%));
+  --gh-diff-add-fg: #4ade80;
+  --gh-diff-del-bg: var(--color-diff-del, rgb(239 68 68 / 14%));
+  --gh-diff-del-fg: #f87171;
+  --gh-diff-hunk-bg: rgb(96 165 250 / 12%);
+  --gh-diff-hunk-fg: #7cb3ff;
+
+  --gh-seg-thumb: #2c2c33;
+  --gh-seg-shadow: 0 2px 6px rgb(0 0 0 / 35%), inset 0 1px 0 rgb(255 255 255 / 7%);
+  --gh-dialog-shadow: 0 22px 64px rgb(0 0 0 / 60%), inset 0 1px 0 rgb(255 255 255 / 7%);
+}
+
+/* 统一细滚动条：消灭原生白色粗滚动条 */
+.gh-dialog :is(.gh-scroll, .gh-list-scroll, .gh-summary, .gh-files-scroll, .gh-diff-code, .gh-scope-results, .gh-ws-rows, .gh-ws-card, .gm-content, .gm-guide) {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--gh-line) 80%, transparent) transparent;
+}
+
+.gh-dialog ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.gh-dialog ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.gh-dialog ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--gh-line) 82%, transparent);
+  border-radius: 9999px;
+}
+
+.gh-dialog ::-webkit-scrollbar-thumb:hover {
+  background: var(--gh-faint);
+}
+
+.gh-dialog ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.gh-dialog button:focus-visible,
+.gh-dialog input:focus-visible {
+  outline: 2px solid var(--gh-violet);
+  outline-offset: 2px;
+}
+
+.gh-dialog [hidden] {
+  display: none;
+}
+
+.gh-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── 1. 紧凑单行顶栏（54px）── */
+.gh-header {
+  flex: none;
+  min-height: 54px;
+  padding: 10px 16px 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--gh-bg);
+  box-shadow: inset 0 -1px var(--gh-border-subtle);
+}
+
+.gh-header-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gh-brand-badge {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--gh-violet-soft);
+  color: var(--gh-violet);
+}
+
+.gh-header-titles {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.gh-header h2 {
+  margin: 0;
+  font-size: var(--text-base, 15px);
+  font-weight: 650;
+  color: var(--gh-text);
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+
+.gh-header-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gh-branch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 200px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--gh-teal) 12%, transparent);
+  color: var(--gh-teal);
+  font: 560 11px/1.45 var(--font-mono, ui-monospace, Consolas, monospace);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gh-branch-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.gh-readonly-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: var(--gh-field-idle);
+  color: var(--gh-muted);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.gh-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 10.5px/1.4 var(--font-mono, ui-monospace, Consolas, monospace);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gh-faint);
+  margin: 0;
+}
+
+.gh-subtitle,
+.gh-meta,
+.gh-readonly {
+  color: var(--gh-muted);
+  font-size: 12.5px;
+  margin: 0;
+}
+
+/* 顶部幽灵图标按钮（统一替代硬边框方框） */
+.gh-close {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--gh-muted);
+  display: inline-grid;
+  place-items: center;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: var(--md-control-feedback);
+}
+
+.gh-close:hover {
+  background: var(--md-hover);
+  color: var(--gh-text);
+}
+
+.gh-close:active {
+  border-radius: 9999px;
+  scale: var(--md-motion-press-scale);
+}
+
+/* ── 2. 可调上下分栏容器 ── */
+.gh-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 上区：通栏图谱/列表盒（取消外层双重嵌套边框） */
+.gh-graphbox {
+  flex: 0 0 var(--gh-split, 48%);
+  min-height: 196px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  position: relative;
+}
+
+/* ── 3. 无框分层工具栏（.gh-top）── */
+.gh-top {
+  flex: none;
+  position: relative;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 20px;
+  background: var(--gh-surface-sub);
+  box-shadow: inset 0 -1px var(--gh-border-subtle);
+}
+
+.gh-heading {
+  display: none;
+}
+
+.gh-top-left,
+.gh-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gh-top-left {
+  flex: 1 1 280px;
+}
+
+.gh-top-right {
+  margin-left: auto;
+  flex: none;
+}
+
+/* 引用筛选触发器 + 锚定浮层（消灭工具栏撑高跳动） */
+.gh-scope {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.gh-scope-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  min-width: 0;
+  max-width: 220px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg, 8px);
+  background: var(--gh-field-idle);
+  color: var(--gh-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: var(--md-control-feedback);
+}
+
+.gh-scope-toggle:hover {
+  background: color-mix(in srgb, var(--gh-field-idle), var(--gh-text) 5%);
+}
+
+.gh-scope-toggle.active,
+.gh-scope-toggle[aria-expanded="true"] {
+  background: var(--gh-violet-soft);
+  border-color: var(--gh-violet-border);
+  color: var(--gh-violet);
+}
+
+.gh-scope-toggle span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gh-scope-chevron {
+  flex: none;
+  color: var(--gh-muted);
+  transition: transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+}
+
+.gh-scope-toggle[aria-expanded="true"] .gh-scope-chevron {
+  transform: rotate(180deg);
+  color: var(--gh-violet);
+}
+
+/* 锚定浮层：严格复用 Momentum .md-floating 材质与弹簧揭示动画 */
+.gh-scope-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: var(--z-index-dropdown, 170);
+  width: min(336px, calc(100vw - 40px));
+  padding: 8px;
+  background: var(--md-container, var(--gh-card-bg));
+  color: var(--gh-text);
+  border: 1px solid var(--gh-border-subtle);
+  border-radius: var(--md-radius-menu, 16px);
+  box-shadow: var(--md-menu-shadow, 0 12px 32px rgb(0 0 0 / 26%));
+  transform-origin: left top;
+  animation:
+    md-menu-reveal var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast) backwards,
+    md-menu-fade var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast) backwards;
+}
+
+.gh-scope-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gh-scope-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg, 8px);
+  background: var(--gh-field-idle);
+  color: var(--gh-text);
+  font-size: 12px;
+  transition:
+    background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-scope-input:focus {
+  outline: none;
+  background: var(--gh-field-focus);
+  box-shadow: 0 0 0 2px var(--gh-ring);
+}
+
+.gh-scope-all {
+  flex: none;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--gh-border-subtle);
+  border-radius: var(--radius-lg, 8px);
+  background: transparent;
+  color: var(--gh-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: var(--md-control-feedback);
+}
+
+.gh-scope-all:hover {
+  background: var(--md-hover);
+  color: var(--gh-text);
+}
+
+.gh-scope-panel p {
+  color: var(--gh-faint);
+  font-size: 11px;
+  margin: 7px 4px 6px;
+}
+
+.gh-scope-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 248px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.gh-scope-group-label {
+  padding: 6px 8px 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--gh-faint);
+  letter-spacing: 0.04em;
+}
+
+.gh-scope-item {
+  width: 100%;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--md-radius-item, 10px);
+  background: transparent;
+  color: var(--gh-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: var(--md-control-feedback);
+}
+
+.gh-scope-item:hover {
+  background: var(--md-hover);
+}
+
+.gh-scope-item[aria-pressed="true"] {
+  background: var(--md-selected, var(--gh-violet-soft));
+  color: var(--md-on-selected, var(--gh-violet));
+  font-weight: 600;
+}
+
+.gh-scope-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gh-scope-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--gh-teal);
+}
+
+.gh-scope-item[data-kind="remote"] .gh-scope-dot {
+  background: var(--gh-blue);
+}
+
+.gh-scope-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.gh-scope-kind {
+  font-size: 10.5px;
+  color: var(--gh-faint);
+  flex: none;
+}
+
+.gh-scope-item[aria-pressed="true"] .gh-scope-kind {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.gh-scope-more {
+  margin-top: 4px;
+  height: 30px;
+  border: 1px dashed var(--gh-line);
+  border-radius: var(--radius-lg, 8px);
+  background: transparent;
+  color: var(--gh-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: var(--md-control-feedback);
+}
+
+.gh-scope-more:hover {
+  background: var(--md-hover);
+  color: var(--gh-text);
+}
+
+/* 凹槽搜索框（对齐 Momentum 无边框拼色） */
+.gh-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 160px;
+  flex: 0 1 268px;
+}
+
+.gh-search-icon {
+  position: absolute;
+  left: 9px;
+  width: 14px;
+  height: 14px;
+  color: var(--gh-faint);
+  pointer-events: none;
+}
+
+.gh-search input {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 28px 0 29px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg, 8px);
+  background: var(--gh-field-idle);
+  color: var(--gh-text);
+  font-size: 12px;
+  line-height: 1.4;
+  transition:
+    background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-search input:focus {
+  outline: none;
+  background: var(--gh-field-focus);
+  box-shadow: 0 0 0 2px var(--gh-ring);
+}
+
+.gh-search input::placeholder {
+  color: var(--gh-faint);
+}
+
+/* 隐藏浏览器原生 search x */
+.gh-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.gh-search-kbd {
+  position: absolute;
+  right: 7px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--gh-border-subtle);
+  background: var(--gh-card-bg);
+  color: var(--gh-faint);
+  font: 500 10px/16px var(--font-mono, ui-monospace, monospace);
+  text-align: center;
+  pointer-events: none;
+  transition: opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-search:focus-within .gh-search-kbd {
+  opacity: 0;
+}
+
+.gh-search-clear {
+  position: absolute;
+  right: 5px;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  background: transparent;
+  color: var(--gh-muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  transition: var(--md-control-feedback);
+}
+
+.gh-search-clear:hover {
+  background: var(--md-hover);
+  color: var(--gh-text);
+}
+
+/* 视图切换分段控件（M3 Track Spatial 弹簧滑块） */
+.gh-view-switch {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--gh-field-idle);
+  flex-shrink: 0;
+}
+
+.gh-view-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: 7px;
+  background: var(--gh-seg-thumb);
+  box-shadow: var(--gh-seg-shadow);
+  will-change: transform, width, height;
+}
+
+.gh-view-indicator[data-positioned="true"] {
+  transition:
+    transform var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track),
+    width var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track),
+    height var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track);
+}
+
+.gh-view-switch button {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--gh-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: var(--md-control-feedback);
+}
+
+.gh-view-switch button:hover:not([aria-pressed="true"]) {
+  color: var(--gh-text);
+}
+
+.gh-view-switch button[aria-pressed="true"] {
+  background: var(--gh-seg-thumb);
+  box-shadow: var(--gh-seg-shadow);
+  color: var(--gh-text);
+  font-weight: 600;
+}
+
+.gh-view-switch:has(.gh-view-indicator[data-positioned="true"]) button[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 右侧快捷控件：回到 HEAD、缩放胶囊、刷新 */
+.gh-locate-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg, 8px);
+  background: transparent;
+  color: var(--gh-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: var(--md-control-feedback);
+}
+
+.gh-locate-head:hover:not(:disabled) {
+  background: var(--md-hover);
+  color: var(--gh-text);
+}
+
+.gh-locate-head[data-at-head="true"] {
+  color: var(--gh-teal);
+  opacity: 0.72;
+}
+
+.gh-locate-head:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.gh-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 30px;
+  padding: 2px;
+  border-radius: var(--radius-lg, 8px);
+  background: var(--gh-field-idle);
+  flex-shrink: 0;
+}
+
+.gh-zoom button {
+  height: 26px;
+  min-width: 24px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--gh-muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  transition: var(--md-control-feedback);
+}
+
+.gh-zoom button:hover:not(:disabled) {
+  background: var(--md-hover);
+  color: var(--gh-text);
+}
+
+.gh-zoom button:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.gh-zoom .gh-zoom-reset {
+  min-width: 42px;
+  font: 550 11px/1 var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--gh-muted);
+}
+
+.gh-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg, 8px);
+  background: transparent;
+  color: var(--gh-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: var(--md-control-feedback);
+}
+
+.gh-refresh:hover:not(:disabled) {
+  background: var(--md-hover);
+  color: var(--gh-text);
+}
+
+.gh-refresh:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.gh-refresh[data-spinning="true"] svg {
+  animation: gh-spin-once var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default);
+}
+
+/* 提示消息栏 */
+.gh-message {
+  margin: 0;
+  padding: 10px 20px;
+  font-size: 12px;
+  color: var(--gh-muted);
+  background: color-mix(in srgb, var(--gh-amber) 8%, var(--gh-surface-sub));
+  border-bottom: 1px solid var(--gh-border-subtle);
+}
+
+/* ── 4. 画布视口壳（边缘渐隐 + 悬浮气泡宿主）── */
+.gh-surface-host {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--gh-canvas-bg);
+}
+
+.gh-edge-fade-left,
+.gh-edge-fade-right {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 28px;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-edge-fade-left {
+  left: 0;
+  background: linear-gradient(to right, var(--gh-canvas-bg), transparent);
+}
+
+.gh-edge-fade-right {
+  right: 0;
+  background: linear-gradient(to left, var(--gh-canvas-bg), transparent);
+}
+
+.gh-surface-host[data-fade-left="true"] .gh-edge-fade-left,
+.gh-surface-host[data-fade-right="true"] .gh-edge-fade-right {
+  opacity: 1;
+}
+
+/* 横向图谱滚动区 */
+.gh-scroll {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background-color: var(--gh-canvas-bg);
+  background-image: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--gh-line) 46%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.gh-canvas {
+  position: relative;
+  min-width: 100%;
+  min-height: 100%;
+  overflow: clip;
+}
+
+@media (pointer: fine) {
+  .gh-canvas { cursor: grab; }
+  .gh-canvas[data-panning="true"],
+  .gh-canvas[data-panning="true"] * {
+    cursor: grabbing;
+    user-select: none;
+  }
+}
+
+.gh-paint-tile {
+  position: absolute;
+  contain: strict;
+  overflow: clip;
+}
+
+/* SVG 拓扑连线 + 血脉聚焦-退让 */
+.gh-lines {
+  position: absolute;
+  inset: auto;
+  overflow: hidden;
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.gh-lines path {
+  transition:
+    opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    stroke-width var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    filter var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-canvas[data-focus-mode="selected"] .gh-lines path:not([data-related="true"]) {
+  opacity: 0.56;
+}
+
+.gh-canvas[data-focus-mode="hover"] .gh-lines path:not([data-related="true"]) {
+  opacity: 0.28;
+}
+
+.gh-lines path[data-related="true"] {
+  stroke-width: 2.9;
+  opacity: 1;
+}
+
+[data-theme="dark"] .gh-lines path[data-related="true"] {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, currentColor 42%, transparent));
+}
+
+/* 横向图谱节点 */
+.gh-point {
+  position: absolute;
+  transform: translate(-50%, -8px);
+  width: 136px;
+  border: 0;
+  background: none;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  padding: 0 2px 6px;
+  outline-offset: 2px;
+  transition: opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-canvas[data-focus-mode="hover"] .gh-point:not([data-related="true"]):not(.selected):not(:hover) {
+  opacity: 0.45;
+}
+
+.gh-dot {
+  width: 16px;
+  height: 16px;
+  border: 2.5px solid currentColor;
+  border-radius: 50%;
+  background: var(--gh-canvas-bg);
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  transition:
+    transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-point:hover .gh-dot {
+  transform: scale(1.18);
+  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.gh-point.merge .gh-dot {
+  width: 18px;
+  height: 18px;
+}
+
+.gh-point.merge .gh-dot::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  transition: background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+/* HEAD 精致双环柔光 */
+.gh-point.head .gh-dot {
+  box-shadow:
+    0 0 0 3px var(--gh-canvas-bg),
+    0 0 0 4.5px color-mix(in srgb, currentColor 72%, transparent),
+    0 0 12px color-mix(in srgb, currentColor 32%, transparent);
+}
+
+.gh-point.selected .gh-dot {
+  background: currentColor;
+  transform: scale(1.14);
+  box-shadow:
+    0 0 0 3px var(--gh-canvas-bg),
+    0 0 0 5.5px color-mix(in srgb, currentColor 34%, transparent),
+    0 0 14px color-mix(in srgb, currentColor 42%, transparent);
+}
+
+.gh-point.selected.merge .gh-dot::after {
+  background: var(--gh-canvas-bg);
+}
+
+.gh-node-label {
+  margin-top: 7px;
+  max-width: 100%;
+  padding: 2px 6px 3px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  transition:
+    background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    border-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-point:hover .gh-node-label {
+  background: color-mix(in srgb, var(--gh-card-bg) 78%, transparent);
+}
+
+.gh-point.selected .gh-node-label {
+  background: color-mix(in srgb, currentColor 11%, var(--gh-card-bg));
+  border-color: color-mix(in srgb, currentColor 34%, transparent);
+}
+
+.gh-node-name,
+.gh-node-meta {
+  max-width: 100%;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gh-node-name {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--gh-text);
+  font-weight: 540;
+}
+
+.gh-point.selected .gh-node-name {
+  font-weight: 620;
+}
+
+.gh-node-meta {
+  font: 500 10px/1.45 var(--font-mono, ui-monospace, Consolas, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--gh-faint);
+}
+
+/* Ref 分支/Tag 芯片 */
+.gh-ref {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 164px;
+  pointer-events: none;
+}
+
+.gh-ref-chip,
+.gh-ref-more {
+  display: inline-block;
+  height: 18px;
+  padding: 0 6px;
+  max-width: 108px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid var(--gh-line);
+  border-radius: 5px;
+  background: var(--gh-card-bg);
+  color: var(--gh-muted);
+  font: 540 10px/16px var(--font-mono, ui-monospace, Consolas, monospace);
+  vertical-align: middle;
+}
+
+.gh-ref-more {
+  max-width: none;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.gh-chip-head {
+  color: var(--gh-teal);
+  border-color: color-mix(in srgb, var(--gh-teal) 48%, transparent);
+  background: color-mix(in srgb, var(--gh-teal) 13%, var(--gh-card-bg));
+  font-weight: 620;
+}
+
+.gh-chip-head::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 4px;
+  vertical-align: 1px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.gh-chip-tag {
+  color: var(--gh-amber);
+  border-color: color-mix(in srgb, var(--gh-amber) 48%, transparent);
+  background: color-mix(in srgb, var(--gh-amber) 13%, var(--gh-card-bg));
+}
+
+.gh-chip-remote {
+  color: var(--gh-blue);
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--gh-blue) 45%, transparent);
+  background: color-mix(in srgb, var(--gh-blue) 9%, var(--gh-card-bg));
+}
+
+.gh-chip-local {
+  color: var(--gh-text);
+  border-color: var(--gh-line);
+  background: var(--gh-card-bg);
+}
+
+.gh-chip-merge {
+  color: var(--gh-violet);
+  border-color: var(--gh-violet-border);
+  background: var(--gh-violet-soft);
+}
+
+/* 悬浮预览气泡（Hover Preview Popover） */
+.gh-hover-card {
+  position: absolute;
+  z-index: 30;
+  width: 300px;
+  max-width: calc(100% - 24px);
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--gh-border-subtle);
+  background: var(--md-container, var(--gh-card-bg));
+  color: var(--gh-text);
+  box-shadow: var(--md-menu-shadow, 0 12px 30px rgb(0 0 0 / 28%));
+  pointer-events: none;
+  transform: translate(-50%, 0);
+  animation:
+    md-menu-fade var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast) both,
+    gh-tab-enter var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast) both;
+}
+
+.gh-hover-card-subject {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--gh-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gh-hover-card-meta {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--gh-muted);
+}
+
+.gh-hover-card-meta code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--gh-field-idle);
+  font: 500 10.5px/1.4 var(--font-mono, ui-monospace, monospace);
+  color: var(--gh-text);
+}
+
+.gh-hover-card-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 7px;
+}
+
+.gh-hover-card-chips .gh-ref-chip {
+  max-width: 100%;
+}
+
+/* ── 5. 高密度纵向列表视图 ── */
+.gh-list-scroll {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--gh-canvas-bg);
+}
+
+.gh-list-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  background: var(--gh-surface-sub);
+  box-shadow: inset 0 -1px var(--gh-border-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--gh-faint);
+  user-select: none;
+}
+
+.gh-list-col-msg { flex: 1 1 auto; min-width: 0; }
+.gh-list-col-author { flex: 0 0 124px; text-align: left; }
+.gh-list-col-date { flex: 0 0 92px; text-align: right; }
+.gh-list-col-sha { flex: 0 0 68px; text-align: right; }
+
+.gh-list-inner {
+  position: relative;
+  min-width: 0;
+}
+
+.gh-list-svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.gh-list-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.gh-list-row {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px 0 52px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--gh-border-subtle) 65%, transparent);
+  background: transparent;
+  color: var(--gh-text);
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+  min-width: 0;
+  transition: background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-list-row::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  width: 3px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--gh-violet);
+  transform: translateY(-50%) scaleY(0.2);
+  opacity: 0;
+  transition:
+    transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-list-row:hover {
+  background: var(--md-hover);
+}
+
+.gh-list-row.selected {
+  background: var(--gh-violet-soft);
+}
+
+.gh-list-row.selected::before {
+  opacity: 1;
+  transform: translateY(-50%) scaleY(1);
+}
+
+.gh-list-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  max-width: 230px;
+}
+
+.gh-list-ws {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--gh-border-subtle);
+  border-radius: 9999px;
+  background: var(--gh-card-bg);
+  font: 550 10px/1 var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--gh-muted);
+}
+
+.gh-list-ws svg {
+  width: 11px;
+  height: 11px;
+}
+
+.gh-list-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.gh-list-row.selected .gh-list-subject {
+  font-weight: 600;
+}
+
+.gh-list-author {
+  flex: 0 0 124px;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--gh-muted);
+}
+
+.gh-list-author-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gh-avatar {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 650;
+  text-transform: uppercase;
+  background: var(--gh-avatar-bg, var(--gh-violet-soft));
+  color: var(--gh-avatar-fg, var(--gh-violet));
+}
+
+.gh-avatar-md {
+  width: 22px;
+  height: 22px;
+  font-size: 11px;
+}
+
+.gh-list-date {
+  flex: 0 0 92px;
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--gh-faint);
+  white-space: nowrap;
+}
+
+.gh-list-sha {
+  flex: 0 0 68px;
+  text-align: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--gh-field-idle);
+  font: 500 11px/1.35 var(--font-mono, ui-monospace, Consolas, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--gh-muted);
+  transition:
+    background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-list-sha:hover {
+  background: var(--gh-violet-soft);
+  color: var(--gh-violet);
+}
+
+.gh-list-sha[data-copied="true"] {
+  background: color-mix(in srgb, var(--gh-success) 16%, transparent);
+  color: var(--gh-success);
+}
+
+/* ── 6. 底部画布状态条（.gh-caption）── */
+.gh-caption {
+  flex: none;
+  min-height: 34px;
+  padding: 5px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  background: var(--gh-surface-sub);
+  box-shadow: inset 0 1px var(--gh-border-subtle);
+  font-size: 11.5px;
+  color: var(--gh-faint);
+}
+
+.gh-caption-left,
+.gh-caption-right {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gh-caption-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gh-caption button {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--gh-border-subtle);
+  border-radius: 6px;
+  background: var(--gh-card-bg);
+  color: var(--gh-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: var(--md-control-feedback);
+}
+
+.gh-caption button:hover:not(:disabled) {
+  border-color: var(--gh-violet-border);
+  color: var(--gh-violet);
+  background: var(--gh-violet-soft);
+}
+
+.gh-caption button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ── 7. 可拖拽上下分隔条（.gh-splitter）── */
+.gh-splitter {
+  flex: none;
+  position: relative;
+  height: 9px;
+  margin: -4px 0;
+  z-index: 6;
+  cursor: row-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  touch-action: none;
+}
+
+.gh-splitter::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 4px;
+  height: 1px;
+  background: var(--gh-border-subtle);
+  transition:
+    background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    height var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+}
+
+.gh-splitter::after {
+  content: "";
+  position: relative;
+  width: 36px;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--gh-line) 85%, transparent);
+  transition:
+    background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    width var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+}
+
+.gh-splitter:hover::before,
+.gh-splitter[data-dragging="true"]::before {
+  background: var(--gh-violet);
+}
+
+.gh-splitter:hover::after,
+.gh-splitter[data-dragging="true"]::after {
+  width: 52px;
+  background: var(--gh-violet);
+}
+
+/* ── 8. 下区：检查器与工作区宿主 ── */
+.gh-lower {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--gh-bg);
+}
+
+.gh-inspect-prompt {
+  color: var(--gh-muted);
+  font-size: 13px;
+  margin: 0;
+  padding: 28px 24px;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 提交详情 36% / 64% 网格 */
+.gh-detail {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(290px, 36%) minmax(0, 1fr);
+  overflow: hidden;
+  animation: gh-tab-enter var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+/* 左栏：提交摘要卡 */
+.gh-summary {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 20px;
+  background: var(--gh-surface-sub);
+  border-right: 1px solid var(--gh-border-subtle);
+  display: flex;
+  flex-direction: column;
+}
+
+.gh-commit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.gh-commit-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.gh-conv-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font: 620 10.5px/1 var(--font-mono, ui-monospace, monospace);
+  background: var(--gh-violet-soft);
+  color: var(--gh-violet);
+}
+
+.gh-conv-badge[data-type="feat"] { background: color-mix(in srgb, var(--gh-teal) 14%, transparent); color: var(--gh-teal); }
+.gh-conv-badge[data-type="fix"] { background: color-mix(in srgb, var(--gh-coral) 14%, transparent); color: var(--gh-coral); }
+.gh-conv-badge[data-type="release"] { background: color-mix(in srgb, var(--gh-amber) 16%, transparent); color: var(--gh-amber); }
+.gh-conv-badge[data-type="refactor"],
+.gh-conv-badge[data-type="docs"],
+.gh-conv-badge[data-type="test"],
+.gh-conv-badge[data-type="chore"] { background: color-mix(in srgb, var(--gh-blue) 14%, transparent); color: var(--gh-blue); }
+
+.gh-copy-sha {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--gh-border-subtle);
+  border-radius: 6px;
+  background: var(--gh-card-bg);
+  color: var(--gh-muted);
+  font: 500 11px/1 var(--font-mono, ui-monospace, Consolas, monospace);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: var(--md-control-feedback);
+}
+
+.gh-copy-sha:hover {
+  color: var(--gh-text);
+  border-color: var(--gh-violet-border);
+}
+
+.gh-copy-sha[data-copied="true"] {
+  color: var(--gh-success);
+  border-color: color-mix(in srgb, var(--gh-success) 45%, transparent);
+  background: color-mix(in srgb, var(--gh-success) 10%, var(--gh-card-bg));
+}
+
+.gh-summary h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.45;
+  color: var(--gh-text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.gh-author-row {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gh-meta {
+  color: var(--gh-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.gh-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  min-width: 0;
+}
+
+.gh-tags .gh-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  max-width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--gh-line);
+  font: 540 11px/1 var(--font-mono, ui-monospace, Consolas, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 父提交快捷跳转 */
+.gh-parents {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gh-parents-label {
+  font-size: 11px;
+  color: var(--gh-faint);
+}
+
+.gh-parent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--gh-border-subtle);
+  border-radius: 6px;
+  background: var(--gh-card-bg);
+  color: var(--gh-muted);
+  font: 500 11px/1 var(--font-mono, ui-monospace, monospace);
+  cursor: pointer;
+  transition: var(--md-control-feedback);
+}
+
+.gh-parent-chip:hover:not(:disabled) {
+  border-color: var(--gh-violet-border);
+  background: var(--gh-violet-soft);
+  color: var(--gh-violet);
+}
+
+.gh-parent-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 理顺操作按钮组 */
+.gh-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.gh-summary-actions button {
+  margin: 0;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-lg, 8px);
+  font-size: 12px;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: var(--md-control-feedback);
+}
+
+.gh-summary-actions .gh-merge-start {
+  background: var(--gh-violet-soft);
+  color: var(--gh-violet);
+  border: 1px solid var(--gh-violet-border);
+}
+
+.gh-summary-actions .gh-merge-start:hover {
+  background: color-mix(in srgb, var(--gh-violet) 20%, transparent);
+}
+
+.gh-summary-actions .gm-quiet,
+.gh-summary-actions .gh-ws-jump {
+  background: var(--gh-card-bg);
+  color: var(--gh-text);
+  border: 1px solid var(--gh-border-subtle);
+}
+
+.gh-summary-actions .gm-quiet:hover:not(:disabled),
+.gh-summary-actions .gh-ws-jump:hover {
+  background: var(--md-hover);
+  border-color: var(--gh-line);
+}
+
+.gh-readonly {
+  margin-top: auto;
+  padding-top: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--gh-faint);
+}
+
+/* 右栏：变更文件与内联 Diff（单层清晰滚动） */
+.gh-files {
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  background: var(--gh-bg);
+  overflow: hidden;
+}
+
+.gh-files-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--gh-border-subtle);
+}
+
+.gh-files-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--gh-text);
+}
+
+.gh-files-head b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: var(--gh-field-idle);
+  color: var(--gh-muted);
+  font: 600 11px/1 var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.gh-files-totals {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 550 11.5px/1 var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.gh-stat-add { color: var(--gh-diff-add-fg); }
+.gh-stat-del { color: var(--gh-diff-del-fg); }
+
+.gh-file-filter {
+  width: 190px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--gh-field-idle);
+  color: var(--gh-text);
+  font-size: 11.5px;
+  transition:
+    background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-file-filter:focus {
+  outline: none;
+  background: var(--gh-field-focus);
+  box-shadow: 0 0 0 2px var(--gh-ring);
+}
+
+.gh-file-filter::placeholder {
+  color: var(--gh-faint);
+}
+
+.gh-files-subnote {
+  flex: none;
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--gh-faint);
+}
+
+.gh-files-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px 0 12px;
+}
+
+.gh-files ul {
+  padding: 0;
+  list-style: none;
+  margin: 0;
+}
+
+.gh-files li {
+  border-bottom: 1px solid color-mix(in srgb, var(--gh-border-subtle) 75%, transparent);
+}
+
+.gh-files li:last-child {
+  border-bottom: 0;
+}
+
+.gh-file-row {
+  width: 100%;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--gh-text);
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-lg, 8px);
+  transition: background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+.gh-file-row:hover {
+  background: var(--md-hover);
+}
+
+.gh-file-expanded > .gh-file-row {
+  background: var(--gh-violet-soft);
+}
+
+.gh-file-row-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gh-file-chevron {
+  flex: none;
+  color: var(--gh-faint);
+  transition: transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+}
+
+.gh-file-expanded > .gh-file-row .gh-file-chevron {
+  transform: rotate(90deg);
+  color: var(--gh-violet);
+}
+
+.gh-file-path {
+  font: 12px/1.45 var(--font-mono, ui-monospace, Consolas, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.gh-file-dir {
+  color: var(--gh-faint);
+}
+
+.gh-file-name {
+  color: var(--gh-text);
+  font-weight: 560;
+}
+
+.gh-file-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.gh-files em,
+.gh-files i {
+  font: 520 11px/1.4 var(--font-mono, ui-monospace, Consolas, monospace);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+
+.gh-files em {
+  color: var(--gh-diff-del-fg);
+}
+
+.gh-files i {
+  color: var(--gh-diff-add-fg);
+  margin-right: 4px;
+}
+
+.gh-files em.gh-binary-tag {
+  color: var(--gh-faint);
+}
+
+/* 5 格 DiffStat 比例微条 */
+.gh-diffbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.gh-diffbar span {
+  width: 4px;
+  height: 8px;
+  border-radius: 1.5px;
+  background: var(--gh-border-subtle);
+}
+
+.gh-diffbar span.is-add {
+  background: var(--gh-diff-add-fg);
+}
+
+.gh-diffbar span.is-del {
+  background: var(--gh-diff-del-fg);
+}
+
+/* 内联 Diff 卡片（支持 .md-fold 展开动效 + 双列行号） */
+.gh-file-diff-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: gh-diff-reveal var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default);
+}
+
+@keyframes gh-diff-reveal {
+  from { opacity: 0; translate: 0 -4px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+.gh-file-diff {
+  margin: 4px 0 10px;
+  border: 1px solid var(--gh-border-subtle);
+  border-radius: 10px;
+  background: var(--gh-diff-bg);
+  overflow: hidden;
+}
+
+.gh-diff-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 10px;
+  background: var(--gh-surface-sub);
+  border-bottom: 1px solid var(--gh-border-subtle);
+  font: 11px/1.3 var(--font-mono, ui-monospace, monospace);
+  color: var(--gh-muted);
+}
+
+.gh-diff-toolbar-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.gh-diff-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.gh-diff-mini-btn {
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--gh-border-subtle);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--gh-muted);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: var(--md-control-feedback);
+}
+
+.gh-diff-mini-btn:hover {
+  background: var(--md-hover);
+  color: var(--gh-text);
+}
+
+.gh-file-diff p,
+.gh-file-diff small {
+  margin: 0;
+  padding: 10px 12px;
+  display: block;
+  font-size: 12px;
+  color: var(--gh-muted);
+}
+
+.gh-diff-code {
+  margin: 0;
+  padding: 4px 0;
+  max-height: min(44vh, 380px);
+  overflow: auto;
+  font: 11.5px/1.6 var(--font-mono, ui-monospace, Consolas, monospace);
+  font-size: var(--text-code, 11.5px);
+  white-space: pre;
+  user-select: text;
+}
+
+.gh-dl {
+  display: flex;
+  align-items: stretch;
+  min-width: max-content;
+  padding-right: 12px;
+}
+
+.gh-dl-num {
+  flex: none;
+  width: 40px;
+  padding: 0 6px;
+  text-align: right;
+  color: var(--gh-faint);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  opacity: 0.72;
+}
+
+.gh-dl-num + .gh-dl-num {
+  border-right: 1px solid var(--gh-border-subtle);
+  margin-right: 10px;
+}
+
+.gh-dl-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.gh-dl-add {
+  background: var(--gh-diff-add-bg);
+  color: var(--gh-diff-add-fg);
+}
+
+.gh-dl-del {
+  background: var(--gh-diff-del-bg);
+  color: var(--gh-diff-del-fg);
+}
+
+.gh-dl-hunk {
+  background: var(--gh-diff-hunk-bg);
+  color: var(--gh-diff-hunk-fg);
+  font-weight: 540;
+}
+
+.gh-dl-meta {
+  color: var(--gh-faint);
+}
+
+.gh-files-more {
+  margin-top: 10px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--gh-border-subtle);
+  border-radius: var(--radius-lg, 8px);
+  background: var(--gh-surface-sub);
+  color: var(--gh-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: var(--md-control-feedback);
+}
+
+.gh-files-more:hover {
+  border-color: var(--gh-violet-border);
+  background: var(--gh-violet-soft);
+  color: var(--gh-violet);
+}
+
+.gh-files p,
+.gh-files small {
+  font-size: 12px;
+  color: var(--gh-muted);
+}
+
+/* ── 响应式适配（<= 780px / <= 700px）── */
+@media (max-width: 780px) {
+  .gh-detail {
+    grid-template-columns: minmax(240px, 40%) minmax(0, 1fr);
+  }
+  .gh-list-col-author,
+  .gh-list-author {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .gh-dialog {
+    width: calc(100vw - 16px);
+    height: auto;
+    max-height: calc(100dvh - 20px);
+    overflow: auto;
+  }
+  .gh-split {
+    overflow: visible;
+  }
+  .gh-header {
+    padding: 10px 14px;
+  }
+  .gh-readonly-badge {
+    display: none;
+  }
+  .gh-top {
+    padding: 8px 14px;
+  }
+  .gh-graphbox {
+    flex: none;
+  }
+  .gh-scroll,
+  .gh-list-scroll {
+    max-height: min(38vh, 300px);
+  }
+  .gh-splitter {
+    display: none;
+  }
+  .gh-lower {
+    overflow: visible;
+  }
+  .gh-detail {
+    grid-template-columns: 1fr;
+    overflow: visible;
+  }
+  .gh-summary {
+    border-right: 0;
+    border-bottom: 1px solid var(--gh-border-subtle);
+    padding: 14px;
+  }
+  .gh-files {
+    padding: 14px;
+    overflow: visible;
+  }
+  .gh-files-scroll {
+    overflow: visible;
+  }
+  .gh-list-col-date,
+  .gh-list-date {
+    display: none;
+  }
+  .gh-search {
+    flex: 1 1 140px;
+  }
+  .gh-caption {
+    padding: 6px 14px;
+  }
+}
+
+/* ── 减少动态效果无障碍兜底 ── */
+@media (prefers-reduced-motion: reduce) {
+  .gh-overlay,
+  .gh-dialog,
+  .gh-scope-panel,
+  .gh-hover-card,
+  .gh-detail,
+  .gh-file-diff-fold,
+  .gh-refresh[data-spinning="true"] svg {
+    animation: none;
+  }
+  .gh-view-indicator[data-positioned="true"],
+  .gh-scope-chevron,
+  .gh-file-chevron,
+  .gh-dot,
+  .gh-lines path,
+  .gh-point,
+  .gh-list-row::before {
+    transition: none;
+  }
+}
