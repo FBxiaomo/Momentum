@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60" role="img" aria-label="Momentum">
+  <linearGradient id="brand" x1="4" y1="56" x2="56" y2="6" gradientUnits="userSpaceOnUse">
+    <stop stop-color="#725BFF"/><stop offset=".4" stop-color="#A255DC"/>
+    <stop offset=".72" stop-color="#CC53A8"/><stop offset="1" stop-color="#E65479"/>
+  </linearGradient>
+  <g fill="url(#brand)">
+    <polygon points="3,51 12,11 22,11 32,29 26,37 17,24 11,51"/>
+    <polygon points="27,42 43,18 35,18 37,10 57,10 53,31 46,31 47,25 34,44"/>
+    <polygon points="44,37 52,33 48,51 40,51"/>
+  </g>
+</svg>

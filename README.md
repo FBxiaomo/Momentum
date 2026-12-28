@@ -11,6 +11,8 @@
 
 <p align="center">基于 Pi Coding Agent 的开源桌面 AI 编程工作台</p>
 
+<p align="center"><a href="https://fbxiaomo.github.io/Momentum/">官方网站</a> · <a href="https://fbxiaomo.github.io/Momentum/download.html">下载中心</a></p>
+
 <p align="center">
   <a href="https://github.com/FBxiaomo/Momentum/releases/latest"><img src="https://img.shields.io/github/v/release/FBxiaomo/Momentum?style=flat-square&amp;color=16a34a" alt="最新公开版本" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT 许可证" /></a>
@@ -46,7 +48,7 @@ Momentum 把项目文件、AI 会话、运行命令和交付结果放在一个�
 - **Mlin**。在独立窗口继续不同主题，安排一次性定时任务，或在设置中扫码连接微信，从手机私聊续接 Mlin 主会话。
 - **模型与扩展**。按会话选择模型，按供应商设置并发与重试策略，按需接入 MCP、Agent Skills、联网搜索和独立视觉模型。
 - **桌面通知**。为轮次完成、权限请求和 Agent 提问分别设置提醒，也可以选择提示音。
-- **手机连接**。在同一局域网内将手机 App 或手机浏览器与桌面端配对，从手机继续项目会话、回答提问和查看进度。[MomentumMobile](https://github.com/FBxiaomo/MomentumMobile)
+- **手机连接**。在同一局域网内将手机 App 或手机浏览器与桌面端配对，从手机继续项目会话、回答提问和查看进度。
 
 ## 数据与权限
 
