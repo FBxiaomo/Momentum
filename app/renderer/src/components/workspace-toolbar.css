@@ -14,7 +14,6 @@
 .ws-strip :is(button,select,input):focus-visible {outline:2px solid var(--color-accent,#8b70d4);outline-offset:1px}
 .ws-strip button:disabled {opacity:.5;cursor:default}
 .ws-label {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:25ch}
-.ws-down {font-size:13px;line-height:1;color:var(--color-text-muted,currentColor)}
 .ws-pill-separator {height:13px;border-inline-start:1px solid var(--color-border,#8885)}
 .ws-panel {
   --ws-bg:var(--color-surface-elevated,#262626);

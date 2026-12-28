@@ -109,7 +109,7 @@ function WorkspaceToolbar({projectId,root,sessionId,choice={kind:"local"},busy,o
   const matches=(value:string)=>value.toLocaleLowerCase().includes(needle);
   const title=page==="existing"?t.chooseExisting:page==="new"?t.base:t.choose;
   return <div className="ws-strip text-text-muted">
-    <button className="ws-trigger" type="button" ref={trigger} aria-expanded={open} aria-haspopup="dialog" onClick={()=>{if(open)close();else{setPage("choose");setOpen(true)}}} disabled={!sessionId&&busy} title={sessionId?location?.directory??root:selectedWorkspace?.directory??(choice.kind==="new"?t.hint:choice.kind==="existing"?(choice.label??t.existing):root)}><Icon/><span className="ws-label">{label}{branchLabel?" · "+branchLabel:""}</span><span className="ws-down" aria-hidden="true">⌄</span></button>
+    <button className="ws-trigger" type="button" ref={trigger} aria-expanded={open} aria-haspopup="dialog" onClick={()=>{if(open)close();else{setPage("choose");setOpen(true)}}} disabled={!sessionId&&busy} title={sessionId?location?.directory??root:selectedWorkspace?.directory??(choice.kind==="new"?t.hint:choice.kind==="existing"?(choice.label??t.existing):root)}><Icon/><span className="ws-label">{label}{branchLabel?" · "+branchLabel:""}</span></button>
     <span className="ws-pill-separator" aria-hidden="true"/>
     <button className="ws-history" type="button" onClick={()=>{setOpen(false);setHistory({})}}><Icon history/>{t.history}</button>
     {(sessionId?!location?.missing:choice.kind==="local")&&<WorkspaceCommitIndicator projectId={projectId} sessionId={sessionId} refreshKey={busy}/>}
