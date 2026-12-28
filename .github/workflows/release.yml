@@ -180,12 +180,10 @@ jobs:
             fi
           done
 
-      - name: Publish release
+      # Stable builds remain drafts until the independently signed Android APK and
+      # desktop assets have been checked together. RC retains its existing auto-publish flow.
+      - name: Publish prerelease
+        if: contains(github.ref_name, '-rc.')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
-          else
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
-          fi
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
