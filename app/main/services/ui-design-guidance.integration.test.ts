@@ -17,7 +17,9 @@ beforeAll(() => {
 afterAll(() => {
   if (priorHome === undefined) delete process.env.MOMENTUM_HOME; else process.env.MOMENTUM_HOME = priorHome;
   if (priorPi === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = priorPi;
-  fs.rmSync(root, { recursive: true, force: true });
+  // SDK shutdown may race a final asynchronous write in this isolated fixture.
+  // Retry only transient filesystem removal errors; persistent errors still fail the suite.
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 it("routes enhanced Mint and the seeded Mint-D through the actual SDK skill location and read tool", async () => {
   const [{ AgentService }, { Store }, { seedDefaults, getTemplate }, { saveProjectDesign }, { createPiSession, disposePiSession }] = await Promise.all([
