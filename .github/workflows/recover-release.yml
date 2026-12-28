@@ -1,0 +1,256 @@
+name: Recover Windows x64 release draft
+
+# Manual recovery for an updater-smoke harness failure after five other
+# architectures succeeded. The original stable tag is never moved.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable release tag (vX.Y.Z)
+        required: true
+        type: string
+      source_run:
+        description: Original Build & Release run ID
+        required: true
+        type: string
+      source_sha:
+        description: Full commit SHA of the original stable tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-refs/tags/${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  npm_config_replace_registry_host: always
+  npm_config_registry: https://registry.npmjs.org/
+
+jobs:
+  verify-source:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: Verify immutable stable tag and the five successful source jobs
+        env:
+          TAG: ${{ inputs.tag }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(node -p 'require("./package.json").version')" = "${TAG#v}"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
+            jq -e --arg sha "$SOURCE_SHA" --arg tag "$TAG" '
+              .head_sha == $sha and .head_branch == $tag and .path == ".github/workflows/release.yml"
+              and .event == "push" and .status == "completed" and .conclusion == "failure"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100" |
+            jq -e '
+              [.jobs[] | select(.name | startswith("build ("))] as $builds |
+              ($builds | length) == 6 and
+              ([$builds[] | select(.conclusion == "failure") | .name] ==
+               ["build (windows, x64, windows-latest, latest.yml)"]) and
+              ([$builds[] | select(.conclusion == "success") | .name] | sort) ==
+              (["build (windows, arm64, windows-11-arm)",
+                "build (macOS, x64, macos-15-intel)",
+                "build (macOS, arm64, macos-latest, latest-mac.yml)",
+                "build (linux, x64, ubuntu-latest, latest-linux.yml)",
+                "build (linux, arm64, ubuntu-24.04-arm)"] | sort) and
+              any(.jobs[]; .name == "prepare-notes" and .conclusion == "success")'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" |
+            jq -e --arg sha "$SOURCE_SHA" '
+              (.artifacts | length) == 5 and all(.artifacts[]; .expired == false and .workflow_run.head_sha == $sha) and
+              ([.artifacts[].name] | sort) ==
+              (["release-windows-arm64","release-macOS-x64","release-macOS-arm64",
+                "release-linux-x64","release-linux-arm64"] | sort)'
+
+  build-windows-x64:
+    needs: verify-source
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: false
+      ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+      npm_config_electron_mirror: https://github.com/electron/electron/releases/download/
+      SOURCE_SHA: ${{ inputs.source_sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: Verify recovery revision differs only in the test harness and workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          test "$(git diff --name-only HEAD "$GITHUB_SHA" | sort)" = "$(printf '%s\n' .github/workflows/recover-release.yml scripts/smoke-updater-electron.cjs)"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          architecture: x64
+      - run: npm ci
+      - run: npm ci --prefix resources/em-mobile-web
+      - name: Build Momentum from the immutable tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD
+          npm run build:ci -- --x64
+          git diff --exit-code HEAD
+      - name: Verify full-edition automatic downloads with corrected test harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          harness=scripts/smoke-updater-electron.cjs
+          git restore --source="$GITHUB_SHA" -- "$harness"
+          trap 'git restore --source=HEAD -- "$harness"' EXIT
+          test "$(git diff --name-only HEAD)" = "$harness"
+          node "$harness"
+      - name: Package the optional Windows development tools
+        run: node scripts/package-lite-component.cjs x64
+      - name: Build Momentum Lite from the immutable tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD
+          npm run build:lite -- --x64
+          git diff --exit-code HEAD
+      - name: Verify Lite automatic downloads with corrected test harness
+        shell: bash
+        env:
+          MOMENTUM_EDITION: lite
+        run: |
+          set -euo pipefail
+          harness=scripts/smoke-updater-electron.cjs
+          git restore --source="$GITHUB_SHA" -- "$harness"
+          trap 'git restore --source=HEAD -- "$harness"' EXIT
+          test "$(git diff --name-only HEAD)" = "$harness"
+          node "$harness"
+      - name: Collect installers and legacy update manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          mkdir release-assets
+          shopt -s nullglob
+          for file in dist-electron/Momentum-* dist-electron-lite/Momentum-Lite-*; do
+            case "$file" in
+              *.exe|*.zip|*.blockmap)
+                test -s "$file" && cp "$file" release-assets/
+                ;;
+            esac
+          done
+          cp dist-electron/latest.yml release-assets/latest.yml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          if-no-files-found: error
+          compression-level: 0
+          path: release-assets/*
+
+  restore-draft:
+    needs: [verify-source, build-windows-x64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist-electron
+          run-id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows-x64
+          path: dist-electron
+      - name: Verify all 45 official desktop files and generate download guide
+        env:
+          TAG: ${{ inputs.tag }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(node -p 'require("./package.json").version')" = "${TAG#v}"
+          notes=$(awk -v v="${TAG#v}" '
+            $1 == "##" && ($2 == "v" v || $2 == "[v" v "]") { found=1; next }
+            found && ($0 ~ "^## v" || $0 ~ "^## [[]v") { exit }
+            found { print }
+          ' CHANGELOG.md)
+          test -n "$notes"
+          GITHUB_REF_NAME="$TAG" CHANGELOG_NOTES="$notes" node scripts/release-download-guide.cjs
+          for product in Momentum Momentum-Lite; do
+            for arch in x64 arm64; do
+              test -s "dist-electron/$product-windows-$arch.exe.blockmap"
+              test -s "dist-electron/$product-macOS-$arch.dmg.blockmap"
+              test -s "dist-electron/$product-macOS-$arch.zip.blockmap"
+            done
+          done
+          test "$(find dist-electron -maxdepth 1 -type f | wc -l)" -eq 45
+          test "$(find dist-electron -mindepth 1 -maxdepth 1 | wc -l)" -eq 45
+      - name: Upload verified desktop files to a stable release draft
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --slurp |
+            jq -c --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)]')
+          if [[ "$(jq length <<< "$releases")" == 0 ]]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TAG" --notes-file release-notes.md
+            releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --slurp |
+              jq -c --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)]')
+          fi
+          jq -e 'length == 1 and .[0].draft == true and .[0].prerelease == false' <<< "$releases"
+          id=$(jq -r '.[0].id' <<< "$releases")
+          assets=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" --slurp)
+          # A retry may reuse already verified identical files, but never overwrites
+          # an existing conflicting asset or touches an independently staged APK.
+          jq -e 'all(.[][]; (.name | endswith(".apk")) | not)' <<< "$assets"
+          missing=()
+          for file in dist-electron/*; do
+            name="${file##*/}"
+            size=$(stat -c %s "$file")
+            read -r sha _ < <(sha256sum "$file")
+            if jq -e --arg name "$name" 'any(.[][]; .name == $name)' <<< "$assets" >/dev/null; then
+              jq -e --arg name "$name" --arg digest "sha256:$sha" --argjson size "$size"                 'any(.[][]; .name == $name and .state == "uploaded" and .size == $size and .digest == $digest)' <<< "$assets" >/dev/null
+            else
+              missing+=("$file")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "${missing[@]}"
+          fi
+          assets=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" --slurp)
+          jq -e '[.[][]] | length == 45' <<< "$assets"
+          for file in dist-electron/*; do
+            size=$(stat -c %s "$file")
+            read -r sha _ < <(sha256sum "$file")
+            jq -e --arg name "${file##*/}" --arg digest "sha256:$sha" --argjson size "$size"               'any(.[][]; .name == $name and .state == "uploaded" and .size == $size and .digest == $digest)' <<< "$assets" >/dev/null
+            echo "Verified ${file##*/} $size sha256:$sha"
+          done
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id" | jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == true and .prerelease == false'
+          echo "Verified all 45 desktop files; stable release remains a draft." >> "$GITHUB_STEP_SUMMARY"

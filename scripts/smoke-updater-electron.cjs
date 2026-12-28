@@ -119,7 +119,7 @@ async function runElectron(phase, reportDir) {
         return;
       }
       await until("partial download and transfer rate", () => js(`(() => {
-        const bar = document.querySelector('[role=progressbar]');
+        const bar = document.querySelector(${JSON.stringify(modal + ' [role=progressbar]')});
         const percent = Number(bar?.getAttribute('aria-valuenow'));
         return percent > 0 && percent < 100 && bar.parentElement.innerText.includes('MB/s');
       })()`));
