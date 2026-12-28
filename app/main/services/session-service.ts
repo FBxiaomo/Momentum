@@ -26,7 +26,7 @@ import { deleteCache, readCache, writeCache } from "./session-cache";
 import { createComposerDraftStore } from "./composer-drafts";
 import { isSafeSessionId } from "../../shared/session-id";
 import type { SessionForkResult } from "../../shared/session-fork";
-import type { SessionTitleResult } from "../../shared/session-title";
+import { fallbackSessionTitle, isLegacyFallbackSessionTitle, type SessionTitleResult } from "../../shared/session-title";
 import { generateSessionTitle, type TitleBackend } from "./session-title";
 import type { ContextEditEntry } from "@earendil-works/pi-coding-agent";
 import { listPiSessions, findPiSessionFile, getPiSessionDir, tryGetPiSessionDir } from "./pi-session";
@@ -173,13 +173,18 @@ export async function listSessions(
   if (!includePreview) {
     const manager = await ensureSessionManagerClass();
     const dir = getPiSessionDir(resolved);
-    const sessions = await readSessionListMetadata(dir, () => manager.list(resolved, dir));
+    const sessions = await readSessionListMetadata(dir, async () => {
+      const listed = await manager.list(resolved, dir);
+      void completeLegacyFallbackTitles(resolved, listed);
+      return listed;
+    });
     const pinned = readPinned();
     const archived = readArchived();
     const titles = readTitles();
     return sortSessions(sessions.map(session => toListItem(session, pinned, archived, titles)));
   }
   const sessions = await listPiSessions(resolved);
+  void completeLegacyFallbackTitles(resolved, sessions);
   const previews = await readSessionPreviews(sessions);
   const pinned = readPinned();
   const archived = readArchived();
@@ -193,6 +198,7 @@ export async function listSessions(
 export async function listDesignSessions(projectPath: string): Promise<SessionListItem[]> {
   const resolved = path.resolve(resolveHome(projectPath));
   const sessions = await listPiSessions(resolved);
+  void completeLegacyFallbackTitles(resolved, sessions);
   const previews = await readSessionPreviews(sessions);
   const pinned = readPinned();
   const archived = readArchived();
@@ -504,11 +510,35 @@ export async function getSessionInfo(
   const sessions = await listPiSessions(resolved);
   const info = sessions.find((s) => s.id === sessionId);
   if (!info) return null;
+  void completeLegacyFallbackTitles(resolved, [info]);
 
   const pinned = readPinned();
   const archived = readArchived();
   const titles = readTitles();
   return toListItem(toSessionListMetadata(info), pinned, archived, titles, await readSessionPreview(info.path));
+}
+
+/**
+ * 旧回退标题补全：旧版自动命名失败时把会话名写成「首条消息前 15 字 + …」，名字本身缺了后半段。
+ * 只认旧回退形状（名字恰为前 15 字加省略号），用户自己改的名不动；补全走 renameSession，广播同步列表与已打开标签。
+ */
+async function completeLegacyFallbackTitles(
+  resolved: string,
+  sessions: Array<{ id: string; name?: string; firstMessage?: string }>,
+): Promise<void> {
+  let customTitles: Record<string, string> | undefined;
+  for (const info of sessions) {
+    if (!isLegacyFallbackSessionTitle(info.name, info.firstMessage)) continue;
+    // 有会话标题回退记录（改名时原生写入失败的落点）说明用户改过名，不用首条消息盖掉。
+    if ((customTitles ??= readTitles())[info.id]) continue;
+    const full = fallbackSessionTitle(info.firstMessage ?? "");
+    if (!full || full === info.name) continue;
+    try {
+      await renameSession(info.id, full, resolved);
+    } catch (error) {
+      console.warn("[session] 旧回退标题补全失败:", error);
+    }
+  }
 }
 
 /**
@@ -556,9 +586,8 @@ export async function autoNameSession(
     if (result.ok) {
       await renameSession(sessionId, result.title, resolved, signal);
     } else if (initial) {
-      const text = initial.firstMessage.trim().replace(/\s+/g, " ");
-      const chars = Array.from(text.slice(0, 32));
-      const fallback = chars.length > 15 ? chars.slice(0, 15).join("") + "…" : text;
+      // 标题模型不可用时以完整首条消息为名：会话名不再自带省略号，侧栏窄时由 CSS 省略，顶部栏够宽时能看全。
+      const fallback = fallbackSessionTitle(initial.firstMessage);
       if (fallback) await renameSession(sessionId, fallback, resolved, cancel);
     }
     return result;

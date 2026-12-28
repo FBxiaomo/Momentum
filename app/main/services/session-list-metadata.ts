@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { SessionInfo } from "@earendil-works/pi-coding-agent";
+import { fallbackSessionTitle, isLegacyFallbackSessionTitle } from "../../shared/session-title";
 
 export interface SessionListMetadata {
   sessionId: string;
@@ -11,9 +12,13 @@ export interface SessionListMetadata {
 }
 
 export function toSessionListMetadata(info: SessionInfo): SessionListMetadata {
+  // 旧版回退标题把「前 15 字 + …」写成了会话名本身：列表/会话信息读取时先还原为完整首条消息（磁盘上的旧名另由列表路径补全）。
+  const title = isLegacyFallbackSessionTitle(info.name, info.firstMessage)
+    ? fallbackSessionTitle(info.firstMessage)
+    : info.name || info.firstMessage?.slice(0, 30) || "新会话";
   return {
     sessionId: info.id,
-    title: info.name || info.firstMessage?.slice(0, 30) || "新会话",
+    title,
     createdAt: info.created.getTime(),
     updatedAt: info.modified.getTime(),
     messageCount: info.messageCount,

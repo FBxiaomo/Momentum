@@ -76,7 +76,7 @@ it("keeps a first-send fallback when the title model fails and never overwrites 
   manager.appendMessage(user(initial.firstMessage));
   completeSimple.mockRejectedValueOnce(new Error("offline"));
   await service.autoNameSession(id, dir, backend, initial);
-  expect(write).toHaveBeenCalledExactlyOnceWith(initial.firstMessage.slice(0, 15) + "…");
+  expect(write).toHaveBeenCalledExactlyOnceWith(initial.firstMessage);
   expect(vi.mocked(broadcastDesktop).mock.calls).toEqual([
     ["agent:session-naming", { sessionId: id, active: true }],
     ["agent:session-naming", { sessionId: id, active: false }],
@@ -85,6 +85,18 @@ it("keeps a first-send fallback when the title model fails and never overwrites 
   await service.autoNameSession(id, dir, backend, initial);
   expect(completeSimple).toHaveBeenCalledOnce();
   expect(write).toHaveBeenCalledOnce();
+});
+
+it("completes a legacy truncated fallback name with the whole first message", async () => {
+  const write = liveSession();
+  const id = manager.getSessionId();
+  const firstMessage = "整理商品库存并导出一份新的库存清单";
+  manager.appendMessage(user(firstMessage));
+  manager.appendSessionInfo(firstMessage.slice(0, 15) + "…");
+  const listed = await service.listSessions(dir, { includePreview: false });
+  expect(listed.find((session) => session.sessionId === id)?.title).toBe(firstMessage);
+  await vi.waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith(firstMessage));
+  expect(broadcast).toHaveBeenCalledWith("agent:session-renamed", { sessionId: id, title: firstMessage });
 });
 
 it("does not write a fallback when the first turn is cancelled", async () => {
