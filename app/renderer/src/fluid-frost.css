@@ -45,7 +45,7 @@ html:root[data-labs-fluid-frost="true"] {
     .dock-search, .gh-scope-input, .qh-rail-search, .sm-preview-search,
     .pt-project-row, .pt-session-item, .sb-action, .sb-project-switch, .sb-tab, .mlin-launcher,
     .settings-nav-button, .settings-nav-indicator, .settings-action, .frost-dialog-surface button, .gh-scope-toggle,
-    .gh-scope-panel button, .gm-button, .gm-quiet, .gm-primary, .gc-actions button,
+    .gh-scope-panel button, .gm-button, .gm-quiet, .gm-primary, .gc-actions button, .gc-ai, .gc-more, .gc-alert button, .turn-file-changes-action,
     .creation-target-options button, .md-select-options .md-menu-item
   ) { border-radius: var(--radius-full); }
 
@@ -71,7 +71,8 @@ html:root[data-labs-fluid-frost="true"] {
     .settings-group-body, .settings-page-body figure, .settings-reading-example, .mobile-connection-guide,
     .environment-summary, .environment-list, .environment-notice, .provider-card, .provider-policy, .ps-budget-card, .ps-danger-card,
     .ps-folder-card, .ps-list-card, .creation-style-option, .sm-picker-card, .sm-picker-auto-card,
-    .sl-card, .sl-task, .squad-file-card, .gm-card, .gm-guide article, .gm-editor, .gm-final,
+    .sl-card, .sl-task, .squad-file-card, .turn-file-changes-card, .gm-card, .gm-guide article, .gm-editor, .gm-final,
+    .gc-panes, .gc-msg textarea,
     .qh-preview-card, .dock-delivery, .dock-console, .md-toast, textarea.em-input
   ) { border-radius: var(--frost-radius-card); }
   & :is(.msg-bubble-user, .sq-message > .sq-text) { border-radius: var(--frost-radius-card) var(--frost-radius-card) 8px var(--frost-radius-card); }
