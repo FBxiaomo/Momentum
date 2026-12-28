@@ -3,6 +3,8 @@ package com.momentum.mobile
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -28,20 +30,21 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun ProjectDrawer(
-    open: Boolean, current: String?, onClose: () -> Unit, onHome: () -> Unit,
-    onProfile: () -> Unit, onProject: (String) -> Unit, content: @Composable () -> Unit
+    open: Boolean, current: String?, desktop: DesktopState, onClose: () -> Unit, onHome: () -> Unit,
+    onProfile: () -> Unit, onRemote: (PcItem) -> Unit, onProject: (String) -> Unit, content: @Composable () -> Unit
 ) {
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
-    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().clipToBounds()) {
-        val width = (maxWidth * .835f).coerceAtMost(380.dp)
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().clipToBounds().background(colors.surfaceVariant)) {
+        val width = (maxWidth * .82f).coerceAtMost(380.dp)
         val pixels = with(LocalDensity.current) { width.toPx() }
         var drag by remember(open) { mutableStateOf<Float?>(null) }
         val slide by animateFloatAsState(drag ?: if (open) 1f else 0f,
             spring(dampingRatio = .9f, stiffness = 620f), label = "项目侧栏")
         val progress = slide.coerceIn(0f, 1f)
         val x = width * progress
-        val visiblePage = maxWidth - x
+        val gap = 7.dp * progress
+        val visiblePage = maxWidth - x - gap
         val swipe = Modifier.draggable(
             state = rememberDraggableState { delta ->
                 drag = ((drag ?: progress) + delta / pixels.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -53,7 +56,7 @@ fun ProjectDrawer(
             }
         )
         if (open || progress > 0f) {
-            Column(Modifier.offset(x = x - width).width(width).fillMaxHeight().then(swipe)
+            Column(Modifier.offset(x = x - width).width(width).fillMaxHeight().clip(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp)).then(swipe)
                 .background(colors.surface).padding(horizontal = 14.dp)) {
                 var search by remember { mutableStateOf(false) }
                 var query by remember { mutableStateOf("") }
@@ -76,33 +79,34 @@ fun ProjectDrawer(
                         }) { onProject("Mlin") }
                         HorizontalDivider(Modifier.padding(vertical = 12.dp))
                     }
-                    Text("示例工作区", Modifier.padding(12.dp), style = MaterialTheme.typography.labelLarge,
+                    Text(if (desktop.paired) desktop.name else "示例工作区", Modifier.padding(12.dp), style = MaterialTheme.typography.labelLarge,
                         color = colors.onSurfaceVariant)
-                    val projects = listOf("Momentum", "Motide", "数码图鉴").filter {
-                        it.contains(query.trim(), ignoreCase = true)
-                    }
-                    projects.forEach { name ->
-                        DrawerItem(name, current == name, { Icon(Icons.Rounded.FolderOpen, null) }) {
+                    val projects = if (desktop.paired) desktop.projects else
+                        listOf("Momentum", "Motide", "数码图鉴").map { PcItem(it, it) }
+                    val results = projects.filter { it.name.contains(query.trim(), ignoreCase = true) }
+                    results.forEach { project ->
+                        DrawerItem(project.name, current == project.id, { Icon(Icons.Rounded.FolderOpen, null) }) {
                             focus.clearFocus()
-                            onProject(name)
+                            if (desktop.paired) onRemote(project) else onProject(project.name)
                         }
                     }
-                    if (projects.isEmpty()) Text("没有匹配的项目", Modifier.padding(12.dp))
+                    if (desktop.paired && !desktop.online) Text("电脑离线，请在「我的」中重连", Modifier.padding(12.dp))
+                    else if (results.isEmpty()) Text("没有匹配的项目", Modifier.padding(12.dp))
                 }
                 HorizontalDivider()
                 DrawerItem("我的", false, { Icon(Icons.Rounded.AccountCircle, null) }, onProfile)
             }
         }
         // Keep the original page at its full width and retain its editor and list state.
-        Box(Modifier.fillMaxSize().offset(x = x)) {
+        Box(Modifier.fillMaxSize().offset(x = x + gap)) {
             Surface(modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(topStart = 22.dp * progress, bottomStart = 22.dp * progress),
-                shadowElevation = 12.dp * progress, color = colors.background) {
+                shape = RoundedCornerShape(topStart = 30.dp * progress, bottomStart = 30.dp * progress),
+                shadowElevation = 0.dp, color = colors.background) {
                 Box(Modifier.fillMaxSize().then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) { content() }
                 if (open || progress > 0f) {
                     Box(Modifier.fillMaxHeight().width(visiblePage).background(Color.Black.copy(alpha = .36f * progress))
                         .semantics { contentDescription = "关闭项目侧栏" }
-                        .clickable { focus.clearFocus(); onClose() }.then(swipe))
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { focus.clearFocus(); onClose() }.then(swipe))
                 }
             }
         }

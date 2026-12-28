@@ -1,18 +1,11 @@
-// 从 App 的品牌图标生成主屏安装图标（180 / 192 / 512）。
-//
-// 为什么要这一步：`assets/brand/appicon.png` 四角是透明的圆角，而 iOS 的
-// apple-touch-icon 会自己再切一次圆角——透明角在 iOS 上会被填成黑色。
-// 这里把圆角外的透明区域按「最近的边缘像素」扩散填充成同一底色，得到满版图，
-// 再交给系统切角，边缘才不会出现一圈黑边。
-//
-// 零第三方依赖：解码/缩放/编码都用 Node 内置 zlib 手写，构建机不需要 macOS 的 sips。
+// 使用桌面端的 M 标志，透明区域合成白底，供系统裁切。
 import { deflateSync, inflateSync } from 'node:zlib';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const SOURCE = path.join(root, 'assets', 'appicon.png');
+const SOURCE = path.join(root, '..', '..', 'assets', 'appicon-light.png');
 const outDir = path.join(root, 'public');
 mkdirSync(outDir, { recursive: true });
 
@@ -110,46 +103,16 @@ function encodePng(width, height, rgba) {
 
 // ── 透明角按最近的不透明像素扩散填充 ───────────────────────────
 function flattenCorners({ width, height, ch, data }) {
-  const rgba = Buffer.alloc(width * height * 4);
-  const filled = new Uint8Array(width * height);
-  for (let i = 0; i < width * height; i += 1) {
-    const alpha = ch === 4 ? data[i * 4 + 3] : 255;
-    rgba[i * 4] = data[i * ch];
-    rgba[i * 4 + 1] = data[i * ch + 1];
-    rgba[i * 4 + 2] = data[i * ch + 2];
-    rgba[i * 4 + 3] = 255;
-    filled[i] = alpha > 8 ? 1 : 0;
-  }
-  // 多轮扩散：每轮把未填充像素染成邻居均值，直到填满（圆角带很窄，几轮就够）
-  for (let round = 0; round < 2048; round += 1) {
-    let changed = 0;
-    for (let y = 0; y < height; y += 1) {
-      for (let x = 0; x < width; x += 1) {
-        const i = y * width + x;
-        if (filled[i]) continue;
-        let r = 0, g = 0, b = 0, n = 0;
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const nx = x + dx, ny = y + dy;
-          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-          const j = ny * width + nx;
-          if (!filled[j]) continue;
-          r += rgba[j * 4]; g += rgba[j * 4 + 1]; b += rgba[j * 4 + 2]; n += 1;
-        }
-        if (!n) continue;
-        rgba[i * 4] = Math.round(r / n);
-        rgba[i * 4 + 1] = Math.round(g / n);
-        rgba[i * 4 + 2] = Math.round(b / n);
-        filled[i] = 2;
-        changed += 1;
-      }
+  const rgba = Buffer.alloc(width * height * 4, 255);
+  for (let i = 0; i < width * height; i++) {
+    const alpha = ch === 4 ? data[i * ch + 3] / 255 : 1;
+    for (let channel = 0; channel < 3; channel++) {
+      rgba[i * 4 + channel] = Math.round(data[i * ch + channel] * alpha + 255 * (1 - alpha));
     }
-    for (let i = 0; i < filled.length; i += 1) if (filled[i] === 2) filled[i] = 1;
-    if (!changed) break;
   }
   return { width, height, data: rgba };
 }
 
-// ── 双线性缩放 ─────────────────────────────────────────────────
 function resize({ width, height, data }, size) {
   const out = Buffer.alloc(size * size * 4);
   for (let y = 0; y < size; y += 1) {

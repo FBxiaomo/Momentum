@@ -141,7 +141,7 @@ private fun ExampleReply() {
 fun ChatScreen(
     title: String, messages: List<String>, draft: String, onDraft: (String) -> Unit,
     options: ChatOptions, onOptions: (ChatOptions) -> Unit,
-    onSend: () -> Unit, onBack: () -> Unit, onProjects: () -> Unit
+    onSend: () -> Unit, onBack: () -> Unit, onProjects: () -> Unit, pc: DesktopState? = null
 ) {
     val state = rememberLazyListState()
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -168,8 +168,8 @@ fun ChatScreen(
         val last = state.layoutInfo.totalItemsCount - 1
         if (last >= 0) state.animateScrollToItem(last)
     }
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
+    LaunchedEffect(messages.size, pc?.lines?.size) {
+        if (messages.isNotEmpty() || pc?.lines?.isNotEmpty() == true) {
             withFrameNanos { }
             jumpToEnd()
         }
@@ -198,7 +198,7 @@ fun ChatScreen(
         return
     }
     picker?.let { activePicker ->
-        OptionsSheet(activePicker, options, onOptions) {
+        OptionsSheet(activePicker, options, onOptions, pc?.models) {
             picker = null
             scope.launch {
                 withFrameNanos { }
@@ -210,10 +210,20 @@ fun ChatScreen(
     val showControls = WindowInsets.isImeVisible || picker != null
     Column(Modifier.fillMaxSize()) {
         PageHeader(title, onBack, onProjects)
+        if (pc != null && !pc.online) Text("电脑已断开，请返回「我的」重连", Modifier.padding(12.dp))
+        if (pc?.busy == true) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), state = state,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                if (pc != null) {
+                    val history = pc.lines
+                    items(history.size) { index ->
+                        val line = history[index]
+                        if (line.user) SentMessage(line.text)
+                        else SelectionContainer { Text(line.text, lineHeight = 25.sp) }
+                    }
+                } else {
                 item { SentMessage("帮我梳理一下手机聊天页的改进方案。") }
                 item { Text("示例回复", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -221,6 +231,7 @@ fun ChatScreen(
                 items(messages.size) { index -> SentMessage(messages[index]) }
                 if (messages.isNotEmpty()) item {
                     Text("离线演示 · 消息仅保留在本机内存", style = MaterialTheme.typography.bodySmall)
+                }
                 }
             }
             if (showJump) Surface(onClick = { scope.launch { jumpToEnd() } },

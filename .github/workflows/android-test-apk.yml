@@ -1,0 +1,44 @@
+name: Android test APK
+on:
+  push:
+    branches: ['qa/android-apk-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build and inspect unsigned release for local signing
+        working-directory: android
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0"
+          version=$(node -p "require('../package.json').version")
+          code=$(( $(date +%s) / 60 ))
+          bash gradlew :app:testDebugUnitTest :app:assembleRelease -PmobileVersionCode="$code" -Pkotlin.compiler.execution.strategy=in-process
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt" dump badging "$apk" > badging.txt
+          head -1 badging.txt
+          grep -F "package: name='com.momentum.mobile' versionCode='$code' versionName='$version'" badging.txt
+          cp "$apk" Momentum-unsigned.apk
+          sha256sum Momentum-unsigned.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-android
+          retention-days: 3
+          path: |
+            android/Momentum-unsigned.apk
+            android/SHA256SUMS
+            android/badging.txt

@@ -1,5 +1,6 @@
 """Offline visual checks for the Momentum debug app on a disposable emulator."""
 from pathlib import Path
+import os
 import re
 import struct
 import subprocess
@@ -90,12 +91,19 @@ try:
     time.sleep(6)  # Let System UI finish booting before changing display metrics.
     start(1080, 440, "no")
     capture("01-home")
-    tap("Mlin")
+    left = find("项目")
+    mid = find("Mlin")
+    y = (left[1] + left[3]) // 2
+    shell("input", "draganddrop", (left[0]+left[2])//2, y, (mid[0]+mid[2])//2, y, 700)
     find("打开示例对话")
     capture("02-mlin")
     tap("我的")
     find("我的电脑")
     capture("03-profile")
+    tap("我的电脑")
+    find("扫码连接")
+    capture("03a-pair")
+    shell("input", "keyevent", "BACK")
     tap("项目")
     tap("浏览项目")
     find("示例工作区")
@@ -214,6 +222,41 @@ try:
     shell("input", "text", "Momentum")
     find("会话权限，标准")
     capture("10-dark-composer")
+    start(1080, 440, "no")
+    tap("设备管理")
+    tap("手动配对")
+    time.sleep(.7)
+    fields = [bounds(n) for n in tree().iter("node") if n.get("class") == "android.widget.EditText"]
+    assert len(fields) == 3
+    tmp = Path(os.environ["RUNNER_TEMP"])
+    for field, value in [(fields[0], "10.0.2.2"), (fields[2], (tmp / "qa-code").read_text())]:
+        shell("input", "tap", field[0]+25, (field[1]+field[3])//2)
+        shell("input", "text", value)
+        shell("input", "keyevent", "BACK")
+        time.sleep(.8)
+    tap("发起配对")
+    find("核对两端的 6 位数字，完全一致后再在电脑上确认。")
+    find((tmp / "qa-check").read_text())
+    (tmp / "qa-approve").touch()
+    tap("完成")
+    tap("浏览项目")
+    find("桌面联调项目")
+    capture("13-paired")
+    tap("桌面联调项目")
+    tap("跨端连接检查")
+    find("已读取电脑端会话")
+    tap("android.widget.EditText")
+    shell("input", "text", "hello")
+    tap("发送")
+    find("电脑端已收到消息")
+    capture("14-desktop")
+    start(1080, 440, "no")
+    tap("浏览项目")
+    find("桌面联调项目")
+    capture("15-reconnected")
+    shell("am", "start", "-W", "-a", "android.settings.APPLICATION_DETAILS_SETTINGS", "-d", "package:" + PACKAGE)
+    time.sleep(2)
+    capture("16-app-icon")
 except Exception:
     capture("failure")
     (OUT / "failure.xml").write_bytes(ET.tostring(tree(), encoding="utf-8"))

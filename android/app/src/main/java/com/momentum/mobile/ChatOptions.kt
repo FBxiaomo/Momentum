@@ -51,17 +51,17 @@ fun OptionBar(options: ChatOptions, onPick: (Picker) -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OptionsSheet(picker: Picker, options: ChatOptions, onOptions: (ChatOptions) -> Unit, onClose: () -> Unit) {
+fun OptionsSheet(picker: Picker, options: ChatOptions, onOptions: (ChatOptions) -> Unit, models: List<String>?, onClose: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val model = picker == Picker.Model
-    val choices = if (model) previewModels.map { options.copy(model = it) }
+    val choices = if (model) (models ?: previewModels).map { options.copy(model = it) }
         else Permission.entries.map { options.copy(permission = it) }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
             Text(if (model) "选择模型" else "会话权限", Modifier.padding(horizontal = 12.dp),
                 style = MaterialTheme.typography.titleLarge)
-            Text("离线预览，仅在当前对话中显示", Modifier.padding(12.dp),
+            Text(if (models == null) "离线预览，仅在当前对话中显示" else if (model && models.isEmpty()) "电脑端未配置可选模型" else "更改将应用到电脑端会话", Modifier.padding(12.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             choices.forEach { choice ->
                 Surface(selected = choice == options, onClick = {

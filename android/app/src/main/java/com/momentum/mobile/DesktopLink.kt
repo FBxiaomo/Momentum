@@ -1,0 +1,203 @@
+package com.momentum.mobile
+
+import android.content.Context
+import android.net.Uri
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import okhttp3.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.math.BigInteger
+import java.nio.ByteBuffer
+import java.security.*
+import java.security.interfaces.ECPublicKey
+import java.security.spec.*
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import javax.crypto.*
+import javax.crypto.spec.*
+
+internal fun obj(vararg pairs: Pair<String, Any?>) = JSONObject().also { json ->
+    pairs.forEach { (key, value) -> if (value != null) json.put(key, value) }
+}
+private fun ByteArray.b64() = Base64.encodeToString(this, Base64.NO_WRAP)
+private fun String.bytes64() = Base64.decode(this, Base64.NO_WRAP)
+private fun id() = UUID.randomUUID().toString()
+private fun mac(key: ByteArray, data: ByteArray) = Mac.getInstance("HmacSHA256").run {
+    init(SecretKeySpec(key, "HmacSHA256"))
+    doFinal(data)
+}
+
+internal class DesktopVault(context: Context) {
+    private val prefs = context.getSharedPreferences("paired-desktop", Context.MODE_PRIVATE)
+    private val alias = "momentum-pc-v1"
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return store.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
+            generateKey()
+        }
+    }
+    fun save(device: JSONObject) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val encoded = (cipher.iv + cipher.doFinal(device.toString().toByteArray())).b64()
+        check(prefs.edit().putString("device", encoded).commit())
+    }
+    fun load(): JSONObject? {
+        val data = prefs.getString("device", null)?.bytes64() ?: return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOf(12)))
+        return JSONObject(String(cipher.doFinal(data.copyOfRange(12, data.size)), Charsets.UTF_8))
+    }
+    fun clear() { prefs.edit().clear().apply() }
+}
+
+private class Keys(secret: ByteArray) {
+    // RFC 5869, one 32-byte SHA-256 block per desktop protocol label.
+    private val prk = mac("momentum-remote-terminal-v1".toByteArray(), secret)
+    private fun derive(label: String) = mac(prk, label.toByteArray() + byteArrayOf(1))
+    private val auth = derive("authentication")
+    private val tx = SecretKeySpec(derive("client-to-server"), "AES")
+    private val rx = SecretKeySpec(derive("server-to-client"), "AES")
+    fun proof(text: String) = mac(auth, text.toByteArray())
+    fun verify(message: JSONObject, text: String) {
+        require(MessageDigest.isEqual(proof(text), message.getString("proof").bytes64()))
+    }
+    fun seal(cid: String, seq: Long, envelope: JSONObject): JSONObject {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, tx)
+        cipher.updateAAD("1:c2s:$cid:$seq".toByteArray())
+        val data = cipher.doFinal(envelope.toString().toByteArray())
+        return obj("type" to "mobile-encrypted", "sequence" to seq, "iv" to cipher.iv.b64(),
+            "data" to data.copyOf(data.size - 16).b64(), "tag" to data.copyOfRange(data.size - 16, data.size).b64())
+    }
+    fun open(cid: String, seq: Long, frame: JSONObject): JSONObject {
+        require(frame.getString("type") == "mobile-encrypted" && frame.getLong("sequence") == seq)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, rx, GCMParameterSpec(128, frame.getString("iv").bytes64()))
+        cipher.updateAAD("1:s2c:$cid:$seq".toByteArray())
+        val plain = cipher.doFinal(frame.getString("data").bytes64() + frame.getString("tag").bytes64())
+        return JSONObject(String(plain, Charsets.UTF_8)).also {
+            require(it.getString("connectionId") == cid && it.getLong("sequence") == seq && it.getInt("version") == 1)
+        }
+    }
+}
+
+internal class LinkError(val detail: String) : Exception(detail)
+internal class Revoked : Exception()
+internal class DesktopLink {
+    companion object {
+        private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .proxy(java.net.Proxy.NO_PROXY).pingInterval(15, TimeUnit.SECONDS).connectTimeout(7, TimeUnit.SECONDS).build()
+    }
+    private val frames = Channel<String>(64)
+    private var ws: WebSocket? = null
+    private lateinit var keys: Keys
+    private val cid = id()
+    private var sent = 0L
+    private var received = 0L
+    private val pending = mutableMapOf<String, CompletableDeferred<Any>>()
+    fun close() {
+        ws?.cancel()
+        frames.close()
+        pending.values.toList().forEach { it.completeExceptionally(LinkError("连接中断，请检查电脑")) }
+        pending.clear()
+    }
+    private suspend fun connect(host: String, port: Int) {
+        val parts = host.split('.')
+        require(parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 && it.toInt().toString() == it })
+        require((host.startsWith("192.168.") || host.startsWith("10.") ||
+            (parts[0] == "172" && parts[1].toInt() in 16..31)) && port in 1..65535)
+        val ready = CompletableDeferred<Unit>()
+        ws = http.newWebSocket(Request.Builder().url("ws://$host:$port/").build(), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { ready.complete(Unit) }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (!frames.trySend(text).isSuccess) webSocket.cancel()
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                ready.completeExceptionally(t)
+                frames.close(t)
+            }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                frames.close(if (code == 1008 && reason in listOf("device revoked", "unknown device")) Revoked()
+                    else LinkError("电脑已断开连接"))
+                webSocket.close(1000, null)
+            }
+        })
+        withTimeout(10000) { ready.await() }
+    }
+    private fun write(frame: JSONObject) { check(ws?.send(frame.toString()) == true) }
+    private suspend fun read() = JSONObject(frames.receive())
+    suspend fun pair(link: String, show: (String) -> Unit): JSONObject {
+        val uri = Uri.parse(link.trim())
+        if (uri.scheme != "momentum" || uri.host != "pair") throw LinkError("请使用电脑端的 App 配对二维码")
+        val host = uri.getQueryParameter("h").orEmpty()
+        val port = uri.getQueryParameter("p")?.toIntOrNull() ?: 0
+        val code = uri.getQueryParameter("c").orEmpty().uppercase()
+        require(code.matches(Regex("[A-Z2-9]{6}")))
+        connect(host, port)
+        write(obj("type" to "mobile-pair-lookup", "code" to code))
+        val lookup = withTimeout(8000) { read() }
+        if (lookup.optString("type") != "mobile-pair-offer") throw LinkError("配对码已过期或电脑未开启 App 访问")
+        val offer = JSONArray(String(Base64.decode(lookup.getString("payload"), Base64.URL_SAFE), Charsets.UTF_8))
+        require(offer.getInt(0) == 1 && offer.getLong(7) > System.currentTimeMillis())
+        val token = offer.getString(1)
+        val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+        val pub = pair.public as ECPublicKey
+        val raw = offer.getString(6).bytes64()
+        require(raw.size == 65 && raw[0].toInt() == 4)
+        val point = ECPoint(BigInteger(1, raw.copyOfRange(1, 33)), BigInteger(1, raw.copyOfRange(33, 65)))
+        val peer = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(point, pub.params))
+        val secret = KeyAgreement.getInstance("ECDH").run { init(pair.private); doPhase(peer, true); generateSecret() }
+        keys = Keys(secret)
+        val device = id()
+        val digits = (ByteBuffer.wrap(keys.proof("pair:$token")).int.toLong() and 0xffffffffL) % 1000000
+        show(digits.toString().padStart(6, '0'))
+        val name = "Momentum · " + android.os.Build.MODEL.take(64)
+        write(obj("type" to "mobile-pair-init", "deviceId" to device, "deviceName" to name,
+            "token" to token, "publicKey" to pub.encoded.takeLast(65).toByteArray().b64()))
+        val ack = withTimeout(65000) { read() }
+        if (ack.optString("type") != "mobile-pair-accepted") throw LinkError("电脑未同意此次配对")
+        require(ack.getString("pcId") == offer.getString(2))
+        keys.verify(ack, "pair-accepted:$token:$device")
+        return obj("deviceId" to device, "deviceName" to name, "pcName" to offer.getString(3),
+            "host" to host, "port" to port, "secret" to secret.b64())
+    }
+    suspend fun listen(credential: JSONObject, connected: () -> Unit, changed: () -> Unit) {
+        connect(credential.getString("host"), credential.getInt("port"))
+        keys = Keys(credential.getString("secret").bytes64())
+        val device = credential.getString("deviceId")
+        val nonce = id()
+        write(obj("type" to "mobile-hello", "deviceId" to device, "deviceName" to credential.getString("deviceName"),
+            "connectionId" to cid, "nonce" to nonce, "proof" to keys.proof("hello:$device:$cid:$nonce").b64()))
+        val ack = withTimeout(8000) { read() }
+        require(ack.getString("type") == "mobile-hello-ack" && ack.getString("connectionId") == cid)
+        keys.verify(ack, "hello-ack:$device:$cid:$nonce")
+        connected()
+        while (true) {
+            val envelope = keys.open(cid, ++received, read())
+            if (envelope.optString("kind") == "event") { changed(); continue }
+            val result = pending.remove(envelope.optString("requestId")) ?: continue
+            val payload = envelope.getJSONObject("payload")
+            if (payload.optBoolean("ok")) result.complete(payload.opt("data") ?: JSONObject.NULL)
+            else result.completeExceptionally(LinkError(payload.optJSONObject("error")?.optString("message") ?: "电脑未能完成操作"))
+        }
+    }
+    suspend fun command(name: String, project: String? = null, session: String? = null, data: JSONObject? = null): Any {
+        val request = id()
+        val reply = CompletableDeferred<Any>()
+        pending[request] = reply
+        try {
+            val seq = ++sent
+            write(keys.seal(cid, seq, obj("version" to 1, "connectionId" to cid, "sequence" to seq,
+                "sentAt" to System.currentTimeMillis(), "kind" to "command", "requestId" to request,
+                "projectId" to project, "sessionId" to session, "payload" to obj("command" to name, "data" to data))))
+            return withTimeout(60000) { reply.await() }
+        } finally { pending.remove(request) }
+    }
+}

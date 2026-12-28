@@ -12,6 +12,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -37,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import java.util.Calendar
 
 class MainActivity : ComponentActivity() {
+    private val desktop by viewModels<DesktopState>()
     private val workspace by viewModels<WorkspaceState>()
     private var previewNavigation by mutableIntStateOf(0)
 
@@ -55,7 +62,7 @@ class MainActivity : ComponentActivity() {
             )
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize(), color = colors.background) {
-                    Workspace(workspace, previewNavigation)
+                    Workspace(workspace, previewNavigation, desktop)
                 }
             }
         }
@@ -106,18 +113,25 @@ class WorkspaceState : ViewModel() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Workspace(workspace: WorkspaceState, previewNavigation: Int) {
+private fun Workspace(workspace: WorkspaceState, previewNavigation: Int, desktop: DesktopState) {
     var tab by rememberSaveable { mutableStateOf(Tab.Projects) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var conversation by rememberSaveable { mutableStateOf<String?>(null) }
     var homeDraft by rememberSaveable { mutableStateOf("") }
     val active = conversation
+    var devices by rememberSaveable { mutableStateOf(false) }
+    if (devices) DeviceSheet(desktop) { devices = false }
+    desktop.error?.let { message ->
+        AlertDialog(onDismissRequest = { desktop.error = null }, title = { Text("电脑连接") },
+            text = { Text(message) }, confirmButton = { TextButton(onClick = { desktop.error = null }) { Text("知道了") } })
+    }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(previewNavigation) {
         if (previewNavigation > 0) {
             focus.clearFocus()
             choosing = false
             tab = Tab.Projects
+            desktop.leave()
             conversation = TaskLivePreview.PROJECT
         }
     }
@@ -125,17 +139,25 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int) {
         focus.clearFocus()
         choosing = true
     }
-    BackHandler(enabled = active != null || choosing || tab != Tab.Projects) {
+    BackHandler(enabled = desktop.project != null || active != null || choosing || tab != Tab.Projects) {
         when {
             choosing -> choosing = false
+            desktop.project != null -> desktop.back()
             active != null -> conversation = null
             else -> tab = Tab.Projects
         }
     }
-    ProjectDrawer(choosing, active, onClose = { choosing = false },
-        onHome = { conversation = null; tab = Tab.Projects; choosing = false },
-        onProfile = { conversation = null; tab = Tab.Profile; choosing = false },
+    ProjectDrawer(choosing, desktop.project?.id ?: active, desktop, onClose = { choosing = false },
+        onHome = { desktop.leave(); conversation = null; tab = Tab.Projects; choosing = false },
+        onProfile = { desktop.leave(); conversation = null; tab = Tab.Profile; choosing = false },
+        onRemote = { target ->
+            choosing = false
+            conversation = null
+            tab = Tab.Projects
+            desktop.select(target, homeDraft) { homeDraft = "" }
+        },
         onProject = { name ->
+            desktop.leave()
             if (active == null && homeDraft.isNotBlank() && name != "Mlin") {
                 workspace.addTask(name, homeDraft)
                 homeDraft = ""
@@ -144,6 +166,10 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int) {
             choosing = false
         }) {
         Column(Modifier.fillMaxSize()) {
+            if (desktop.project != null) {
+                DesktopPage(desktop, openDrawer)
+                return@Column
+            }
             if (active != null) {
                 key(active) {
                     ChatScreen(
@@ -158,14 +184,14 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int) {
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
-                    Tab.Projects -> Home(homeDraft, { homeDraft = it }, openDrawer, { tab = Tab.Profile })
+                    Tab.Projects -> Home(homeDraft, { homeDraft = it }, openDrawer, { devices = true })
                     Tab.Mlin -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center) {
                         Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(58.dp))
                         Text("Mlin", fontSize = 24.sp, fontWeight = FontWeight.Medium)
                         TextButton(onClick = { conversation = "Mlin" }) { Text("打开示例对话") }
                     }
-                    Tab.Profile -> Profile { tab = Tab.Mlin }
+                    Tab.Profile -> Profile(desktop, { devices = true }) { tab = Tab.Mlin }
                 }
             }
             if (!WindowInsets.isImeVisible) Navigation(tab) { tab = it }
@@ -177,16 +203,34 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int) {
 private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
     Surface(Modifier.padding(horizontal = 24.dp, vertical = 12.dp).widthIn(max = 480.dp)
         .fillMaxWidth(), shape = CircleShape, shadowElevation = 5.dp) {
-        BoxWithConstraints(Modifier.padding(4.dp).selectableGroup()) {
+        val feedback = LocalHapticFeedback.current
+        var finger by remember { mutableStateOf<Float?>(null) }
+        val action = rememberUpdatedState(onSelect)
+        val preview = finger?.let { Tab.entries[(it * 3).toInt().coerceIn(0, 2)] } ?: tab
+        val scale by animateFloatAsState(if (finger == null) 1f else 1.09f, spring(.7f, 650f), label = "长按")
+        BoxWithConstraints(Modifier.padding(4.dp).selectableGroup().pointerInput(Unit) {
+            fun move(px: Float) {
+                val value = (px / size.width).coerceIn(0f, .9999f)
+                if (finger == null || (value * 3).toInt() != ((finger ?: 0f) * 3).toInt())
+                    feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                finger = value
+            }
+            detectDragGesturesAfterLongPress(onDragStart = { move(it.x) },
+                onDragCancel = { finger = null },
+                onDragEnd = {
+                    finger?.let { action.value(Tab.entries[(it * 3).toInt().coerceIn(0, 2)]) }
+                    finger = null
+                }) { change, _ -> change.consume(); move(change.position.x) }
+        }) {
             val width = maxWidth / Tab.entries.size
-            val x by animateDpAsState(width * tab.ordinal,
+            val x by animateDpAsState(width * (finger?.let { (it * 3f - .5f).coerceIn(0f, 2f) } ?: tab.ordinal.toFloat()),
                 spring(dampingRatio = 0.78f, stiffness = 900f), label = "选中背景")
-            Box(Modifier.offset(x = x).width(width).height(52.dp)
+            Box(Modifier.offset(x = x).width(width).height(52.dp).graphicsLayer { scaleX = scale; scaleY = scale }
                 .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape))
             Row {
                 Tab.entries.forEach { item ->
                     val tint by animateColorAsState(
-                        if (item == tab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        if (item == preview) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         label = "图标颜色"
                     )
                     Box(Modifier.width(width).height(52.dp).clip(CircleShape)
@@ -241,12 +285,12 @@ fun PageHeader(title: String, onBack: () -> Unit, onProjects: () -> Unit) {
 }
 
 @Composable
-private fun Profile(onMlin: () -> Unit) {
+private fun Profile(desktop: DesktopState, devices: () -> Unit, onMlin: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         Text("我的", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(22.dp))
-        Surface(shape = RoundedCornerShape(20.dp)) {
-            ListItem(headlineContent = { Text("我的电脑") }, supportingContent = { Text("离线演示") },
+        Surface(onClick = devices, shape = RoundedCornerShape(20.dp)) {
+            ListItem(headlineContent = { Text("我的电脑") }, supportingContent = { Text(desktop.status) },
                 leadingContent = { Icon(Icons.Rounded.Computer, null) })
         }
         Spacer(Modifier.height(22.dp))
@@ -258,7 +302,7 @@ private fun Profile(onMlin: () -> Unit) {
                 }
                 TaskPreviewSetting()
                 ListItem(headlineContent = { Text("关于 Momentum") }, supportingContent = { Text("Android · 体验版") },
-                    leadingContent = { Icon(Icons.Rounded.Info, null) })
+                    leadingContent = { Icon(painterResource(R.drawable.launcher_brand), null, Modifier.size(26.dp)) })
             }
         }
     }
