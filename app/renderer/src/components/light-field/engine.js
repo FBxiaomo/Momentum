@@ -548,9 +548,6 @@ function gaussianRow(a, b, r) { for (let p = 0; p < 3; p++) {
     [a, b] = [b, a];
 } return a; }
 const coreStops = [[0, .165], [.1, .238], [.24, .25], [.4, .35], [.6, .46], [.8, .585], [.93, .703], [1, .80]];
-const sharp = [[360, 1], [443, 1], [452, .92], [459, .64], [465, .24], [470, 0], [495, 0]];
-const sigma = [[370, 1], [435, 1.45], [454, 1.8], [465, 4.4], [475, 8], [480, 11.3], [490, 26], [505, 36], [520, 41], [550, 50], [580, 57], [600, 65], [640, 82], [695, 102], [760, 130], [850, 160]];
-const energy = [[355, .54], [420, .66], [445, .73], [463, .78], [480, .806], [490, .92], [505, 1.00], [520, 1.02], [550, 1.04], [580, 1.00], [600, .97], [620, .88], [650, .70], [680, .49], [700, .33], [730, .19], [760, .09], [782, .04], [837, 0]];
 function renderMaps(mask, opt = {}) {
     const W = FW, H = FH, P = PL, map0 = new Uint8Array(W * H * 4), map1 = new Uint8Array(W * H * 4);
     let xmin = W, ymin = P, xmax = 0;
@@ -617,7 +614,7 @@ function renderMaps(mask, opt = {}) {
             prev = x;
         outsideFoot[x] = Math.max(0, Math.min(outsideFoot[x], prev - x) - .5);
     }
-    const cBlur = new Float32Array(W), cTemp = new Float32Array(W), cRes = new Float32Array(W);
+    const cBlur = new Float32Array(W), cTemp = new Float32Array(W);
     const inside = new Float32Array(W), temp = new Float32Array(W), term = new Float32Array(W);
     // Separate glyphs do not direct their contact glow into each other's open-air gaps.
     const gap = new Float32Array(W);
@@ -644,9 +641,9 @@ function renderMaps(mask, opt = {}) {
     const tx = Math.round(42 * scale), ty = Math.round(32 * scale), off = Math.max(1, Math.round(2 * scale)), kn = 1 / scale;
     const my = (x, y) => Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x));
     const refl = opt.reflection !== false;
-    const photo = !!opt.photo;
     for (let Y = ymin - 1; Y < rows; Y++) {
-        let rn = 156 + (Y - ymin) * kn, u = (rn - 156) / 314, rc = Math.max(0, Y - P), y = Y - oy, ss = lut(sigma, rn) * scale, mat = lut(coreStops, u), focus = 1 - smoother(440, 470, rn), ambientPower = lut(energy, rn), body = Y < P;
+        const rn = 156 + (Y - ymin) * kn, u = (rn - 156) / 314, rc = Math.max(0, Y - P), y = Y - oy;
+        const mat = lut(coreStops, u), focus = 1 - smoother(440, 470, rn), body = Y < P;
         if (rn >= 368 && (body || refl)) {
             let depth = rn - 470;
             let sr = lut([[-70, .7], [-26, 1.0], [-15, 1.9], [-5, 3.2], [0, 3.6], [20, 7.6], [55, 24], [80, 31], [110, 37], [150, 46], [190, 52], [235, 54], [280, 62], [325, 71], [370, 85]], depth) * scale;
@@ -692,7 +689,6 @@ function renderMaps(mask, opt = {}) {
         }
         else
             term.fill(0);
-        let darkTune = 1;
         for (let X = 0; X < W; X++) {
             let i = (Y * W + X) * 4, a = 0, nx = 0, ny = 0, down = 0, ex = 0;
             let sca = term[X];
@@ -741,7 +737,7 @@ function renderMaps(mask, opt = {}) {
 /* Approved Momentum polygon; the actual chat slot determines its pixel scale and
    common contact plane. No baked-in glow, colour, texture or background asset. */
 function makeMaps(job) {
-    const { id, theme, width, height, cx, plane, bodyHeight, pure } = job;
+    const { width, height, cx, plane, bodyHeight, pure } = job;
     if (pure)
         return { map0: new Uint8Array(4), map1: new Uint8Array(4), scale: 1 };
     FW = width;
