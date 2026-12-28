@@ -430,7 +430,7 @@ try:
     tap("选择模型")
     provider_bounds = find("联调供应商")
     assert provider_bounds[1] < trigger[1], "Model popover did not open above its composer anchor"
-    find("搜索模型")
+    assert not has_label("搜索模型")
     capture("13m-model-popover")
     tap("联调供应商")
     find("供应商")
@@ -440,8 +440,6 @@ try:
     find("QA Beta")
     assert (tmp / "qa-chosen-model").read_text() == "QA-Beta"
     tap("选择模型")
-    tap("搜索模型")
-    shell("input", "text", "Beta")
     find("QA Beta")
     tap("思考强度")
     find("高")

@@ -129,8 +129,7 @@ private fun ModelPopover(
             modelPopoverPosition(anchorBounds, windowSize, popupContentSize, margin, gap)
     } }
     var page by remember { mutableStateOf(ModelPage.Models) }
-    var query by remember { mutableStateOf("") }
-    fun changePage(next: ModelPage) { query = ""; page = next }
+    fun changePage(next: ModelPage) { page = next }
     LaunchedEffect(expanded) { if (expanded) changePage(ModelPage.Models) }
     val origin = TransformOrigin(1f, 1f)
     Popup(popupPositionProvider = position, onDismissRequest = onClose,
@@ -171,19 +170,10 @@ private fun ModelPopover(
                                     MenuRow(name, trailing = catalog.models.size.toString(), chevron = true,
                                         emphasized = true, onClick = { changePage(ModelPage.Providers) })
                                 }
-                                if (catalog.models.size > 7) {
-                                    OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(),
-                                        placeholder = { Text("搜索模型") }, singleLine = true,
-                                        leadingIcon = { MomentumIcon(MomentumGlyph.Search, null, Modifier.size(18.dp)) })
-                                }
-                                val filter = query.trim()
-                                val models = catalog.models.filter {
-                                    filter.isEmpty() || it.name.contains(filter, ignoreCase = true) ||
-                                        it.id.contains(filter, ignoreCase = true)
-                                }
+                                val models = catalog.models
                                 Column(if (compactScroll) Modifier.fillMaxWidth()
                                     else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                                    if (models.isEmpty()) EmptyMenu(if (filter.isEmpty()) "没有可用模型" else "没有匹配的模型")
+                                    if (models.isEmpty()) EmptyMenu("没有可用模型")
                                     models.forEach { model ->
                                         val selected = model.id == options.model &&
                                             (options.providerId == null || options.providerId == catalog.providerId)

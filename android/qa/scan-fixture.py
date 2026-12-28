@@ -114,17 +114,26 @@ def dark_menu():
     provider = find("联调供应商")
     assert provider[1] < trigger[1], (provider, trigger)
     capture("19-dark-model-popover")
-    tap("搜索模型")
-    shell("input", "text", "Beta")
-    find("QA Beta")
-    capture("19a-dark-model-search-ime")
+    assert not has_label("搜索模型")
+    # Scroll the actual model list between the fixed provider header and thinking entry.
+    header = find("联调供应商")
+    thinking = find("思考强度")
+    x = (header[0] + header[2]) // 2
+    for _ in range(4):
+        if has_label("QA 6"):
+            break
+        shell("input", "swipe", x, thinking[1] - 35, x, header[3] + 22, 400)
+    find("QA 6")
+    capture("19a-dark-model-scroll")
+    for _ in range(4):
+        if has_label("QA Beta"):
+            break
+        shell("input", "swipe", x, header[3] + 22, x, thinking[1] - 35, 400)
     tap("QA Beta")
     find("QA Beta")
     find("选择模型")
     assert (PEER / "qa-chosen-model").read_text() == "QA-Beta"
     tap("选择模型")
-    tap("搜索模型")
-    shell("input", "text", "Beta")
     find("QA Beta")
     tap("思考强度")
     find("高")
@@ -142,7 +151,7 @@ def dark_menu():
     assert len(fields) == 1 and fields[0].get("text") == "draft", "Draft/IME did not restore"
     capture("19d-dark-menu-dismissed")
     (OUT / "dark-model-menu.txt").write_text(
-        "PASS: native dark compact (720x1560) model popover above composer, keyboard search, real two-option thinking submenu, actual selected high, outside dismissal and unchanged draft.\n",
+        "PASS: native dark compact (720x1560) model popover above composer, no search field, scrollable full model list, real two-option thinking submenu, actual selected high, outside dismissal and unchanged draft.\n",
         encoding="utf-8")
 
 optical_ok = False
