@@ -1,7 +1,8 @@
-"""Decode a real disposable pairing QR through the emulator imagefile camera."""
+"""Decode a disposable QR via the emulator imagefile camera; optional focused dark menu QA."""
 from pathlib import Path
 import os
 import re
+import shlex
 import struct
 import subprocess
 import sys
@@ -12,6 +13,8 @@ OUT = Path(sys.argv[1])
 PEER = Path(sys.argv[2])
 OUT.mkdir(parents=True, exist_ok=True)
 PKG = "com.momentum.mobile.debug"
+SPECIAL = os.environ.get("QA_CAMERA_ONLY", "").lower() == "true"
+expected = (1080, 2340)
 
 def adb(*args):
     return subprocess.check_output(["adb", "-s", "emulator-5554", *map(str, args)], timeout=35)
@@ -23,25 +26,53 @@ def tree():
     shell("uiautomator", "dump", "/sdcard/momentum-scan.xml")
     return ET.fromstring(adb("exec-out", "cat", "/sdcard/momentum-scan.xml"))
 
+def bounds(node):
+    return list(map(int, re.findall(r"\d+", node.get("bounds"))))
+
+def tap_bounds(rect):
+    x,y,r,b = rect
+    shell("input", "tap", (x+r)//2, (y+b)//2)
+
+def wait_system_ui(root):
+    # A fresh emulator may briefly ANR in Android's own System UI; never dismiss app ANRs.
+    nodes = list(root.iter("node"))
+    if any(n.get("text") == "System UI isn't responding" for n in nodes):
+        wait = next((n for n in nodes if n.get("text") == "Wait"), None)
+        if wait is not None:
+            tap_bounds(bounds(wait))
+            time.sleep(3)
+            return True
+    return False
+
 def find(label, timeout=50):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        for n in tree().iter("node"):
-            if n.get("package") == PKG and label in (n.get("text"), n.get("content-desc")):
-                return list(map(int, re.findall(r"\d+", n.get("bounds"))))
+        try:
+            root = tree()
+        except (subprocess.SubprocessError, ET.ParseError):
+            time.sleep(.5)
+            continue
+        if wait_system_ui(root):
+            continue
+        for n in root.iter("node"):
+            if n.get("package") == PKG and (label in (n.get("text"), n.get("content-desc"), n.get("class")) or label in n.get("text", "").splitlines()):
+                return bounds(n)
         time.sleep(.25)
     raise AssertionError("Missing " + label)
 
+def has_label(label):
+    return any(label in (n.get("text"), n.get("content-desc")) or label in n.get("text","").splitlines()
+               for n in tree().iter("node") if n.get("package") == PKG)
+
 def tap(label):
-    x,y,r,b = find(label)
-    shell("input", "tap", (x+r)//2, (y+b)//2)
+    tap_bounds(find(label))
 
 def capture(name):
     png = adb("exec-out", "screencap", "-p")
     (OUT / (name + ".png")).write_bytes(png)
-    assert struct.unpack(">II", png[16:24]) == (1080, 2340)
+    assert struct.unpack(">II", png[16:24]) == expected
 
-try:
+def reset():
     shell("pm", "clear", PKG)
     shell("pm", "grant", PKG, "android.permission.CAMERA")
     shell("settings", "put", "system", "accelerometer_rotation", "0")
@@ -50,21 +81,108 @@ try:
     shell("wm", "density", "440")
     shell("cmd", "uimode", "night", "no")
     shell("am", "start", "-W", "-n", PKG + "/com.momentum.mobile.MainActivity")
-    tap("设备管理")
-    tap("扫码连接")
-    # No debug intent or injection: ZXing must decode the real QR from the camera frame.
+    find("设备管理", 60)
+
+def verify_pair(prefix):
     find("核对两端的 6 位数字，完全一致后再在电脑上确认。", 70)
     find((PEER / "qa-check").read_text())
-    capture("18-camera-qr-verification")
+    capture(prefix + "-verification")
     (PEER / "qa-approve").touch()
     find("完成")
     tap("完成")
     tap("浏览项目")
     find("桌面联调项目")
-    capture("18a-camera-qr-paired")
-    (OUT / "camera-decoding.txt").write_text("PASS: real camera imagefile QR decoded by ZXing, verification code matched the disposable desktop, approved, and live project list loaded; no debug URI injection.\n", encoding="utf-8")
-except Exception:
-    png = adb("exec-out", "screencap", "-p")
-    (OUT / "18-camera-fixture-failure.png").write_bytes(png)
-    (OUT / "camera-decoding.txt").write_text("FAIL: imagefile camera QR smoke did not complete. See step log and failure screenshot; core portrait scanner QA is separate.\n", encoding="utf-8")
-    raise
+    capture(prefix + "-paired")
+
+def dark_menu():
+    global expected
+    # Same APK, same authorized desktop, compact logical screen, actual Android dark mode.
+    shell("am", "force-stop", PKG)
+    expected = (720, 1560)
+    shell("wm", "size", "720x1560")
+    shell("wm", "density", "320")
+    shell("cmd", "uimode", "night", "yes")
+    shell("am", "start", "-W", "-n", PKG + "/com.momentum.mobile.MainActivity")
+    tap("浏览项目")
+    tap("桌面联调项目")
+    tap("跨端连接检查")
+    find("已读取电脑端会话")
+    tap("android.widget.EditText")
+    shell("input", "text", "draft")
+    trigger = find("选择模型")
+    tap("选择模型")
+    provider = find("联调供应商")
+    assert provider[1] < trigger[1], (provider, trigger)
+    capture("19-dark-model-popover")
+    tap("搜索模型")
+    shell("input", "text", "Beta")
+    find("QA Beta")
+    capture("19a-dark-model-search-ime")
+    tap("QA Beta")
+    find("QA Beta")
+    find("选择模型")
+    assert (PEER / "qa-chosen-model").read_text() == "QA-Beta"
+    tap("选择模型")
+    tap("搜索模型")
+    shell("input", "text", "Beta")
+    find("QA Beta")
+    tap("思考强度")
+    find("高")
+    assert not has_label("中")
+    capture("19b-dark-thinking-submenu")
+    tap("高")
+    find("思考强度")
+    assert (PEER / "qa-thinking-level").read_text() == "high"
+    capture("19c-dark-thinking-selected")
+    # Tap outside (blank conversation area), not the upper back/nav controls.
+    shell("input", "tap", 30, 300)
+    find("选择模型")
+    assert not has_label("思考强度"), "Outside dismissal left model menu showing"
+    fields = [n for n in tree().iter("node") if n.get("package") == PKG and n.get("class") == "android.widget.EditText"]
+    assert len(fields) == 1 and fields[0].get("text") == "draft", "Draft/IME did not restore"
+    capture("19d-dark-menu-dismissed")
+    (OUT / "dark-model-menu.txt").write_text(
+        "PASS: native dark compact (720x1560) model popover above composer, keyboard search, real two-option thinking submenu, actual selected high, outside dismissal and unchanged draft.\n",
+        encoding="utf-8")
+
+optical_ok = False
+try:
+    time.sleep(8)
+    reset()
+    tap("设备管理")
+    tap("扫码连接")
+    # No debug intent or injection: ZXing must decode actual QR camera pixels.
+    verify_pair("18-camera-qr")
+    optical_ok = True
+    (OUT / "camera-decoding.txt").write_text("PASS: real camera imagefile QR decoded by ZXing, code matched desktop, approved, and live project list loaded; no debug URI injection.\n", encoding="utf-8")
+except Exception as error:
+    try:
+        png = adb("exec-out", "screencap", "-p")
+        (OUT / "18-camera-fixture-failure.png").write_bytes(png)
+    except subprocess.SubprocessError:
+        pass
+    (OUT / "camera-decoding.txt").write_text(
+        f"FAIL: imagefile camera QR smoke did not complete ({type(error).__name__}). See logs; core portrait scanner is separate.\n", encoding="utf-8")
+    print("Optical camera test failed:", error, flush=True)
+    if not SPECIAL:
+        raise
+    # Independent visual QA still uses actual transport pairing, but explicitly
+    # bypasses optical decoding via the already-existing debug fixture entry.
+    (PEER / "qa-approve").unlink(missing_ok=True)
+    (PEER / "qa-check").unlink(missing_ok=True)
+    shell("am", "force-stop", PKG)
+    reset()
+    shell("am", "start", "-W", "-n", PKG + "/com.momentum.mobile.MainActivity",
+          "--es", "qaPairingUri", shlex.quote((PEER / "qa-uri").read_text()))
+    tap("设备管理")
+    verify_pair("18b-debug-pair-fallback")
+
+if SPECIAL:
+    try:
+        dark_menu()
+    except Exception:
+        (OUT / "19-dark-menu-failure.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        (OUT / "dark-model-menu.txt").write_text("FAIL: focused dark menu test did not finish.\n", encoding="utf-8")
+        raise
+if not optical_ok:
+    raise SystemExit("Optical QR not verified; check independently captured dark-menu results.")
