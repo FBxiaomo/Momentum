@@ -59,6 +59,54 @@ function createRouter() {
   return { router, requireSession, stopDelegationTask };
 }
 
+describe("RemoteCommandRouter · authorized mobile model menu", () => {
+  const getSettings = () => ({
+    model: "qa", chatThinkingLevel: "medium",
+    apiProviders: { current: "active", configs: {
+      active: { id: "active", name: "Active", presetId: "custom", model: "qa",
+        models: ["qa"], extraModels: [{ id: "qa", name: "QA Alias" }] },
+      hidden: { id: "hidden", name: "Not exposed", models: ["private-model"] },
+    } },
+  });
+  const setup = () => {
+    const getModelThinkingSupport = vi.fn(async () => ["low", "high"]);
+    const activateSession = vi.fn(async () => {});
+    const setModel = vi.fn(async () => {});
+    const sendMessage = vi.fn(async () => ({ sessionId: "session-1", chatId: "chat" }));
+    const requireSession = vi.fn(async () => ({ project: { path: "/tmp/project" } }));
+    const router = new RemoteCommandRouter(
+      { getOpenProject: () => ({ path: "/tmp/project" }), requireSession } as unknown as SessionCoordinator,
+      { getModelThinkingSupport, activateSession, setModel, sendMessage } as unknown as AgentService,
+      { getSettings } as unknown as Store, {} as Electron.BrowserWindow,
+    );
+    return { router, getModelThinkingSupport, activateSession, setModel, sendMessage };
+  };
+  it("exposes only the active provider, real aliases and provider-specific thinking levels", async () => {
+    const { router, getModelThinkingSupport } = setup();
+    const catalog = await router.handle("device-1", envelope("capability.models", {}));
+    expect(catalog).toMatchObject({ currentProvider: "active", providers: [{
+      id: "active", models: [{ id: "qa", name: "QA Alias", thinkingLevels: ["low", "high"] }],
+    }] });
+    expect(JSON.stringify(catalog)).not.toContain("private-model");
+    expect(getModelThinkingSupport).toHaveBeenCalledWith("qa", "active");
+  });
+  it("rejects an explicit stale or unauthorized provider without activating the session", async () => {
+    const { router, activateSession, setModel } = setup();
+    await expect(router.handle("device-1", envelope("session.setModel", { model: "qa", provider: "hidden" })))
+      .rejects.toMatchObject({ code: "UNSUPPORTED_MODEL" });
+    expect(activateSession).not.toHaveBeenCalled();
+    expect(setModel).not.toHaveBeenCalled();
+  });
+  it("preserves the provider and real thinking choice for a new draft send", async () => {
+    const { router, sendMessage } = setup();
+    const command = envelope("session.send", { text: "hello", model: "qa", provider: "active", thinkingLevel: "high" });
+    delete command.sessionId;
+    await router.handle("device-1", command);
+    expect(sendMessage).toHaveBeenCalledWith("/tmp/project", "hello", null, "standard", expect.anything(),
+      { model: "qa", provider: "active" }, undefined, "high", undefined, undefined);
+  });
+});
+
 it("returns bounded system resource diagnostics without project or session data", async () => {
   const { router } = createRouter();
   const result = await router.handle("device-1", envelope("diagnostic.sample", {})) as { cpuPercent: number | null; memoryPercent: number };

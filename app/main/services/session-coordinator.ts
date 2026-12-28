@@ -60,9 +60,30 @@ export class SessionCoordinator {
       .map(({ id, name, status }) => ({ id, name, status, open: open.has(id) }));
   }
 
-  async listProjectSessions(projectId: string) {
+  async listProjectSessions(projectId: string, summaryOnly = false) {
+    if (summaryOnly) {
+      // A folder expansion is a read-only preview of a project already visible to this paired
+      // device via project.list. It must not open a desktop window or accept arbitrary paths/IDs.
+      if (!this.listProjects().some((project) => project.id === projectId)) {
+        throw new RemoteAccessError("PROJECT_NOT_FOUND", "项目不可见或路径不可用");
+      }
+      const project = this.projectService.get(projectId);
+      if (!project?.exists) throw new RemoteAccessError("PROJECT_NOT_FOUND", "项目不存在或路径不可用");
+      const rows = await listSessions(project.path, { includePreview: false });
+      // Mobile drawer/home need only metadata and live status. Exclude archive rows at source and
+      // never send preview bodies. Old desktops can still send archivedAt; Android filters too.
+      const waiting = new Set(getPendingAskSnapshots().map((ask) => ask.sessionId));
+      return rows.filter((row) => !row.archivedAt).map(({ sessionId, title, updatedAt }) => ({
+        sessionId, title, updatedAt, status: this.agentService.getChatStatus(sessionId),
+        awaitingInput: waiting.has(sessionId),
+      }));
+    }
+    // The full Web list/archives and all snapshots/mutations retain the open-project boundary.
     const project = this.getOpenProject(projectId);
-    return listSessions(project.path);
+    const sessions = await listSessions(project.path, { includePreview: true });
+    return sessions.map((session) => ({
+      ...session, status: this.agentService.getChatStatus(session.sessionId),
+    }));
   }
 
   async getSessionSnapshot(projectId: string, sessionId: string): Promise<RemoteSessionSnapshot> {

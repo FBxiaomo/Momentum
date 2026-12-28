@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Desktop RoundedIcon.compose. -->
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M11 3.75H8.3c-3.6 0-5.15 1.55-5.15 5.15v6.8c0 3.6 1.55 5.15 5.15 5.15h6.8c3.6 0 5.15-1.55 5.15-5.15V13" />
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="m16.85 3.64-7.51 7.52c-.48.48-.77.99-.91 1.65l-.5 2.31c-.15.7.25 1.1.95.95l2.31-.5c.66-.14 1.17-.43 1.65-.91l7.52-7.51q2.05-2.05.15-3.66t-3.66.15Z" />
+</vector>

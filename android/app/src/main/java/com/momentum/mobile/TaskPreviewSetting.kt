@@ -8,10 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,7 +46,7 @@ internal fun TaskPreviewSetting() {
         ListItem(
             headlineContent = { Text("演示任务动态") },
             supportingContent = { Text(TaskLivePreview.status.value) },
-            leadingContent = { Icon(Icons.Rounded.Notifications, null) }
+            leadingContent = { MomentumIcon(MomentumGlyph.Activity, null) }
         )
     }
 

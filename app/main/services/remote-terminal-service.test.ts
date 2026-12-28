@@ -288,6 +288,36 @@ describe("RemoteTerminalService", () => {
     connection.socket.close();
   });
 
+  it("原生多文件夹摘要不占去重缓存，也不改变当前项目和会话的订阅", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-terminal-"));
+    let title = "original title";
+    const handler = vi.fn(async (_device: string, command: { payload: { command: string } }) =>
+      command.payload.command === "session.list" ? [{ sessionId: "s", title }] : ({}));
+    const service = new RemoteTerminalService(handler, { port: 0, pairedFile: path.join(dir, "paired.json") });
+    service.on("error", () => {});
+    cleanup.push(() => { service.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    const offer = await service.createPairingOffer();
+    const phone = await connectPhone(service, offer);
+    const base = { version: 1, sentAt: Date.now(), kind: "command" };
+    await sendCommand(phone, 1, { ...base, requestId: "snapshot", projectId: "project-1", sessionId: "session-1",
+      payload: { command: "session.snapshot", data: {} } });
+    const summary = { ...base, requestId: "same-summary-id", projectId: "project-2",
+      payload: { command: "session.list", data: { summaryOnly: true } } };
+    const first = await sendCommand(phone, 2, summary);
+    expect(first.payload).toMatchObject({ ok: true, data: [{ title: "original title" }] });
+    title = "newly changed title";
+    const repeated = await sendCommand(phone, 3, summary);
+    expect(repeated.payload).toMatchObject({ ok: true, data: [{ title: "newly changed title" }] });
+    expect(handler).toHaveBeenCalledTimes(3);
+    service.forwardAppEvent({ sequence: 1, channel: "session:list-changed", data: { projectId: "project-2" }, emittedAt: Date.now() });
+    await expect(receiveNothing(phone, 150)).resolves.toBeUndefined();
+    service.forwardAppEvent({ sequence: 2, channel: "session:list-changed", data: { projectId: "project-1" }, emittedAt: Date.now() });
+    expect((await receiveEvent(phone)).payload.channel).toBe("session:list-changed");
+    service.forwardAppEvent({ sequence: 3, channel: "agent:stream", data: { projectId: "project-1", sessionId: "session-1", type: "turn_start" }, emittedAt: Date.now() });
+    expect((await receiveEvent(phone)).payload.channel).toBe("agent:stream");
+    phone.socket.close();
+  });
+
   it("切换会话后旧会话不再推送事件", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-terminal-"));
     const service = new RemoteTerminalService(vi.fn(async () => ({})), { port: 0, pairedFile: path.join(dir, "paired.json") });

@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import type { BrowserWindow } from "electron";
 import { z } from "zod";
-import type { RemoteCommandEnvelope } from "../../shared/remote-protocol";
+import { isSessionSummaryRequest, type RemoteCommandEnvelope } from "../../shared/remote-protocol";
+import { normalizeExtraModels } from "../../shared/platform-presets";
 import type { AgentService } from "./agent-service";
 import { getPendingAskSnapshots, respondAsk } from "./agent-service";
 import { backgroundShellRegistry } from "./background-shell/registry";
@@ -115,7 +116,11 @@ export class RemoteCommandRouter {
       await this.openProject(projectId);
       return { ok: true, projectId };
     }
-    if (name === "session.list") return this.coordinator.listProjectSessions(requireProjectId(command));
+    if (name === "session.list") {
+      return isSessionSummaryRequest(command)
+        ? this.coordinator.listProjectSessions(requireProjectId(command), true)
+        : this.coordinator.listProjectSessions(requireProjectId(command));
+    }
     if (name === "session.snapshot") {
       return this.coordinator.getSessionSnapshot(requireProjectId(command), requireSessionId(command));
     }
@@ -127,6 +132,7 @@ export class RemoteCommandRouter {
         permissionMode: normalizePermissionMode(settings.chatPermissionMode),
         thinkingLevel: settings.chatThinkingLevel ?? "medium",
         model: settings.model,
+        provider: settings.apiProviders?.current ?? null,
       };
     }
     if (name === "session.send") return this.send(command, deviceId);
@@ -156,13 +162,25 @@ export class RemoteCommandRouter {
     if (!text && attached.markers.length === 0) throw Object.assign(new Error("消息或附件不能为空"), { code: "INVALID_COMMAND" });
     const agentText = [...attached.markers, ...(text ? [text] : [])].join("\n");
     const permission = permissionSchema.optional().parse(data.permissionMode) ?? "standard";
+    // A new mobile draft can pin the authorized default provider selected in its menu.
+    // Never accept an arbitrary provider from a remote device or change an existing binding.
+    let model: string | { model: string; provider: string } | undefined = typeof data.model === "string" ? data.model : undefined;
+    if (!command.sessionId && typeof data.provider === "string") {
+      const providers = this.store.getSettings().apiProviders;
+      const current = providers?.current;
+      const config = current ? providers?.configs?.[current] : undefined;
+      if (data.provider !== current || !model || !(config?.models ?? []).includes(model)) {
+        throw Object.assign(new Error("当前供应商或模型已变更，请重新选择"), { code: "UNSUPPORTED_MODEL" });
+      }
+      model = { model, provider: current };
+    }
     const result = await this.agentService.sendMessage(
       project.path,
       agentText,
       command.sessionId ?? null,
       permission,
       this.mainWindow,
-      typeof data.model === "string" ? data.model : undefined,
+      model,
       attached.images.length ? attached.images : undefined,
       typeof data.thinkingLevel === "string" ? data.thinkingLevel : undefined,
       undefined,
@@ -214,9 +232,14 @@ export class RemoteCommandRouter {
     const { project } = await this.coordinator.requireSession(projectId, sessionId);
     const data = dataObject(command);
     const model = z.string().min(1).max(200).parse(data.model);
+    // Keep the established remote default-provider boundary, even if PC settings changed while a menu was open.
+    const providers = this.store.getSettings().apiProviders;
+    const provider = providers?.current ?? undefined;
+    if (typeof data.provider === "string" && (data.provider !== provider ||
+        !(provider && providers?.configs?.[provider]?.models?.includes(model)))) {
+      throw Object.assign(new Error("当前供应商或模型已变更，请重新选择"), { code: "UNSUPPORTED_MODEL" });
+    }
     await this.agentService.activateSession(sessionId, project.path);
-    // 远程模型列表只展示全局默认厂商，显式传入它，避免与桌面会话的同名模型混淆。
-    const provider = this.store.getSettings().apiProviders?.current ?? undefined;
     await this.agentService.setModel(sessionId, model, provider);
     broadcast("agent:remote-settings-changed", { sessionId, model, revision: readCache(sessionId)?.updatedAt });
     return { ok: true };
@@ -360,6 +383,15 @@ export class RemoteCommandRouter {
     const providers = this.store.getSettings().apiProviders;
     const currentProvider = providers?.current;
     const config = currentProvider ? providers?.configs?.[currentProvider] : undefined;
+    const labels = new Map<string, string>();
+    // Match the desktop label priority: built-in catalog, then the user's explicit alias.
+    if (config?.presetId && config.presetId !== "custom") {
+      try {
+        const { getPiModels } = await import("./pi-init");
+        for (const item of await getPiModels(config.presetId, this.store)) if (item.name) labels.set(item.id, item.name);
+      } catch { /* An unavailable label catalog must not block model selection. */ }
+    }
+    for (const item of normalizeExtraModels(config?.extraModels)) labels.set(item.id, item.name);
     return {
       // 手机端模型选择只暴露当前生效供应商的配置，
       // 不让远程端切到未选中的供应商或看到无关模型。
@@ -371,8 +403,8 @@ export class RemoteCommandRouter {
         currentModel: config.model,
         models: await Promise.all((config.models ?? []).map(async (model) => ({
           id: model,
-          name: model,
-          thinkingLevels: await this.agentService.getModelThinkingSupport(model),
+          name: labels.get(model) ?? model,
+          thinkingLevels: await this.agentService.getModelThinkingSupport(model, currentProvider),
         }))),
       }] : [],
     };

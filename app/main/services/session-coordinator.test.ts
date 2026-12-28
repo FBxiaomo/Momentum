@@ -1,14 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { SessionCoordinator } from "./session-coordinator";
-import { getSessionInfo, getSessionMessages } from "./session-service";
+import { getSessionInfo, getSessionMessages, listSessions } from "./session-service";
 import type { AgentService } from "./agent-service";
 import type { ProjectService } from "./project-service";
 
-vi.mock("./agent-service", () => ({ getPendingAskSnapshots: () => [] }));
+vi.mock("./agent-service", () => ({ getPendingAskSnapshots: (sessionId?: string) => sessionId ? [] : [{ sessionId: "run" }] }));
 vi.mock("./window-manager", () => ({ listOpenProjectIds: () => ["project-1"] }));
 vi.mock("./session-service", () => ({
   getSessionInfo: vi.fn(),
   getSessionMessages: vi.fn(),
+  listSessions: vi.fn(),
 }));
 vi.mock("./session-cache", () => ({ readCache: () => null }));
 vi.mock("./background-shell/registry", () => ({ backgroundShellRegistry: { list: () => [] } }));
@@ -30,5 +31,54 @@ describe("远程快照 usage", () => {
       inputTokens: 12, outputTokens: 8, cacheReadTokens: 4, cacheWriteTokens: 2,
     });
     expect(nativeMessage.usage).toEqual({ input: 12, output: 8, cacheRead: 4, cacheWrite: 2 });
+  });
+});
+
+describe("手机会话列表", () => {
+  it("原生 App 使用无预览摘要并携带权威运行态，保留 Web 归档信息", async () => {
+    const rows = [
+      { sessionId: "run", title: "running", createdAt: 1, updatedAt: 2, messageCount: 1 },
+      { sessionId: "archived", title: "archived", createdAt: 1, updatedAt: 2, messageCount: 1, archivedAt: 3 },
+    ];
+    vi.mocked(listSessions).mockResolvedValue(rows);
+    const coordinator = new SessionCoordinator(
+      {
+        get: () => ({ id: "project-1", path: "/tmp/p", exists: true }),
+        list: () => [{ id: "project-1", name: "Project", status: "setup", exists: true }],
+      } as unknown as ProjectService,
+      { getChatStatus: (id: string) => id === "run" ? "running" : "idle" } as unknown as AgentService,
+    );
+    expect(await coordinator.listProjectSessions("project-1", true)).toEqual([
+      { sessionId: "run", title: "running", updatedAt: 2, status: "running", awaitingInput: true },
+    ]);
+    expect(listSessions).toHaveBeenLastCalledWith("/tmp/p", { includePreview: false });
+    expect(await coordinator.listProjectSessions("project-1")).toEqual([
+      { ...rows[0], status: "running" }, { ...rows[1], status: "idle" },
+    ]);
+    expect(listSessions).toHaveBeenLastCalledWith("/tmp/p", { includePreview: true });
+    expect(rows[0]).not.toHaveProperty("status");
+  });
+
+  it("只允许已经由 project.list 公开的已存在项目读取紧凑摘要，未开窗项目不能读完整列表/快照", async () => {
+    const known = { id: "closed-project", name: "Closed", status: "setup", path: "/tmp/closed", exists: true };
+    const get = vi.fn((id: string) => id === known.id ? known : { id, path: "/tmp/private", exists: true });
+    const coordinator = new SessionCoordinator(
+      { get, list: () => [known] } as unknown as ProjectService,
+      { getChatStatus: () => "idle" } as unknown as AgentService,
+    );
+    vi.mocked(listSessions).mockResolvedValue([{
+      sessionId: "visible", title: "Visible", createdAt: 1, updatedAt: 2, messageCount: 1,
+      lastMessage: "private message", pinnedAt: 3,
+    }]);
+    expect(await coordinator.listProjectSessions(known.id, true)).toEqual([
+      { sessionId: "visible", title: "Visible", updatedAt: 2, status: "idle", awaitingInput: false },
+    ]);
+    expect(listSessions).toHaveBeenLastCalledWith(known.path, { includePreview: false });
+    vi.mocked(listSessions).mockClear();
+    await expect(coordinator.listProjectSessions("unknown-project", true)).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
+    expect(get).not.toHaveBeenCalledWith("unknown-project");
+    expect(listSessions).not.toHaveBeenCalled();
+    await expect(coordinator.listProjectSessions(known.id)).rejects.toMatchObject({ code: "PROJECT_NOT_OPEN" });
+    await expect(coordinator.getSessionSnapshot(known.id, "visible")).rejects.toMatchObject({ code: "PROJECT_NOT_OPEN" });
   });
 });

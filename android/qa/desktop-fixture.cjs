@@ -15,15 +15,25 @@ async function main() {
   // SAN for its own loopback connection to the same test relay.
   execFileSync('openssl', ['req','-x509','-new','-key',key,'-days','2','-subj','/CN=10.0.2.2',
     '-addext','subjectAltName=IP:10.0.2.2,IP:127.0.0.1','-out',cert], {stdio:'ignore'})
+  // Keep both the disposable relay and desktop listener independent of host services.
+  const relayPort = await new Promise((resolve, reject) => {
+    const reservation = require('node:net').createServer()
+    reservation.once('error', reject)
+    reservation.listen(0, '127.0.0.1', () => {
+      const port = reservation.address().port
+      reservation.close(error => error ? reject(error) : resolve(port))
+    })
+  })
   const relay = {desktop:randomBytes(32).toString('base64url'),phone:randomBytes(32).toString('base64url'),
-    key,cert,port:48443,bind:'127.0.0.1'}
+    key,cert,port:relayPort,bind:'127.0.0.1'}
   const config = path.join(tmp,'relay-server.json')
   const desktopConfig = path.join(tmp,'relay-desktop.json')
   fs.writeFileSync(config, JSON.stringify(relay))
   fs.writeFileSync(desktopConfig,JSON.stringify({...relay,host:'127.0.0.1',certificate:fs.readFileSync(cert,'utf8')}))
-  const relayProcess = spawn(process.execPath, ['mobile-relay/server.cjs',config],
+  const startRelay = () => spawn(process.execPath, ['mobile-relay/server.cjs',config],
     {env:{...process.env,NODE_PATH:path.join(tmp,'node_modules')},stdio:'inherit'})
-  process.on('exit', () => relayProcess.kill())
+  let relayProcess = startRelay()
+  process.on('exit', () => relayProcess?.kill())
   await esbuild.build({
     entryPoints: ['app/main/services/remote-terminal-service.ts'],
     platform: 'node', bundle: true, outfile: path.join(tmp, 'desktop.cjs'),
@@ -35,20 +45,101 @@ async function main() {
   })
   const {RemoteTerminalService} = require(path.join(tmp, 'desktop.cjs'))
   const messages = [{type:'assistant', message:{content:'已读取电脑端会话'}}]
-  const service = new RemoteTerminalService(async (_, {payload}) => {
+  const flag = name => fs.existsSync(path.join(tmp,name))
+  let chosenModel = "QA", chosenLevel = "medium"
+  let sending = false
+  let sendCount = 0
+  let projectOpenCount = 0
+  const openedProjects = new Set(['pc-project'])
+  const projectRows = [
+    {id:'pc-project',name:'桌面联调项目'},
+    {id:'secondary-project',name:'辅助项目'},
+    {id:'bulk-project',name:'长列表项目'},
+  ]
+  fs.writeFileSync(path.join(tmp,'qa-project-open-count'),'0')
+  const service = new RemoteTerminalService(async (_, {payload,projectId}) => {
     switch(payload.command) {
-      case 'project.list': return [{id:'pc-project', name:'桌面联调项目', open:true}]
-      case 'session.list': return [{sessionId:'pc-session',title:'跨端连接检查'}]
-      case 'capability.models': return {providers:[{currentModel:'QA',models:[{id:'QA'}]}]}
-      case 'session.snapshot': return {messages, cache:{permissionMode:'readonly',model:'QA'}}
+      case 'project.list': return projectRows.map(project => ({...project,open:openedProjects.has(project.id)}))
+      case 'project.open':
+        if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
+        if (!openedProjects.has(projectId)) {
+          openedProjects.add(projectId)
+          fs.writeFileSync(path.join(tmp,'qa-project-open-count'),String(++projectOpenCount))
+        }
+        return {ok:true,projectId}
+      case 'session.list':
+        if (payload.data?.summaryOnly !== true) throw Error('Expected lightweight mobile session list')
+        if (projectId === 'secondary-project') return [
+          ...(flag('qa-home-pending') ? [{sessionId:'pending',title:'等待用户确认的测试任务',status:'running',updatedAt:5000,awaitingInput:true}] : []),
+          {sessionId:'secondary-session',title:'辅助项目会话',status:'idle',updatedAt:2000},
+          {sessionId:'secondary-archive',title:'辅助项目已归档',archivedAt:Date.now(),status:'idle'},
+        ]
+        if (projectId === 'bulk-project') return Array.from({length:48},(_,index) => ({
+          sessionId:'bulk-'+index,title:'历史会话'+String(index+1).padStart(2,'0'),status:'idle',updatedAt:1000+index,
+        }))
+        if (projectId !== 'pc-project') throw Error('Unknown project')
+        return [
+          {sessionId:'pc-session',title:'跨端连接检查',updatedAt:3000,status:sending && !flag('qa-send-complete') ? 'running' : 'idle'},
+          {sessionId:'pc-task',title:'执行中任务',updatedAt:4000,status:flag('qa-task-complete') ? 'idle' : 'running',
+            ...(flag('qa-archive-task') ? {archivedAt:Date.now()} : {})},
+          {sessionId:'archived',title:'已归档历史',archivedAt:Date.now(),status:'idle'},
+          {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle',updatedAt:1500},
+        ]
+      case 'capability.models': return {currentProvider:'qa-provider',providers:[{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
+        {id:'QA',name:'QA',thinkingLevels:['low','medium','high']},
+        {id:'QA-Beta',name:'QA Beta',thinkingLevels:['low','high']},
+        ...Array.from({length:7},(_,index)=>({id:'QA-'+index,name:'QA '+index,thinkingLevels:null}))
+      ]}]}
+      case 'session.create':
+        if (!openedProjects.has(projectId)) throw Error('Creating a session requires an opened project')
+        return {draftId:'qa-draft',permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
+      case 'session.snapshot':
+        if (!openedProjects.has(projectId)) throw Error('Snapshot requires an opened project')
+        return {messages:projectId === 'pc-project' ? messages :
+          [{type:'assistant',message:{content:'辅助项目的会话内容'}}],
+          status:projectId === 'pc-project' && sending && !flag('qa-send-complete') ? 'running' : 'idle',
+          cache:{permissionMode:'readonly',model:chosenModel,provider:'qa-provider',thinkingLevel:chosenLevel},
+          thinking:{level:chosenLevel,available:chosenModel==='QA-Beta'?['low','high']:['low','medium','high']}}
+      case 'session.setModel':
+        if (projectId !== 'pc-project' || payload.data.provider !== 'qa-provider' || payload.data.model !== 'QA-Beta') throw Error('Unexpected model selection')
+        chosenModel = payload.data.model
+        chosenLevel = 'low'
+        fs.writeFileSync(path.join(tmp,'qa-chosen-model'),chosenModel)
+        return {ok:true}
+      case 'session.setThinking':
+        if (projectId !== 'pc-project' || chosenModel !== 'QA-Beta' || payload.data.level !== 'high') throw Error('Unexpected thinking selection')
+        chosenLevel = payload.data.level
+        fs.writeFileSync(path.join(tmp,'qa-thinking-level'),chosenLevel)
+        return {ok:true}
       case 'session.send':
-        if (payload.data.text !== 'hello' || payload.data.permissionMode !== 'readonly') throw Error('Unexpected request')
+        if (projectId !== 'pc-project') throw Error('Sent to incorrect project')
+        if (payload.data.text !== 'hello' || payload.data.permissionMode !== 'readonly' || payload.data.model !== 'QA-Beta' || payload.data.thinkingLevel !== 'high') throw Error('Unexpected request')
+        if (++sendCount !== 1) throw Error('Unexpected duplicate send')
+        sending = true
+        fs.writeFileSync(path.join(tmp,'qa-send-count'),String(sendCount))
         messages.push({type:'user',message:{content:payload.data.text}}, {type:'assistant',message:{content:'电脑端已收到消息'}})
         return {sessionId:'pc-session'}
       default: throw Error(payload.command)
     }
-  }, {port:47778,pairedFile:path.join(tmp,'qa-devices.json'),relayFile:desktopConfig})
+  }, {port:0,pairedFile:path.join(tmp,'qa-devices.json'),relayFile:desktopConfig})
   const offer = await service.createPairingOffer('10.0.2.2')
+  // Terminate the disposable relay process to reproduce a real WSS transport interruption.
+  // Restore it on the exact same address/certificate; the desktop and Android must both reconnect.
+  let cut = false
+  const disruption = setInterval(() => {
+    if (!cut && flag('qa-cut-relay')) {
+      cut = true
+      messages.push({type:'assistant',message:{content:'断线期间的桌面任务更新'}})
+      const previous = relayProcess
+      relayProcess = undefined
+      previous.once('exit', () => fs.writeFileSync(path.join(tmp,'qa-relay-cut'),'1'))
+      previous.kill()
+    }
+    if (cut && !relayProcess && flag('qa-relay-cut') && flag('qa-restore-relay')) {
+      relayProcess = startRelay()
+      clearInterval(disruption)
+    }
+  }, 150)
   const revoke = setInterval(() => {
     if (fs.existsSync(path.join(tmp,'qa-revoke'))) {
       clearInterval(revoke)

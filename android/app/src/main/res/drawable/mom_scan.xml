@@ -1,0 +1,30 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Mobile-only QR scan; RoundedIcon family. -->
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M8.1 3h-2Q3 3 3 6.1v2M15.9 3h2Q21 3 21 6.1v2M21 15.9v2Q21 21 17.9 21h-2M3 15.9v2Q3 21 6.1 21h2" />
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M7.9 7.2H10a0.7 0.7 0 0 1 0.7 0.7V10a0.7 0.7 0 0 1 -0.7 0.7H7.9a0.7 0.7 0 0 1 -0.7 -0.7V7.9a0.7 0.7 0 0 1 0.7 -0.7Z" />
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M14 7.2H16.1a0.7 0.7 0 0 1 0.7 0.7V10a0.7 0.7 0 0 1 -0.7 0.7H14a0.7 0.7 0 0 1 -0.7 -0.7V7.9a0.7 0.7 0 0 1 0.7 -0.7Z" />
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M7.9 13.3H10a0.7 0.7 0 0 1 0.7 0.7V16.1a0.7 0.7 0 0 1 -0.7 0.7H7.9a0.7 0.7 0 0 1 -0.7 -0.7V14a0.7 0.7 0 0 1 0.7 -0.7Z" />
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M13.3 13.3h2.9v3.2h.6" />
+</vector>

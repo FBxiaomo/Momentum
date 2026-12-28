@@ -13,10 +13,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -42,7 +39,7 @@ fun Composer(
     onAction: () -> Unit, onProjects: (() -> Unit)? = null,
     onExpand: (() -> Unit)? = null, editorFocus: FocusRequester? = null,
     selection: TextRange = TextRange(value.length), onSelection: (TextRange) -> Unit = {},
-    showControls: Boolean = false, controls: (@Composable () -> Unit)? = null
+    showControls: Boolean = false, actionEnabled: Boolean = true, controls: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     var editing by remember { mutableStateOf(TextFieldValue(value, selection)) }
@@ -79,7 +76,7 @@ fun Composer(
             Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter), verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     IconButton(onClick = { if (onProjects != null) onProjects() else menu = true }) {
-                        Icon(Icons.Rounded.Add, if (onProjects != null) "项目列表" else "更多操作", Modifier.size(28.dp))
+                        MomentumIcon(MomentumGlyph.Add, if (onProjects != null) "项目列表" else "更多操作", Modifier.size(28.dp))
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("全屏编辑") }, onClick = {
@@ -94,8 +91,8 @@ fun Composer(
                 }) {
                     if (progress > .35f) controls?.invoke()
                 }
-                FilledIconButton(onClick = onAction, enabled = value.isNotBlank()) {
-                    Icon(Icons.Rounded.ArrowUpward, actionLabel)
+                FilledIconButton(onClick = onAction, enabled = value.isNotBlank() && actionEnabled) {
+                    MomentumIcon(MomentumGlyph.Send, actionLabel, Modifier.size(30.dp))
                 }
             }
         }
@@ -151,6 +148,7 @@ fun ChatScreen(
     val editorFocus = remember { FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     var picker by remember { mutableStateOf<Picker?>(null) }
+    var modelClosing by remember { mutableStateOf(false) }
     var restoreFocus by remember { mutableStateOf(false) }
     fun closeEditor() {
         expanded = false
@@ -199,7 +197,7 @@ fun ChatScreen(
         }
         return
     }
-    picker?.let { activePicker ->
+    picker?.takeIf { it == Picker.Permission }?.let { activePicker ->
         // Let the activity finish its IME resize before the modal takes window focus.
         val ime = WindowInsets.ime
         val density = androidx.compose.ui.platform.LocalDensity.current
@@ -210,7 +208,7 @@ fun ChatScreen(
             withFrameNanos { }
             ready = true
         }
-        if (ready) OptionsSheet(activePicker, options, onOptions, pc?.models) {
+        if (ready) PermissionSheet(options, onOptions, pc == null) {
             picker = null
             scope.launch {
                 withFrameNanos { }
@@ -219,10 +217,21 @@ fun ChatScreen(
             }
         }
     }
-    val showControls = WindowInsets.isImeVisible || picker != null
+    val showControls = WindowInsets.isImeVisible || picker != null || modelClosing
+    LaunchedEffect(pc?.online, pc?.projectClosed) {
+        if (pc != null && (!pc.online || pc.projectClosed)) picker = null
+    }
     Column(Modifier.fillMaxSize()) {
         PageHeader(title, onBack, onProjects)
-        if (pc != null && !pc.online) Text("电脑已断开，请返回「我的」重连", Modifier.padding(12.dp))
+        if (pc != null && (!pc.online || pc.projectClosed)) ConnectionNotice(pc)
+        if (pc?.sendUnconfirmed == true) {
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("上次发送未确认，草稿已保留。请先检查会话记录。", Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = pc::acknowledgeUnconfirmed, enabled = pc.online && !pc.busy) { Text("已检查") }
+            }
+        }
         if (pc?.busy == true) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), state = state,
@@ -249,7 +258,7 @@ fun ChatScreen(
             if (showJump) Surface(onClick = { scope.launch { jumpToEnd() } },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(44.dp),
                 shape = CircleShape, shadowElevation = 4.dp) {
-                Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.ArrowDownward, "回到最新消息") }
+                Box(contentAlignment = Alignment.Center) { MomentumIcon(MomentumGlyph.Latest, "回到最新消息") }
             }
         }
         Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -257,10 +266,30 @@ fun ChatScreen(
                 selection = TextRange.Zero
                 onSend()
             }, onExpand = { expanded = true }, editorFocus = editorFocus,
-                selection = selection, onSelection = { selection = it }, showControls = showControls) {
-                OptionBar(options) {
-                    picker = it
-                }
+                selection = selection, onSelection = { selection = it }, showControls = showControls,
+                actionEnabled = pc == null || (pc.online && !pc.projectClosed && !pc.busy && !pc.sendUnconfirmed)) {
+                OptionBar(options, pc?.modelCatalog, pc?.thinkingLevels,
+                    modelExpanded = picker == Picker.Model,
+                    available = pc == null || (pc.online && !pc.busy && !pc.projectClosed),
+                    onPick = { next ->
+                        picker = if (picker == next) null else next
+                        if (picker == Picker.Model) pc?.refreshModelCatalog()
+                    },
+                    onOptions = onOptions,
+                    onModelClose = {
+                        if (picker == Picker.Model) {
+                            modelClosing = true
+                            picker = null
+                            scope.launch {
+                                // Keep the anchor mounted for the exit animation even if the
+                                // focusable popup temporarily hid the editor's keyboard.
+                                delay(115)
+                                editorFocus.requestFocus()
+                                keyboard?.show()
+                                modelClosing = false
+                            }
+                        }
+                    })
             }
         }
     }

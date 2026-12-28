@@ -42,6 +42,33 @@ def find(label, package=PACKAGE):
     raise AssertionError(f"Missing {label}")
 
 
+def has_label(label):
+    return any(label in (n.get("text"), n.get("content-desc")) or label in n.get("text", "").splitlines()
+               for n in tree().iter("node") if n.get("package") == PACKAGE)
+
+
+def wait_label(label, present=True, timeout=45):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if has_label(label) == present:
+            return
+        time.sleep(.35)
+    raise AssertionError(f"Expected {label!r} present={present}")
+
+
+def scroll_drawer_to(label, downward=True):
+    # Swipes stay inside the native drawer; the main chat is not scrolled or navigated.
+    for _ in range(14):
+        if has_label(label):
+            return
+        if downward:
+            shell("input", "swipe", 230, 1900, 230, 520, 420)
+        else:
+            shell("input", "swipe", 230, 550, 230, 1950, 420)
+        time.sleep(.25)
+    raise AssertionError(f"Cannot reach {label} by scrolling drawer")
+
+
 def tap(label, package=PACKAGE):
     x, y, right, bottom = find(label, package)
     shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
@@ -64,6 +91,49 @@ def capture(name):
         assert actual == expected_size, (name, actual, expected_size, shell("wm", "size"))
 
 
+def runner_pixels(marker):
+    """Read the actual Android compositor pixels in the marker's 13dp slot."""
+    raw = adb("exec-out", "screencap")
+    width, height, fmt = struct.unpack("<III", raw[:12])
+    assert (width, height) == expected_size and fmt in (1, 2), (width, height, fmt)
+    offset = len(raw) - width * height * 4
+    assert offset in (12, 16), offset
+    x, y, right, bottom = marker
+    if right - x > 100:  # Compose may merge Canvas semantics into its clickable parent.
+        density = width / 1080 * 440 / 160
+        x, right = int(x + 10 * density), int(x + 28 * density)
+        center = (y + bottom) // 2
+        y, bottom = center - int(6 * density), center + int(6 * density)
+    return b"".join(raw[offset + (row * width + x) * 4: offset + (row * width + right) * 4]
+                    for row in range(y, bottom))
+
+
+def scanner_line_y():
+    # Actual compositor pixels, not a synthetic rendering / accessibility assertion.
+    raw = adb("exec-out", "screencap")
+    width, height, fmt = struct.unpack("<III", raw[:12])
+    assert (width, height) == expected_size and fmt in (1, 2)
+    offset = len(raw) - width * height * 4
+    assert offset in (12, 16)
+    # CSS reference's fully saturated bright-green middle; distinguish the narrow
+    # sweep from broad coloured regions in the Android emulated camera feed.
+    candidates = []
+    for y in range(height // 5, 4 * height // 5):
+        i = offset + (y * width + width // 2) * 4
+        r, g, b = raw[i:i+3]
+        if abs(r - 61) <= 10 and g >= 245 and abs(b - 150) <= 12:
+            candidates.append(y)
+    groups = []
+    for y in candidates:
+        if not groups or y != groups[-1][-1] + 1:
+            groups.append([])
+        groups[-1].append(y)
+    narrow = [group for group in groups if 1 <= len(group) <= 14]
+    if len(narrow) == 1:
+        return narrow[0][len(narrow[0]) // 2]
+    return None
+
+
 def start(width, density, mode):
     global expected_size
     # Portrait 9:19.5 reduces to 6:13. Check the raw PNG, not just wm settings.
@@ -79,7 +149,7 @@ def start(width, density, mode):
 
 def open_chat():
     tap("浏览项目")
-    find("选择项目")
+    find("项目与会话")
     tap("Momentum")
     header = find("返回")
     message = find("帮我梳理一下手机聊天页的改进方案。")
@@ -88,8 +158,94 @@ def open_chat():
     return editor
 
 
+def home_only():
+    start(1080, 440, "no")
+    find("展开工作卡片")
+    assert not any(n.get("class") == "android.widget.EditText" and n.get("package") == PACKAGE for n in tree().iter("node"))
+    capture("home-01-unpaired-light")
+    tap("展开工作卡片")
+    find("工作总览")
+    find("设备管理")
+    capture("home-02-expanded-light")
+    shell("input", "keyevent", "BACK")
+    find("展开工作卡片")
+    # Small gesture springs back; actual rightward drag from inside the page, not the OS edge.
+    shell("input", "swipe", 250, 500, 320, 500, 400)
+    time.sleep(.5)
+    assert not has_label("项目与会话")
+    shell("input", "swipe", 240, 500, 850, 500, 650)
+    find("项目与会话")
+    find("关闭项目侧栏")
+    shell("input", "keyevent", "BACK")
+    find("展开工作卡片")
+    # Vertical motion may scroll, but cannot open the horizontal drawer.
+    shell("input", "swipe", 500, 1000, 500, 450, 550)
+    assert not has_label("项目与会话")
+    tmp = Path(os.environ["RUNNER_TEMP"])
+    (tmp / "qa-home-pending").touch()
+    shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity",
+          "--es", "qaPairingUri", shlex.quote((tmp / "qa-uri").read_text()))
+    tap("设备管理")
+    find("核对两端的 6 位数字，完全一致后再在电脑上确认。")
+    (tmp / "qa-approve").touch()
+    tap("完成")
+    wait_label("等待确认 · 1")
+    assert not has_label("已归档历史")
+    capture("home-03-paired-compact")
+    tap("展开工作卡片")
+    find("工作总览")
+    find("等待确认 · 1")
+    find("正在进行 · 1")
+    capture("home-04-paired-expanded")
+    assert (tmp / "qa-project-open-count").read_text() == "0", "Home opened a desktop window in background"
+    # Show lower cards without opening any project and confirm genuine idle activity label.
+    for _ in range(4):
+        if has_label("最近活动"): break
+        shell("input", "swipe", 600, 1600, 600, 600, 400)
+    find("最近活动")
+    capture("home-05-recent")
+    assert not has_label("已归档历史")
+    # New-task CTA must navigate to the existing real project picker.
+    for _ in range(5):
+        if has_label("选择项目"): break
+        shell("input", "swipe", 600, 1600, 600, 600, 400)
+    tap("选择项目")
+    find("项目与会话")
+    find("桌面联调项目")
+    shell("input", "keyevent", "BACK")
+    start(720, 320, "yes")
+    wait_label("等待确认 · 1")
+    capture("home-06-dark-compact")
+    tap("展开工作卡片")
+    find("工作总览")
+    find("等待确认 · 1")
+    capture("home-07-dark-expanded")
+    (tmp / "qa-cut-relay").touch()
+    wait_label("正在恢复连接，任务状态暂不可用。")
+    assert not has_label("正在进行 · 1")
+    capture("home-08-offline")
+    (tmp / "qa-restore-relay").touch()
+    wait_label("等待确认 · 1", timeout=80)
+    assert (tmp / "qa-project-open-count").read_text() == "0"
+    # Card is not a mock: it opens the actual registered conversation.
+    for _ in range(4):
+        if has_label("查看进度"): break
+        shell("input", "swipe", 350, 1200, 350, 550, 400)
+    tap("查看进度")
+    find("已读取电脑端会话")
+    find("android.widget.EditText")
+    capture("home-09-real-chat")
+    (OUT / "home-ui.txt").write_text(
+        "PASS: no homepage composer, collapsed/expanded cards, small/right/vertical gestures, light/dark handheld view, "
+        "authorized real home summaries w/no project opens and no archives, pending/running/recent, new-task picker, "
+        "actual relay cut/recover and real chat card navigation.\n", encoding="utf-8")
+
+
 try:
     time.sleep(6)  # Let System UI finish booting before changing display metrics.
+    if os.environ.get("QA_HOME_ONLY") == "true":
+        home_only()
+        sys.exit(0)
     start(1080, 440, "no")
     capture("01-home")
     left = find("项目")
@@ -108,6 +264,29 @@ try:
     tap("我的电脑")
     find("扫码连接")
     capture("03a-pair")
+    # Real ZXing CaptureActivity on an actual emulator with the rear camera enabled.
+    shell("settings", "put", "system", "accelerometer_rotation", "0")
+    shell("settings", "put", "system", "user_rotation", "0")
+    shell("pm", "grant", PACKAGE, "android.permission.CAMERA")
+    tap("扫码连接")
+    find("扫描 Momentum 电脑端的 App 二维码")
+    time.sleep(2)
+    assert "com.journeyapps.barcodescanner.CaptureActivity" in shell("dumpsys", "activity", "activities")
+    capture("03b-scanner-portrait")
+    sweep_positions = []
+    for _ in range(9):
+        y = scanner_line_y()
+        if y is not None:
+            sweep_positions.append(y)
+        time.sleep(.16)
+    assert len(sweep_positions) >= 2 and max(sweep_positions) - min(sweep_positions) >= 100, sweep_positions
+    (OUT / "scanner-frame-motion.txt").write_text(
+        f"PASS: native camera viewfinder green sweep moved through screen Y coordinates {sweep_positions}.\n",
+        encoding="utf-8")
+    shell("input", "keyevent", "BACK")
+    find("扫码连接")
+    capture("03c-scanner-return")
+    (OUT / "scanner-orientation.txt").write_text("PASS: real camera CaptureActivity opened with portrait 1080x2340 pixels, user rotation locked portrait; Back returned to pairing sheet. Camera frame QR verified separately by camera-image fixture where supported.\n", encoding="utf-8")
     shell("input", "keyevent", "BACK")
     tap("项目")
     tap("浏览项目")
@@ -119,7 +298,7 @@ try:
     initial = open_chat()
     capture("05-chat")
     tap("浏览项目")
-    find("选择项目")
+    find("项目与会话")
     capture("05a-project-drawer")
     tap("关闭项目侧栏")
     assert find("android.widget.EditText") == initial
@@ -158,6 +337,7 @@ try:
     tap("android.widget.EditText")
     shell("input", "text", "moti")
     find("Motide")
+    capture("06d-search")
     tap("结束搜索")
     tap("Momentum")
     assert draft_text() == "Momentum"
@@ -188,6 +368,8 @@ try:
     shell("input", "keyevent", "BACK")
     time.sleep(.6)
     shell("input", "swipe", 500, 550, 500, 1800, 380)
+    find("回到最新消息")
+    capture("08a-latest-arrow")
     tap("回到最新消息")
     find("离线演示 · 消息仅保留在本机内存")
     capture("08-latest")
@@ -215,6 +397,15 @@ try:
     shell("cmd", "statusbar", "collapse")
     time.sleep(1)
     start(720, 320, "yes")
+    capture("09b-dark-home")
+    tap("我的")
+    find("我的电脑")
+    capture("09c-dark-profile")
+    tap("我的电脑")
+    find("扫码连接")
+    capture("09d-dark-pair")
+    shell("input", "keyevent", "BACK")
+    tap("项目")
     open_chat()
     capture("09-dark-compact")
     message = find("帮我梳理一下手机聊天页的改进方案。")
@@ -227,6 +418,12 @@ try:
     shell("input", "text", "Momentum")
     find("会话权限，标准")
     capture("10-dark-composer")
+    tap("会话权限，标准")
+    find("只读")
+    capture("10b-dark-permissions")
+    tap("只读")
+    find("会话权限，只读")
+    shell("input", "keyevent", "BACK")
     start(1080, 440, "no")
     tmp = Path(os.environ["RUNNER_TEMP"])
     # Supply the disposable QR payload through the debug-only scan-result entry point.
@@ -239,20 +436,157 @@ try:
     (tmp / "qa-approve").touch()
     tap("完成")
     tap("浏览项目")
+    find("项目与会话")
     find("桌面联调项目")
-    capture("13-paired")
+    assert not has_label("跨端连接检查"), "Initially collapsed folder leaked its children"
+    capture("13-paired-folders-collapsed")
     tap("桌面联调项目")
+    find("项目与会话")  # same sidebar, no second-level screen
+    find("关闭项目侧栏")
+    find("执行中任务")
+    marker = find("任务执行中")
+    assert not has_label("已归档历史"), "Archived session leaked into list"
+    frames = []
+    for label in ("13b-list-running-frame1", "13c-list-running-frame2", "13d-list-running-frame3"):
+        capture(label)
+        frames.append(runner_pixels(marker))
+        time.sleep(.21)
+    assert len(set(frames)) >= 2, "Running marker had no actual compositor pixel changes"
+
+    tap("辅助项目")
+    find("辅助项目会话")
+    find("跨端连接检查")
+    assert not has_label("辅助项目已归档")
+    assert (tmp / "qa-project-open-count").read_text() == "0", "Folder expansion opened a desktop window"
+    capture("13e-two-folders-expanded")
+    tap("桌面联调项目")
+    wait_label("跨端连接检查", present=False)
+    find("辅助项目会话")
+    capture("13f-collapse-one-folder")
+    tap("桌面联调项目")
+    find("跨端连接检查")
+    find("辅助项目会话")
+    tap("辅助项目：新建会话")
+    find("新会话")
+    find("返回")
+    assert not has_label("项目与会话"), "Selecting new chat did not dismiss drawer"
+    assert (tmp / "qa-project-open-count").read_text() == "1", "Explicit new chat did not open the selected project"
+    capture("13g-new-chat-direct")
+    tap("返回")
+    find("项目与会话")
+    find("跨端连接检查")
+    find("辅助项目会话")
+    tap("辅助项目会话")
+    find("辅助项目的会话内容")
+    assert not has_label("项目与会话"), "Selecting a chat did not directly open the main chat surface"
+    capture("13h-existing-chat-direct")
+    tap("返回")
+    find("项目与会话")
+    active = find("执行中任务")
+    (tmp / "qa-task-complete").touch()
+    wait_label("任务执行中", present=False)
+    assert find("执行中任务") == active, "Runner state must not shift row layout"
+    capture("13i-list-idle")
+    (tmp / "qa-archive-task").touch()
+    wait_label("执行中任务", present=False)
+    assert not has_label("已归档历史")
+    capture("13j-list-archive-filtered")
+
+    # Many sessions are in the same virtualized list, not another screen or nested scroller.
+    tap("桌面联调项目")
+    tap("辅助项目")
+    tap("长列表项目")
+    find("历史会话01")
+    scroll_drawer_to("历史会话48")
+    find("项目与会话")
+    capture("13k-long-folder-tail")
+    assert (tmp / "qa-project-open-count").read_text() == "1", "Browsing long history opened an extra desktop window"
+    scroll_drawer_to("长列表项目", downward=False)
+    tap("长列表项目")
+    scroll_drawer_to("桌面联调项目", downward=False)
+    tap("桌面联调项目")
+    find("跨端连接检查")
+    tap("辅助项目")
+    find("辅助项目会话")
+    capture("13l-restored-folders")
     tap("跨端连接检查")
     find("已读取电脑端会话")
+    tap("android.widget.EditText")
+    trigger = find("选择模型")
+    tap("选择模型")
+    provider_bounds = find("联调供应商")
+    assert provider_bounds[1] < trigger[1], "Model popover did not open above its composer anchor"
+    assert not has_label("搜索模型")
+    capture("13m-model-popover")
+    tap("联调供应商")
+    find("供应商")
+    capture("13n-provider-menu")
+    tap("联调供应商")
+    tap("QA Beta")
+    find("QA Beta")
+    assert (tmp / "qa-chosen-model").read_text() == "QA-Beta"
+    tap("选择模型")
+    find("QA Beta")
+    tap("思考强度")
+    find("高")
+    assert not has_label("中"), "Unsupported thinking level exposed"
+    capture("13o-thinking-submenu")
+    tap("高")
+    # The desktop-like thinking change stays in the root floating menu.
+    find("思考强度")
+    assert (tmp / "qa-thinking-level").read_text() == "high"
+    shell("input", "keyevent", "BACK")
     tap("android.widget.EditText")
     shell("input", "text", "hello")
     tap("发送")
     find("电脑端已收到消息")
     capture("14-desktop")
-    start(1080, 440, "no")
+    tap("android.widget.EditText")
+    shell("input", "text", "draft")
+    assert draft_text() == "draft"
+    shell("input", "keyevent", "BACK")
+    (tmp / "qa-cut-relay").touch()
+    wait_label("连接中断，正在自动重连…")
+    find("跨端连接检查")
+    find("电脑端已收到消息")
+    assert draft_text() == "draft", "Draft was discarded by reconnect"
+    capture("14a-same-chat-reconnecting")
+    assert (tmp / "qa-relay-cut").exists()
+    (tmp / "qa-restore-relay").touch()
+    wait_label("断线期间的桌面任务更新", timeout=75)
+    find("跨端连接检查")
+    assert not has_label("连接中断，正在自动重连…")
+    assert draft_text() == "draft"
+    assert (tmp / "qa-send-count").read_text() == "1", "A send was replayed on reconnect"
+    capture("14b-same-chat-restored")
+    tap("返回")
+    find("项目与会话")
+    find("跨端连接检查")
+    find("辅助项目会话")
+    find("任务执行中")
+    capture("14c-running-after-reconnect")
+    (tmp / "qa-send-complete").touch()
+    wait_label("任务执行中", present=False)
+    capture("14d-task-finished")
+    (OUT / "session-recovery.txt").write_text(
+        "PASS: inline independent folders, collapse/reopen, direct new/existing chat, 48-row long history scroll, "
+        "no desktop window opened on folder browse; archived exclusion and live archive refresh; runner marker animated actual compositor pixels/clears without row shift; "
+        "real relay process cut/restored, same conversation/expanded folders and unsent draft preserved; missed desktop snapshot recovered; no duplicate send.\n",
+        encoding="utf-8")
+    start(1080, 440, "yes")
     tap("浏览项目")
     find("桌面联调项目")
     capture("15-reconnected")
+    (tmp / "qa-send-complete").unlink()
+    tap("桌面联调项目")
+    find("跨端连接检查")
+    find("任务执行中")
+    assert not has_label("已归档历史")
+    assert not has_label("执行中任务")
+    tap("辅助项目")
+    find("辅助项目会话")
+    assert not has_label("辅助项目已归档")
+    capture("15b-dark-inline-folders")
     (tmp / "qa-revoke").touch()
     find("配对已失效，请重新扫码")
     capture("15a-revoked")

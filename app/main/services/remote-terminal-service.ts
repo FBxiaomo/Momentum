@@ -18,6 +18,7 @@ import {
 import {
   REMOTE_PROTOCOL_VERSION,
   remoteCommandEnvelopeSchema,
+  isSessionSummaryRequest,
   type RemoteCommandEnvelope,
   type RemoteEnvelope,
 } from "../../shared/remote-protocol";
@@ -823,11 +824,15 @@ export class RemoteTerminalService extends EventEmitter {
     const subscriptionVersion = navigation ? (this.subscriptionVersions.get(connection.deviceId) ?? 0) + 1 : undefined;
     if (subscriptionVersion !== undefined) this.subscriptionVersions.set(connection.deviceId, subscriptionVersion);
     // Authorization for private documents must be checked afresh on every request.
-    const cacheable = !command.payload.command.startsWith("mlin.documents.");
+    const privateDocument = command.payload.command.startsWith("mlin.documents.");
+    // Several expanded native folders periodically read live summaries. Retaining every
+    // read would evict the send/modify deduplication cache and hold stale metadata in RAM.
+    const summaryRead = isSessionSummaryRequest(command);
+    const cacheable = !privateDocument && !summaryRead;
     let cached = cacheable ? this.commandResults.get(cacheKey) : undefined;
     if (!cached) {
       try {
-        if (!cacheable && (!connection.mlinBinding || connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) {
+        if (privateDocument && (!connection.mlinBinding || connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) {
           throw Error("Device pairing has changed");
         }
         const handled = await this.commandHandler(connection.deviceId, command);
@@ -852,10 +857,10 @@ export class RemoteTerminalService extends EventEmitter {
       }
       if (cacheable) this.commandResults.set(cacheKey, cached);
     }
-    if (!cacheable && (this.connections.get(connection.socket) !== connection ||
+    if (privateDocument && (this.connections.get(connection.socket) !== connection ||
       connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) return;
     const result = cached.payload as { ok?: boolean; data?: unknown };
-    if (result.ok && (subscriptionVersion === undefined || subscriptionVersion === this.subscriptionVersions.get(connection.deviceId))) {
+    if (result.ok && !summaryRead && (subscriptionVersion === undefined || subscriptionVersion === this.subscriptionVersions.get(connection.deviceId))) {
       this.updateSubscriptions(connection.deviceId, command, result.data);
     }
     this.sendEncrypted(connection, {

@@ -95,6 +95,7 @@ private class Keys(secret: ByteArray) {
 
 internal class LinkError(val detail: String) : Exception(detail)
 internal class Revoked : Exception()
+internal class LinkInterrupted : Exception()
 internal class DesktopLink {
     companion object {
         private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
@@ -110,7 +111,7 @@ internal class DesktopLink {
     fun close() {
         ws?.cancel()
         frames.close()
-        pending.values.toList().forEach { it.completeExceptionally(LinkError("连接中断，请检查电脑")) }
+        pending.values.toList().forEach { it.completeExceptionally(LinkInterrupted()) }
         pending.clear()
     }
     private suspend fun connect(host: String, port: Int, relay: JSONObject? = null) {
@@ -152,14 +153,20 @@ internal class DesktopLink {
                 frames.close(t)
             }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                frames.close(if (code == 1008 && reason in listOf("device revoked", "unknown device")) Revoked()
+                frames.close(if (code == 1008 && reason in listOf("device revoked", "unknown device", "authentication failed")) Revoked()
                     else LinkError("电脑已断开连接"))
                 webSocket.close(1000, null)
             }
         })
         withTimeout(10000) { ready.await() }
     }
-    private fun write(frame: JSONObject) { check(ws?.send(frame.toString()) == true) }
+    private fun write(frame: JSONObject) {
+        if (ws?.send(frame.toString()) != true) {
+            frames.close(LinkInterrupted())
+            ws?.cancel()
+            throw LinkInterrupted()
+        }
+    }
     private suspend fun read() = JSONObject(frames.receive())
     suspend fun pair(link: String, show: (String) -> Unit): JSONObject {
         val uri = Uri.parse(link.trim())

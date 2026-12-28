@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keep the ZXing v4.3.0 default scanner hierarchy; replace only the ViewfinderView.
+     Original layout: ZXing authors, Apache-2.0:
+     https://github.com/journeyapps/zxing-android-embedded/blob/v4.3.0/zxing-android-embedded/res/layout/zxing_barcode_scanner.xml -->
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+    <com.journeyapps.barcodescanner.BarcodeView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:id="@id/zxing_barcode_surface" />
+
+    <com.momentum.mobile.MomentumViewfinder
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:id="@id/zxing_viewfinder_view" />
+
+    <TextView android:id="@id/zxing_status_view"
+              android:layout_width="wrap_content"
+              android:layout_height="wrap_content"
+              android:layout_gravity="bottom|center_horizontal"
+              android:background="@color/zxing_transparent"
+              android:text="@string/zxing_msg_default_status"
+              android:textColor="@color/zxing_status_text" />
+</merge>
