@@ -193,7 +193,14 @@ html[data-platform="ios"] .app { height: var(--vvh, 100vh); }
 .empty-hint { color: var(--text-muted); font-size: var(--fs-sm); padding: var(--s6) 0; text-align: center; }
 .error-banner { display: flex; align-items: center; gap: 6px; color: var(--danger); background: var(--danger-bg);
   border-radius: var(--radius-lg); padding: var(--s2) var(--s3); font-size: var(--fs-xs); margin-top: var(--s3); }
-/* 远程命令（开窗/列表刷新）失败：这些页面不接收 error，用全局条给可见反馈，点一下关闭 */
+/* Keep the existing list interactive. Fast local transitions never flash a loader. */
+.remote-loading {
+  pointer-events: none; position: absolute; z-index: 10;
+  left: 0; right: 0; top: env(safe-area-inset-top); height: 2px;
+  background: var(--accent); opacity: 0; animation: pulse 1.2s var(--md-spring-effects-fast-dur) var(--md-spring-effects-slow) infinite; /* motion-allow: continuous status pulse */
+}
+@media (prefers-reduced-motion: reduce) { .remote-loading { animation: none; opacity: .75; } }
+/* 远程命令（列表刷新）失败：这些页面不接收 error，用全局条给可见反馈，点一下关闭 */
 .remote-error-banner { position: fixed; left: var(--chat-inset); right: var(--chat-inset);
   bottom: calc(var(--s4) + env(safe-area-inset-bottom)); z-index: 60;
   color: var(--danger); background: var(--danger-bg); border-radius: var(--radius-lg);

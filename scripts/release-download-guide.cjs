@@ -40,19 +40,28 @@ const rows = [
   ["Linux", "linux", "x64", "x64（Intel / AMD）"],
   ["Linux", "linux", "arm64", "ARM64"],
 ];
+const lite = process.env.BUILD_LITE !== "false";
 const guide = [
   "## 下载安装",
   "",
   "- **完整版 Momentum** 适合需要代码编辑器、网页预览和完整工具链的用户。",
-  "- **轻量版 Momentum Lite** 适合用 AI 辅助编程、希望节省磁盘空间的用户。Windows 开发组件可在应用中按需安装。",
+  ...(lite ? ["- **轻量版 Momentum Lite** 适合用 AI 辅助编程、希望节省磁盘空间的用户。Windows 开发组件可在应用中按需安装。"] : []),
   "",
-  "| 系统 | 处理器 | 完整版 | 轻量版 |",
-  "| --- | --- | --- | --- |",
-  ...rows.map(([label, system, arch, cpu]) => `| ${label} | ${cpu} | ${edition("Momentum", system, arch)} | ${edition("Momentum-Lite", system, arch)} |`),
+  lite ? "| 系统 | 处理器 | 完整版 | 轻量版 |" : "| 系统 | 处理器 | 完整版 |",
+  lite ? "| --- | --- | --- | --- |" : "| --- | --- | --- |",
+  ...rows.map(([label, system, arch, cpu]) => {
+    const columns = [label, cpu, edition("Momentum", system, arch)];
+    if (lite) columns.push(edition("Momentum-Lite", system, arch));
+    return "| " + columns.join(" | ") + " |";
+  }),
   "",
 ];
 
-for (const arch of ["x64", "arm64"]) requireAsset(`Momentum-Lite-component-windows-${arch}.zip`);
+if (lite) {
+  for (const arch of ["x64", "arm64"]) requireAsset(`Momentum-Lite-component-windows-${arch}.zip`);
+} else if (fs.readdirSync(directory).some(name => name.startsWith("Momentum-Lite-"))) {
+  throw new Error("Unexpected Lite artifact in a full-only release");
+}
 const channel = tag.includes("-rc.") ? "rc" : "latest";
 for (const manifest of [channel + ".yml", channel + "-linux.yml", channel + "-mac.yml"]) {
   requireAsset(manifest);

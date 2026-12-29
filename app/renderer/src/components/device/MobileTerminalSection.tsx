@@ -13,6 +13,7 @@ type Device = Awaited<ReturnType<typeof window.electronAPI.mobileTerminal.listDe
 
 interface QrPair {
   appQr: string;
+  legacyQr?: string;
   appManual?: { address: string; code: string };
   webQr: string;
   webUrl: string;
@@ -41,7 +42,7 @@ function message(error: unknown): string {
 /**
  * 工具箱「连接手机」面板：手机 App 与浏览器两条连接方式合一。
  * - 默认只展示两张方式卡片，端口、地址、配对码等参数收进「高级设置」。
- * - 点击「扫码连接」才按需开启对应通道并展示二维码（一次只显示一张 220px 大图）。
+ * - 点击「扫码连接」才按需开启对应通道并展示二维码（公网 340px，其余 220px）。
  * - 二维码各用一份独立 offer（服务端 token 一次性消费），关闭即释放端口。
  */
 export function MobileTerminalSection(): JSX.Element {
@@ -73,6 +74,7 @@ export function MobileTerminalSection(): JSX.Element {
   const [webPortError, setWebPortError] = useState(false);
   const [creating, setCreating] = useState(false);
   const [pairs, setPairs] = useState<QrPair | null>(null);
+  const [legacy, setLegacy] = useState(false);
   const [qrKind, setQrKind] = useState<QrKind>("web");
   const [showQr, setShowQr] = useState(false);
   const [enabling, setEnabling] = useState<QrKind | null>(null);
@@ -116,7 +118,7 @@ export function MobileTerminalSection(): JSX.Element {
       // 两条通道各自成码、各自兜错：App 通道取不到局域网地址时，不该连带把浏览器二维码也弄没。
       // 通道关着就不生成对应码：createPairingOffer 会顺带 ensureStarted()，
       // 关掉开关却因为「刷新二维码」把 47778 又听起来，等于开关没生效。
-      let appQr: { qr: string; expiresAt: number } | null = null;
+      let appQr: { qr: string; expiresAt: number; legacyQr?: string } | null = null;
       let appManual: QrPair["appManual"];
       let appError = "";
       if (appEnabled) {
@@ -124,7 +126,11 @@ export function MobileTerminalSection(): JSX.Element {
           const offer = await window.electronAPI.mobileTerminal.createOffer(hostRef.current || undefined);
           const params = new URL(offer.uri).searchParams;
           const relay = params.has("r");
-          appQr = { qr: await QRCode.toDataURL(offer.uri, relay ? { ...opts, width: 720, margin: 4 } : opts), expiresAt: offer.expiresAt };
+          const options = relay ? { ...opts, width: 720, margin: 4 } : opts;
+          appQr = { qr: await QRCode.toDataURL(offer.uri, options), expiresAt: offer.expiresAt };
+          if (offer.legacyUri) {
+            appQr.legacyQr = await QRCode.toDataURL(offer.legacyUri, options).catch(() => undefined);
+          }
           const code = params.get("c");
           if (!relay && params.get("h") && params.get("p") && code && /^[A-Z2-9]{6}$/.test(code)) {
             appManual = { address: `${params.get("h")}:${params.get("p")}`, code };
@@ -154,7 +160,7 @@ export function MobileTerminalSection(): JSX.Element {
       }
       setPairs(expiresAt
         ? {
-            appQr: appQr?.qr ?? "", appManual, webQr, webUrl, webCode, expiresAt,
+            appQr: appQr?.qr ?? "", legacyQr: appQr?.legacyQr, appManual, webQr, webUrl, webCode, expiresAt,
             port: s.port, appPort: appStatusRef.current?.port ?? 0, host: urlHost,
           }
         : null);
@@ -387,7 +393,7 @@ export function MobileTerminalSection(): JSX.Element {
   // 用户看到的却是「一张好好的二维码」。
   const currentChannelEnabled = qrKind === "web" ? webEnabled : appEnabled;
   const currentQr = pairs && secondsLeft > 0 && currentChannelEnabled
-    ? (qrKind === "web" ? pairs.webQr : pairs.appQr)
+    ? (qrKind === "web" ? pairs.webQr : legacy && pairs.legacyQr ? pairs.legacyQr : pairs.appQr)
     : "";
   const blockedReason = !status ? uiText("ui.MobileWebTab.loading")
     : qrKind === "web" && !webEnabled ? uiText("ui.MobileWebTab.needEnable")
@@ -495,6 +501,11 @@ export function MobileTerminalSection(): JSX.Element {
                 <div className="text-[length:var(--text-2xs)] text-text-secondary mt-2 text-center">
                   {qrKind === "web" ? uiText("ui.MobileWebTab.webQrHint") : uiText("ui.MobileWebTab.appQrHint")}
                 </div>
+                {qrKind === "app" && pairs?.legacyQr && (
+                  <button type="button" className="mt-2 text-xs text-text-secondary underline" onClick={() => setLegacy(value => !value)}>
+                    {legacy ? uiText("ui.MobileWebTab.compactQr") : uiText("ui.MobileWebTab.legacyQr")}
+                  </button>
+                )}
                 {qrKind === "app" && !qrStale && pairs?.appManual && (
                   <details className="mt-2 text-center text-xs text-text-secondary">
                     <summary className="cursor-pointer">{uiText("ui.MobileWebTab.pairCodeLabel")}</summary>

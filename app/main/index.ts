@@ -100,8 +100,6 @@ import {
   focusProjectWindow,
   focusWindow,
   isWorkspaceWindow,
-  listOpenProjectIds,
-  waitForProjectWindow,
   watchProjectWindow,
 } from "./services/window-manager";
 import { normalizePermissionMode } from "./services/permission/execution-context";
@@ -310,7 +308,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
     powerMonitor.on("resume",resumeMemory);
     app.once("will-quit",()=>powerMonitor.removeListener("resume",resumeMemory));
     const coordinator = new SessionCoordinator(projectService, agentService);
-    const commandRouter = new RemoteCommandRouter(coordinator, agentService, store, window, openProjectRemotely);
+    const commandRouter = new RemoteCommandRouter(coordinator, agentService, store);
     const remoteTerminalService = new RemoteTerminalService(
       async (deviceId, command) => {
         if (command.payload.command.startsWith("mlin.documents.")) {
@@ -883,35 +881,14 @@ app.on("activate", () => {
 
 // ── Multi-window IPC ──
 
-/** 桌面 IPC 与手机远程共用的开窗入口（只负责开窗口，不判断项目是否已打开）。
- *  远程触发不写「上次项目」：那是桌面端用户的状态，不该被手机端改。 */
 async function openProjectWindow(
-  projectId: string, sessionId?: string, init?: boolean, touchLastProject = true,
+  projectId: string, sessionId?: string, init?: boolean,
 ): Promise<void> {
-  const hash = projectWindowRoute(projectId, { sessionId, init, remote: !touchLastProject });
-  if (touchLastProject && sharedServices) sharedServices.store.setLastProjectId(projectId);
+  const hash = projectWindowRoute(projectId, { sessionId, init });
+  sharedServices?.store.setLastProjectId(projectId);
   const existing = IS_LITE && BrowserWindow.getAllWindows().find(isWorkspaceWindow);
   if (existing) { loadApp(existing, hash, { openDevTools: false }); focusWindow(existing); }
   else await createWindow(hash);
-}
-
-/** 手机端 project.open：按项目 ID 合并并发请求，避免两台设备/连点开出两个窗口。 */
-const openingProjects = new Map<string, Promise<void>>();
-
-async function openProjectRemotely(projectId: string): Promise<void> {
-  const inflight = openingProjects.get(projectId);
-  if (inflight) return inflight;
-  const task = (async () => {
-    if (!sharedServices?.projectService.get(projectId)?.exists) {
-      throw new Error("项目不存在或路径不可用");
-    }
-    if (listOpenProjectIds().includes(projectId)) return;
-    // 等 watchProjectWindow 登记完成才返回，否则随后的 session.list 仍会撞 PROJECT_NOT_OPEN
-    await openProjectWindow(projectId, undefined, undefined, false);
-    await waitForProjectWindow(projectId);
-  })().finally(() => { openingProjects.delete(projectId); });
-  openingProjects.set(projectId, task);
-  return task;
 }
 
 /** 将指定本地目录导入并在桌面端打开（已有窗口则聚焦、有空白欢迎页则复用、否则新开窗口） */

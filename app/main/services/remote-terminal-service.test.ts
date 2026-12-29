@@ -359,6 +359,22 @@ describe("RemoteTerminalService", () => {
     });
     service.forwardAppEvent(stream("session-2", 14));
     await expect(receiveNothing(connection, 150)).resolves.toBeUndefined();
+    await sendCommand(connection, 6, {
+      version: 1, sentAt: Date.now(), kind: "command", requestId: "draft",
+      projectId: "project-2", payload: { command: "session.create" },
+    });
+    service.forwardAppEvent(stream("session-3", 15));
+    await expect(receiveNothing(connection, 150)).resolves.toBeUndefined();
+    await sendCommand(connection, 7, {
+      version: 1, sentAt: Date.now(), kind: "command", requestId: "view-again",
+      projectId: "project-2", sessionId: "session-3", payload: { command: "session.snapshot" },
+    });
+    await sendCommand(connection, 8, {
+      version: 1, sentAt: Date.now(), kind: "command", requestId: "leave",
+      payload: { command: "session.view", data: { viewerId: "android", releaseSubscription: true } },
+    });
+    service.forwardAppEvent(stream("session-3", 16));
+    await expect(receiveNothing(connection, 150)).resolves.toBeUndefined();
     connection.socket.close();
   });
 

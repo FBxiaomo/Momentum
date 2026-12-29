@@ -22,7 +22,7 @@ describe("远程快照 usage", () => {
     vi.mocked(getSessionInfo).mockResolvedValue({ sessionId: "s" } as Awaited<ReturnType<typeof getSessionInfo>>);
     vi.mocked(getSessionMessages).mockResolvedValue([nativeEntry] as Awaited<ReturnType<typeof getSessionMessages>>);
     const coordinator = new SessionCoordinator(
-      { get: () => ({ id: "project-1", path: "/tmp/p", exists: true }) } as unknown as ProjectService,
+      { getListed: () => ({ id: "project-1", path: "/tmp/p", exists: true }) } as unknown as ProjectService,
       { getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService,
     );
 
@@ -43,7 +43,7 @@ describe("手机会话列表", () => {
     vi.mocked(listSessions).mockResolvedValue(rows);
     const coordinator = new SessionCoordinator(
       {
-        get: () => ({ id: "project-1", path: "/tmp/p", exists: true }),
+        getListed: () => ({ id: "project-1", path: "/tmp/p", exists: true }),
         list: () => [{ id: "project-1", name: "Project", status: "setup", exists: true }],
       } as unknown as ProjectService,
       { getChatStatus: (id: string) => id === "run" ? "running" : "idle" } as unknown as AgentService,
@@ -59,12 +59,12 @@ describe("手机会话列表", () => {
     expect(rows[0]).not.toHaveProperty("status");
   });
 
-  it("只允许已经由 project.list 公开的已存在项目读取紧凑摘要，未开窗项目不能读完整列表/快照", async () => {
+  it("未开窗的可见项目支持摘要、完整历史、快照和会话校验，拒绝隐藏项目和跨项目会话", async () => {
     const known = { id: "closed-project", name: "Closed", status: "setup", path: "/tmp/closed", exists: true };
-    const get = vi.fn((id: string) => id === known.id ? known : { id, path: "/tmp/private", exists: true });
+    const getListed = vi.fn((id: string) => id === known.id ? known : undefined);
     const coordinator = new SessionCoordinator(
-      { get, list: () => [known] } as unknown as ProjectService,
-      { getChatStatus: () => "idle" } as unknown as AgentService,
+      { getListed, list: () => [known] } as unknown as ProjectService,
+      { getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService,
     );
     vi.mocked(listSessions).mockResolvedValue([{
       sessionId: "visible", title: "Visible", createdAt: 1, updatedAt: 2, messageCount: 1,
@@ -76,9 +76,16 @@ describe("手机会话列表", () => {
     expect(listSessions).toHaveBeenLastCalledWith(known.path, { includePreview: false });
     vi.mocked(listSessions).mockClear();
     await expect(coordinator.listProjectSessions("unknown-project", true)).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
-    expect(get).not.toHaveBeenCalledWith("unknown-project");
+    await expect(coordinator.getSessionSnapshot("unknown-project", "visible")).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
     expect(listSessions).not.toHaveBeenCalled();
-    await expect(coordinator.listProjectSessions(known.id)).rejects.toMatchObject({ code: "PROJECT_NOT_OPEN" });
-    await expect(coordinator.getSessionSnapshot(known.id, "visible")).rejects.toMatchObject({ code: "PROJECT_NOT_OPEN" });
+    await expect(coordinator.listProjectSessions(known.id)).resolves.toMatchObject([{ sessionId: "visible", lastMessage: "private message" }]);
+    vi.mocked(getSessionInfo).mockResolvedValueOnce(null);
+    vi.mocked(getSessionMessages).mockClear();
+    await expect(coordinator.getSessionSnapshot(known.id, "foreign")).rejects.toMatchObject({ code: "SESSION_NOT_FOUND" });
+    expect(getSessionMessages).not.toHaveBeenCalled();
+    vi.mocked(getSessionInfo).mockResolvedValueOnce({ sessionId: "visible" } as Awaited<ReturnType<typeof getSessionInfo>>);
+    vi.mocked(getSessionMessages).mockResolvedValueOnce([]);
+    await expect(coordinator.getSessionSnapshot(known.id, "visible")).resolves.toMatchObject({ session: { sessionId: "visible" } });
+    expect(getSessionMessages).toHaveBeenCalledWith("visible", known.path);
   });
 });

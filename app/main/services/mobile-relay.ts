@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { isIPv4 } from "node:net";
-import { X509Certificate } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { WebSocket } from "ws";
 
 export type RelayConfig = { host: string; port: number; desktop: string; phone: string; certificate: string };
@@ -30,11 +30,13 @@ export class MobileRelay {
     }
     if (!this.online) throw Error("公网中继尚未连接，请检查网络后重试");
   }
-  uri(code: string): string {
+  pairingUris(code: string): { uri: string; legacyUri: string } {
     const { host, port, phone, certificate } = this.config;
     if (!this.online) throw Error("中继尚未连接，请稍后刷新");
-    const cert = new X509Certificate(certificate).raw.toString("base64url");
-    return `momentum://pair?h=${host}&p=${port}&c=${code}&r=${phone}&cert=${cert}`;
+    const der = new X509Certificate(certificate).raw;
+    const pin = createHash("sha256").update(der).digest("base64url");
+    const base = `momentum://pair?h=${host}&p=${port}&c=${code}&r=${phone}`;
+    return { uri: `${base}&pin=${pin}`, legacyUri: `${base}&cert=${der.toString("base64url")}` };
   }
   private socket(route: string): WebSocket {
     const { host, port, desktop, certificate } = this.config;

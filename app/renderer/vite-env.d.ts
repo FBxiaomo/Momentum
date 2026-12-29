@@ -430,7 +430,7 @@ interface ElectronAPI {
     onDelegationCount: (callback: (data: { count: number; tasks: { delegationId: string; index: number; title: string }[] }) => void) => () => void;
     onShellCount: (callback: (data: { id: string; command: string; startedAt: number; status: "running" | "stopping"; logPath: string }[]) => void) => () => void;
     onShellOutput: (callback: (data: ShellOutputEvent) => void) => () => void;
-    onChatSession: (callback: (data: { chatId: string; sessionId: string; tabId?: string; projectPath?: string }) => void) => () => void;
+    onChatSession: (callback: (data: { chatId: string; sessionId: string; tabId?: string; projectPath?: string; source?: "mobile" }) => void) => () => void;
     onSandboxPreparation: (callback: (data: { sessionId: string; tabId?: string; preparationId: string; state: "preparing" | "ready" | "failed" | "stopping" | "stopped"; error?: string }) => void) => () => void;
     onContextUsage: (callback: (data: { chatId: string; percentage: number | null; totalTokens: number; maxTokens: number }) => void) => () => void;
     onTaskStatus: (callback: (data: { taskId: string; status: string; projectPath: string }) => void) => () => void;
@@ -484,6 +484,7 @@ interface ElectronAPI {
     }>;
     createOffer: (host?: string) => Promise<{
       uri: string;
+      legacyUri?: string;
       token: string;
       pcId: string;
       pcName: string;

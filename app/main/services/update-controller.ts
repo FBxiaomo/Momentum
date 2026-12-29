@@ -8,8 +8,8 @@ interface UpdateControllerOptions {
   autoOwner: () => number | undefined;
   skipped: (version: string) => boolean;
   rememberSkip: (version: string) => void;
-  download: (release: GitHubRelease, onProgress: (progress: UpdateProgress) => void) => Promise<void>;
-  showFile: () => boolean;
+  download: (release: GitHubRelease, onProgress: (progress: UpdateProgress) => void, signal: AbortSignal) => Promise<void>;
+  install: () => Promise<boolean>;
   changed: () => void;
 }
 
@@ -18,6 +18,8 @@ export class UpdateController {
   private release: GitHubRelease | null = null;
   private owner: number | undefined;
   private pending: { owner?: number; result: Promise<UpdateCheckResult> } | undefined;
+  private downloadAbort: AbortController | undefined;
+  private downloadSeq = 0;
 
   constructor(private readonly options: UpdateControllerOptions) {}
 
@@ -96,18 +98,36 @@ export class UpdateController {
       this.reset();
       return true;
     }
-    if (action === "show-file" && status === "downloaded") {
-      if (this.options.showFile()) return true;
-      this.set({ status: "error" });
+    if (action === "install" && status === "downloaded") {
+      if (await this.options.install()) {
+        this.owner = undefined;
+        this.options.changed();
+        return true;
+      }
       return false;
     }
-    if (action === "download" && status === "error") {
-      return (await this.check(owner)) === "available";
+    if (action === "cancel" && status === "downloading") {
+      this.cancelDownload();
+      return true;
+    }
+    if (action === "download" && (status === "error" || status === "available")) {
+      void this.download(this.release);
+      return true;
     }
     return false;
   }
 
+  cancelDownload(): void {
+    this.downloadAbort?.abort();
+    this.downloadAbort = undefined;
+    this.downloadSeq++;
+    if (this.offer?.status === "downloading") this.set({ status: "available", progress: undefined });
+  }
+
   reset(): void {
+    this.downloadAbort?.abort();
+    this.downloadAbort = undefined;
+    this.downloadSeq++;
     this.offer = null;
     this.release = null;
     this.owner = undefined;
@@ -115,14 +135,21 @@ export class UpdateController {
   }
 
   private async download(release: GitHubRelease): Promise<void> {
+    const seq = ++this.downloadSeq;
+    const abort = new AbortController();
+    this.downloadAbort = abort;
     this.set({ status: "downloading", progress: { percent: 0, bytesPerSecond: 0 } });
     try {
       await this.options.download(release, progress => {
-        if (this.offer?.status === "downloading") this.set({ progress });
-      });
+        if (seq === this.downloadSeq && this.offer?.status === "downloading") this.set({ progress });
+      }, abort.signal);
+      if (seq !== this.downloadSeq || abort.signal.aborted) return;
       this.set({ status: "downloaded", progress: undefined });
     } catch {
+      if (seq !== this.downloadSeq || abort.signal.aborted) return;
       this.set({ status: "error", progress: undefined });
+    } finally {
+      if (this.downloadAbort === abort) this.downloadAbort = undefined;
     }
   }
 

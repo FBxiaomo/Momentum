@@ -30,12 +30,12 @@ function UpdateDialog({ offer }: { offer: UpdateOffer }): JSX.Element {
   const speed = (progress?.bytesPerSecond ?? 0) / 1024 / 1024;
   const act = (action: UpdateAction) => {
     void window.electronAPI.app.updateAction(release.version, action).then(ok => {
-      if (!ok && (action === "skip" || action === "download")) toast(t("about.updateActionFailed"));
+      if (!ok && (action === "skip" || action === "download" || action === "install")) toast(t("about.updateActionFailed"));
     }).catch(() => toast(t("about.updateActionFailed")));
   };
   const close = () => act("later");
-  const primaryAction = ready ? "show-file" : "download";
-  const primaryLabel = ready ? "about.showUpdateFile" : "about.retryDownload";
+  const primaryAction = ready ? "install" : "download";
+  const primaryLabel = ready ? "about.installUpdate" : status === "error" ? "about.retryDownload" : "about.downloadNow";
 
   return (
     <Modal tier="modal" onClose={close} overlayClose={false} overlayClassName="bg-black/40 modal-overlay px-4 py-6">
@@ -82,7 +82,9 @@ function UpdateDialog({ offer }: { offer: UpdateOffer }): JSX.Element {
         <footer className="shrink-0 flex flex-wrap items-center justify-end gap-2 px-6 py-4">
           {!downloading &&
             <button type="button" className={`mr-auto ${secondaryClass}`} onClick={() => act("skip")}>{t("about.skipVersion")}</button>}
-          <button type="button" className={secondaryClass} onClick={close}>{t("about.remindLater")}</button>
+          {downloading
+            ? <button type="button" className={`mr-auto ${secondaryClass}`} onClick={() => act("cancel")}>{t("about.cancelDownload")}</button>
+            : <button type="button" className={secondaryClass} onClick={close}>{t("about.remindLater")}</button>}
           {!downloading &&
             <button type="button" className={`btn-accent font-medium ${actionClass}`} onClick={() => act(primaryAction)}>{t(primaryLabel)}</button>}
         </footer>

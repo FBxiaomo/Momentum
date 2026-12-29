@@ -13,7 +13,8 @@ const modal = '[role="dialog"][aria-labelledby]:has([role="region"] h3)';
 const labels = {
   later: ["Remind me later", "稍后提醒"],
   skip: ["Skip this version", "跳过此版本"],
-  showFile: ["Show downloaded file", "查看已下载文件"],
+  install: ["Install now", "立即安装"],
+  cancel: ["Cancel download", "取消下载"],
   check: ["Check for updates", "检查更新"],
   getLogs: ["Get logs", "获取日志"],
   saveLogs: ["Save diagnostic bundle", "保存诊断包"],
@@ -123,15 +124,24 @@ async function runElectron(phase, reportDir) {
         const percent = Number(bar?.getAttribute('aria-valuenow'));
         return percent > 0 && percent < 100 && bar.parentElement.innerText.includes('MB/s');
       })()`));
-      await until("downloaded file action", () => js(`${JSON.stringify(labels.showFile)}.some(label =>
+      await until("downloaded install action", () => js(`${JSON.stringify(labels.install)}.some(label =>
         [...document.querySelectorAll("button")].some(button => button.textContent.trim() === label))`));
       if (reportDir) {
         await sleep(180);
         fs.writeFileSync(path.join(reportDir, "update-ready.png"), (await win.webContents.capturePage()).toPNG());
       }
-      await press("showFile");
-      assert.equal(await hasModal(), true);
+      await press("install");
+      await until("closed modal after install", async () => !await hasModal());
       assert.equal(win.isDestroyed(), false);
+      return;
+    }
+    if (phase === "cancel") {
+      await until("startup update modal", hasModal);
+      await press("cancel");
+      await until("download cancelled", () => js('window.electronAPI.app.getUpdateState().then(state => state.offer?.status === "available")'));
+      await until("re-download button after cancel", () => js(`["立即更新", "Update now"].some(label =>
+        [...document.querySelectorAll("button")].some(button => button.textContent.trim() === label))`));
+      assert.equal(await hasModal(), true);
       return;
     }
     await settings();
@@ -220,9 +230,10 @@ async function runParent() {
   try {
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     const mockUrl = `http://127.0.0.1:${server.address().port}`;
-    for (phase of ["later", "skip", "download", "redirect", "corrupt", "manual-status", "disabled"]) {
+    for (phase of ["later", "skip", "download", "cancel", "redirect", "corrupt", "manual-status", "disabled"]) {
       apiCount = 0;
       downloads = 0;
+      if (phase === "cancel") fs.rmSync(path.join(root, "electron", "update-mock-skips.json"), { force: true });
       await new Promise((resolve, reject) => {
         const child = spawn(electron, [__filename], {
           cwd: repo, stdio: "inherit", windowsHide: true,
@@ -246,6 +257,10 @@ async function runParent() {
         assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "electron", "update-mock-skips.json"), "utf8")), [fixtureTag.slice(1)]);
       }
       if (phase === "skip" || phase === "download") fs.unlinkSync(downloaded);
+      if (phase === "cancel") {
+        assert.ok(downloads >= 1);
+        assert.deepEqual(fs.readdirSync(filesDir), []);
+      }
       if (phase === "redirect" || phase === "corrupt") {
         assert.deepEqual([downloads, unexpectedRequests], [1, 0]);
         assert.deepEqual(fs.readdirSync(filesDir), []);
@@ -253,7 +268,7 @@ async function runParent() {
       if (phase === "manual-status") assert.equal(apiCount, 2);
       if (phase === "disabled") assert.equal(apiCount, 0);
     }
-    console.log("Passed: seven isolated Electron launches, including a streamed, checksum-verified mock download and blocked redirect.");
+    console.log("Passed: eight isolated Electron launches, including install-ready UI, download cancellation, streamed checksum-verified mock download and blocked redirect.");
   } finally {
     server.closeAllConnections();
     server.close();

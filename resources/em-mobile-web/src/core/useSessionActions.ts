@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { Alert } from './alert';
 import type { RemoteClientLike as RemoteClient } from '../transport/client-types';
@@ -31,6 +31,8 @@ export type SessionActionsStore = {
   setSession: (session: SessionListItem | null) => void;
   setSessions: Dispatch<SetStateAction<SessionListItem[]>>;
   setDraft: (value: string) => void;
+  seedDraft: (projectId: string, value: string) => void;
+  navigation: RefObject<number>;
   setAttachments: Dispatch<SetStateAction<DraftAttachment[]>>;
   setModels: (value: ModelCapabilities | null) => void;
   setSettingsOpen: (value: boolean) => void;
@@ -60,6 +62,7 @@ export type SessionActionsOptions = {
 };
 
 export type SessionActions = {
+  resumeSession: () => Promise<void>;
   openSession: (selected: SessionListItem, selectedProject?: OpenProject, origin?: 'home' | 'sessions') => Promise<void>;
   startNewSession: (selectedProject?: OpenProject, homeDraft?: string) => Promise<boolean>;
   send: () => Promise<void>;
@@ -86,9 +89,9 @@ export function useSessionActions(options: SessionActionsOptions): SessionAction
   } = options;
 
   /** 切换会话的请求序号：只有最新一次切换的快照允许落地（老快照回来晚会把新会话盖掉） */
-  const openSeq = useRef(0);
+  const openSeq = store.navigation;
 
-  const openSession = useCallback(async (selected: SessionListItem, selectedProject = project, origin: 'home' | 'sessions' = page === 'sessions' ? 'sessions' : 'home') => {
+  const openSession = useCallback(async (selected: SessionListItem, selectedProject = project, origin: 'home' | 'sessions' = page === 'sessions' ? 'sessions' : 'home', resume = false) => {
     if (!client || !selectedProject) return;
     const sessionId = selected.sessionId;
     const seq = ++openSeq.current;
@@ -100,40 +103,37 @@ export function useSessionActions(options: SessionActionsOptions): SessionAction
       }
     });
     try {
-      store.setBusy(true);
-      store.setComposerControl(null);
-      store.setAttachments([]);
-      // 先把该会话**自己的格**清成空：不残留上次打开它时的消息/运行态/提问卡。
-      // 清的是它自己，别的会话的格不动——这正是「每会话一份」的意义。
-      store.setMintStatus(sessionId, '');
-      store.activeTurn.current[sessionId] = false;
-      store.patchRuntime(sessionId, {
-        messages: [], running: false, pendingAsk: null,
-        backgroundShells: [], backgroundAgents: [], contextUsage: { percent: null },
-      });
+      if (!resume) store.setBusy(true);
       const [snapshot, capabilities] = await Promise.all([
         client.command<SessionSnapshot>('session.snapshot', { projectId: selectedProject.id, sessionId }),
-        client.command<ModelCapabilities>('capability.models'),
+        resume ? null : client.command<ModelCapabilities>('capability.models'),
       ]);
       // 期间又切了别的会话：这次快照作废（否则旧快照会把当前会话的内容盖成上一个会话的）
       if (seq !== openSeq.current) return;
-      store.setProject(selectedProject); store.setSession(selected); store.setChatOrigin(origin);
       applySnapshot(sessionId, snapshot, duringRequest);
-      store.setModels(capabilities); store.setPage('chat');
-    } catch (e) { if (seq === openSeq.current) fail(e); } finally { off(); if (seq === openSeq.current) store.setBusy(false); }
-  }, [applySnapshot, client, fail, page, project, store]);
+      if (!resume) {
+        store.setComposerControl(null);
+        store.setProject(selectedProject); store.setSession(selected); store.setChatOrigin(origin);
+        store.setModels(capabilities); store.setPage('chat');
+      }
+    } catch (e) { if (seq === openSeq.current) fail(e); }
+    finally { off(); if (!resume && seq === openSeq.current) store.setBusy(false); }
+  }, [applySnapshot, client, fail, openSeq, page, project, store]);
+
+  const resumeSession = useCallback(async () => {
+    if (page === 'chat' && project && session) await openSession(session, project, undefined, true);
+  }, [openSession, page, project, session]);
 
   const startNewSession = useCallback(async (selectedProject = project, homeDraft?: string) => {
     if (!client || !selectedProject) return false;
+    const seq = ++openSeq.current;
     try {
-      if (homeDraft !== undefined) {
-        store.setBusy(true);
-        if (!selectedProject.open) await client.command('project.open', { projectId: selectedProject.id });
-      }
+      store.setBusy(true);
       const [defaults, capabilities] = await Promise.all([
         client.command<{ permissionMode: PermissionMode; thinkingLevel: string; model?: string }>('session.create', { projectId: selectedProject.id }),
         client.command<ModelCapabilities>('capability.models'),
       ]);
+      if (seq !== openSeq.current) return false;
       // 新会话写进草稿格（真实 id 要等 send 才知道）；重置干净，别的会话的格不动
       store.setMintStatus(DRAFT_SESSION_ID, '');
       store.patchRuntime(DRAFT_SESSION_ID, {
@@ -142,23 +142,22 @@ export function useSessionActions(options: SessionActionsOptions): SessionAction
         thinking: defaults.thinkingLevel,
         model: defaults.model ?? '',
       });
-      store.setComposerControl(null); store.setAttachments([]);
+      store.setComposerControl(null);
       if (homeDraft !== undefined) {
-        store.setProject({ ...selectedProject, open: true });
-        store.setDraft(homeDraft);
+        store.setProject(selectedProject);
+        if (homeDraft) store.seedDraft(selectedProject.id, homeDraft);
       }
       store.setChatOrigin(homeDraft !== undefined || page === 'home' ? 'home' : 'sessions');
       store.setSession(null);
       store.setModels(capabilities); store.setPage('chat');
-      // 作废在途的会话切换请求（新会话优先）
-      openSeq.current += 1;
       return true;
-    } catch (e) { fail(e); return false; }
-    finally { if (homeDraft !== undefined) store.setBusy(false); }
-  }, [client, fail, page, project, store]);
+    } catch (e) { if (seq === openSeq.current) fail(e); return false; }
+    finally { if (seq === openSeq.current) store.setBusy(false); }
+  }, [client, fail, openSeq, page, project, store]);
 
   const send = useCallback(async () => {
     if (!client || !project || (!draft.trim() && attachments.length === 0)) return;
+    const navigation = ++store.navigation.current;
     const text = draft.trim();
     const outgoingAttachments = attachments;
     // 未创建的新会话先写草稿格；send 拿到真实 id 后再迁过去
@@ -189,6 +188,7 @@ export function useSessionActions(options: SessionActionsOptions): SessionAction
             ...(model ? { model } : {}) },
         });
         if (!session) {
+          if (navigation !== store.navigation.current) return;
           const created = { sessionId: result.sessionId, title: text.slice(0, 30) || outgoingAttachments[0]?.name || '附件', createdAt: Date.now(), updatedAt: Date.now() };
           store.migrateRuntime(DRAFT_SESSION_ID, result.sessionId);
           store.setSession(created);
@@ -332,5 +332,5 @@ export function useSessionActions(options: SessionActionsOptions): SessionAction
     }]);
   }, [client, fail, menuSession, project, refreshSessions, session, store]);
 
-  return { openSession, startNewSession, send, stop, stopShell, stopAgent, readShellLog, setRemoteSetting, answerAsk, renameSession, setPinned, archiveCurrent };
+  return { openSession, resumeSession, startNewSession, send, stop, stopShell, stopAgent, readShellLog, setRemoteSetting, answerAsk, renameSession, setPinned, archiveCurrent };
 }

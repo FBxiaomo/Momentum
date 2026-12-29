@@ -594,7 +594,7 @@ export class AgentService {
     message: string,
     resumeSessionId: string | null,
     permissionMode: string | undefined,
-    _mainWindow: BrowserWindow | undefined,
+    origin: BrowserWindow | "mobile" | undefined,
     model?: string | { model: string; provider: string },
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
     thinkingLevel?: string,
@@ -974,7 +974,10 @@ export class AgentService {
 
       // 广播 session_id（前端需要）；projectPath 供前端校验会话归属（旁路 workspace 会话不绑项目空 tab）
       if (chat.sessionId) {
-        broadcast("agent:chat-session", { chatId, sessionId: chat.sessionId, tabId, projectPath: chat.projectPath });
+        broadcast("agent:chat-session", {
+          chatId, sessionId: chat.sessionId, tabId, projectPath: chat.projectPath,
+          ...(origin === "mobile" ? { source: "mobile" } : {}),
+        });
       }
 
       // 设置思考级别（在 prompt 前同步设置，避免竞态）

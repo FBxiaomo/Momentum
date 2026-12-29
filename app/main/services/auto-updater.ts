@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -78,12 +78,12 @@ export function downloadSources(url: string, source: UpdatePreferences["source"]
 
 export async function downloadAsset(
   fetch: UpdateFetch, url: string, size: number, checksum: string, progress: (value: UpdateProgress) => void,
-  file: fs.promises.FileHandle,
+  file: fs.promises.FileHandle, signal?: AbortSignal,
 ): Promise<void> {
   const stall = new AbortController();
   const timeout = setTimeout(() => stall.abort(), 15_000);
   const response = await fetch(url, {
-    signal: AbortSignal.any([stall.signal, AbortSignal.timeout(30 * 60_000)]),
+    signal: AbortSignal.any(signal ? [stall.signal, signal] : [stall.signal, AbortSignal.timeout(30 * 60_000)]),
     redirect: "follow",
     credentials: "omit",
   }).catch(() => { throw new TransportError(); }).finally(() => clearTimeout(timeout));
@@ -131,7 +131,7 @@ async function markInternetDownload(file: string, url: string): Promise<void> {
 
 async function saveReleaseDownload(
   fetch: UpdateFetch, release: GitHubRelease, asset: NonNullable<ReturnType<typeof selectDownload>>,
-  url: string, progress: (value: UpdateProgress) => void, directory: string,
+  url: string, progress: (value: UpdateProgress) => void, directory: string, signal?: AbortSignal,
 ): Promise<string> {
   await fs.promises.mkdir(directory, { recursive: true });
   const file = path.join(directory, asset.name.replace(/^Momentum(?:-Lite)?/, prefix => `${prefix}-${release.version}`));
@@ -147,7 +147,7 @@ async function saveReleaseDownload(
   const handle = await fs.promises.open(temporary, "wx", 0o600);
   try {
     try {
-      await downloadAsset(fetch, url, asset.size, asset.sha256, progress, handle);
+      await downloadAsset(fetch, url, asset.size, asset.sha256, progress, handle, signal);
     } finally {
       await handle.close();
     }
@@ -186,6 +186,25 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
   let remainingAssetRequests = 0;
   let downloadedFile: string | undefined;
 
+  const launchInstaller = async (file: string): Promise<boolean> => {
+    if (!mockOrigin && path.extname(file).toLowerCase() === ".exe") {
+      // NSIS assisted installer exits the running app and applies the update.
+      const child = spawn(file, [], { detached: true, stdio: "ignore" });
+      await new Promise<void>((resolve, reject) => {
+        child.once("spawn", resolve);
+        child.once("error", reject);
+      });
+      child.unref();
+      return true;
+    }
+    if (process.platform === "darwin" && path.extname(file).toLowerCase() === ".dmg") {
+      const error = await shell.openPath(file);
+      if (!error) return true;
+    }
+    if (!mockOrigin) shell.showItemInFolder(file);
+    return true;
+  };
+
   updateSession.webRequest.onBeforeRequest((request, callback) => {
     const isAsset = allowedAsset === request.url
       || (!mockOrigin && !!allowedAsset && isReleaseAssetCdn(request.url));
@@ -214,7 +233,7 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
     },
     skipped: version => loadSkippedVersions(skipFile(!!mockOrigin)).has(version),
     rememberSkip: version => saveSkippedVersion(skipFile(!!mockOrigin), version),
-    download: async (release, progress) => {
+    download: async (release, progress, signal) => {
       downloadedFile = undefined;
       const asset = selectDownload(release, mockOrigin ? "win32" : process.platform, mockOrigin ? "x64" : process.arch, {
         portable: !mockOrigin && (!!process.env.PORTABLE_EXECUTABLE_FILE
@@ -228,16 +247,18 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
       const directory = mockOrigin ? path.join(app.getPath("userData"), "update-mock-downloads") : app.getPath("downloads");
       const sources = downloadSources(url, mockOrigin ? "github" : preferences.source);
       for (const target of sources) {
+        if (signal.aborted) throw new Error("Update download cancelled");
         allowedAsset = target;
         remainingAssetRequests = 12;
         const source = target === url ? "github" : "proxy";
         record(source === "github" ? "download.github" : "download.proxy");
         progress({ source, percent: 0, bytesPerSecond: 0 });
         try {
-          downloadedFile = await saveReleaseDownload(fetch, release, asset, target, p => progress({ ...p, source }), directory);
+          downloadedFile = await saveReleaseDownload(fetch, release, asset, target, p => progress({ ...p, source }), directory, signal);
           record("download.verified");
           return;
         } catch (error) {
+          if (signal.aborted) throw error;
           record(error instanceof TransportError ? "transport.failed" : "download.failed");
           if (!(error instanceof TransportError) || target === sources.at(-1)) throw error;
         } finally {
@@ -245,10 +266,13 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
         }
       }
     },
-    showFile: () => {
+    install: async () => {
       if (!downloadedFile || !fs.existsSync(downloadedFile)) return false;
-      if (!mockOrigin) shell.showItemInFolder(downloadedFile);
-      return true;
+      try {
+        return await launchInstaller(downloadedFile);
+      } catch {
+        return false;
+      }
     },
     changed: () => {
       for (const [id, { window }] of windows) {

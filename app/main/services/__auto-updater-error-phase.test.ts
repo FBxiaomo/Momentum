@@ -26,7 +26,7 @@ function fixture(overrides: Partial<ConstructorParameters<typeof UpdateControlle
     skipped: vi.fn(() => false),
     rememberSkip: vi.fn(),
     download: vi.fn(async () => {}),
-    showFile: vi.fn(() => true),
+    install: vi.fn(async () => true),
     changed: vi.fn(),
   };
   return { state: new UpdateController({ ...options, ...overrides }), ...options };
@@ -127,29 +127,53 @@ describe("Update prompting and consent", () => {
     }
   });
 
-  it("coalesces checks, downloads automatically and reveals the file only to the owning window", async () => {
-    const { state, lookup, download, showFile } = fixture();
+  it("coalesces checks, downloads automatically and installs the update only for the owning window", async () => {
+    const { state, lookup, download, install } = fixture();
     await Promise.all([state.check(), state.check(12)]);
     expect(lookup).toHaveBeenCalledOnce();
     expect(download).toHaveBeenCalledOnce();
     expect(state.snapshot(11).visible).toBe(false);
     expect(state.snapshot(12).offer?.status).toBe("downloaded");
-    expect(await state.act(11, "2.0.0", "show-file")).toBe(false);
-    expect(await state.act(12, "3.0.0", "show-file")).toBe(false);
-    expect(await state.act(12, "2.0.0", "show-file")).toBe(true);
-    expect(showFile).toHaveBeenCalledOnce();
+    expect(await state.act(11, "2.0.0", "install")).toBe(false);
+    expect(await state.act(12, "3.0.0", "install")).toBe(false);
+    expect(await state.act(12, "2.0.0", "install")).toBe(true);
+    expect(install).toHaveBeenCalledOnce();
+    expect(state.snapshot(12).visible).toBe(false);
   });
 
-  it("retries a failed download inside the app using fresh release metadata", async () => {
+  it("aborts an in-flight download on cancel, returns to available and can download again", async () => {
+    const signals: AbortSignal[] = [];
+    const download = vi.fn((_release: unknown, _onProgress: unknown, signal: AbortSignal) => {
+      signals.push(signal);
+      return new Promise<void>((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason ?? new Error("aborted")), { once: true });
+        void resolve;
+      });
+    });
+    const { state } = fixture({ download });
+    const checking = state.check();
+    await vi.waitFor(() => expect(state.snapshot(11).offer?.status).toBe("downloading"));
+    expect(await state.act(11, "2.0.0", "cancel")).toBe(true);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(state.snapshot(11).offer).toMatchObject({ status: "available", progress: undefined });
+
+    download.mockImplementationOnce(async () => {});
+    expect(await state.act(11, "2.0.0", "download")).toBe(true);
+    await vi.waitFor(() => expect(state.snapshot(11).offer?.status).toBe("downloaded"));
+    void checking;
+  });
+
+  it("retries a failed download inside the app", async () => {
     const download = vi.fn<() => Promise<void>>()
       .mockRejectedValueOnce(new Error("socket hang up"))
       .mockResolvedValueOnce(undefined);
     const { state, lookup } = fixture({ download });
     await state.check();
-    expect(state.snapshot(11).offer?.status).toBe("error");
+    await vi.waitFor(() => expect(state.snapshot(11).offer?.status).toBe("error"));
     expect(await state.act(11, "2.0.0", "download")).toBe(true);
-    expect(state.snapshot(11).offer?.status).toBe("downloaded");
-    expect(lookup).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(state.snapshot(11).offer?.status).toBe("downloaded"));
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledTimes(2);
   });
 
   it("matches the operating system and package type and requires a GitHub SHA-256 digest", () => {

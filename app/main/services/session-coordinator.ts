@@ -11,7 +11,7 @@ import type { RemoteOpenProject, RemoteProject, RemoteThinkingInfo } from "../..
 
 export class RemoteAccessError extends Error {
   constructor(
-    public readonly code: "PROJECT_NOT_OPEN" | "PROJECT_NOT_FOUND" | "SESSION_NOT_FOUND",
+    public readonly code: "PROJECT_NOT_FOUND" | "SESSION_NOT_FOUND",
     message: string,
   ) {
     super(message);
@@ -61,14 +61,8 @@ export class SessionCoordinator {
   }
 
   async listProjectSessions(projectId: string, summaryOnly = false) {
+    const project = this.requireProject(projectId);
     if (summaryOnly) {
-      // A folder expansion is a read-only preview of a project already visible to this paired
-      // device via project.list. It must not open a desktop window or accept arbitrary paths/IDs.
-      if (!this.listProjects().some((project) => project.id === projectId)) {
-        throw new RemoteAccessError("PROJECT_NOT_FOUND", "项目不可见或路径不可用");
-      }
-      const project = this.projectService.get(projectId);
-      if (!project?.exists) throw new RemoteAccessError("PROJECT_NOT_FOUND", "项目不存在或路径不可用");
       const rows = await listSessions(project.path, { includePreview: false });
       // Mobile drawer/home need only metadata and live status. Exclude archive rows at source and
       // never send preview bodies. Old desktops can still send archivedAt; Android filters too.
@@ -78,8 +72,6 @@ export class SessionCoordinator {
         awaitingInput: waiting.has(sessionId),
       }));
     }
-    // The full Web list/archives and all snapshots/mutations retain the open-project boundary.
-    const project = this.getOpenProject(projectId);
     const sessions = await listSessions(project.path, { includePreview: true });
     return sessions.map((session) => ({
       ...session, status: this.agentService.getChatStatus(session.sessionId),
@@ -87,14 +79,8 @@ export class SessionCoordinator {
   }
 
   async getSessionSnapshot(projectId: string, sessionId: string): Promise<RemoteSessionSnapshot> {
-    const project = this.getOpenProject(projectId);
-    const session = await getSessionInfo(sessionId, project.path);
-    if (!session) {
-      throw new RemoteAccessError("SESSION_NOT_FOUND", "会话不存在或不属于当前项目");
-    }
-    const [messages] = await Promise.all([
-      getSessionMessages(sessionId, project.path),
-    ]);
+    const { project, session } = await this.requireSession(projectId, sessionId);
+    const messages = await getSessionMessages(sessionId, project.path);
     return {
       session,
       // 手机快照与流式 message_end 使用同一套字段；桌面历史读取仍保留 Pi 原生形状。
@@ -134,19 +120,16 @@ export class SessionCoordinator {
     };
   }
 
-  getOpenProject(projectId: string) {
-    if (!listOpenProjectIds().includes(projectId)) {
-      throw new RemoteAccessError("PROJECT_NOT_OPEN", "项目当前未在 Momentum 中打开");
-    }
-    const project = this.projectService.get(projectId);
-    if (!project?.exists) {
-      throw new RemoteAccessError("PROJECT_NOT_FOUND", "项目不存在或路径不可用");
-    }
+  requireProject(projectId: string) {
+    // Paired clients may use the same user projects they could previously open.
+    // Resolve the ID on every operation, never accept a mobile-supplied path.
+    const project = this.projectService.getListed(projectId);
+    if (!project) throw new RemoteAccessError("PROJECT_NOT_FOUND", "项目已移除或目录暂不可用");
     return project;
   }
 
   async requireSession(projectId: string, sessionId: string) {
-    const project = this.getOpenProject(projectId);
+    const project = this.requireProject(projectId);
     const session = await getSessionInfo(sessionId, project.path);
     if (!session) throw new RemoteAccessError("SESSION_NOT_FOUND", "会话不存在或不属于当前项目");
     return { project, session };

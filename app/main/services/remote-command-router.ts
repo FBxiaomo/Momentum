@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { BrowserWindow } from "electron";
 import { z } from "zod";
 import { isSessionSummaryRequest, type RemoteCommandEnvelope } from "../../shared/remote-protocol";
 import { normalizeExtraModels } from "../../shared/platform-presets";
@@ -85,9 +84,6 @@ export class RemoteCommandRouter {
     private readonly coordinator: SessionCoordinator,
     private readonly agentService: AgentService,
     private readonly store: Store,
-    private readonly mainWindow: BrowserWindow,
-    /** 手机端打开未打开的项目时，由主进程注入「打开桌面端项目窗口并等登记完成」。 */
-    private readonly openProject?: (projectId: string) => Promise<void>,
   ) {}
 
   async handle(deviceId: string, command: RemoteCommandEnvelope): Promise<unknown> {
@@ -104,7 +100,7 @@ export class RemoteCommandRouter {
     }
     if (name === "session.view") {
       const { viewerId } = z.object({ viewerId: z.string().min(1).max(80).regex(/^[a-zA-Z0-9-]+$/) }).parse(command.payload.data);
-      if (command.sessionId) this.coordinator.getOpenProject(requireProjectId(command));
+      if (command.sessionId) await this.coordinator.requireSession(requireProjectId(command), command.sessionId);
       setMobileView(deviceId, viewerId, command.sessionId ?? null, command.connectionId, command.sequence);
       return { ok: true };
     }
@@ -112,8 +108,8 @@ export class RemoteCommandRouter {
     if (name === "project.list") return this.coordinator.listProjects();
     if (name === "project.open") {
       const projectId = requireProjectId(command);
-      if (!this.openProject) throw Object.assign(new Error("此端不支持打开项目窗口"), { code: "UNSUPPORTED_COMMAND" });
-      await this.openProject(projectId);
+      // Older apps send this before browsing. Acknowledge access without touching desktop UI.
+      this.coordinator.requireProject(projectId);
       return { ok: true, projectId };
     }
     if (name === "session.list") {
@@ -125,7 +121,7 @@ export class RemoteCommandRouter {
       return this.coordinator.getSessionSnapshot(requireProjectId(command), requireSessionId(command));
     }
     if (name === "session.create") {
-      this.coordinator.getOpenProject(requireProjectId(command));
+      this.coordinator.requireProject(requireProjectId(command));
       const settings = this.store.getSettings();
       return {
         draftId: `draft-${randomUUID()}`,
@@ -156,8 +152,9 @@ export class RemoteCommandRouter {
     const projectId = requireProjectId(command);
     const data = dataObject(command);
     const text = textSchema.parse(data.text);
-    const project = this.coordinator.getOpenProject(projectId);
-    if (command.sessionId) await this.coordinator.requireSession(projectId, command.sessionId);
+    const project = command.sessionId
+      ? (await this.coordinator.requireSession(projectId, command.sessionId)).project
+      : this.coordinator.requireProject(projectId);
     const attached = saveRemoteAttachments(data.attachments);
     if (!text && attached.markers.length === 0) throw Object.assign(new Error("消息或附件不能为空"), { code: "INVALID_COMMAND" });
     const agentText = [...attached.markers, ...(text ? [text] : [])].join("\n");
@@ -179,7 +176,7 @@ export class RemoteCommandRouter {
       agentText,
       command.sessionId ?? null,
       permission,
-      this.mainWindow,
+      "mobile",
       model,
       attached.images.length ? attached.images : undefined,
       typeof data.thinkingLevel === "string" ? data.thinkingLevel : undefined,
@@ -338,7 +335,7 @@ export class RemoteCommandRouter {
     return { ok: true };
   }
 
-  /** 破坏性命令的前置校验：项目打开 + 该会话确实属于该项目，返回会话 ID（归属比对基准）。
+  /** 破坏性命令的前置校验：项目可访问 + 该会话确实属于该项目，返回会话 ID（归属比对基准）。
    *  用 getOwnedSessionIds 而不是直接 `===`：停子会话里的后台命令/委派也应被允许
    *  （与停命令工具、权限收紧「谁拥有谁」同一口径），同时子会话控制不了父会话。 */
   private async requireOwnedSession(command: RemoteCommandEnvelope): Promise<string> {
@@ -395,7 +392,7 @@ export class RemoteCommandRouter {
     return {
       // 手机端模型选择只暴露当前生效供应商的配置，
       // 不让远程端切到未选中的供应商或看到无关模型。
-      features: { sessionView: true, projectBrowse: true },
+      features: { sessionView: true, projectBrowse: true, backgroundProjects: true },
       currentProvider: currentProvider ?? null,
       providers: config && currentProvider ? [{
         id: currentProvider,

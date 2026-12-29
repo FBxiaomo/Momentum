@@ -163,7 +163,9 @@ export function ProjectPage(): JSX.Element {
 
   // 监听新会话的 sessionId → 更新 Tab，使历史列表点击能复用而非重复打开
   useEffect(() => {
-    return window.electronAPI.agent.onChatSession(({ sessionId, tabId, projectPath: eventPath }) => {
+    return window.electronAPI.agent.onChatSession(({ sessionId, tabId, projectPath: eventPath, source }) => {
+      // Mobile sends can update an existing chat, but never claim a desktop draft tab.
+      if (source === "mobile") return;
       const ts = useTabStore.getState();
       // 无 tabId 的会话创建（旁路 workspace 翻译/推荐等）不能 fallback 绑到本项目的空 tab：
       // 仅事件归属本项目才允许——归属未知（eventPath 缺失）或本项目路径未就绪（空）时保守不绑

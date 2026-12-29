@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { uiText } from "../../lib/i18n";
 
 // 二维码渲染与业务无关，图直接给个占位
-vi.mock("qrcode", () => ({ default: { toDataURL: async () => "data:image/png;base64,AAAA" } }));
+vi.mock("qrcode", () => ({ default: { toDataURL: async (uri: string) =>
+  uri.includes("&cert=") ? "data:image/png;base64,BBBB" : "data:image/png;base64,AAAA" } }));
 
 import { MobileTerminalSection } from "./MobileTerminalSection";
 
@@ -121,6 +122,24 @@ it("点击手机 App 的查看二维码展示 App 码，不影响浏览器通道
   expect(container.querySelector("details")?.textContent).toContain("192.168.1.8:47778");
   expect(container.querySelector("details")?.textContent).toContain("ABCDEF");
   expect(webEnabled).toBe(false);
+});
+
+it("公网默认显示 340px 指纹码，切换兼容码复用原配对请求", async () => {
+  const base = "momentum://pair?h=192.0.2.1&p=443&c=ABCDEF&r=route";
+  const createOffer = vi.fn(async () => ({
+    uri: base + "&pin=compact", legacyUri: base + "&cert=full", expiresAt: Date.now() + 90_000,
+  }));
+  Object.assign(window.electronAPI.mobileTerminal, { createOffer });
+  await act(async () => buttonByText(card("phone"), uiText("ui.MobileTerminalSection.showQr")).click());
+  await flush();
+  const qr = () => container.querySelector("img")!;
+  expect(qr().classList.contains("w-[340px]")).toBe(true);
+  expect(qr().src).toContain("AAAA");
+  await act(async () => buttonByText(container, uiText("ui.MobileWebTab.legacyQr")).click());
+  expect(qr().src).toContain("BBBB");
+  await act(async () => buttonByText(container, uiText("ui.MobileWebTab.compactQr")).click());
+  expect(qr().src).toContain("AAAA");
+  expect(createOffer).toHaveBeenCalledTimes(1);
 });
 
 it("高级设置里的开关仍与二维码联动：打开即展示，关掉正在看的退回另一条", async () => {

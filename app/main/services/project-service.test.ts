@@ -60,6 +60,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("remote access uses the visible project list and rechecks the directory", () => {
+  store.saveSettings({ ...store.getSettings(), defaultProjectDir: tmpDir });
+  const hidden = rec("workspace");
+  const visible = rec("visible");
+  fs.mkdirSync(path.join(tmpDir, "workspace"));
+  fs.mkdirSync(path.join(tmpDir, "visible"));
+  store.saveProjects([hidden, visible] as never);
+  expect(svc.getListed("workspace")).toBeUndefined();
+  expect(svc.getListed("unknown")).toBeUndefined();
+  expect(svc.getListed("visible")?.path).toBe(visible.path);
+  fs.rmdirSync(path.join(tmpDir, "visible"));
+  expect(svc.getListed("visible")).toBeUndefined();
+});
+
 describe("ProjectService.list — 最近打开排序", () => {
   it("按 lastOpenedAt 降序返回（最近的在前），与 json 中的存储顺序无关", () => {
     store.saveProjects([
