@@ -14,7 +14,34 @@ import { lockConfigDirectory } from "./native-config-storage";
 import { Store } from "./store";
 
 const dirs: string[] = [];
-afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.mocked(lockConfigDirectory).mockClear(); vi.restoreAllMocks(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+
+it("下一句预测默认关闭，并在重新打开设置后保留开关状态", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-prediction-")); dirs.push(dir);
+  const store = new Store(dir);
+  expect(store.getSettings().composerPredictions).toBe(false);
+  for (const enabled of [true, false]) {
+    store.saveSettings({ ...store.getSettings(), composerPredictions: enabled });
+    expect(new Store(dir).getSettings().composerPredictions).toBe(enabled);
+  }
+});
+
+it("预测模型独立持久化，关闭开关不重置选择，切回跟随后不复活旧配置", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-prediction-model-")); dirs.push(dir);
+  const store = new Store(dir);
+  expect(store.getSettings().composerPredictionModel).toEqual({ mode: "session" });
+  const target = { provider: "example", model: "small" };
+  store.saveSettings({ ...store.getSettings(), composerPredictionModel: { mode: "fixed", target }, composerPredictions: true });
+  store.saveSettings({ ...store.getSettings(), composerPredictions: false });
+  expect(new Store(dir).getSettings().composerPredictionModel).toEqual({ mode: "fixed", target });
+  store.saveSettings({ ...store.getSettings(), composerPredictionModel: { mode: "session" } });
+  expect(new Store(dir).getSettings().composerPredictionModel).toEqual({ mode: "session" });
+  const file = path.join(dir, "em-settings.json");
+  const disk = JSON.parse(fs.readFileSync(file, "utf8"));
+  disk.chat.composerPredictionModel = { mode: "fixed", target: { model: "small" } };
+  fs.writeFileSync(file, JSON.stringify(disk));
+  expect(new Store(dir).getSettings().composerPredictionModel).toEqual({ mode: "fixed" });
+});
 
 describe("Store 构造的按需加锁", () => {
   it("文件齐全时不加目录锁，只在缺失时才加锁", () => {

@@ -499,6 +499,38 @@ it("isolates model cooldowns while keeping the account queue shared", async () =
   expect(admitted).toBe(true);
 });
 
+it.each([1, 2, 3])("同一服务商每分钟 %i 次时给下一条聊天保留一次，跨模型也生效", async rpm => {
+  const runtime = scheduler({ concurrency: 1, rpm, smart: false });
+  const predict = vi.fn(ok);
+  const prediction = () => requestScope.run({ priority: 3, reserveForegroundRpm: true, singleAttempt: true },
+    () => runtime.stream({ ...model, id: "small" }, {}, predict).result());
+  for (let n = 0; n < rpm - 1; n++) expect((await prediction()).stopReason).toBe("stop");
+  expect((await prediction()).stopReason).toBe("aborted");
+  expect(predict).toHaveBeenCalledTimes(rpm - 1);
+  expect((await requestScope.run(chatScope(), () => runtime.stream(model, chatOptions, ok).result())).stopReason).toBe("stop");
+  await advance(60_001);
+  expect((await prediction()).stopReason).toBe(rpm > 1 ? "stop" : "aborted");
+});
+
+it("单并发下，预测中止后立即释放服务商额度给主对话", async () => {
+  const runtime = scheduler({ concurrency: 1, smart: false });
+  const controller = new AbortController();
+  const stalled = vi.fn(() => ai.createAssistantMessageEventStream());
+  const prediction = requestScope.run({ priority: 3, reserveForegroundRpm: true, signal: controller.signal },
+    () => runtime.stream(model, {}, stalled).result());
+  await advance(0);
+  expect(stalled).toHaveBeenCalledOnce();
+  const start = vi.fn(ok);
+  const prompt = requestScope.run(chatScope(), () => runtime.stream(model, chatOptions, start).result());
+  await advance(0);
+  expect(start).not.toHaveBeenCalled();
+  controller.abort();
+  await advance(0);
+  expect(start).toHaveBeenCalledOnce();
+  expect((await prediction).stopReason).toBe("aborted");
+  expect((await prompt).stopReason).toBe("stop");
+});
+
 it("reserves one slot for a foreground request when background work is active", async () => {
   const queue = new ProviderQueue(), policy = requestPolicy({ smart: false, concurrency: 3 });
   const enter = (priority: number) => queue.enter(policy, priority, clock() + 30000, new AbortController().signal, () => {});

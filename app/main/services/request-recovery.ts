@@ -10,7 +10,7 @@ import { classifyApiError } from "../../shared/api-errors";
 import { EMPTY_REPLY_MESSAGE, hasVisibleText, isEmptyReply } from "../../shared/empty-reply";
 import { chatReplyContext, recoveryEffort } from "./chat-reply";
 import { requestPolicy, type RecoveryReason, type RequestPolicy } from "../../shared/request-policy";
-import { pause, ProviderQueue, requestScope, retryAfter, type FailureScope, type Outcome, type RecoveryUpdate } from "./request-scheduler";
+import { ForegroundRpmReserved, pause, ProviderQueue, requestScope, retryAfter, type FailureScope, type Outcome, type RecoveryUpdate } from "./request-scheduler";
 import { activeToolMetrics, elapsed, modelError, writeMetric } from "./performance-metrics";
 import { fetchTrace, type FetchTrace } from "./system-proxy";
 import { ModelTransport, type BodyTrace } from "./model-transport";
@@ -550,7 +550,7 @@ export class RequestRecovery {
           }
         }
       } catch (error) {
-        if (signal.aborted) return failure(model, "Aborted", true);
+        if (signal.aborted || error instanceof ForegroundRpmReserved) return failure(model, "Aborted", true);
         if (error instanceof Error && error.message.startsWith("本地排队")) return failure(model, error.message);
         return last ?? failure(model, error instanceof Error ? error.message : String(error));
       } finally { finish(false); }

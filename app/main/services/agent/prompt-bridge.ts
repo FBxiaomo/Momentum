@@ -1,4 +1,5 @@
 import { continuation, type ContinuationPayload } from "../../../shared/continuation";
+import { cancelBackgroundPrediction } from "../composer-prediction";
 import { requestScope } from "../request-scheduler";
 import { createTurnMetrics, modelError, writeMetric } from "../performance-metrics";
 import { randomUUID } from "node:crypto";
@@ -63,6 +64,8 @@ export class PromptBridgeController {
       latest = { id: metrics.requestId, snapshot };
       if (chat?.session === session) chat.lastModelRequest = snapshot;
     };
+    if (chat) chat.prediction = undefined;
+    if (!systemPayload || systemPayload.customType === continuation.customType) cancelBackgroundPrediction();
     this.host.activePromptSessions.add(sessionId);
     // 新一轮开始：只清「连续审查拒绝」计数，跨轮窗口统计保留（与 Codex 的口径一致）。
     resetReviewStreak(sessionId);
@@ -264,7 +267,17 @@ export class PromptBridgeController {
       const pr = pendingResult as PiChatEvent | null;
       if (pr) {
         const completed = withTurn(pr);
-        const sent = broadcastEvent("agent:stream", completed);
+        // 预测只随桌面实时帧发出，手机事件与历史重放不需要预测标识。
+        let desktop = completed;
+        if (chat && !systemPayload && pr.outcome === "completed" && !promptAbortSignal?.aborted && session.model) {
+          const leaf = session.sessionManager.getLeafId?.();
+          const id = metrics.turnId;
+          if (leaf && id) {
+            chat.prediction = { id, expires: Date.now() + 5000, leaf, model: session.model.id, provider: session.model.provider };
+            desktop = { ...completed, details: { ...completed.details, predictionId: id } };
+          }
+        }
+        const sent = broadcastEvent("agent:stream", completed, desktop);
         this.host.bufferEvent(sessionId, completed, sent.sequence);
         broadcast("agent:exit", { runId: chatId, sessionId, code: 0 });
 

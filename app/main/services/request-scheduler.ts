@@ -25,6 +25,8 @@ export const requestScope = new AsyncLocalStorage<{
   singleAttempt?: boolean;
   // 调用方可进一步收紧供应商的重试次数，不能扩大供应商的限制。
   retryLimit?: number;
+  // 与会话共用服务商的可选请求，不能消耗该服务商本分钟的最后一次本地请求额度。
+  reserveForegroundRpm?: boolean;
   beforeDispatch?: () => void;
   update?: (event: RecoveryUpdate) => void;
 }>();
@@ -50,6 +52,8 @@ export function pause(ms: number, signal: AbortSignal) {
     signal.addEventListener("abort", cancel, { once: true });
   });
 }
+
+export class ForegroundRpmReserved extends Error {}
 
 interface Ticket { priority: number; since: number; modelKey: string }
 export type Outcome = "ok" | "throttle" | "transient" | "neutral";
@@ -156,6 +160,7 @@ export class ProviderQueue {
   async enter(policy: RequestPolicy, priority: number, deadline: number, signal: AbortSignal,
     waiting: (ms: number, reason: AdmissionWaitReason) => void, modelKey = ""): Promise<() => void> {
     const ticket = { since: Date.now(), priority, modelKey };
+    const reserveLast = policy.rpm > 0 && requestScope.getStore()?.reserveForegroundRpm;
     let yieldedForFairness = false;
     this.waiting.add(ticket);
     try {
@@ -165,6 +170,8 @@ export class ProviderQueue {
         const now = Date.now();
         const state = this.state(modelKey);
         const ready = this.readyAt(policy, now, state);
+        // readyAt 已清理滚动窗口。每次唤醒都重验，避免等待期间其他请求先占用额度。
+        if (reserveLast && this.starts.length >= policy.rpm - 1) throw new ForegroundRpmReserved();
         if (ready > deadline || now > deadline) throw new Error("本地排队超时，尚未发送请求");
         const probing = policy.smart && state.failures >= 4;
         const capacity = this.limit(policy, state);

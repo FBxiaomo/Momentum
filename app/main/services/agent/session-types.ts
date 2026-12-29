@@ -18,6 +18,7 @@ export interface ActiveChat {
   executionPath?: string;
   /** 最近一次创建、流事件或回合收尾的时间，随会话实例释放。 */
   lastActiveAt?: number;
+  prediction?: { id: string; expires: number; leaf: string; model: string; provider: string };
   waitingForUser?: boolean;
   chatId: string;
   /** 对外 sessionId（Pi 真实 ID；前端迁移/权限/统计都用它） */

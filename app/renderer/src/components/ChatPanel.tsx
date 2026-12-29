@@ -427,6 +427,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     return m;
   }, [sessionErrors]);
 
+  const [prediction, setPrediction] = useState<{ sid: string; id: string }>();
   const [_currentRunId, setCurrentRunId] = useState<string | null>(null);
   const currentChatRef = useRef<string | null>(null);
   // sendMessage IPC 尚未返回 chatId 时，停止动作先记在这次发送上；拿到 id 后立即补发 abort。
@@ -2039,6 +2040,12 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       } else if (["waiting_user", "message_start", "message", "tool_progress", "tool_done", "retry_state"].includes(event.type)) statusRevisionRef.current++;
       if (event.type === "waiting_user" || event.type === "turn_end") applyPiRunStatus(sidRef.current, event, stoppedRef.current);
       if (event.type === "turn_end" && event.outcome) settleTurn(event.outcome, event.timestamp);
+      if (event.type === "turn_start" || event.type === "turn_end" || event.type === "error") {
+        const id = event.details?.predictionId;
+        setPrediction(event.type === "turn_end" && event.outcome === "completed" && typeof id === "string"
+          && activeRef.current && !stoppedRef.current && useSettingsStore.getState().composerPredictions
+          ? { sid: sidRef.current, id } : undefined);
+      }
       // 打断后:只丢弃被打断回合的残留帧;通知(新注入)正常渲染,新回合(turn_start)开始 → 恢复渲染。
       // (原实现 return 丢弃一切——打断通知/总结回合全被吞,磁盘有而 UI 无)
       // 但打断后 1.5s 内到的 turn_start 是**被打断回合自己的残留**(SDK 在回合内每个工具批次/续跑
@@ -3140,6 +3147,12 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     || s.shellTasks.some(t => t.sessionId === sid));
   const hasUnfinishedInput = !!(editingMsg || pendingAsk || attaches.length || uploading || hasDraft
     || pendingQueue.length || imageRecovery || squadReference.selected || replyQuote || sentAttachment);
+  const predictionsEnabled = useSettingsStore(s => s.composerPredictions);
+  const predictionAllowed = predictionsEnabled && active && !isMlinChat && !hasUnfinishedInput
+    && !sessionLoading && !historyFailed && !preparingWorkspace && phase !== "interrupted";
+  useLayoutEffect(() => {
+    if (prediction && (!predictionAllowed || prediction.sid !== sid)) setPrediction(undefined);
+  }, [prediction, predictionAllowed, sid]);
   const hasPreview = useCallback(() => !!contentRef.current?.querySelector("iframe, webview, video, audio"), []);
   useLayoutEffect(() => {
     if (!tabId || !onIdleEvict) return;
@@ -3520,6 +3533,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       <TodoStrip key={sid} sessionId={sid} running={busy} />
       {active && !isMlinChat && projectId && <ProjectWorktreeAction root={projectPath} projectId={projectId} sessionId={sid.startsWith("__new_")?undefined:sid} choice={workspaceChoice} busy={busy||preparingWorkspace} onManage={onManageWorkspaces} onChoose={choice=>{if(!workspacePreparing.current){preparedWorkspace.current=undefined;workspaceRequest.current=undefined;setWorkspaceDraft({scope:workspaceDraftScope,choice})}}} />}
       <ChatInput
+        predictionId={predictionAllowed && prediction?.sid === sid && !busy ? prediction.id : undefined}
         active={active}
         waiting={!!pendingAsk}
         showUserTodo={!isMlinChat}

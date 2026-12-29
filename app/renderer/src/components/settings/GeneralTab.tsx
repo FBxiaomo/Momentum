@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useSettingsStore } from "../../stores/settings-store";
 import { EnvPanel } from "../env/EnvPanel";
 import { PiImportSection } from "./PiImport";
+import { PredictionSettings } from "./PredictionSettings";
 import { LanguageSelector } from "./LanguageSelector";
 import { confirmDialog } from "../ui/ConfirmDialog";
 
@@ -160,6 +161,7 @@ export function GeneralTab(): JSX.Element {
   return (
     <div>
       <LanguageSelector inSettings />
+      <PredictionSettings />
       <form className="settings-row" onSubmit={event => { event.preventDefault(); void saveDirectory(draft ?? defaultProjectDir); }}>
         <div className="settings-row-copy">
           <label htmlFor={id} className="settings-row-label">{t("settings.defaultProjectDir")}</label>

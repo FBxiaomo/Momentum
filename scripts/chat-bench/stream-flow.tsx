@@ -2,16 +2,31 @@
 // are I/O endpoints: SDK events, persistence and the Electron transport itself.
 import { createRoot } from "react-dom/client";
 import { WorkspaceChatPanel } from "@/components/ChatPanel";
+import { GeneralTab } from "@/components/settings/GeneralTab";
+import { predictionModelKey, type PredictionModel, type PredictionRequest } from "@shared/composer-prediction";
+import { useSettingsStore } from "@/stores/settings-store";
 import { useChatStore } from "@/stores/chat-store";
 import { desktopCodec, type DesktopFrame } from "@shared/desktop-stream";
 import "./bench.css";
+import "@/components/project-dock.css";
+import "@/components/settings/settings-layout.css";
+import "@/context-meter.css";
 
 const sid = "stream-fixture", run = "fixture-run", noop = () => {};
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 let receive: ((e: unknown) => void) | undefined, exit: ((e: unknown) => void) | undefined;
 let aborts: string[] = [];
 let busyReads = 0;
+const predictions: PredictionRequest[] = [];
+const providers = ["A", "B"].map(id => ({
+  id, name: "模拟服务商 " + id, presetId: "custom", model: "small", models: ["small"], createdAt: 0, apiKey: "",
+}));
+let savedModel: PredictionModel = { mode: "session" };
+const savedDrafts: string[] = [];
+const suggestion = "再检查一下这次改动有没有遗漏";
+let predictionSetting = false;
 const agent = new Proxy({
+  nativeAiModels: async () => ({ chat: providers.map(p => ({ provider: p.id, model: "small", name: "快速模型" })), image: [] }),
   busyState: async () => { busyReads++; return { busy: false, running: false, compacting: false, chatId: run, pendingAsks: [] }; },
   getBufferedStream: async () => [], getDelegations: async () => [], readChatQueue: async () => [],
   getThinkingLevels: async () => null, getModelThinkingSupport: async () => null, getModelInfo: async () => null,
@@ -24,7 +39,14 @@ window.electronAPI = {
   platform: "win32", agent, conv: { messages: async () => history }, provider: {},
   project: { hasGit: async () => false, interrupted: async () => [] },
   sessionCache: { read: async () => null, write: async () => {} },
-  composerDrafts: { read: async () => "", save: async () => {} },
+  composerDrafts: { read: async () => "", save: async (_key: string, text: string) => { savedDrafts.push(text); } },
+  settings: { set: async (key: string, value: boolean | PredictionModel) => {
+    if (key === "composerPredictions" && typeof value === "boolean") predictionSetting = value;
+    else if (key === "composerPredictionModel" && typeof value !== "boolean") savedModel = value;
+    else throw Error("Unexpected settings write");
+  } },
+  predictNext: async request => { predictions.push(request); return suggestion; },
+  cancelPrediction: async () => {},
   todos: { list: async () => ({ ok: true, data: [] }), onChanged: () => noop },
 } as typeof window.electronAPI;
 const rows = () => useChatStore.getState().messagesBySession[sid] ?? [];
@@ -37,6 +59,9 @@ async function until(fn: () => unknown, name: string) {
   check(false, name);
 }
 window.runBench = async () => {
+  useSettingsStore.setState({ model: "测试模型", apiProviders: {
+    current: null, configs: Object.fromEntries(providers.map(p => [p.id, p])),
+  } });
   const root = createRoot(document.querySelector("#root")!);
   root.render(<WorkspaceChatPanel sessionId={sid} tabId="wire" projectPath="/fixture" active />);
   await until(() => busyReads > 0 && receive && exit && rows().length, "panel did not subscribe and load");
@@ -88,7 +113,78 @@ window.runBench = async () => {
   check(rows().some(r => r.turnOutcome === "cancelled") && rows().some(r => r.turnOutcome === "completed"), "terminal outcomes lost");
   check(hasText(visible) && entries().filter(e => e.kind === "tool_result" && e.toolUseId === "T").length === 1, "previous turn lost or duplicated");
   check(deltas > 30, "fixture did not exercise delta transport");
+  // 通过真实「通用」开关和桌面流事件覆盖下一句预测，不直接向 ChatInput 注入候选。
+  const settings = document.createElement("div");
+  document.body.append(settings);
+  const settingsRoot = createRoot(settings);
+  settingsRoot.render(<GeneralTab />);
+  const toggle = () => settings.querySelector<HTMLButtonElement>('button[role="switch"]');
+  await until(toggle, "missing prediction setting");
+  check(toggle()!.getAttribute("aria-checked") === "false", "unexpected default for predictions");
+  const nextTurn = (id: string, outcome = "completed") => {
+    const timestamp = Date.now();
+    send("user_message", { text: "继续检查", timestamp, details: { messageId: "user-" + id } });
+    send("turn_start"); send("message_start", { timestamp: timestamp + 1 });
+    assistant(timestamp + 1, [{ type: "text", text: "检查完成 " + id }], false);
+    send("turn_end", { outcome, timestamp: timestamp + 2, details: { predictionId: id } });
+    exit!({ runId: run, sessionId: sid });
+  };
+  const input = document.querySelector<HTMLTextAreaElement>("textarea.chat-input")!;
+  const hint = () => document.querySelector<HTMLElement>(".chat-prediction");
+  const press = (key: string) => input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key }));
+  nextTurn("disabled");
+  await delay(400);
+  check(!hint() && !predictions.length, "prediction ran while disabled");
+  toggle()!.click();
+  await until(() => predictionSetting && useSettingsStore.getState().composerPredictions, "general toggle did not persist");
+  nextTurn("failed", "failed");
+  await delay(400);
+  check(!hint() && !predictions.length, "failed turn requested a prediction");
+  const choose = async (label: string, option: string) => {
+    const field = () => Array.from(settings.querySelectorAll("label")).find(item => item.textContent === label)?.control as HTMLButtonElement | null;
+    await until(() => field() && !field()!.disabled, "Missing picker " + label);
+    field()!.click();
+    const row = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(item => item.textContent?.includes(option));
+    await until(row, "Missing choice " + option);
+    row()!.click();
+  };
+  await choose("预测模型", "指定模型");
+  await until(() => savedModel.mode === "fixed", "fixed mode was not saved");
+  nextTurn("unconfigured");
+  await delay(400);
+  check(!predictions.length && !hint(), "fixed mode implicitly fell back to chat");
+  await choose("服务商与模型", "模拟服务商 B");
+  await until(() => savedModel.mode === "fixed" && savedModel.target?.provider === "B", "provider selection was lost");
+  check(useSettingsStore.getState().model === "测试模型", "selecting a predictor changed the chat model");
+  const height = input.offsetHeight;
+  nextTurn("first");
+  await until(hint, "completed reply did not show a prediction");
+  const button = hint()!.querySelector("button")!;
+  const rect = button.getBoundingClientRect();
+  check(rect.width > 0 && rect.height > 0 && document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button,
+    "Tab keycap is not interactive");
+  check(input.offsetHeight === height && !input.value && !savedDrafts.length, "prediction changed layout or draft");
+  check(predictions[0]?.predictionId === "first" && predictions[0]?.sessionId === sid, "wrong prediction identity");
+  check(predictions[0].modelKey === predictionModelKey(savedModel), "wrong configured prediction provider");
+  input.focus(); press("Escape");
+  await until(() => !hint(), "Escape did not clear the suggestion");
+  await choose("预测模型", "跟随当前会话");
+  await until(() => savedModel.mode === "session", "did not restore follow mode");
+  nextTurn("second");
+  await until(hint, "second turn in the same chat did not predict");
+  check(predictions[1]?.modelKey === "session", "follow mode used a previous override");
+  input.focus(); press("Tab");
+  await until(() => input.value === suggestion && !hint(), "Tab did not fill the draft");
+  check(document.activeElement === input && input.selectionStart === suggestion.length
+    && input.selectionEnd === suggestion.length, "caret was not placed at the end");
+  check(savedDrafts.length === 1 && savedDrafts[0] === suggestion, "accepted suggestion was not saved exactly once");
+  nextTurn("draft");
+  await delay(400);
+  check(input.value === suggestion && !hint() && predictions.length === 2, "existing draft did not suppress prediction");
+  settingsRoot.unmount();
+  settings.remove();
   root.unmount();
-  return { packets, deltas, aborts: aborts.length, observed: ["live mixed-block text in DOM", "ordered tool output/result",
+  return { packets, deltas, aborts: aborts.length, predictions: predictions.length, observed: ["live mixed-block text in DOM", "ordered tool output/result",
+    "General toggle", "configured provider and model", "follow chat without changing the session", "disabled, failed and drafted turns skipped", "Escape and Tab across turns", "caret and saved draft",
     "stop button reached abort", "cancelled first turn", "second turn visible and completed"] };
 };

@@ -1,3 +1,4 @@
+import type { PredictionModel, PredictionSettings } from "@shared/composer-prediction";
 import { DEFAULT_SEASONAL_MOMENTS, normalizeSeasonalMoments, type SeasonalMomentsSettings } from "@shared/seasonal-moments";
 import { buildPerformanceProfileForMode, readPerformanceMode, type PerformanceMode, type PerformanceProfile, type PerformanceTier } from "../../../shared/performance-profile";
 
@@ -100,6 +101,11 @@ interface SettingsState {
   uiLanguage: UiLanguage;
   setUiLanguage: (language: UiLanguage) => Promise<void>;
   syncUiLanguage: (state: UiLanguageState) => Promise<void>;
+  composerPredictions: boolean;
+  composerPredictionModel: PredictionModel;
+  setComposerPredictionModel: (choice: PredictionModel) => Promise<void>;
+  syncComposerPredictions: (settings: PredictionSettings) => void;
+  setComposerPredictions: (enabled: boolean) => Promise<void>;
   defaultProjectDir: string;
   model: string;
   availableModels: string[];
@@ -184,6 +190,7 @@ interface SettingsState {
 /** 岁时彩蛋本地写入版本号：防止并发或滞后的 loadFromElectron 旧快照覆盖用户刚做的切换。 */
 let seasonalWriteSeq = 0;
 let labsWriteSeq = 0;
+let predictionWriteSeq = 0;
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   uiLanguage: "system",
@@ -194,6 +201,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setUiLanguage: async (language) => {
     await window.electronAPI.settings.set("uiLanguage", language);
   },
+  composerPredictions: false,
+  composerPredictionModel: { mode: "session" },
   defaultProjectDir: "~/MomentumProject",
   model: "",
   availableModels: [],
@@ -231,6 +240,26 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       toastError(uiText("ui.settings-store.couldNotSaveDefaultModel", { v0: appMessage(error.message) }));
       void get().loadFromElectron();
     });
+  },
+  syncComposerPredictions: settings => {
+    predictionWriteSeq++;
+    set(settings);
+  },
+  setComposerPredictions: async enabled => {
+    const seq = predictionWriteSeq;
+    await window.electronAPI.settings.set("composerPredictions", enabled);
+    if (seq === predictionWriteSeq) {
+      predictionWriteSeq++;
+      set({ composerPredictions: enabled });
+    }
+  },
+  setComposerPredictionModel: async choice => {
+    const seq = predictionWriteSeq;
+    await window.electronAPI.settings.set("composerPredictionModel", choice);
+    if (seq === predictionWriteSeq) {
+      predictionWriteSeq++;
+      set({ composerPredictionModel: choice });
+    }
   },
   setDefaultProjectDir: async (dir) => {
     await window.electronAPI?.settings?.set?.("defaultProjectDir", dir);
@@ -350,6 +379,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       if (window.electronAPI?.settings?.get) {
         const writeSeqBeforeLoad = seasonalWriteSeq;
         const labsSeqBeforeLoad = labsWriteSeq;
+        const predictionSeqBeforeLoad = predictionWriteSeq;
         const settings = await window.electronAPI.settings.get();
         const nextLabsAppearance = labsSeqBeforeLoad === labsWriteSeq
           ? settings.labsNewUi === true : get().labsNewUi;
@@ -359,6 +389,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
             ? normalizeSeasonalMoments(settings.labsSeasonalMoments)
             : get().labsSeasonalMoments;
         set({
+          ...(predictionSeqBeforeLoad === predictionWriteSeq ? {
+            composerPredictions: settings.composerPredictions === true,
+            composerPredictionModel: settings.composerPredictionModel ?? { mode: "session" },
+          } : {}),
           defaultProjectDir: settings.defaultProjectDir || "~/MomentumProject",
           model: settings.model ?? "",
           availableModels: settings.availableModels ?? [],
