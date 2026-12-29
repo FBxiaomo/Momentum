@@ -47,6 +47,8 @@ async function main() {
   const messages = [{type:'assistant', message:{content:'已读取电脑端会话'}}]
   const flag = name => fs.existsSync(path.join(tmp,name))
   let chosenModel = "QA", chosenLevel = "medium"
+  let mlinGranted = false
+  let phoneTurn
   let sending = false
   let sendCount = 0
   let projectOpenCount = 0
@@ -83,11 +85,31 @@ async function main() {
           {sessionId:'archived',title:'已归档历史',archivedAt:Date.now(),status:'idle'},
           {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle',updatedAt:1500},
         ]
-      case 'capability.models': return {features:{backgroundProjects:true},currentProvider:'qa-provider',providers:[{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
+      case 'capability.models': return {features:{backgroundProjects:true,mlinChat:true},currentProvider:'qa-provider',providers:[{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
         {id:'QA',name:'QA',thinkingLevels:['low','medium','high']},
         {id:'QA-Beta',name:'QA Beta',thinkingLevels:['low','high']},
         ...Array.from({length:7},(_,index)=>({id:'QA-'+index,name:'QA '+index,thinkingLevels:null}))
       ]}]}
+      case 'mlin.chat.authorize':
+        mlinGranted = true
+        return {authorized:true,remainingMs:900000}
+      case 'mlin.chat.send':
+        if (!mlinGranted || payload.data.text !== 'question' || phoneTurn) throw Error('Unexpected Mlin send')
+        phoneTurn = payload.data.turn
+        fs.writeFileSync(path.join(tmp,'qa-mlin-sent'),'1')
+        return {authorized:true,remainingMs:880000,latest:{turn:phoneTurn,state:'running'}}
+      case 'mlin.chat.status':
+        return {authorized:mlinGranted,remainingMs:870000,latest:phoneTurn ?
+          {turn:phoneTurn,state:'completed',reply:'本机发起的助手回复'} : undefined}
+      case 'mlin.chat.close':
+        mlinGranted = false
+        phoneTurn = undefined
+        return {authorized:false}
+      case 'mlin.documents.list':
+        return [{projectId:'pc-project',projectName:'桌面联调项目',paths:['notes.md'],expiresAt: Date.now()+60000}]
+      case 'mlin.documents.read':
+        if(projectId !== 'pc-project' || payload.data.paths[0] !== 'notes.md') throw Error('Wrong document')
+        return [{path:'notes.md',text:'限时授权文档内容',truncated:false}]
       case 'session.create':
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {draftId:'qa-draft',permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}

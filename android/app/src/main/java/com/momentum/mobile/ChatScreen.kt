@@ -188,7 +188,7 @@ private fun Base64Image(data: String, modifier: Modifier, description: String) {
 }
 
 @Composable
-private fun SentMessage(text: String, attachments: List<PcAttachment> = emptyList()) {
+internal fun SentMessage(text: String, attachments: List<PcAttachment> = emptyList()) {
     Row(Modifier.fillMaxWidth().padding(start = 32.dp), horizontalArrangement = Arrangement.End) {
         Surface(shape = RoundedCornerShape(20.dp, 20.dp, 5.dp, 20.dp),
             color = MaterialTheme.colorScheme.surfaceVariant) {

@@ -159,6 +159,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         if (items.isEmpty()) pendingAttachments.remove(key) else pendingAttachments[key] = items
     }
     internal val notifications = TaskNotifications(app, viewModelScope)
+    internal val assistant = PhoneAssistant(viewModelScope)
     private var taskPoll: Job? = null
     private val taskWake = Channel<Unit>(Channel.CONFLATED)
     private val resumeLink = Channel<Unit>(Channel.CONFLATED)
@@ -226,6 +227,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         foreground = value
         if (resumed && retrying) resumeLink.trySend(Unit)
         notifications.setVisible(value)
+        assistant.inForeground(value)
         if (value && notifications.enabled) taskWake.trySend(Unit)
         updatePresence()
         if (value && online) {
@@ -329,6 +331,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         taskPoll?.cancel()
         taskPoll = null
         notifications.interrupted()
+        assistant.attach(null)
         updates?.cancel()
         updates = null
         listPoll?.cancel()
@@ -354,6 +357,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private fun clearDeviceWorkspace() {
         notifications.reset()
         notifications.bind(null)
+        assistant.forget()
         leave()
         projects = emptyList()
         expandedProjects = emptySet()
@@ -437,6 +441,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         load(restoring) { restore(it) }
                         pollVisibleFolders(link)
                         watchTasks(link)
+                        assistant.attach(link)
                         syncHome()
                     }, ::onEvent)
                 } catch (e: Exception) {

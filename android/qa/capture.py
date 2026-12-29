@@ -321,6 +321,51 @@ def experience_only():
         encoding="utf-8")
 
 
+def assistant_only():
+    tmp = Path(os.environ["RUNNER_TEMP"])
+    start(1080, 440, "no")
+    tap("Mlin")
+    find("随身的 Mlin")
+    find("连接电脑")
+    assert not has_label("发送给 Mlin")
+    capture("assistant-01-offline")
+    tap("项目")
+    shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity",
+          "--es", "qaPairingUri", shlex.quote((tmp / "qa-uri").read_text()))
+    tap("设备管理")
+    find("核对两端的 6 位数字，完全一致后再在电脑上确认。")
+    (tmp / "qa-approve").touch()
+    tap("完成")
+    tap("Mlin")
+    find("请求电脑确认")
+    capture("assistant-02-consent")
+    tap("授权文档")
+    tap("notes.md")
+    find("限时授权文档内容")
+    capture("assistant-03-document")
+    shell("input", "keyevent", "HOME")
+    shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity")
+    find("刷新")
+    assert not has_label("限时授权文档内容")
+    tap("返回")
+    tap("请求电脑确认")
+    tap("android.widget.EditText")
+    shell("input", "text", "question")
+    tap("发送给 Mlin")
+    wait_label("本机发起的助手回复", timeout=25)
+    find("question")
+    assert (tmp / "qa-mlin-sent").read_text() == "1"
+    capture("assistant-04-chat")
+    shell("input", "keyevent", "BACK")
+    tap("结束授权")
+    find("结束手机授权？")
+    tap("结束授权")
+    find("请求电脑确认")
+    assert not has_label("本机发起的助手回复")
+    assert not has_label("发送给 Mlin")
+    (OUT / "assistant.txt").write_text("PASS: unpaired, bounded document visibility, phone approval, one message, async reply, close; isolated PC fixture only.\n")
+
+
 def real_tasks():
     tmp = Path(os.environ["RUNNER_TEMP"])
     start(1080, 440, "no")
@@ -480,6 +525,9 @@ try:
     if os.environ.get("QA_HOME_ONLY") == "true":
         home_only()
         sys.exit(0)
+    if os.environ.get("QA_ASSISTANT_ONLY") == "true":
+        assistant_only()
+        sys.exit(0)
     if os.environ.get("QA_TASKS_ONLY") == "true":
         real_tasks()
         sys.exit(0)
@@ -494,7 +542,7 @@ try:
         time.sleep(1.45)
         capture("01a-sliding")
         assert drag.wait(timeout=10) == 0
-        find("打开示例对话")
+        find("随身的 Mlin")
         capture("02-mlin")
         tap("我的")
         find("我的电脑")

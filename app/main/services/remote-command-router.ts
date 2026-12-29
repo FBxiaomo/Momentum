@@ -394,7 +394,7 @@ export class RemoteCommandRouter {
     return {
       // 手机端模型选择只暴露当前生效供应商的配置，
       // 不让远程端切到未选中的供应商或看到无关模型。
-      features: { sessionView: true, projectBrowse: true, backgroundProjects: true },
+      features: { sessionView: true, projectBrowse: true, backgroundProjects: true, mlinChat: true },
       currentProvider: currentProvider ?? null,
       providers: config && currentProvider ? [{
         id: currentProvider,

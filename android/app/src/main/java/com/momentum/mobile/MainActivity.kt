@@ -188,7 +188,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: WorkRef?, handled:
             tab = Tab.Projects
         }
     }
-    ProjectDrawer(choosing, desktop.project?.id ?: active, desktop, onClose = { choosing = false },
+    ProjectDrawer(choosing, desktop.project?.id ?: active ?: if (tab == Tab.Mlin) "Mlin" else null, desktop, onClose = { choosing = false },
         enableHomeSwipe = homeVisible && !devices && desktop.error == null, onOpen = openDrawer,
         onConnect = { choosing = false; devices = true },
         onHome = { desktop.leave(); conversation = null; tab = Tab.Projects; choosing = false },
@@ -196,7 +196,10 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: WorkRef?, handled:
         onRemote = openRemote,
         onProject = { name ->
             desktop.leave()
-            conversation = name
+            if (name == "Mlin") {
+                conversation = null
+                tab = Tab.Mlin
+            } else if (BuildConfig.DEBUG) conversation = name
             choosing = false
         }) {
         val colors = MaterialTheme.colorScheme
@@ -225,12 +228,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: WorkRef?, handled:
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
                     Tab.Projects -> Home(desktop, !choosing && !devices, openDrawer, { devices = true }, openRemote)
-                    Tab.Mlin -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center) {
-                        Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(58.dp))
-                        Text("Mlin", fontSize = 24.sp, fontWeight = FontWeight.Medium)
-                        TextButton(onClick = { conversation = "Mlin" }) { Text("打开示例对话") }
-                    }
+                    Tab.Mlin -> AssistantPage(desktop, { devices = true }, openDrawer)
                     Tab.Profile -> Profile(desktop, updates, { devices = true }) { tab = Tab.Mlin }
                 }
             }

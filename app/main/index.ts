@@ -109,6 +109,7 @@ import { RemoteTerminalService } from "./services/remote-terminal-service";
 import { mobileWebController, stopMobileWebService } from "./services/mobile-web-service";
 import { MlinManagedRuntime } from "./services/mlin-managed-runtime";
 import { registerMlinCapabilities } from "./services/mlin-capabilities-ipc";
+import { RemoteMlinChat } from "./services/remote-mlin-chat";
 import { isPrivateMlinHost, registerMlinLocalRuntime, trustMlinHost } from "./services/mlin-runtime-ipc";
 import { mlinController, registerMlinIpc } from "./services/mlin-controller";
 import { autoReviewService } from "./services/permission/auto-review";
@@ -309,6 +310,9 @@ export async function createWindow(hash?: string, isMain = false, background = f
     const commandRouter = new RemoteCommandRouter(coordinator, agentService, store);
     const remoteTerminalService = new RemoteTerminalService(
       async (deviceId, command) => {
+        if (command.payload.command.startsWith("mlin.chat.")) {
+          return mobileMlin.handle(deviceId, command);
+        }
         if (command.payload.command.startsWith("mlin.documents.")) {
           return mlinRemote(deviceId, command);
         }
@@ -316,6 +320,25 @@ export async function createWindow(hash?: string, isMain = false, background = f
       },
       { port: store.getSettings().mobileAppPort ?? 47_778, relayFile: path.join(emHome(), "mobile-relay.json") },
     );
+    const mobileMlin: RemoteMlinChat = new RemoteMlinChat({
+      peer: (device, connection) => remoteTerminalService.mlinChatPeer(device, connection),
+      confirm: async name => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 45_000);
+        try {
+          const result = await dialog.showMessageBox({
+            type: "question", title: "Momentum · Mlin", message: "允许这部手机与 Mlin 对话？",
+            detail: "设备  " + name.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 64) +
+              "\n\n手机可以在 Mlin 主会话中发送消息，回复可能引用已有上下文。使用电脑当前的模型与权限。授权仅在本次连接有效，15 分钟后到期。",
+            buttons: ["暂不允许", "允许 15 分钟"], defaultId: 0, cancelId: 0,
+            noLink: true, signal: controller.signal,
+          });
+          return result.response === 1 && !controller.signal.aborted;
+        } catch { return false; }
+        finally { clearTimeout(timer); }
+      },
+      run: (text, allowed) => wechatController.runMobileAssistantTurn(text, allowed),
+    });
     appEventBus.subscribe((event) => remoteTerminalService.forwardAppEvent(event));
     sharedServices = {
       store,
