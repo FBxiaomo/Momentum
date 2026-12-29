@@ -359,7 +359,7 @@ private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
             }
         }
         .dockLens(isSystemInDarkTheme(), colors.surface, colors.primaryContainer, colors.outline, colors.primary,
-            position = { finger ?: settled.value }, lift = { lift.value }, stretch = { stretch.value })
+            holding = holding, position = { finger ?: settled.value }, lift = { lift.value }, stretch = { stretch.value })
         .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Tab.entries.forEach { item ->

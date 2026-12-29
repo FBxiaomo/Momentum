@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.compose.runtime.*
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
@@ -56,7 +57,7 @@ internal class UpdateCenter(private val app: Application) : AndroidViewModel(app
     }
     fun setAutomatic(value: Boolean) {
         auto = value
-        prefs.edit().putBoolean("autoCheck", value).apply()
+        prefs.edit { putBoolean("autoCheck", value) }
         if (value && !busy && asset == null) check()
     }
     fun chooseChannel(value: Boolean) {
@@ -64,14 +65,14 @@ internal class UpdateCenter(private val app: Application) : AndroidViewModel(app
         clear()
         includeRc = value
         checkedAt = 0
-        prefs.edit().putBoolean("includeRc", value).remove("lastCheck").apply()
+        prefs.edit { putBoolean("includeRc", value).remove("lastCheck") }
         stage = UpdateStage.Idle
         status = "渠道已切换，点击检查更新。"
     }
     fun chooseMirror(value: Boolean) {
         if (busy) return
         mirror = value
-        prefs.edit().putBoolean("mirror", value).apply()
+        prefs.edit { putBoolean("mirror", value) }
     }
 
     private fun clear() {
@@ -122,13 +123,14 @@ internal class UpdateCenter(private val app: Application) : AndroidViewModel(app
             val next = result.asset
             viaIndex = result.fromIndex
             checkedAt = System.currentTimeMillis()
-            prefs.edit().putLong("lastCheck", checkedAt).apply()
+            prefs.edit { putLong("lastCheck", checkedAt) }
             if (next == null) {
                 stage = UpdateStage.Failed
                 status = "当前渠道暂无可校验的 Android 安装包。请稍后重试或查看官方发布页。"
             } else if (!UpdatePolicy.isUpgrade(BuildConfig.VERSION_NAME, next, includeRc)) {
                 stage = UpdateStage.Current
-                status = "已是最新可用版本 · 当前渠道最新 APK 为 " + next.tag
+                status = if (next.tag == "v" + BuildConfig.VERSION_NAME) "已是最新版本。"
+                    else "当前渠道最新安装包为 " + next.tag + "，没有比本机更高的版本。"
             } else {
                 stage = UpdateStage.Available
                 asset = next

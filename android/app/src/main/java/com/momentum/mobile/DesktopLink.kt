@@ -1,7 +1,8 @@
 package com.momentum.mobile
 
 import android.content.Context
-import android.net.Uri
+import androidx.core.net.toUri
+import androidx.core.content.edit
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -62,7 +63,7 @@ internal class DesktopVault(context: Context) {
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOf(12)))
         return JSONObject(String(cipher.doFinal(data.copyOfRange(12, data.size)), Charsets.UTF_8))
     }
-    fun clear() { prefs.edit().clear().apply() }
+    fun clear() { prefs.edit { clear() } }
 }
 
 private class Keys(secret: ByteArray) {
@@ -215,7 +216,7 @@ internal class DesktopLink {
     }
     private suspend fun read() = JSONObject(frames.receive())
     suspend fun pair(link: String, show: (String) -> Unit): JSONObject {
-        val uri = Uri.parse(link.trim())
+        val uri = link.trim().toUri()
         if (uri.scheme != "momentum" || uri.host != "pair") throw LinkError("请使用电脑端的 App 配对二维码")
         val host = uri.getQueryParameter("h").orEmpty()
         val port = uri.getQueryParameter("p")?.toIntOrNull() ?: 0

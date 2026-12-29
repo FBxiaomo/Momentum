@@ -265,6 +265,12 @@ def dock_interaction(mode):
     tap("项目")
     find("浏览项目")
     x, y = center("项目")
+    # 启动后与重复滑动分开测量，避免把录屏开销计入动画。
+    with measure(shell, OUT, PACKAGE, f"dock-repeat-{mode}"):
+        shell("input", "draganddrop", x, y, end, y, 1400)
+    find("我的电脑")
+    tap("项目")
+    find("浏览项目")
     with record_synthetic(OUT, f"dock-{mode}", adb):
         shell("input", "draganddrop", x, y, end, y, 2350)
     find("我的电脑")
@@ -327,8 +333,8 @@ def experience_only():
         capture(f"experience-chat-menu-{mode}")
         shell("input", "keyevent", "BACK")
     render_metrics(OUT)
-    (OUT / "experience.txt").write_text("PASS: native home cards, profile updater choices (no network/install), "
-        "chat menu; sampled frames and separate motion video. See device metadata; not a physical-device benchmark.\n",
+    (OUT / "experience.txt").write_text("PASS: native home cards, dock drag and renderer, profile updater choices (no network/install), "
+        "chat menu, sampled frames and separate motion video. See device metadata.\n",
         encoding="utf-8")
 
 

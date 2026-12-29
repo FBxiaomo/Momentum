@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DockLensTest {
+    @Test fun keepNativeLensThroughOneLateFrameAndBackOffUnderSustainedPressure() {
+        val test = DockFrameBudget()
+        assertFalse(test.exceeded(50_000_000))
+        assertFalse(test.exceeded(16_000_000))
+        assertFalse(test.exceeded(36_000_000))
+        assertFalse(test.exceeded(44_000_000))
+        assertTrue(test.exceeded(46_000_000))
+        assertTrue(DockFrameBudget().exceeded(160_000_000))
+    }
+
     @Test fun drawerKeepsShortMovesAndRespectsIntentionalFlicks() {
         assertFalse(drawerDestination(false,.10f,.3f))
         assertTrue(drawerDestination(false,.42f,.1f))

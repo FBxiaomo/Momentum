@@ -14,6 +14,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.*
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import java.util.UUID
@@ -89,7 +91,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
     fun enable(value: Boolean): Boolean {
         if (value && !prepareChannel()) return false
         enabled = value
-        prefs.edit().putBoolean("enabled", value).apply()
+        prefs.edit { putBoolean("enabled", value) }
         if (!value) reset()
         else status = "有任务时通知你"
         return true
@@ -108,7 +110,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
         shown = null
         manager.cancel(NOTICE_ID)
         manager.cancel(ACTION_NOTICE_ID)
-        prefs.edit().remove(TOKEN).remove("device").remove("project").remove("session").apply()
+        prefs.edit { remove(TOKEN).remove("device").remove("project").remove("session") }
         status = if (enabled) "有任务时通知你" else "跟踪运行进度和待确认事项"
     }
 
@@ -160,11 +162,15 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
         val token = if (shown?.route == value.route) prefs.getString(TOKEN, null) else null
         val ticket = token ?: UUID.randomUUID().toString()
         if (token == null) {
-            prefs.edit().putString(TOKEN, ticket).putString("device", device)
-                .putString("project", value.route.projectId).putString("session", value.route.sessionId).apply()
+            prefs.edit {
+                putString(TOKEN, ticket)
+                putString("device", device)
+                putString("project", value.route.projectId)
+                putString("session", value.route.sessionId)
+            }
         }
         val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java)
-            .setAction(TASK_OPEN).setData(android.net.Uri.parse("momentum-task://open/" + ticket))
+            .setAction(TASK_OPEN).setData(("momentum-task://open/" + ticket).toUri())
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val dismiss = PendingIntent.getBroadcast(app, 0, Intent(app, DismissTaskReceiver::class.java)
             .setAction("com.momentum.mobile.DISMISS_TASK." + ticket).putExtra(TOKEN, ticket), PendingIntent.FLAG_IMMUTABLE)
@@ -232,7 +238,7 @@ class DismissTaskReceiver : BroadcastReceiver() {
         val ticket = intent.getStringExtra(TOKEN) ?: return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (ticket != prefs.getString(TOKEN, null)) return
-        prefs.edit().putString(DISMISS, ticket).apply()
+        prefs.edit { putString(DISMISS, ticket) }
         TaskMessageService.finish(context)
         NotificationManagerCompat.from(context).apply {
             cancel(NOTICE_ID)

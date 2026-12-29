@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.core.net.toUri
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -140,7 +141,7 @@ private fun UpdateSheet(center: UpdateCenter, close: () -> Unit) {
     }
     fun requestInstall() {
         if (center.installAllowed()) install()
-        else if (android.os.Build.VERSION.SDK_INT >= 26) {
+        else {
             try { permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.fromParts("package", context.packageName, null))) }
             catch (_: ActivityNotFoundException) { center.report("请在系统设置中允许安装，或直接保存安装包。") }
@@ -148,7 +149,7 @@ private fun UpdateSheet(center: UpdateCenter, close: () -> Unit) {
     }
     fun releases() {
         val link = UpdatePolicy.repo + "/releases" + (asset?.let { "/tag/" + it.tag } ?: "")
-        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+        try { context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri())) }
         catch (_: ActivityNotFoundException) { center.report("未找到浏览器。请访问 github.com/FBxiaomo/Momentum") }
     }
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(true),

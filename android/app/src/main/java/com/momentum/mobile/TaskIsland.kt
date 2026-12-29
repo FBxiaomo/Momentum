@@ -3,7 +3,7 @@ package com.momentum.mobile
 import android.app.Notification
 import android.content.Context
 import android.graphics.drawable.Icon
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -35,7 +35,7 @@ internal object XiaomiFocus {
             val version = Settings.System.getInt(resolver, "notification_focus_protocol", 0)
             if (version < 2) return 0
             val args = Bundle().apply { putString("package", context.packageName) }
-            val result = resolver.call(Uri.parse("content://miui.statusbar.notification.public"),
+            val result = resolver.call("content://miui.statusbar.notification.public".toUri(),
                 "canShowFocus", null, args)
             if (result?.getBoolean("canShowFocus") == true) version else 0
         } catch (_: RuntimeException) { 0 }

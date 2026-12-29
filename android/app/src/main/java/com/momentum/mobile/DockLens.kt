@@ -1,6 +1,7 @@
 package com.momentum.mobile
 
 import android.animation.ValueAnimator
+import android.app.ActivityManager
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.*
@@ -18,6 +19,15 @@ internal fun dockPosition(x: Float, width: Float, edge: Float): Float =
 
 internal fun dockDestination(position: Float, velocityInTabs: Float): Int =
     (position + (velocityInTabs * .055f).coerceIn(-.32f, .32f)).roundToInt().coerceIn(0, 2)
+
+// 一次轻微的冷启动延迟不影响后续手势。极慢帧或连续三次低于约 30 fps 才回退。
+internal class DockFrameBudget {
+    private var late = 0
+    fun exceeded(deltaNanos: Long): Boolean {
+        late = if (deltaNanos > 34_000_000L) late + 1 else 0
+        return deltaNanos >= 100_000_000L || late >= 3
+    }
+}
 
 private fun interface Refraction {
     fun effect(center: Offset, radius: Float, halfWidth: Float, strength: Float): RenderEffect
@@ -58,16 +68,35 @@ private fun refraction(): Refraction {
 @Composable
 internal fun Modifier.dockLens(
     dark: Boolean, surface: Color, selected: Color, edge: Color, accent: Color,
-    position: () -> Float, lift: () -> Float, stretch: () -> Float,
+    holding: Boolean, position: () -> Float, lift: () -> Float, stretch: () -> Float,
 ): Modifier {
     val view = LocalView.current
-    val glass = remember(view) {
-        if (Build.VERSION.SDK_INT >= 33 && view.isHardwareAccelerated)
+    val shader = remember(view) {
+        if (Build.VERSION.SDK_INT >= 33 && view.isHardwareAccelerated &&
+            view.context.getSystemService(ActivityManager::class.java)?.isLowRamDevice != true)
             runCatching { refraction() }.getOrNull()
         else null
     }
+    var fallback by remember(view) { mutableStateOf(false) }
+    val glass = if (fallback) null else shader
     LaunchedEffect(glass) {
-        if (BuildConfig.DEBUG) android.util.Log.i("MomentumDock", if (glass == null) "canvas" else "native AGSL")
+        if (BuildConfig.DEBUG) android.util.Log.i("MomentumDock",
+            if (fallback) "canvas after slow frames" else if (glass == null) "canvas" else "native AGSL")
+    }
+    // 仅在手指按住时监测，松手即停止请求帧。回退保留选中区域、放大和边缘高光。
+    LaunchedEffect(holding, glass) {
+        if (holding && glass != null) {
+            val budget = DockFrameBudget()
+            var last = withFrameNanos { it }
+            repeat(12) {
+                val current = withFrameNanos { it }
+                if (budget.exceeded(current - last)) {
+                    fallback = true
+                    return@LaunchedEffect
+                }
+                last = current
+            }
+        }
     }
     val frameLight = remember(dark, edge) {
         Brush.linearGradient(listOf(Color.White.copy(if (dark) .25f else .92f), edge.copy(.22f),
@@ -77,9 +106,9 @@ internal fun Modifier.dockLens(
         Brush.linearGradient(listOf(lerp(surface, Color.White, if (dark) .045f else .38f),
             surface, lerp(surface, selected, .12f)))
     }
-    val lensLayer = if (glass == null) Modifier else Modifier.graphicsLayer {
+    val lensLayer = if (shader == null) Modifier else Modifier.graphicsLayer {
         val power = if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) 0f else lift().coerceIn(0f, 1f)
-        if (power <= .001f || size.width <= 0f) {
+        if (glass == null || power <= .001f || size.width <= 0f) {
             renderEffect = null
         } else {
             val x = position().coerceIn(0f, 2f)
