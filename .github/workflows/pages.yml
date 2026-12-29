@@ -50,13 +50,18 @@ jobs:
           cp docs/assets/{mark,wordmark,prompt}.svg docs/assets/laptop.webp _site/assets/
           cp docs/assets/{new-chat,new-chat-light,workspace,mlin,squad,models,theme}.png _site/assets/
           cp docs/assets/providers/* _site/assets/providers/
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
       - name: Build the public updater fallback from published releases
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -eo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | node scripts/release-index.cjs > _site/releases.json
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          node scripts/release-index.cjs < "$RUNNER_TEMP/releases.json" > _site/releases.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
