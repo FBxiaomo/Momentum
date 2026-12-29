@@ -1,10 +1,16 @@
 package com.momentum.mobile
 
-import androidx.activity.compose.BackHandler
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -15,29 +21,40 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun Composer(
     value: String, onValue: (String) -> Unit, hint: String, actionLabel: String,
-    onAction: () -> Unit, onProjects: (() -> Unit)? = null,
-    onExpand: (() -> Unit)? = null, editorFocus: FocusRequester? = null,
+    onAction: () -> Unit, attachments: List<DraftAttachment> = emptyList(),
+    notice: String? = null, reading: Boolean = false,
+    onPick: ((AttachmentKind) -> Unit)? = null, onRemoveAttachment: ((String) -> Unit)? = null,
+    editorFocus: FocusRequester? = null,
     selection: TextRange = TextRange(value.length), onSelection: (TextRange) -> Unit = {},
     showControls: Boolean = false, actionEnabled: Boolean = true, controls: (@Composable () -> Unit)? = null
 ) {
@@ -51,37 +68,46 @@ fun Composer(
     val inset = (48 - 36 * progress.coerceIn(0f, 1f)).dp
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), shadowElevation = 2.dp) {
         Box(Modifier.padding(4.dp)) {
-            Box(Modifier.fillMaxWidth().padding(start = inset, end = inset,
-                bottom = (44 * progress).coerceAtLeast(0f).dp).heightIn(min = 48.dp),
-                contentAlignment = Alignment.CenterStart) {
-                BasicTextField(
-                    value = fieldValue,
-                    onValueChange = {
-                        editing = it
-                        onSelection(it.selection)
-                        if (it.text != value) onValue(it.text)
-                    },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp)
-                        .then(if (editorFocus != null) Modifier.focusRequester(editorFocus) else Modifier),
-                    textStyle = TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 23.sp),
-                    cursorBrush = SolidColor(colors.primary), maxLines = 4,
-                    decorationBox = { field ->
-                        Box {
-                            if (value.isEmpty()) Text(hint, color = colors.onSurfaceVariant.copy(alpha = .68f))
-                            field()
+            Column {
+                if (attachments.isNotEmpty()) PendingAttachments(attachments) { onRemoveAttachment?.invoke(it) }
+                if (!notice.isNullOrBlank()) Text(notice, Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Box(Modifier.fillMaxWidth().padding(start = inset, end = inset,
+                    bottom = (44 * progress).coerceAtLeast(0f).dp).heightIn(min = 48.dp),
+                    contentAlignment = Alignment.CenterStart) {
+                    BasicTextField(
+                        value = fieldValue,
+                        onValueChange = {
+                            editing = it
+                            onSelection(it.selection)
+                            if (it.text != value) onValue(it.text)
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp)
+                            .then(if (editorFocus != null) Modifier.focusRequester(editorFocus) else Modifier),
+                        textStyle = TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 23.sp),
+                        cursorBrush = SolidColor(colors.primary), maxLines = 4,
+                        decorationBox = { field ->
+                            Box {
+                                if (value.isEmpty()) Text(hint, color = colors.onSurfaceVariant.copy(alpha = .68f))
+                                field()
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
             Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter), verticalAlignment = Alignment.CenterVertically) {
                 Box {
-                    IconButton(onClick = { if (onProjects != null) onProjects() else menu = true }) {
-                        MomentumIcon(MomentumGlyph.Add, if (onProjects != null) "项目列表" else "更多操作", Modifier.size(28.dp))
+                    IconButton(onClick = { menu = true }, enabled = !reading) {
+                        MomentumIcon(MomentumGlyph.Add, "添加附件", Modifier.size(28.dp))
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("全屏编辑") }, onClick = {
+                        DropdownMenuItem(text = { Text("上传图片") }, onClick = {
                             menu = false
-                            onExpand?.invoke()
+                            onPick?.invoke(AttachmentKind.Image)
+                        })
+                        DropdownMenuItem(text = { Text("上传文档") }, onClick = {
+                            menu = false
+                            onPick?.invoke(AttachmentKind.Doc)
                         })
                     }
                 }
@@ -91,7 +117,8 @@ fun Composer(
                 }) {
                     if (progress > .35f) controls?.invoke()
                 }
-                FilledIconButton(onClick = onAction, enabled = value.isNotBlank() && actionEnabled) {
+                FilledIconButton(onClick = onAction,
+                    enabled = (value.isNotBlank() || attachments.isNotEmpty()) && actionEnabled && !reading) {
                     MomentumIcon(MomentumGlyph.Send, actionLabel, Modifier.size(30.dp))
                 }
             }
@@ -100,12 +127,90 @@ fun Composer(
 }
 
 @Composable
-private fun SentMessage(text: String) {
+private fun PendingAttachments(items: List<DraftAttachment>, onRemove: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        .padding(start = 10.dp, end = 10.dp, top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.forEach { item ->
+            Box(Modifier.size(60.dp)) {
+                if (item.kind == AttachmentKind.Image) {
+                    Base64Image(item.data, Modifier.fillMaxSize(), item.name)
+                } else {
+                    Surface(Modifier.fillMaxSize(), shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant) {
+                        Box(Modifier.padding(4.dp), contentAlignment = Alignment.Center) {
+                            Text(item.name, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 3,
+                                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        }
+                    }
+                }
+                Surface(onClick = { onRemove(item.id) },
+                    modifier = Modifier.align(Alignment.TopEnd).size(24.dp),
+                    shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
+                    Box(contentAlignment = Alignment.Center) {
+                        MomentumIcon(MomentumGlyph.Close, "移除 ${item.name}", Modifier.size(12.dp),
+                            MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Base64Image(data: String, modifier: Modifier, description: String) {
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = data) {
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                val bytes = android.util.Base64.decode(data, android.util.Base64.DEFAULT)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    while (bounds.outWidth / (sample * 2) >= 256 && bounds.outHeight / (sample * 2) >= 256) sample *= 2
+                }
+                val options = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val image = bitmap
+    if (image != null) {
+        Image(bitmap = image, contentDescription = description, modifier = modifier.clip(RoundedCornerShape(12.dp)),
+            contentScale = ContentScale.Crop)
+    } else {
+        Box(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface),
+            contentAlignment = Alignment.Center) {
+            MomentumIcon(MomentumGlyph.Compose, description, Modifier.size(20.dp),
+                MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun SentMessage(text: String, attachments: List<PcAttachment> = emptyList()) {
     Row(Modifier.fillMaxWidth().padding(start = 32.dp), horizontalArrangement = Arrangement.End) {
         Surface(shape = RoundedCornerShape(20.dp, 20.dp, 5.dp, 20.dp),
             color = MaterialTheme.colorScheme.surfaceVariant) {
-            SelectionContainer { Text(text, Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
-                fontSize = 16.sp, lineHeight = 24.sp) }
+            Column(Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val images = attachments.filter { it.kind == "image" && !it.data.isNullOrEmpty() }
+                val others = attachments.filterNot { it.kind == "image" && !it.data.isNullOrEmpty() }
+                if (images.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        images.forEach { item ->
+                            Base64Image(item.data.orEmpty(), Modifier.size(96.dp), "已发送图片 ${item.name}")
+                        }
+                    }
+                }
+                others.forEach { item ->
+                    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface) {
+                        Text(item.name, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (text.isNotBlank()) SelectionContainer { Text(text, fontSize = 16.sp, lineHeight = 24.sp) }
+            }
         }
     }
 }
@@ -143,59 +248,69 @@ fun ChatScreen(
     onSend: () -> Unit, onBack: () -> Unit, onProjects: () -> Unit, pc: DesktopState? = null
 ) {
     val state = rememberLazyListState()
-    var expanded by rememberSaveable { mutableStateOf(false) }
     var selection by remember { mutableStateOf(TextRange(draft.length)) }
     val editorFocus = remember { FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var picker by remember { mutableStateOf<Picker?>(null) }
     var modelClosing by remember { mutableStateOf(false) }
-    var restoreFocus by remember { mutableStateOf(false) }
-    fun closeEditor() {
-        expanded = false
-        restoreFocus = true
+    var attachmentNotice by remember { mutableStateOf<String?>(null) }
+    var readingAttachments by remember { mutableStateOf(false) }
+    var demoAttachments by remember { mutableStateOf(emptyList<DraftAttachment>()) }
+    val attachments = if (pc != null) pc.attachments else demoAttachments
+    val latestAttachments by rememberUpdatedState(attachments)
+    fun applyAttachments(next: List<DraftAttachment>) {
+        if (pc != null) pc.setAttachments(next) else demoAttachments = next
     }
-    BackHandler(enabled = expanded) { closeEditor() }
-    LaunchedEffect(expanded) {
-        if (expanded || restoreFocus) {
-            editorFocus.requestFocus()
-            keyboard?.show()
-        }
-        restoreFocus = false
-    }
-    val scope = rememberCoroutineScope()
-    val showJump by remember { derivedStateOf { state.canScrollForward } }
-    suspend fun jumpToEnd() {
-        val last = state.layoutInfo.totalItemsCount - 1
-        if (last >= 0) state.animateScrollToItem(last)
-    }
-    LaunchedEffect(messages.size, pc?.lines?.size) {
-        if (messages.isNotEmpty() || pc?.lines?.isNotEmpty() == true) {
-            withFrameNanos { }
-            jumpToEnd()
-        }
-    }
-    if (expanded) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("编辑草稿", Modifier.weight(1f), fontWeight = FontWeight.Medium, fontSize = 17.sp)
-                TextButton(onClick = { closeEditor() }) { Text("完成") }
+    fun acceptPicked(uris: List<Uri>, kind: AttachmentKind) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            readingAttachments = true
+            val result = withContext(Dispatchers.IO) {
+                val items = mutableListOf<DraftAttachment>()
+                var problem: String? = null
+                for (uri in uris) {
+                    try { items += readAttachment(context, uri, kind) }
+                    catch (e: AttachmentTooLarge) { problem = e.message }
+                    catch (_: Exception) { problem = "附件读取失败" }
+                }
+                items to problem
             }
-            var editor by remember { mutableStateOf(TextFieldValue(draft, selection)) }
-            BasicTextField(
-                value = editor,
-                onValueChange = {
-                    editor = it
-                    selection = it.selection
-                    if (it.text != draft) onDraft(it.text)
-                },
-                modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 12.dp)
-                    .focusRequester(editorFocus),
-                textStyle = TextStyle(color = MaterialTheme.colorScheme.onBackground,
-                    fontSize = 17.sp, lineHeight = 27.sp),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
-            )
+            readingAttachments = false
+            val current = latestAttachments
+            val merged = mergeAttachments(current, result.first)
+            if (merged.next != current) applyAttachments(merged.next)
+            attachmentNotice = result.second ?: merged.notice
         }
-        return
+    }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        acceptPicked(uris, AttachmentKind.Image)
+    }
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        acceptPicked(uris, AttachmentKind.Doc)
+    }
+    val showJump by remember { derivedStateOf { state.canScrollForward } }
+    val dragging by state.interactionSource.collectIsDraggedAsState()
+    var followLatest by remember { mutableStateOf(true) }
+    LaunchedEffect(dragging, showJump) {
+        if (dragging) followLatest = false
+        else if (!showJump) followLatest = true
+    }
+    suspend fun jumpToEnd(animate: Boolean = true) {
+        val last = state.layoutInfo.totalItemsCount - 1
+        if (last < 0) return
+        if (animate) state.animateScrollToItem(last)
+        else if (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index != last) state.scrollToItem(last)
+        // The last answer alone can exceed one screen.
+        if (state.canScrollForward) state.scrollBy(state.layoutInfo.visibleItemsInfo.lastOrNull()?.size?.toFloat() ?: 0f)
+        followLatest = true
+    }
+    LaunchedEffect(messages.size, pc?.lines?.size, pc?.liveText) {
+        if (messages.isNotEmpty() || pc?.lines?.isNotEmpty() == true || !pc?.liveText.isNullOrEmpty()) {
+            withFrameNanos { }
+            if (followLatest && !state.isScrollInProgress) jumpToEnd(animate = pc == null)
+        }
     }
     picker?.takeIf { it == Picker.Permission }?.let { activePicker ->
         // Let the activity finish its IME resize before the modal takes window focus.
@@ -218,12 +333,12 @@ fun ChatScreen(
         }
     }
     val showControls = WindowInsets.isImeVisible || picker != null || modelClosing
-    LaunchedEffect(pc?.online, pc?.projectClosed) {
-        if (pc != null && (!pc.online || pc.projectClosed)) picker = null
+    LaunchedEffect(pc?.online, pc?.unavailable) {
+        if (pc != null && (!pc.online || pc.unavailable)) picker = null
     }
     Column(Modifier.fillMaxSize()) {
         PageHeader(title, onBack, onProjects)
-        if (pc != null && (!pc.online || pc.projectClosed)) ConnectionNotice(pc)
+        if (pc != null && (!pc.online || pc.unavailable)) ConnectionNotice(pc)
         if (pc?.sendUnconfirmed == true) {
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -232,7 +347,7 @@ fun ChatScreen(
                 TextButton(onClick = pc::acknowledgeUnconfirmed, enabled = pc.online && !pc.busy) { Text("已检查") }
             }
         }
-        if (pc?.busy == true) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (pc?.busy == true && !pc.navigating) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), state = state,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
@@ -241,8 +356,11 @@ fun ChatScreen(
                     val history = pc.lines
                     items(history.size) { index ->
                         val line = history[index]
-                        if (line.user) SentMessage(line.text)
+                        if (line.user) SentMessage(line.text, line.attachments)
                         else SelectionContainer { Text(line.text, lineHeight = 25.sp) }
+                    }
+                    if (pc.liveText.isNotEmpty()) item("live-reply") {
+                        SelectionContainer { Text(pc.liveText, lineHeight = 25.sp) }
                     }
                 } else {
                 item { SentMessage("帮我梳理一下手机聊天页的改进方案。") }
@@ -264,13 +382,34 @@ fun ChatScreen(
         Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Composer(draft, onDraft, "输入消息", "发送", onAction = {
                 selection = TextRange.Zero
+                if (pc == null && attachments.isNotEmpty()) {
+                    val summary = attachments.joinToString(" ") { attachmentLabel(it) }
+                    onDraft(listOf(draft.trim(), summary).filter { it.isNotBlank() }.joinToString("\n"))
+                    demoAttachments = emptyList()
+                }
                 onSend()
-            }, onExpand = { expanded = true }, editorFocus = editorFocus,
+                attachmentNotice = null
+            }, attachments = attachments,
+                notice = if (readingAttachments) "正在读取附件…" else attachmentNotice,
+                reading = readingAttachments,
+                onPick = { kind ->
+                    if (readingAttachments) return@Composer
+                    attachmentNotice = null
+                    if (attachments.size >= MAX_ATTACHMENT_COUNT) {
+                        attachmentNotice = "单次最多发送 $MAX_ATTACHMENT_COUNT 个附件"
+                    } else if (kind == AttachmentKind.Image) imagePicker.launch(IMAGE_MIME_TYPES)
+                    else documentPicker.launch(DOCUMENT_MIME_TYPES)
+                },
+                onRemoveAttachment = { id ->
+                    applyAttachments(attachments.filterNot { it.id == id })
+                    attachmentNotice = null
+                },
+                editorFocus = editorFocus,
                 selection = selection, onSelection = { selection = it }, showControls = showControls,
-                actionEnabled = pc == null || (pc.online && !pc.projectClosed && !pc.busy && !pc.sendUnconfirmed)) {
+                actionEnabled = pc == null || (pc.online && !pc.unavailable && !pc.busy && !pc.sendUnconfirmed)) {
                 OptionBar(options, pc?.modelCatalog, pc?.thinkingLevels,
                     modelExpanded = picker == Picker.Model,
-                    available = pc == null || (pc.online && !pc.busy && !pc.projectClosed),
+                    available = pc == null || (pc.online && !pc.busy && !pc.unavailable),
                     onPick = { next ->
                         picker = if (picker == next) null else next
                         if (picker == Picker.Model) pc?.refreshModelCatalog()

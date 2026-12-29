@@ -23,6 +23,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import java.security.cert.CertificateFactory
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 
 internal fun obj(vararg pairs: Pair<String, Any?>) = JSONObject().also { json ->
@@ -93,9 +94,45 @@ private class Keys(secret: ByteArray) {
     }
 }
 
-internal class LinkError(val detail: String) : Exception(detail)
+internal class LinkError(message: String, val code: String? = null) : Exception(message) {
+    val detail = when (code) {
+        "PROJECT_NOT_OPEN" -> "请更新电脑端 Momentum，即可在手机访问未打开的项目"
+        "PROJECT_NOT_FOUND" -> "项目已移除或目录暂不可用"
+        "SESSION_NOT_FOUND" -> "此会话已无法访问，请重新选择会话"
+        else -> message
+    }
+    val unavailable get() = code in setOf("PROJECT_NOT_FOUND", "SESSION_NOT_FOUND", "PROJECT_NOT_OPEN")
+}
 internal class Revoked : Exception()
 internal class LinkInterrupted : Exception()
+
+// The QR pins the exact leaf DER. Only after matching it can the peer certificate
+// become the local trust anchor. OkHttp still verifies the IP against the SAN.
+internal class RelayTrust(private val pin: ByteArray) : X509TrustManager {
+    init { require(pin.size == 32) }
+    override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
+    override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) {
+        throw CertificateException("Client certificates are not supported")
+    }
+    override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) {
+        val leaf = chain.firstOrNull() ?: throw CertificateException("Missing relay certificate")
+        if (!MessageDigest.isEqual(pin, MessageDigest.getInstance("SHA-256").digest(leaf.encoded))) {
+            throw CertificateException("Relay certificate mismatch")
+        }
+        leaf.checkValidity()
+        relayTrustAnchor(leaf).checkServerTrusted(chain, authType)
+    }
+}
+
+private fun relayTrustAnchor(certificate: X509Certificate): X509TrustManager {
+    val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+        load(null, null)
+        setCertificateEntry("momentum", certificate)
+    }
+    return TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+        .apply { init(store) }.trustManagers.filterIsInstance<X509TrustManager>().single()
+}
+
 internal class DesktopLink {
     companion object {
         private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
@@ -127,20 +164,24 @@ internal class DesktopLink {
         } else {
             val route = relay.getString("r")
             require(route.matches(Regex("[A-Za-z0-9_-]{43}")))
-            val der = Base64.decode(relay.getString("cert"), Base64.URL_SAFE)
-            val certificate = CertificateFactory.getInstance("X.509")
-                .generateCertificate(der.inputStream()) as X509Certificate
-            certificate.checkValidity()
-            val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-                load(null, null)
-                setCertificateEntry("momentum", certificate)
+            val builder = http.newBuilder()
+            require(relay.has("pin") != relay.has("cert"))
+            val trust = if (relay.has("pin")) {
+                val pin = relay.getString("pin")
+                require(pin.matches(Regex("[A-Za-z0-9_-]{43}")))
+                RelayTrust(Base64.decode(pin, Base64.URL_SAFE))
+            } else {
+                // Previously paired devices and QR codes from older desktops.
+                val der = Base64.decode(relay.getString("cert"), Base64.URL_SAFE)
+                val certificate = CertificateFactory.getInstance("X.509")
+                    .generateCertificate(der.inputStream()) as X509Certificate
+                certificate.checkValidity()
+                builder.certificatePinner(CertificatePinner.Builder().add(host, CertificatePinner.pin(certificate)).build())
+                relayTrustAnchor(certificate)
             }
-            val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-                .apply { init(store) }.trustManagers.filterIsInstance<X509TrustManager>().single()
             val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
             request.url("wss://$host:$port/phone").header("Authorization", "Bearer $route")
-            http.newBuilder().sslSocketFactory(ssl.socketFactory, trust)
-                .certificatePinner(CertificatePinner.Builder().add(host, CertificatePinner.pin(certificate)).build()).build()
+            builder.sslSocketFactory(ssl.socketFactory, trust).build()
         }
         val ready = CompletableDeferred<Unit>()
         ws = client.newWebSocket(request.build(), object : WebSocketListener() {
@@ -175,8 +216,11 @@ internal class DesktopLink {
         val port = uri.getQueryParameter("p")?.toIntOrNull() ?: 0
         val code = uri.getQueryParameter("c").orEmpty().uppercase()
         require(code.matches(Regex("[A-Z2-9]{6}")))
-        val relay = if (uri.getQueryParameter("r") != null)
-            obj("r" to uri.getQueryParameter("r"), "cert" to uri.getQueryParameter("cert")) else null
+        val route = uri.getQueryParameter("r")
+        val pin = uri.getQueryParameter("pin")
+        val cert = uri.getQueryParameter("cert")
+        require(route != null || (pin == null && cert == null))
+        val relay = route?.let { obj("r" to it, "pin" to pin, "cert" to cert) }
         connect(host, port, relay)
         write(obj("type" to "mobile-pair-lookup", "code" to code))
         val lookup = withTimeout(8000) { read() }
@@ -206,7 +250,7 @@ internal class DesktopLink {
         return obj("deviceId" to device, "deviceName" to name, "pcName" to offer.getString(3),
             "host" to host, "port" to port, "relay" to relay, "secret" to secret.b64())
     }
-    suspend fun listen(credential: JSONObject, connected: () -> Unit, changed: () -> Unit) {
+    suspend fun listen(credential: JSONObject, connected: () -> Unit, changed: (String?, JSONObject) -> Unit) {
         connect(credential.getString("host"), credential.getInt("port"), credential.optJSONObject("relay"))
         keys = Keys(credential.getString("secret").bytes64())
         val device = credential.getString("deviceId")
@@ -219,11 +263,18 @@ internal class DesktopLink {
         connected()
         while (true) {
             val envelope = keys.open(cid, ++received, read())
-            if (envelope.optString("kind") == "event") { changed(); continue }
+            if (envelope.optString("kind") == "event") {
+                changed(envelope.optString("sessionId").takeIf { it.isNotBlank() },
+                    envelope.getJSONObject("payload"))
+                continue
+            }
             val result = pending.remove(envelope.optString("requestId")) ?: continue
             val payload = envelope.getJSONObject("payload")
             if (payload.optBoolean("ok")) result.complete(payload.opt("data") ?: JSONObject.NULL)
-            else result.completeExceptionally(LinkError(payload.optJSONObject("error")?.optString("message") ?: "电脑未能完成操作"))
+            else {
+                val error = payload.optJSONObject("error")
+                result.completeExceptionally(LinkError(error?.optString("message") ?: "电脑未能完成操作", error?.optString("code")))
+            }
         }
     }
     suspend fun command(name: String, project: String? = null, session: String? = null, data: JSONObject? = null): Any {
