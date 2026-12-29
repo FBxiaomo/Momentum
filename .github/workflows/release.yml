@@ -4,6 +4,10 @@ on:
   # Retry an existing version tag after Actions is enabled, without moving it.
   workflow_dispatch:
     inputs:
+      use_macos_15:
+        description: Use the native macOS 15 ARM64 pool if macos-latest has no capacity
+        type: boolean
+        default: false
       recover_rc:
         description: Existing unpublished RC tag to rebuild from main after a Windows test fixture correction
         type: string
@@ -90,7 +94,7 @@ jobs:
           - { platform: macOS, arch: arm64, runner: macos-latest, manifest: latest-mac.yml }
           - { platform: linux, arch: x64, runner: ubuntu-latest, manifest: latest-linux.yml }
           - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'macos-latest' && inputs.use_macos_15 && 'macos-15' || matrix.runner }}
     timeout-minutes: 45
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: false
