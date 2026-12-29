@@ -15,6 +15,9 @@ test('thinking icon keeps every desktop brain path in the same order',()=>{
  assert.equal(expected.length,8);assert.deepEqual(actual,expected);
 });
 test('web tool geometry and all tool cases match the desktop source',()=>{
+ const desktopGlyph=read('app/renderer/src/components/ui/SubagentIcon.tsx');
+ assert.equal(section(web,'function SubagentGlyph','function toolIconPaths').trim(),
+   section(desktopGlyph,'function SubagentGlyph','export function SubagentIcon').trim());
  const webBody=section(web,'function toolIconPaths','/** 工具图标与桌面端');
  const pcBody=section(desktop,'function toolIconPaths','// ── Block types');
  const normalized=s=>s.replace(/: (?:React\.ReactElement|JSX\.Element) \| null/,'').replace(/\s+/g,'');

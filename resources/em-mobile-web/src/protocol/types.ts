@@ -7,7 +7,6 @@ export type CommandName =
   | 'project.listOpen'
   | 'diagnostic.sample'
   | 'project.list'
-  | 'project.open'
   | 'session.list'
   | 'session.create'
   | 'session.snapshot'
@@ -65,7 +64,7 @@ export interface OpenProject {
   id: string;
   name: string;
   status: 'setup' | 'development' | 'completed';
-  /** project.list 返回：桌面端当前是否已有该项目的窗口（未打开时先发 project.open）。 */
+  /** project.list 返回：桌面窗口状态只供显示，不参与远程导航。 */
   open?: boolean;
 }
 
@@ -148,7 +147,7 @@ export interface BackgroundAgent {
 }
 
 export interface ModelCapabilities {
-  features?: { sessionView?: boolean; projectBrowse?: boolean };
+  features?: { sessionView?: boolean; projectBrowse?: boolean; backgroundProjects?: boolean };
   currentProvider: string | null;
   providers: Array<{
     id: string;

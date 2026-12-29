@@ -5,6 +5,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionRecoveryTest {
+    @Test fun navigationIsIndependentOfDesktopWindows() {
+        assertEquals("session.snapshot", conversationReadCommand("existing"))
+        assertEquals("session.create", conversationReadCommand(""))
+        val legacy = LinkError("项目未打开", "PROJECT_NOT_OPEN")
+        assertTrue(legacy.unavailable)
+        assertTrue(legacy.detail.contains("更新电脑端"))
+        assertTrue(LinkError("", "PROJECT_NOT_FOUND").unavailable)
+        assertTrue(LinkError("", "SESSION_NOT_FOUND").unavailable)
+        assertEquals(false, LinkError("超时").unavailable)
+    }
+
     @Test fun expandingAndCollapsingFoldersAreIndependentOfOneAnother() {
         var opened = toggleExpandedProject(emptySet(), "first")
         opened = toggleExpandedProject(opened, "second")

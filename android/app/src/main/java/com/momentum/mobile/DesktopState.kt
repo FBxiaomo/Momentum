@@ -9,12 +9,16 @@ import kotlinx.coroutines.channels.Channel
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class PcItem(val id: String, val name: String, val open: Boolean = true, val running: Boolean = false,
+data class PcItem(val id: String, val name: String, val running: Boolean = false,
     val updatedAt: Long = 0L, val awaitingInput: Boolean = false)
-data class PcLine(val user: Boolean, val text: String)
+data class PcLine(val user: Boolean, val text: String, val attachments: List<PcAttachment> = emptyList())
 private fun JSONArray.rows() = (0 until length()).mapNotNull { optJSONObject(it) }
 private fun JSONArray.strings() = (0 until length()).mapNotNull { opt(it) as? String }
 private fun JSONObject.textOrNull(key: String) = (opt(key) as? String)?.takeIf { it.isNotBlank() }
+private val replyBoundaries = setOf("turn_start", "turn_end", "error", "message", "message_start")
+private fun JSONObject.replyText() = optJSONArray("blocks")?.rows().orEmpty()
+    .filter { it.optString("type") == "text" }.joinToString("\n") { it.optString("text") }
+
 private fun JSONObject.catalog(): PhoneModelCatalog {
     val current = textOrNull("currentProvider")
     val directory = optJSONArray("providers")?.rows().orEmpty()
@@ -36,6 +40,9 @@ private fun JSONArray.activeSessions() = rows().filter { it.optLong("archivedAt"
         running = it.optString("status") == "running", updatedAt = it.optLong("updatedAt"),
         awaitingInput = it.optBoolean("awaitingInput"))
 }
+
+internal fun conversationReadCommand(sessionId: String) =
+    if (sessionId.isEmpty()) "session.create" else "session.snapshot"
 
 internal fun toggleExpandedProject(ids: Set<String>, projectId: String): Set<String> =
     if (projectId in ids) ids - projectId else ids + projectId
@@ -94,6 +101,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     var chatViewGeneration by mutableIntStateOf(0)
         private set
     var lines by mutableStateOf(emptyList<PcLine>())
+    var liveText by mutableStateOf("")
+        private set
+    private var streamSequence = -1L
     var options by mutableStateOf(ChatOptions())
     var modelCatalog by mutableStateOf(PhoneModelCatalog())
         private set
@@ -102,18 +112,33 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         get() = sessionThinking ?: if (options.providerId == null || options.providerId == modelCatalog.providerId)
             modelCatalog.supported(options.model) else null
     var busy by mutableStateOf(false)
-    var projectClosed by mutableStateOf(false)
+    var unavailableReason by mutableStateOf<String?>(null)
         private set
+    val unavailable get() = unavailableReason != null
+    private var opening by mutableStateOf<Pair<String, String>?>(null)
+    val canNavigate get() = online && (!busy || opening != null)
+    val navigating get() = opening != null
+    fun isOpening(projectId: String, sessionId: String) = opening == (projectId to sessionId)
+    private var catalogLoaded = false
+    private var releaseSupported = false
+    private var presence: Job? = null
     private val drafts = mutableStateMapOf<Pair<String?,String?>,String>()
+    private val pendingAttachments = mutableStateMapOf<Pair<String?,String?>,List<DraftAttachment>>()
     private val key get() = project?.id to session?.id
     val sendUnconfirmed get() = uncertain[key] == true
     var draft: String
         get() = drafts[key].orEmpty()
         set(text) { drafts[key] = text }
+    val attachments: List<DraftAttachment>
+        get() = pendingAttachments[key].orEmpty()
+    fun setAttachments(items: List<DraftAttachment>) {
+        if (items.isEmpty()) pendingAttachments.remove(key) else pendingAttachments[key] = items
+    }
     init { if (paired) connect() }
 
     fun setForeground(value: Boolean) {
         foreground = value
+        updatePresence()
         if (value && online) {
             scheduleRefresh()
             if (drawerVisible) queueFolders(visibleFolders)
@@ -223,6 +248,12 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         sendingKey = null
         operation?.cancel()
         operation = null
+        opening = null
+        catalogLoaded = false
+        streamSequence = -1L
+        releaseSupported = false
+        presence?.cancel()
+        modelRefresh?.cancel()
         dirty = false
         busy = false
     }
@@ -249,7 +280,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             folderLoading.clear()
             folderErrors.clear()
             drafts.clear()
+            pendingAttachments.clear()
             uncertain.clear()
+            modelCatalog = PhoneModelCatalog()
             paired = false
             name = ""
         }
@@ -297,7 +330,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         load { restore(it) }
                         pollVisibleFolders(link)
                         syncHome()
-                    }, { scheduleRefresh() })
+                    }, ::onEvent)
                 } catch (e: Exception) {
                     if (!isActive) return@launch
                     if (e is Revoked) {
@@ -329,7 +362,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
 
     private suspend fun refreshProjects(link: DesktopLink) {
         val latest = (link.command("project.list") as JSONArray).rows().map {
-            PcItem(it.getString("id"), it.getString("name"), it.optBoolean("open", true))
+            PcItem(it.getString("id"), it.getString("name"))
         }
         currentCoroutineContext().ensureActive()
         if (client !== link || !online) return
@@ -343,29 +376,65 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         if (drawerVisible) queueFolders(visibleFolders)
     }
 
+    private suspend fun readCatalog(link: DesktopLink): PhoneModelCatalog {
+        val result = link.command("capability.models") as JSONObject
+        currentCoroutineContext().ensureActive()
+        releaseSupported = result.optJSONObject("features")?.optBoolean("backgroundProjects") == true
+        return result.catalog()
+    }
+
     private suspend fun restore(link: DesktopLink) {
         refreshProjects(link)
         val p = project?.id ?: return
         val sid = session?.id
         val current = projects.find { it.id == p }
-        // A desktop user may have explicitly closed a window while offline; preserve the page,
-        // but require a deliberate tap before opening a desktop window again.
-        projectClosed = current?.open != true
-        if (projectClosed) return
-        if (project?.id != p) return
+        if (current == null) {
+            unavailableReason = "项目已移除或目录暂不可用"
+            return
+        }
         project = current
-        modelCatalog = (link.command("capability.models") as JSONObject).catalog()
-        if (!sid.isNullOrBlank() && key == (p to sid)) {
-            applySnapshot(link.command("session.snapshot", p, sid) as JSONObject)
+        if (!sid.isNullOrBlank()) {
+            val snapshot = link.command("session.snapshot", p, sid) as JSONObject
+            if (key != (p to sid) || client !== link) return
+            applySnapshot(snapshot)
+        }
+        unavailableReason = null
+        refreshModelCatalog()
+    }
+
+    fun retryAccess() {
+        if (online && !busy) load { restore(it) }
+    }
+
+    // Keep the viewed session alive if the desktop user closes its tab.
+    // This lease is independent of the stream and never opens a desktop view.
+    private fun updatePresence() {
+        presence?.cancel()
+        val link = client ?: return
+        val p = project?.id ?: return
+        val sid = session?.id?.takeIf { it.isNotBlank() } ?: return
+        if (!online || !releaseSupported || unavailable) return
+        presence = viewModelScope.launch {
+            do {
+                try {
+                    link.command("session.view", p.takeIf { foreground }, sid.takeIf { foreground },
+                        obj("viewerId" to "android"))
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* Lease expiry is safe. */ }
+                if (!foreground) return@launch
+                delay(20_000)
+            } while (isActive && client === link && key == (p to sid) && !unavailable)
         }
     }
 
-    fun reopenProject() {
-        val id = project?.id ?: return
-        if (!online || busy) return
-        load { link ->
-            link.command("project.open", id)
-            restore(link)
+    private fun releaseSubscription() {
+        presence?.cancel()
+        val link = client ?: return
+        if (!online || !releaseSupported) return
+        viewModelScope.launch {
+            try {
+                link.command("session.view", data = obj("viewerId" to "android", "releaseSubscription" to true))
+            } catch (_: Exception) { /* Best effort. Never replay on another connection. */ }
         }
     }
 
@@ -420,21 +489,39 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         if (drawerVisible) queueFolders(visibleFolders)
     }
 
-    private fun load(block: suspend (DesktopLink) -> Unit) {
+    private fun load(target: Pair<String, String>? = null, block: suspend (DesktopLink) -> Unit) {
         val link = client
         if (!online || link == null) return
         operation?.cancel()
+        opening = target
         operation = viewModelScope.launch {
             busy = true
             try { block(link) }
             catch (e: Exception) {
                 // Transport loss is handled once by the connection loop; don't stack modal errors.
-                if (isActive && online && e !is LinkInterrupted)
-                    error = (e as? LinkError)?.detail ?: "操作未确认，请刷新会话后检查结果"
-            } finally { if (isActive) busy = false }
+                if (isActive && online && e !is LinkInterrupted) {
+                    if (target == null && session != null && e is LinkError && e.unavailable)
+                        unavailableReason = e.detail
+                    else error = (e as? LinkError)?.detail ?: if (target != null) "加载失败，请重试" else "操作未确认，请刷新会话后检查结果"
+                    if (target != null) scheduleRefresh()
+                }
+            } finally {
+                if (isActive) { busy = false; opening = null }
+            }
         }
     }
+    fun cancelOpening() {
+        if (opening == null) return
+        operation?.cancel()
+        opening = null
+        busy = false
+        // The discarded request may already have switched the server's subscription.
+        if (session?.id.isNullOrBlank()) releaseSubscription() else scheduleRefresh()
+    }
+
     fun leave() {
+        if (session != null || opening != null) releaseSubscription()
+        opening = null
         modelRefresh?.cancel()
         modelRefresh = null
         sendingKey?.let { uncertain[it] = true }
@@ -444,52 +531,53 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         updates = null
         dirty = false
         busy = false
-        projectClosed = false
+        unavailableReason = null
         project = null
         session = null
+        liveText = ""
+        streamSequence = -1L
         lines = emptyList()
     }
 
-    // The folder row only changes expansion. A concrete session or the project-local
-    // new-session button is the only action that opens a chat/desktop window.
-    fun openFromFolder(target: PcItem, item: PcItem, text: String, opened: () -> Unit) {
-        if (!online || busy) return
-        if (item.id.isNotBlank() && key == (target.id to item.id) && !projectClosed) {
+    // A newer tap supersedes only a read, never a send or settings change.
+    fun openFromFolder(target: PcItem, item: PcItem, opened: () -> Unit) {
+        if (!canNavigate || isOpening(target.id, item.id)) return
+        if (key == (target.id to item.id) && !unavailable) {
+            cancelOpening()
             opened()
             return
         }
-        load { link ->
-            val latest = projects.find { it.id == target.id } ?: return@load
-            if (!latest.open) link.command("project.open", target.id)
-            val catalog = (link.command("capability.models") as JSONObject).catalog()
-            val data = if (item.id.isEmpty()) link.command("session.create", target.id) as JSONObject
-                else link.command("session.snapshot", target.id, item.id) as JSONObject
+        val latest = projects.find { it.id == target.id } ?: return
+        load(target.id to item.id) { link ->
+            val data = link.command(conversationReadCommand(item.id), target.id, item.id.takeIf { it.isNotEmpty() }) as JSONObject
+            currentCoroutineContext().ensureActive()
+            // Don't put the model directory on the critical path of every navigation.
+            val catalog = modelCatalog
             val cache = data.optJSONObject("cache") ?: data
             val model = cache.optString("model").ifEmpty { catalog.currentModel.orEmpty() }
             val settings = ChatOptions(model.ifEmpty { "默认模型" },
                 Permission.entries.find { it.wire() == cache.optString("permissionMode") } ?: Permission.Standard,
                 cache.textOrNull("thinkingLevel"), cache.textOrNull("provider") ?: catalog.providerId)
-            currentCoroutineContext().ensureActive()
             // Do not clear the previous conversation or dismiss the drawer before the selected
             // chat is ready; a disconnection during loading preserves the existing selection.
             updates?.cancel()
             updates = null
             dirty = false
-            project = latest.copy(open = true)
-            projects = projects.map { if (it.id == target.id) it.copy(open = true) else it }
-            projectClosed = false
+            project = latest
+            unavailableReason = null
             expandedProjects = expandedProjects + target.id
-            modelCatalog = catalog
             sessionThinking = null
             options = settings
-            lines = emptyList()
+            liveText = ""
+            streamSequence = -1L
             chatViewGeneration++
             session = item
-            applySnapshot(data)
-            if (item.id.isEmpty() && text.isNotBlank()) {
-                draft = listOf(draft, text).filter { it.isNotBlank() }.joinToString("\n")
-            }
+            if (item.id.isEmpty()) lines = emptyList() else applySnapshot(data)
+            opening = null
             opened()
+            if (item.id.isEmpty()) releaseSubscription()
+            else updatePresence()
+            if (!catalogLoaded) refreshModelCatalog()
         }
     }
 
@@ -516,27 +604,78 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         if (data.optJSONObject("cache") == null) {
             thinking?.textOrNull("level")?.let { options = options.copy(thinkingLevel = it) }
         }
+        val cursor = data.optLong("eventSequence", -1)
+        if (cursor >= streamSequence) {
+            streamSequence = cursor
+            liveText = ""
+            if (session?.running == true) {
+                // A running reply may not be on disk yet. Only the latest cumulative frame matters.
+                val last = data.optJSONArray("bufferedEvents")?.rows()?.lastOrNull {
+                    it.optString("type") in replyBoundaries
+                }
+                if (last != null && last.optBoolean("partial") && last.optString("type") == "message") {
+                    liveText = last.replyText()
+                    streamSequence = maxOf(cursor, last.optLong("eventSequence", -1))
+                }
+            }
+        }
         val entries = data.optJSONArray("messages") ?: return
         lines = entries.rows().mapNotNull { row ->
             val role = row.optString("type")
             if (role != "user" && role != "assistant") return@mapNotNull null
-            val body = row.optJSONObject("message")?.opt("content") ?: row.opt("message")
+            val message = row.optJSONObject("message")
+            val body = message?.opt("content") ?: row.opt("message")
             val text = when (body) {
                 is JSONArray -> body.rows().filter { it.optString("type") == "text" }.joinToString("\n") { it.optString("text") }
                 is String -> body
                 else -> ""
             }
-            if (text.isBlank()) null else PcLine(role == "user", text)
+            if (role == "assistant") return@mapNotNull if (text.isBlank()) null else PcLine(false, text)
+            val images = (body as? JSONArray)?.rows().orEmpty()
+                .filter { it.optString("type") == "image" && it.opt("data") is String }
+                .map { (it.optString("mimeType").ifBlank { "image/jpeg" }) to it.getString("data") }
+            val details = message?.optJSONObject("details") ?: row.optJSONObject("details")
+            val declared = details?.optJSONArray("attachments")?.rows().orEmpty().map {
+                DeclaredAttachment(it.optString("name"), if (it.optString("kind") == "image") "image" else "doc")
+            }
+            userLine(text, images, declared)
         }
     }
+    private fun onEvent(sid: String?, payload: JSONObject) {
+        if (!foreground || !online || unavailable || sid == null || sid != session?.id) return
+        when (payload.optString("channel")) {
+            "agent:stream" -> {
+                val frame = payload.optJSONObject("data") ?: return
+                val seq = payload.optLong("eventSequence", -1)
+                if (seq >= 0 && seq <= streamSequence) return
+                streamSequence = maxOf(streamSequence, seq)
+                when (frame.optString("type")) {
+                    "message" -> {
+                        val text = frame.replyText()
+                        if (text.isNotBlank()) liveText = text
+                        // v1 sends cumulative text. Avoid downloading the entire history per token.
+                        if (frame.optBoolean("partial")) return
+                    }
+                    "turn_start", "turn_end", "user_message", "error", "waiting_user" -> Unit
+                    else -> return
+                }
+            }
+            "agent:exit", "agent:ask-request", "agent:ask-closed", "agent:remote-settings-changed",
+            "agent:thinking-level-changed", "agent:model-changed", "session:list-changed" -> Unit
+            else -> return
+        }
+        scheduleRefresh()
+    }
+
     private fun scheduleRefresh() {
-        if (session?.id.isNullOrBlank() || !online || projectClosed) return
+        if (session?.id.isNullOrBlank() || !online || unavailable) return
         dirty = true
         if (updates?.isActive == true) return
         updates = viewModelScope.launch {
             while (dirty) {
-                delay(800)
-                operation?.join()
+                delay(350)
+                while (busy) operation?.join() ?: return@launch
+                if (!foreground) return@launch
                 dirty = false
                 val p = project?.id ?: return@launch
                 val sid = session?.id?.takeIf { it.isNotBlank() } ?: return@launch
@@ -544,12 +683,16 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 try {
                     val data = link.command("session.snapshot", p, sid) as JSONObject
                     if (client === link && key == (p to sid)) applySnapshot(data)
+                } catch (e: LinkError) {
+                    if (isActive && e.unavailable && client === link && key == (p to sid))
+                        unavailableReason = e.detail
                 } catch (_: Exception) { /* next event or reconnect will recover the snapshot */ }
             }
         }
     }
     fun send() {
-        if (busy || !online || projectClosed || draft.isBlank() || sendUnconfirmed) return
+        val outgoing = attachments
+        if (busy || !online || unavailable || (draft.isBlank() && outgoing.isEmpty()) || sendUnconfirmed) return
         val text = draft
         val previous = key
         load { link ->
@@ -558,18 +701,26 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             sendingKey = previous
             try {
                 val response = link.command("session.send", p, sid, obj("text" to text,
+                    "attachments" to outgoing.takeIf { it.isNotEmpty() }?.let(::attachmentPayload),
                     "permissionMode" to options.permission.wire(), "model" to options.model.takeUnless { it == "默认模型" },
                     "thinkingLevel" to options.thinkingLevel,
                     "provider" to options.providerId?.takeIf { sid == null && modelCatalog.models.any { model -> model.id == options.model } })) as JSONObject
                 val newId = response.getString("sessionId")
                 val extra = draft.takeUnless { it == text }.orEmpty()
                 drafts.remove(previous)
+                pendingAttachments.remove(previous)
                 uncertain.remove(previous)
-                session = if (sid == null) PcItem(newId, text.take(32), running = true, updatedAt = System.currentTimeMillis())
+                val shown = listOf(text, outgoing.joinToString(" ") { attachmentLabel(it) })
+                    .filter { it.isNotBlank() }.joinToString("\n")
+                session = if (sid == null) PcItem(newId, text.ifBlank { outgoing.firstOrNull()?.name.orEmpty() }.take(32).ifBlank { "附件" },
+                        running = true, updatedAt = System.currentTimeMillis())
                     else session?.copy(running = true, updatedAt = System.currentTimeMillis())
                 draft = extra
-                lines = lines + PcLine(true, text)
-                if (sid == null) updateCurrentRow()
+                lines = lines + PcLine(true, shown)
+                if (sid == null) {
+                    updateCurrentRow()
+                    if (catalogLoaded) updatePresence() else refreshModelCatalog()
+                }
                 else folderSessions[p]?.let { rows ->
                     folderSessions[p] = rows.map { if (it.id == sid) it.copy(running = true) else it }
                 }
@@ -586,18 +737,24 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     fun refreshModelCatalog() {
         val link = client ?: return
         val current = key
-        if (!online || projectClosed || busy) return
+        if (!online || unavailable) return
         modelRefresh?.cancel()
         modelRefresh = viewModelScope.launch {
             try {
-                val catalog = (link.command("capability.models") as JSONObject).catalog()
-                if (isActive && client === link && key == current) modelCatalog = catalog
+                val catalog = readCatalog(link)
+                if (isActive && client === link && key == current) {
+                    modelCatalog = catalog
+                    catalogLoaded = true
+                    updatePresence()
+                    if (options.model == "默认模型" && catalog.currentModel != null)
+                        options = options.copy(model = catalog.currentModel)
+                }
             } catch (_: Exception) { /* Preserve the last authorized catalog on transient loss. */ }
         }
     }
 
     fun configure(next: ChatOptions) {
-        if (busy || !online || projectClosed || next == options) return
+        if (busy || !online || unavailable || next == options) return
         val previous = options
         val modelChanged = next.model != previous.model || next.providerId != previous.providerId
         val levelChanged = next.thinkingLevel != previous.thinkingLevel

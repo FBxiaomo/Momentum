@@ -75,7 +75,7 @@ export interface RemoteOpenProject {
 }
 
 /** project.list 的全部项目：open 表示桌面端当前是否有该项目的窗口。
- *  手机端据此决定是否先发 project.open，避免 session.list/send 撞 PROJECT_NOT_OPEN。 */
+ *  仅描述窗口状态，不影响会话访问。旧端的 project.open 只校验项目。 */
 export interface RemoteProject extends RemoteOpenProject {
   open: boolean;
 }

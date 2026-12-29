@@ -93,15 +93,15 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
     val cards = buildList {
         work.waiting.firstOrNull()?.let { entry ->
             add(HomeCard("等待确认 · ${work.waiting.size}", "${entry.project.name} · ${entry.session.name}\n请在电脑端完成确认。", "查看会话",
-                MomentumGlyph.Activity, !pc.busy) { open(entry.project, entry.session) })
+                MomentumGlyph.Activity, pc.canNavigate) { open(entry.project, entry.session) })
         }
         work.running.firstOrNull()?.let { entry ->
             add(HomeCard("正在进行 · ${work.running.size}", "${entry.project.name} · ${entry.session.name}", "查看进度",
-                MomentumGlyph.Activity, !pc.busy) { open(entry.project, entry.session) })
+                MomentumGlyph.Activity, pc.canNavigate) { open(entry.project, entry.session) })
         }
         work.recent.firstOrNull()?.let { entry ->
             add(HomeCard("最近活动", "${entry.project.name} · ${entry.session.name}", "继续查看",
-                MomentumGlyph.Latest, !pc.busy) { open(entry.project, entry.session) })
+                MomentumGlyph.Latest, pc.canNavigate) { open(entry.project, entry.session) })
         }
         if (!pc.paired || !pc.online) {
             add(HomeCard(if (pc.paired) "回到你的工作" else "连接你的电脑",

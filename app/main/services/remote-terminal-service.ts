@@ -97,6 +97,7 @@ export interface MobileDeviceSummary {
 
 export interface MobilePairingOffer {
   uri: string;
+  legacyUri?: string;
   /** 完整载荷的 base64url（网页短码链路要把它登记进同源查表，不走二维码） */
   payload: string;
   token: string;
@@ -324,7 +325,8 @@ export class RemoteTerminalService extends EventEmitter {
       throw new Error("电脑没有可用的局域网地址");
     }
     const code = this.registerCompactOffer(host, offer.token);
-    offer.uri = this.relay ? this.relay.uri(code) : `momentum://pair?h=${encodeURIComponent(host)}&p=${offer.port}&c=${code}`;
+    if (this.relay) Object.assign(offer, this.relay.pairingUris(code));
+    else offer.uri = `momentum://pair?h=${encodeURIComponent(host)}&p=${offer.port}&c=${code}`;
     return this.publicOffer(offer);
   }
 
@@ -769,8 +771,17 @@ export class RemoteTerminalService extends EventEmitter {
       this.emit("devices-changed");
     }
     for (const [existingSocket, connection] of this.connections) {
-      if (connection.deviceId === deviceId) existingSocket.close(1000, "replaced by new connection");
+      if (connection.deviceId === deviceId) {
+        this.connections.delete(existingSocket);
+        removeMobileConnection(deviceId, connection.connectionId);
+        existingSocket.close(1000, "replaced by new connection");
+      }
     }
+    // A reconnected client opts in again via its fresh snapshot. Do not replay an old view.
+    this.sessionSubscriptions.delete(deviceId);
+    this.projectSubscriptions.delete(deviceId);
+    this.lastSessionSelection.delete(deviceId);
+    this.subscriptionVersions.delete(deviceId);
     const streamDelta = Array.isArray(message.capabilities)
       && (message.capabilities as unknown[]).includes(STREAM_DELTA_CAPABILITY);
     const connection: AuthenticatedConnection = {
@@ -848,15 +859,20 @@ export class RemoteTerminalService extends EventEmitter {
     const cacheKey = `${connection.deviceId}:${command.requestId}`;
     // 同一手机可能连续点开两个会话；较早的慢快照完成后不能把订阅切回旧会话。
     // session.list 也会由首页后台刷新发出，不能作废正在打开的会话快照。
-    const navigation = command.payload.command === "session.snapshot" || command.payload.command === "session.send";
+    const name = command.payload.command;
+    // Presence heartbeats (and a hidden Web tab) must not change subscriptions.
+    const release = name === "session.view" && !command.sessionId &&
+      (command.payload.data as { releaseSubscription?: boolean } | undefined)?.releaseSubscription === true;
+    const navigation = name === "session.snapshot" || name === "session.send" || name === "session.create" || release;
     const subscriptionVersion = navigation ? (this.subscriptionVersions.get(connection.deviceId) ?? 0) + 1 : undefined;
     if (subscriptionVersion !== undefined) this.subscriptionVersions.set(connection.deviceId, subscriptionVersion);
     // Authorization for private documents must be checked afresh on every request.
     const privateDocument = command.payload.command.startsWith("mlin.documents.");
-    // Several expanded native folders periodically read live summaries. Retaining every
-    // read would evict the send/modify deduplication cache and hold stale metadata in RAM.
+    // Never serve a stale snapshot or project from the mutation deduplication cache.
+    // Recheck project access and avoid retaining chat histories on every refresh.
     const summaryRead = isSessionSummaryRequest(command);
-    const cacheable = !privateDocument && !summaryRead;
+    const cacheable = !privateDocument && !name.startsWith("project.") && name !== "session.list"
+      && name !== "session.snapshot" && name !== "session.view" && name !== "capability.models";
     let cached = cacheable ? this.commandResults.get(cacheKey) : undefined;
     if (!cached) {
       try {
@@ -885,11 +901,16 @@ export class RemoteTerminalService extends EventEmitter {
       }
       if (cacheable) this.commandResults.set(cacheKey, cached);
     }
-    if (privateDocument && (this.connections.get(connection.socket) !== connection ||
-      connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) return;
+    if (this.connections.get(connection.socket) !== connection ||
+      (privateDocument && connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) return;
     const result = cached.payload as { ok?: boolean; data?: unknown };
     if (result.ok && !summaryRead && (subscriptionVersion === undefined || subscriptionVersion === this.subscriptionVersions.get(connection.deviceId))) {
-      this.updateSubscriptions(connection.deviceId, command, result.data);
+      if (release || name === "session.create") {
+        this.sessionSubscriptions.delete(connection.deviceId);
+        this.lastSessionSelection.set(connection.deviceId, { connectionId: command.connectionId, sequence });
+        if (command.projectId) this.projectSubscriptions.set(connection.deviceId, new Set([command.projectId]));
+        else this.projectSubscriptions.delete(connection.deviceId);
+      } else this.updateSubscriptions(connection.deviceId, command, result.data);
     }
     this.sendEncrypted(connection, {
       version: REMOTE_PROTOCOL_VERSION,

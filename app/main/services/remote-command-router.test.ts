@@ -54,7 +54,6 @@ function createRouter() {
     { requireSession } as unknown as SessionCoordinator,
     { stopDelegationTask } as unknown as AgentService,
     {} as unknown as Store,
-    {} as unknown as Electron.BrowserWindow,
   );
   return { router, requireSession, stopDelegationTask };
 }
@@ -75,9 +74,9 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     const sendMessage = vi.fn(async () => ({ sessionId: "session-1", chatId: "chat" }));
     const requireSession = vi.fn(async () => ({ project: { path: "/tmp/project" } }));
     const router = new RemoteCommandRouter(
-      { getOpenProject: () => ({ path: "/tmp/project" }), requireSession } as unknown as SessionCoordinator,
+      { requireProject: () => ({ path: "/tmp/project" }), requireSession } as unknown as SessionCoordinator,
       { getModelThinkingSupport, activateSession, setModel, sendMessage } as unknown as AgentService,
-      { getSettings } as unknown as Store, {} as Electron.BrowserWindow,
+      { getSettings } as unknown as Store,
     );
     return { router, getModelThinkingSupport, activateSession, setModel, sendMessage };
   };
@@ -102,7 +101,7 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     const command = envelope("session.send", { text: "hello", model: "qa", provider: "active", thinkingLevel: "high" });
     delete command.sessionId;
     await router.handle("device-1", command);
-    expect(sendMessage).toHaveBeenCalledWith("/tmp/project", "hello", null, "standard", expect.anything(),
+    expect(sendMessage).toHaveBeenCalledWith("/tmp/project", "hello", null, "standard", "mobile",
       { model: "qa", provider: "active" }, undefined, "high", undefined, undefined);
   });
 });
@@ -220,30 +219,26 @@ describe("RemoteCommandRouter · delegation.stop", () => {
   });
 });
 
-describe("RemoteCommandRouter · 手机端列全部项目与开窗", () => {
+describe("RemoteCommandRouter · 独立浏览项目", () => {
   const routerWith = (
     coordinator: Partial<SessionCoordinator>,
-    openProject?: (projectId: string) => Promise<void>,
   ) => new RemoteCommandRouter(
     coordinator as unknown as SessionCoordinator,
     {} as unknown as AgentService,
     {} as unknown as Store,
-    {} as unknown as Electron.BrowserWindow,
-    openProject,
   );
 
   it("advertises project browsing before clients use the new commands", async () => {
     const router = new RemoteCommandRouter(
       {} as SessionCoordinator, {} as AgentService,
       { getSettings: () => ({}) } as unknown as Store,
-      {} as Electron.BrowserWindow,
     );
     await expect(router.handle("device-1", envelope("capability.models", {})))
-      .resolves.toMatchObject({ features: { projectBrowse: true, sessionView: true } });
+      .resolves.toMatchObject({ features: { projectBrowse: true, sessionView: true, backgroundProjects: true } });
   });
 
   it("keeps mobile presence independent from message subscriptions and supports leaving", async () => {
-    const router = routerWith({ getOpenProject: vi.fn() as never });
+    const router = routerWith({ requireSession: vi.fn() as never });
     const command = envelope("session.view", { viewerId: "viewer-1" });
     command.sessionId = "view-session";
     await expect(router.handle("device-1", command)).resolves.toEqual({ ok: true });
@@ -264,33 +259,21 @@ describe("RemoteCommandRouter · 手机端列全部项目与开窗", () => {
     expect(listProjects).toHaveBeenCalledOnce();
   });
 
-  it("project.open 调用注入的开窗回调并带上项目 ID", async () => {
-    const openProject = vi.fn(async () => {});
-    const router = routerWith({}, openProject);
+  it("accepts legacy project.open as a permission check only", async () => {
+    const requireProject = vi.fn() as never;
+    const router = routerWith({ requireProject });
     await expect(router.handle("device-1", envelope("project.open", {})))
       .resolves.toEqual({ ok: true, projectId: "project-1" });
-    expect(openProject).toHaveBeenCalledExactlyOnceWith("project-1");
+    expect(requireProject).toHaveBeenCalledExactlyOnceWith("project-1");
+    const missing = envelope("project.open", {});
+    delete missing.projectId;
+    await expect(router.handle("device-1", missing)).rejects.toThrow();
   });
 
-  it("未注入开窗回调时明确拒绝，不静默成功", async () => {
-    const router = routerWith({});
-    await expect(router.handle("device-1", envelope("project.open", {})))
-      .rejects.toThrow("不支持打开项目窗口");
-  });
-
-  it("缺少项目 ID 时拒绝开窗，且不触发回调", async () => {
-    const openProject = vi.fn(async () => {});
-    const router = routerWith({}, openProject);
-    const command = envelope("project.open", {});
-    command.projectId = undefined;
-    await expect(router.handle("device-1", command)).rejects.toThrow();
-    expect(openProject).not.toHaveBeenCalled();
-  });
-
-  it("开窗回调失败时不返回成功", async () => {
-    const openProject = vi.fn(async () => { throw new Error("项目窗口未就绪"); });
-    const router = routerWith({}, openProject);
-    await expect(router.handle("device-1", envelope("project.open", {})))
-      .rejects.toThrow("项目窗口未就绪");
+  it.each(["project.open", "session.create", "session.send"] as const)("rejects inaccessible project on %s", async name => {
+    const router = routerWith({ requireProject: () => { throw new Error("unavailable"); } });
+    const cmd = envelope(name, { text: "hello" });
+    delete cmd.sessionId;
+    await expect(router.handle("device-1", cmd)).rejects.toThrow("unavailable");
   });
 });

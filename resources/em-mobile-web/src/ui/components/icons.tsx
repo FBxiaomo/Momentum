@@ -104,6 +104,19 @@ export function AppearanceIcon({ mode, size = 17 }: {
   );
 }
 
+function SubagentGlyph() {
+  return (
+    <g strokeWidth="2.1">
+      <path d="M11.3 7.8 9.65 4.5" />
+      <circle cx="9.1" cy="3.6" r="1.85" fill="currentColor" stroke="none" className="subagent-beacon" />
+      <path d="M3.5 13.75c0-4.1 2-6 6.3-6h4.4c4.3 0 6.3 1.9 6.3 6v.85c0 4.2-2.15 6.1-6.3 6.1H9.8c-4.15 0-6.3-1.9-6.3-6.1Z"
+        fill="currentColor" fillOpacity=".09" />
+      <path d="M1.5 13v2.4M22.5 13v2.4" />
+      <path d="M9 13v2.4M15 13v2.4" strokeWidth="2.45" className="subagent-eyes" />
+    </g>
+  );
+}
+
 function toolIconPaths(name: string): React.ReactElement | null {
   let n = name.toLowerCase();
   if (n.startsWith("mcp__") || n === "search_mcp_tools" || n === "call_mcp_tool") n = "mcp"; // MCP 工具统一扳手
@@ -122,7 +135,7 @@ function toolIconPaths(name: string): React.ReactElement | null {
     case "ls": return (<path d="M20 20a2 2 0 002-2V8a2 2 0 00-2-2h-7.9a2 2 0 01-1.69-.9L9.6 3.9A2 2 0 007.93 3H4a2 2 0 00-2 2v13a2 2 0 002 2z"/>);
     // agent 类(bot)
     case "task": case "create_agent_template": case "list_agents": case "read_agent_log": case "stop_agent":
-      return (<><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></>);
+      return <SubagentGlyph />;
     // 知识/技能(wrench)
     case "memory": case "experience": case "learn": case "search_experiences": case "use_skill": case "manage_skill":
     case "import_skill": case "import_mcp_server":

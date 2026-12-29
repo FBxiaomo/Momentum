@@ -3624,6 +3624,8 @@
   "ui.MobileWebTab.notRunning": "服务未运行，请检查前端产物是否构建、端口是否被占用",
   "ui.MobileWebTab.appQrTitle": "手机 App",
   "ui.MobileWebTab.appQrHint": "用 Momentum App 扫码连接",
+  "ui.MobileWebTab.legacyQr": "使用旧版 App 兼容码",
+  "ui.MobileWebTab.compactQr": "切回精简二维码",
   "ui.MobileWebTab.webQrTitle": "浏览器",
   "ui.MobileWebTab.webQrHint": "相机扫码，浏览器打开",
   "ui.MobileWebTab.qrAltApp": "手机 App 配对二维码",

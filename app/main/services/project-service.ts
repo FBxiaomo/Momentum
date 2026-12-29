@@ -186,13 +186,23 @@ export class ProjectService {
     this.templateDir = templateDir ?? getTemplateDir();
   }
 
-  list(): Array<Project & { exists: boolean }> {
+  private listedProjects(): Project[] {
     // 系统 workspace 目录不是用户项目，过滤掉防止误删
     const settings = this.store.getSettings();
     const base = resolveHome(settings.defaultProjectDir || "~/MomentumProject");
     const workspaceDir = path.resolve(base, "workspace");
     return this.store.getProjects()
-      .filter((p) => path.resolve(p.path) !== workspaceDir)
+      .filter((p) => path.resolve(p.path) !== workspaceDir);
+  }
+
+  /** Match list() visibility without stat-ing every other directory on each remote snapshot. */
+  getListed(id: string) {
+    const project = this.listedProjects().find(p => p.id === id);
+    return project && hasProjectDirectory(project.path) ? project : undefined;
+  }
+
+  list(): Array<Project & { exists: boolean }> {
+    return this.listedProjects()
       .map((p) => ({
         ...p,
         exists: hasProjectDirectory(p.path),

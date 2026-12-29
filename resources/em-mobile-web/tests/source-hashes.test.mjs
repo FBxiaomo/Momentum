@@ -20,6 +20,8 @@ const mobileSrc = process.env.MOMENTUM_MOBILE_SRC || path.resolve(root, '../../.
 const manifest = JSON.parse(readFileSync(path.join(root, 'src/core/SOURCE_HASHES.json'), 'utf8'));
 
 const sha256Of = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+// Local TypeScript is checked out with CRLF on some Windows machines. Pin the repository LF form.
+const localSha256 = (file) => createHash('sha256').update(readFileSync(file, 'utf8').replace(/\r\n/g, '\n')).digest('hex');
 
 test('清单覆盖所有复制的逻辑文件，且每项都固化了本仓库文件哈希', () => {
   assert.ok(Object.keys(manifest).length >= 25, '至少覆盖 25 个源文件');
@@ -36,7 +38,7 @@ test('本仓库复制文件内容与固化清单一致（独立发布仓库也�
   for (const [target, entry] of Object.entries(manifest)) {
     const file = path.join(root, 'src', target);
     if (!existsSync(file)) { drifted.push(`${target}: 文件不存在 src/${target}`); continue; }
-    if (sha256Of(file) !== entry.localSha256) drifted.push(`${target} <- src/${target}`);
+    if (localSha256(file) !== entry.localSha256) drifted.push(`${target} <- src/${target}`);
   }
   assert.deepEqual(drifted, [],
     `以下本项目内复制文件已偏离固化清单，确认改动后请更新 SOURCE_HASHES.json 的 localSha256：\n${drifted.join('\n')}`);

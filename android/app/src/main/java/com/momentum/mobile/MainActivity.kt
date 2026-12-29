@@ -159,22 +159,22 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int, desktop
     }
     BackHandler(enabled = desktop.session != null || active != null || choosing || tab != Tab.Projects) {
         when {
-            choosing -> choosing = false
+            choosing -> { desktop.cancelOpening(); choosing = false }
             desktop.session != null -> backFromDesktop()
             active != null -> conversation = null
             else -> tab = Tab.Projects
         }
     }
     val openRemote: (PcItem, PcItem) -> Unit = { target, item ->
-        desktop.openFromFolder(target, item, "") {
+        desktop.openFromFolder(target, item) {
             choosing = false
             conversation = null
             tab = Tab.Projects
         }
     }
-    ProjectDrawer(choosing, desktop.project?.id ?: active, desktop, onClose = { choosing = false },
+    ProjectDrawer(choosing, desktop.project?.id ?: active, desktop, onClose = { desktop.cancelOpening(); choosing = false },
         enableHomeSwipe = homeVisible && !devices && desktop.error == null, onOpen = openDrawer,
-        onConnect = { choosing = false; devices = true },
+        onConnect = { desktop.cancelOpening(); choosing = false; devices = true },
         onHome = { desktop.leave(); conversation = null; tab = Tab.Projects; choosing = false },
         onProfile = { desktop.leave(); conversation = null; tab = Tab.Profile; choosing = false },
         onRemote = openRemote,
@@ -212,7 +212,7 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int, desktop
                     Tab.Profile -> Profile(desktop, { devices = true }) { tab = Tab.Mlin }
                 }
             }
-            if (!WindowInsets.isImeVisible) Navigation(tab) { tab = it }
+            if (!WindowInsets.isImeVisible) Navigation(tab) { desktop.cancelOpening(); tab = it }
         }
     }
 }

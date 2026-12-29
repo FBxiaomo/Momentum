@@ -31,7 +31,6 @@ import { createTransportClient } from '../transport/client-proxy';
 import type { TransportClient } from '../transport/client-proxy';
 import { electLeader } from '../transport/leader';
 import { AmbientBackground } from './components/AmbientBackground';
-import { Header } from './components/Header';
 import { Icon } from './components/icons';
 import { MainNavigation } from './components/MainNavigation';
 import type { Destination } from './components/MainNavigation';
@@ -52,6 +51,8 @@ import { t } from './i18n';
 import { captureChatFrames, type FrameResult } from '../core/connection-diagnostic';
 
 const HEALTH_PATH = 'health';
+
+const EMPTY_FILES: DraftAttachment[] = [];
 
 export default function App(): React.ReactElement {
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
@@ -88,6 +89,12 @@ export default function App(): React.ReactElement {
   };
   const [bootReady, setBootReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const navigation = useRef(0);
+  const cancelNavigation = useCallback(() => {
+    navigation.current++;
+    setBusy(false);
+  }, []);
+  useEffect(() => { cancelNavigation(); }, [client, connection, cancelNavigation]);
   const [pendingPcId, setPendingPcId] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [pairCode, setPairCode] = useState('');
@@ -101,10 +108,26 @@ export default function App(): React.ReactElement {
   const [session, setSession] = useState<SessionListItem | null>(null);
   const viewerId = useRef(`web-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const viewCapabilityClient = useRef<TransportClient | null>(null);
+  const releaseSupported = useRef(false);
   const [viewSupported, setViewSupported] = useState(false);
   const [chatOrigin, setChatOrigin] = useState<'home' | 'sessions'>('home');
-  const [draft, setDraft] = useState('');
-  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
+  // Keep unsent text and picked files in memory only, scoped to this device and conversation.
+  const draftKey = JSON.stringify([activePcId, project?.id, session?.sessionId]);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [files, setFiles] = useState<Record<string, DraftAttachment[]>>({});
+  const draft = drafts[draftKey] ?? '';
+  const attachments = files[draftKey] ?? EMPTY_FILES;
+  const setDraft = useCallback((value: string) => {
+    setDrafts(current => ({ ...current, [draftKey]: value }));
+  }, [draftKey]);
+  const seedDraft = useCallback((id: string, value: string) => {
+    const key = JSON.stringify([activePcId, id, null]);
+    setDrafts(current => ({ ...current, [key]: [current[key], value].filter(Boolean).join('\n') }));
+  }, [activePcId]);
+  const setAttachments = useCallback((value: React.SetStateAction<DraftAttachment[]>) => {
+    setFiles(current => ({ ...current, [draftKey]:
+      typeof value === 'function' ? value(current[draftKey] ?? EMPTY_FILES) : value }));
+  }, [draftKey]);
   const [models, setModels] = useState<ModelCapabilities | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [composerControl, setComposerControl] = useState<ComposerControl>(null);
@@ -114,6 +137,7 @@ export default function App(): React.ReactElement {
   useEffect(() => {
     viewCapabilityClient.current = null;
     setViewSupported(false);
+    releaseSupported.current = false;
     if (!client || connection !== 'connected') return;
     let cancelled = false;
     let pending = false;
@@ -123,6 +147,7 @@ export default function App(): React.ReactElement {
       void client.command<ModelCapabilities>('capability.models').then((capabilities) => {
         if (!cancelled) {
           window.clearInterval(timer);
+          releaseSupported.current = !!capabilities.features?.backgroundProjects;
           if (capabilities.features?.sessionView) { viewCapabilityClient.current = client; setViewSupported(true); }
         }
       }).catch(() => {}).finally(() => { pending = false; });
@@ -209,7 +234,9 @@ export default function App(): React.ReactElement {
   }, [patchRuntime]);
 
   const fail = useCallback((value: unknown) => {
-    setError(value instanceof Error ? value.message : String(value));
+    setError((value as { code?: string })?.code === 'PROJECT_NOT_OPEN'
+      ? '请更新电脑端 Momentum，即可在手机访问未打开的项目'
+      : value instanceof Error ? value.message : String(value));
   }, []);
 
   // ── 启动：读凭证、处理 #p= 短码 ──────────────────────────────────────────
@@ -358,6 +385,7 @@ export default function App(): React.ReactElement {
     const offAddress = next.onAddress(setConnectionAddress);
     const offResume = next.onResume(() => {
       void refreshProjectsRef.current();
+      restoreView.current();
     });
     // 电脑端撤销了这台设备：清掉本地凭证并回到配对页。
     // 不清的话，页面会一直认为「已配对」，进设备列表却什么都连不上（电脑上也没有这条记录了）。
@@ -368,6 +396,7 @@ export default function App(): React.ReactElement {
           const book = await removeDevice(credential.pcId);
           setDevices(book.devices);
           setActivePcId(book.activePcId);
+          setDrafts({}); setFiles({}); setHomeDraft(''); setSession(null); setRuntime({});
           setProject(null);
           setProjects([]);
           setLoadingProjects(false);
@@ -399,26 +428,24 @@ export default function App(): React.ReactElement {
   }, [client, fail]);
 
   const browseProjects = useCallback((forDraft = false) => {
+    cancelNavigation();
     setPickingProject(forDraft);
     setPage('projects');
     if (connection === 'connected') void refreshProjects();
-  }, [connection, refreshProjects]);
+  }, [cancelNavigation, connection, refreshProjects]);
 
   const refreshSessions = useCallback(async (selected: OpenProject | null = project) => {
     if (!client || !selected) return;
+    const request = ++navigation.current;
+    setBusy(true);
     try {
-      setBusy(true);
-      let target = selected;
-      // 未打开的项目先让桌面端开窗口；project.open 会等窗口登记完成才返回
-      if (!target.open) {
-        await client.command('project.open', { projectId: target.id });
-        target = { ...target, open: true };
-        setProjects((prev) => prev.map((item) => (item.id === target.id ? target : item)));
-      }
-      setSessions(await client.command<SessionListItem[]>('session.list', { projectId: target.id }));
-      setProject(target);
+      const rows = await client.command<SessionListItem[]>('session.list', { projectId: selected.id });
+      if (request !== navigation.current) return;
+      setSessions(rows);
+      setProject(selected);
       setPage('sessions');
-    } catch (e) { fail(e); } finally { setBusy(false); }
+    } catch (e) { if (request === navigation.current) fail(e); }
+    finally { if (request === navigation.current) setBusy(false); }
   }, [client, fail, project]);
 
   const refreshProjectsRef = useRef(refreshProjects);
@@ -426,8 +453,11 @@ export default function App(): React.ReactElement {
 
   const reloadSessions = useCallback(async () => {
     if (!client || !project) return;
-    try { setSessions(await client.command<SessionListItem[]>('session.list', { projectId: project.id })); }
-    catch (e) { fail(e); }
+    const request = navigation.current;
+    try {
+      const rows = await client.command<SessionListItem[]>('session.list', { projectId: project.id });
+      if (request === navigation.current) setSessions(rows);
+    } catch (e) { if (request === navigation.current) fail(e); }
   }, [client, fail, project]);
 
   useEffect(() => {
@@ -463,9 +493,9 @@ export default function App(): React.ReactElement {
 
   const sessionStore = useMemo<SessionActionsStore>(() => ({
     patchRuntime, migrateRuntime, setMintStatus: updateMintStatus, activeTurn,
-    setPage, setProject, setBusy, setChatOrigin, setComposerControl, setSession, setSessions, setDraft, setAttachments,
+    setPage, setProject, setBusy, setChatOrigin, setComposerControl, setSession, setSessions, setDraft, seedDraft, setAttachments, navigation,
     setModels, setSettingsOpen, setMenuSession, setRenameTitle,
-  }), [activeTurn, migrateRuntime, patchRuntime, updateMintStatus]);
+  }), [activeTurn, migrateRuntime, patchRuntime, updateMintStatus, setDraft, seedDraft, setAttachments]);
 
   const remoteStore = useMemo<RemoteEventsStore>(() => ({
     patchRuntime, setMintStatus: updateMintStatus, syncBackground, emitShellChunk,
@@ -475,11 +505,21 @@ export default function App(): React.ReactElement {
     client, project, session, page, running, draft, attachments, permission, thinking, model,
     menuSession, renameTitle, pendingAsk, fail, applySnapshot, refreshSessions, store: sessionStore,
   });
+  // Restore a dropped subscription without navigating, clearing the composer or replaying sends.
+  const restoreView = useRef(() => {});
+  restoreView.current = () => {
+    if (busy || connection !== 'connected') return;
+    if (page === 'chat') void actions.resumeSession();
+    else if (page === 'sessions') void reloadSessions();
+  };
+  useEffect(() => {
+    if (connection === 'connected') restoreView.current();
+  }, [client, connection]);
   const submitAsk = useCallback((answers: AskAnswer[] | null) => { void actions.answerAsk(answers); }, [actions.answerAsk]);
 
   useRemoteEvents({
     client, deviceId: credential?.deviceId, page, project, session, streamMessageIds, activeTurn,
-    refreshHome: refreshProjects, refreshProjects, refreshSessions, store: remoteStore,
+    refreshHome: refreshProjects, refreshProjects, refreshSessions: reloadSessions, store: remoteStore,
   });
 
   const openSessionMenu = useCallback((item: SessionListItem) => {
@@ -489,10 +529,12 @@ export default function App(): React.ReactElement {
   const resetDeviceState = useCallback(() => {
     projectListRequest.current++;
     setLoadingProjects(false);
+    cancelNavigation();
+    setDrafts({}); setFiles({}); setHomeDraft('');
     setProject(null); setProjects([]); setSessions([]); setSession(null); setRuntime({});
     projectPage.current = 'home';
     streamMessageIds.current = {}; activeTurn.current = {};
-  }, []);
+  }, [cancelNavigation]);
 
   const openDevice = useCallback(async (device: StoredDevice) => {
     if (device.pcId === activePcId) {
@@ -541,21 +583,24 @@ export default function App(): React.ReactElement {
   }, [client, fail, project, reloadSessions]);
 
   const goBack = useCallback(() => {
+    cancelNavigation();
     if (settingsOpen) { setSettingsOpen(false); setMenuSession(null); return; }
     if (page === 'scanner') { if (devices.length) setPage('devices'); return; }
     if (page === 'devices') { setPage(devicesBack); return; }
+    if ((page === 'chat' || busy) && releaseSupported.current) {
+      void client?.command('session.view', { data: { viewerId: viewerId.current, releaseSubscription: true } }).catch(() => {});
+    }
     if (page === 'chat') {
       if (chatOrigin === 'sessions') { setPage('sessions'); void refreshSessions(project); }
       else {
-        if (!session) setHomeDraft(draft);
-        setDraft('');
+        if (!session) { setHomeDraft(draft); setDraft(''); }
         setPage('home');
         void refreshProjects();
       }
       return;
     }
     if (page === 'sessions' || page === 'projects' || page === 'settings') setPage('home');
-  }, [chatOrigin, devices.length, devicesBack, draft, page, project, refreshProjects, refreshSessions, session, settingsOpen]);
+  }, [busy, client, cancelNavigation, setDraft, chatOrigin, devices.length, devicesBack, draft, page, project, refreshProjects, refreshSessions, session, settingsOpen]);
 
   const navigate = (destination: Destination) => {
     if (destination === 'projects' && (page === 'home' || page === 'projects' || page === 'sessions')) return;
@@ -599,7 +644,7 @@ export default function App(): React.ReactElement {
       if (result.notice) setError(result.notice);
     }).catch(fail),
     onRemoveAttachment: (id: string) => setAttachments((current: DraftAttachment[]) => current.filter((item) => item.id !== id)),
-  }), [actions.send, actions.stop, actions.setRemoteSetting, attachments, client, fail]);
+  }), [actions.send, actions.stop, actions.setRemoteSetting, attachments, client, fail, setDraft, setAttachments]);
 
   const composer = useMemo(() => ({
     draft, attachments, running, compacting, hasSession: !!session, permission, permissionLabel, thinking,
@@ -626,7 +671,6 @@ export default function App(): React.ReactElement {
     onCancel={devices.length ? goBack : undefined}
     onRetry={pairError && pairCode ? retryPair : undefined} retrying={pairingBusy}
     onSubmitCode={(code) => void handlePair(code)} />;
-  else if (busy) content = <div className="screen"><Header title="Momentum" /><div className="boot loading">正在加载 Momentum…</div></div>;
   else if (page === 'home') content = <ProjectHomeScreen
     connection={connection} draft={homeDraft} statusLabel={statusLabel}
     onDraftChange={setHomeDraft} onOpenProjects={() => browseProjects()}
@@ -673,7 +717,8 @@ export default function App(): React.ReactElement {
     <div className="app" data-main-navigation={showNavigation}>
       <AmbientBackground />
       <div className="app-shell">
-        <div className="app-page">{content}</div>
+        <div className="app-page" aria-busy={busy}>{content}</div>
+        {busy && <div className="remote-loading" role="progressbar" aria-label="加载会话" />}
         {showNavigation && <MainNavigation active={activeDestination} disabled={busy} onNavigate={navigate} />}
         {error && !busy && page !== 'scanner' && (
           <div className="remote-error-banner" role="alert" onClick={() => setError('')}>{error}</div>

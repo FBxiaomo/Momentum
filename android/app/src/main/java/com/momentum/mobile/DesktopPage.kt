@@ -111,13 +111,13 @@ fun ConnectionNotice(pc: DesktopState) {
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (pc.connecting) RunningDots()
         val text = when {
-            pc.online && pc.projectClosed -> "电脑端项目已关闭"
+            pc.online && pc.unavailable -> pc.unavailableReason.orEmpty()
             pc.retrying -> "连接中断，正在自动重连…"
             pc.connecting -> "正在连接电脑…"
             else -> "连接已暂停"
         }
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = tint)
-        if (pc.online && pc.projectClosed) TextButton(onClick = pc::reopenProject, enabled = !pc.busy) { Text("打开项目") }
+        if (pc.online && pc.unavailable) TextButton(onClick = pc::retryAccess, enabled = !pc.busy) { Text("重试") }
         else if (!pc.connecting && pc.paired) TextButton(onClick = { pc.connect() }) { Text("重新连接") }
     }
 }

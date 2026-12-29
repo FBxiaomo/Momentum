@@ -149,7 +149,7 @@ fun ProjectDrawer(
                             val selectedProject = current == project.id
                             item(folderRowKey(project.id, "project")) {
                                 FolderRow(project, expanded, selectedProject,
-                                    canOpen = desktop.online && !desktop.busy,
+                                    canOpen = desktop.canNavigate, opening = desktop.isOpening(project.id, ""),
                                     toggle = { focus.clearFocus(); desktop.toggleFolder(project) },
                                     create = { focus.clearFocus(); onRemote(project, PcItem("", "新会话")) })
                             }
@@ -173,7 +173,7 @@ fun ProjectDrawer(
                                 }
                                 items(entries.orEmpty(), key = { folderRowKey(project.id, "session|${Uri.encode(it.id)}") }) { session ->
                                     DrawerSessionRow(session, selectedProject && desktop.session?.id == session.id,
-                                        enabled = desktop.online && !desktop.busy,
+                                        enabled = desktop.canNavigate, opening = desktop.isOpening(project.id, session.id),
                                         running = desktop.online && session.running) {
                                         focus.clearFocus()
                                         onRemote(project, session)
@@ -215,7 +215,7 @@ private fun folderIdFromKey(key: Any): String? = (key as? String)
     ?.substringAfter('|')?.substringBefore('|')?.let(Uri::decode)
 
 @Composable
-private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canOpen: Boolean,
+private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canOpen: Boolean, opening: Boolean,
     toggle: () -> Unit, create: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -235,7 +235,7 @@ private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canO
         // On a touch screen reveal it for expanded folders instead of relying on hover.
         if (expanded) {
             IconButton(onClick = create, enabled = canOpen, modifier = Modifier.size(48.dp)) {
-                MomentumIcon(MomentumGlyph.Compose, "${project.name}：新建会话", Modifier.size(22.dp), tint =
+                if (opening) RunningDots("正在新建会话") else MomentumIcon(MomentumGlyph.Compose, "${project.name}：新建会话", Modifier.size(22.dp), tint =
                     if (canOpen) colors.primary else colors.onSurfaceVariant.copy(alpha = .38f))
             }
         }
@@ -243,7 +243,7 @@ private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canO
 }
 
 @Composable
-private fun DrawerSessionRow(item: PcItem, selected: Boolean, enabled: Boolean, running: Boolean, action: () -> Unit) {
+private fun DrawerSessionRow(item: PcItem, selected: Boolean, enabled: Boolean, opening: Boolean, running: Boolean, action: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(onClick = action, enabled = enabled,
         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 4.dp)
@@ -254,7 +254,7 @@ private fun DrawerSessionRow(item: PcItem, selected: Boolean, enabled: Boolean, 
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.width(13.dp), Alignment.Center) {
-                if (running) RunningDots("任务执行中")
+                if (opening) RunningDots("正在加载会话") else if (running) RunningDots("任务执行中")
             }
             Text(item.name, Modifier.weight(1f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

@@ -56,6 +56,78 @@ def wait_label(label, present=True, timeout=45):
     raise AssertionError(f"Expected {label!r} present={present}")
 
 
+def has_system_label(label):
+    return any(label in (n.get("text"), n.get("content-desc")) or label in n.get("text", "").splitlines()
+               for n in tree().iter("node") if n.get("package") != PACKAGE)
+
+
+def find_system(label, timeout=25):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        matches = [node for node in tree().iter("node") if node.get("package") != PACKAGE and
+                   (label in (node.get("text"), node.get("content-desc")) or label in node.get("text", "").splitlines())]
+        if matches:
+            target = next((node for node in matches if node.get("clickable") == "true"), matches[0])
+            return bounds(target)
+        time.sleep(.35)
+    raise AssertionError(f"Missing system label {label}")
+
+
+def tap_system(label):
+    x, y, right, bottom = find_system(label)
+    shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
+
+
+def tap_first_picker_item():
+    """Grid mode can hide file names; tap the first clickable item of the picker list."""
+    for node in tree().iter("node"):
+        if node.get("package") == PACKAGE:
+            continue
+        cls = node.get("class", "")
+        if "RecyclerView" not in cls and "GridView" not in cls and "ListView" not in cls:
+            continue
+        for item in node.iter("node"):
+            if item.get("clickable") == "true":
+                x, y, right, bottom = bounds(item)
+                shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
+                return True
+    return False
+
+
+def pick_qa_image(name="qa-image.png"):
+    """Pick the pushed image through the real system document picker (DocumentsUI)."""
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if any(n.get("package") != PACKAGE for n in tree().iter("node")):
+            break
+        time.sleep(.25)
+    else:
+        raise AssertionError("System file picker did not open")
+    time.sleep(.5)
+    if not has_system_label(name):
+        for root_label in ("Show roots", "Open navigation drawer"):
+            if has_system_label(root_label):
+                tap_system(root_label)
+                break
+        time.sleep(.6)
+        tap_system("Images")
+        time.sleep(.8)
+    if has_system_label(name):
+        tap_system(name)
+    else:
+        assert tap_first_picker_item(), "No image item in system picker"
+    for _ in range(16):
+        if has_label("添加附件"):
+            break
+        time.sleep(.25)
+    if not has_label("添加附件"):
+        for confirm in ("Select", "Open", "Add", "Done", "OK", "SELECT", "OPEN"):
+            if has_system_label(confirm):
+                tap_system(confirm)
+                break
+    wait_label("添加附件", timeout=25)
+
+
 def scroll_drawer_to(label, downward=True):
     # Swipes stay inside the native drawer; the main chat is not scrolled or navigated.
     for _ in range(14):
@@ -243,6 +315,13 @@ def home_only():
 
 try:
     time.sleep(6)  # Let System UI finish booting before changing display metrics.
+    # Real image fixture for the system picker used by the attachment checks.
+    shell("mkdir", "-p", "/sdcard/Pictures")
+    adb("push", "assets/screenshots/momentum-workspace-zh-CN.png", "/sdcard/Pictures/qa-image.png")
+    try:
+        shell("content", "call", "--uri", "content://media", "--method", "scan_file", "--arg", "/sdcard/Pictures/qa-image.png")
+    except Exception:
+        pass  # The Images root lists MediaStore images; the system watcher usually indexes adb pushes too.
     if os.environ.get("QA_HOME_ONLY") == "true":
         home_only()
         sys.exit(0)
@@ -307,7 +386,7 @@ try:
     raised = find("android.widget.EditText")
     assert raised[3] < initial[3] - 100, (raised, initial)
     find("自动")
-    plus = find("更多操作")
+    plus = find("添加附件")
     shield = find("会话权限，标准")
     model = find("自动")
     send = find("发送")
@@ -351,20 +430,32 @@ try:
     capture("07-multiline")
     original = draft_text()
     assert "Momentum" in original and original.count("draft") == 5
-    tap("更多操作")
-    tap("全屏编辑")
-    find("编辑草稿")
-    assert draft_text() == original
-    shell("input", "text", "More")
-    edited = draft_text()
-    assert edited == original + "More"
-    capture("07a-expanded")
-    tap("完成")
-    find("发送")
-    assert draft_text() == edited
-    capture("07b-restored")
+    tap("添加附件")
+    find("上传图片")
+    find("上传文档")
+    assert not has_label("全屏编辑"), "Full-screen draft editor must be removed"
+    assert not has_label("编辑草稿"), "Full-screen draft editor must be removed"
+    capture("07a-attachment-menu")
+    shell("input", "keyevent", "BACK")
+    assert not has_label("上传图片")
+    tap("添加附件")
+    tap("上传图片")
+    pick_qa_image()
+    find("移除 qa-image.png")
+    assert draft_text() == original, "Picking an attachment must preserve the draft"
+    capture("07b-attachment-picked")
+    tap("移除 qa-image.png")
+    time.sleep(.4)
+    assert not has_label("移除 qa-image.png")
+    tap("添加附件")
+    tap("上传图片")
+    pick_qa_image()
+    find("移除 qa-image.png")
+    capture("07c-attachment-ready")
     tap("发送")
     find("离线演示 · 消息仅保留在本机内存")
+    find("[图片] qa-image.png")
+    capture("07d-attachment-sent")
     shell("input", "keyevent", "BACK")
     time.sleep(.6)
     shell("input", "swipe", 500, 550, 500, 1800, 380)
@@ -470,7 +561,7 @@ try:
     find("新会话")
     find("返回")
     assert not has_label("项目与会话"), "Selecting new chat did not dismiss drawer"
-    assert (tmp / "qa-project-open-count").read_text() == "1", "Explicit new chat did not open the selected project"
+    assert (tmp / "qa-project-open-count").read_text() == "0", "Creating a draft opened a desktop window"
     capture("13g-new-chat-direct")
     tap("返回")
     find("项目与会话")
@@ -479,6 +570,7 @@ try:
     tap("辅助项目会话")
     find("辅助项目的会话内容")
     assert not has_label("项目与会话"), "Selecting a chat did not directly open the main chat surface"
+    assert (tmp / "qa-project-open-count").read_text() == "0", "Opening a conversation opened a desktop window"
     capture("13h-existing-chat-direct")
     tap("返回")
     find("项目与会话")
@@ -500,7 +592,7 @@ try:
     scroll_drawer_to("历史会话48")
     find("项目与会话")
     capture("13k-long-folder-tail")
-    assert (tmp / "qa-project-open-count").read_text() == "1", "Browsing long history opened an extra desktop window"
+    assert (tmp / "qa-project-open-count").read_text() == "0", "Browsing history opened a desktop window"
     scroll_drawer_to("长列表项目", downward=False)
     tap("长列表项目")
     scroll_drawer_to("桌面联调项目", downward=False)
@@ -568,6 +660,29 @@ try:
     (tmp / "qa-send-complete").touch()
     wait_label("任务执行中", present=False)
     capture("14d-task-finished")
+    # Upload a real image to the desktop fixture through the plus menu.
+    tap("跨端连接检查")
+    find("已读取电脑端会话")
+    # The reconnected chat kept its "draft" text; clear it for an attachment-only send.
+    tap("android.widget.EditText")
+    shell("input", "keyevent", "KEYCODE_MOVE_END")
+    for _ in range(len(draft_text())):
+        shell("input", "keyevent", "KEYCODE_DEL")
+    assert draft_text() == "", "Draft should be cleared before the attachment-only send"
+    tap("添加附件")
+    find("上传图片")
+    find("上传文档")
+    capture("14e-attachment-menu")
+    tap("上传图片")
+    pick_qa_image()
+    find("移除 qa-image.png")
+    capture("14f-attachment-picked")
+    tap("发送")
+    wait_label("电脑端已收到图片")
+    find("已发送图片 qa-image.png")
+    assert (tmp / "qa-attachment").is_file(), "Desktop fixture did not receive the image attachment"
+    assert int((tmp / "qa-attachment").read_text()) > 1000
+    capture("14g-attachment-sent")
     (OUT / "session-recovery.txt").write_text(
         "PASS: inline independent folders, collapse/reopen, direct new/existing chat, 48-row long history scroll, "
         "no desktop window opened on folder browse; archived exclusion and live archive refresh; runner marker animated actual compositor pixels/clears without row shift; "

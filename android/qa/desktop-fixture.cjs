@@ -61,12 +61,9 @@ async function main() {
     switch(payload.command) {
       case 'project.list': return projectRows.map(project => ({...project,open:openedProjects.has(project.id)}))
       case 'project.open':
-        if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
-        if (!openedProjects.has(projectId)) {
-          openedProjects.add(projectId)
-          fs.writeFileSync(path.join(tmp,'qa-project-open-count'),String(++projectOpenCount))
-        }
-        return {ok:true,projectId}
+        fs.writeFileSync(path.join(tmp,'qa-project-open-count'),String(++projectOpenCount))
+        throw Error('Mobile navigation must never request a desktop window')
+      case 'session.view': return {ok:true}
       case 'session.list':
         if (payload.data?.summaryOnly !== true) throw Error('Expected lightweight mobile session list')
         if (projectId === 'secondary-project') return [
@@ -85,16 +82,16 @@ async function main() {
           {sessionId:'archived',title:'已归档历史',archivedAt:Date.now(),status:'idle'},
           {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle',updatedAt:1500},
         ]
-      case 'capability.models': return {currentProvider:'qa-provider',providers:[{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
+      case 'capability.models': return {features:{backgroundProjects:true},currentProvider:'qa-provider',providers:[{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
         {id:'QA',name:'QA',thinkingLevels:['low','medium','high']},
         {id:'QA-Beta',name:'QA Beta',thinkingLevels:['low','high']},
         ...Array.from({length:7},(_,index)=>({id:'QA-'+index,name:'QA '+index,thinkingLevels:null}))
       ]}]}
       case 'session.create':
-        if (!openedProjects.has(projectId)) throw Error('Creating a session requires an opened project')
+        if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {draftId:'qa-draft',permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
       case 'session.snapshot':
-        if (!openedProjects.has(projectId)) throw Error('Snapshot requires an opened project')
+        if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {messages:projectId === 'pc-project' ? messages :
           [{type:'assistant',message:{content:'辅助项目的会话内容'}}],
           status:projectId === 'pc-project' && sending && !flag('qa-send-complete') ? 'running' : 'idle',
@@ -111,14 +108,30 @@ async function main() {
         chosenLevel = payload.data.level
         fs.writeFileSync(path.join(tmp,'qa-thinking-level'),chosenLevel)
         return {ok:true}
-      case 'session.send':
+      case 'session.send': {
         if (projectId !== 'pc-project') throw Error('Sent to incorrect project')
-        if (payload.data.text !== 'hello' || payload.data.permissionMode !== 'readonly' || payload.data.model !== 'QA-Beta' || payload.data.thinkingLevel !== 'high') throw Error('Unexpected request')
+        const data = payload.data ?? {}
+        if (Array.isArray(data.attachments) && data.attachments.length) {
+          const [item] = data.attachments
+          if (data.attachments.length !== 1 || data.text !== '' || item.name !== 'qa-image.png' || item.kind !== 'image' ||
+              item.mimeType !== 'image/png' || typeof item.data !== 'string' || !item.data.startsWith('iVBOR')) throw Error('Unexpected attachment request')
+          if (fs.existsSync(path.join(tmp,'qa-attachment'))) throw Error('Unexpected duplicate attachment')
+          const bytes = Buffer.from(item.data, 'base64')
+          if (bytes.length <= 1000) throw Error('Attachment bytes were truncated')
+          fs.writeFileSync(path.join(tmp,'qa-attachment'), String(bytes.length))
+          const marker = `[Image #1: ${path.join(tmp,'uploads','qa-image.png')}]`
+          messages.push(
+            {type:'user',message:{content:[{type:'text',text:marker},{type:'image',data:item.data,mimeType:item.mimeType}],details:{attachments:[{name:item.name,kind:'image'}]}}},
+            {type:'assistant',message:{content:'电脑端已收到图片'}})
+          return {sessionId:'pc-session'}
+        }
+        if (data.text !== 'hello' || data.permissionMode !== 'readonly' || data.model !== 'QA-Beta' || data.thinkingLevel !== 'high') throw Error('Unexpected request')
         if (++sendCount !== 1) throw Error('Unexpected duplicate send')
         sending = true
         fs.writeFileSync(path.join(tmp,'qa-send-count'),String(sendCount))
-        messages.push({type:'user',message:{content:payload.data.text}}, {type:'assistant',message:{content:'电脑端已收到消息'}})
+        messages.push({type:'user',message:{content:data.text}}, {type:'assistant',message:{content:'电脑端已收到消息'}})
         return {sessionId:'pc-session'}
+      }
       default: throw Error(payload.command)
     }
   }, {port:0,pairedFile:path.join(tmp,'qa-devices.json'),relayFile:desktopConfig})
