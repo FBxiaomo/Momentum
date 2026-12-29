@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       api:
-        description: 'experience=API36 motions/profile; legacy=API30 fallback; session=API36 relay regression; all=full API35+36'
+        description: 'experience / legacy / minimum: native UX on API 36 / 30 / 24. Select a focused integration or all for API 35 + 36.'
         required: true
         type: choice
         default: 'experience'
@@ -15,6 +15,7 @@ on:
           - 'home'
           - 'experience'
           - 'legacy'
+          - 'minimum'
           - 'session'
           - 'tasks'
           - 'assistant'
@@ -37,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == 'legacy' && '[30]' || (inputs.api == '36' || inputs.api == 'home' || inputs.api == 'tasks' || inputs.api == 'assistant' || inputs.api == 'updates' || inputs.api == 'edges' || inputs.api == 'session' || inputs.api == 'experience') && '[36]' || '[35,36]') }}
+        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == 'minimum' && '[24]' || inputs.api == 'legacy' && '[30]' || (inputs.api == '36' || inputs.api == 'home' || inputs.api == 'tasks' || inputs.api == 'assistant' || inputs.api == 'updates' || inputs.api == 'edges' || inputs.api == 'session' || inputs.api == 'experience') && '[36]' || '[35,36]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -54,7 +55,14 @@ jobs:
       - name: Prepare Android SDK
         run: |
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          "$sdk/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools" emulator "system-images;android-${{ matrix.api }};google_apis;x86_64"
+          # Retry transient, incomplete SDK archives without ignoring installation failures.
+          for attempt in 1 2 3; do
+            if "$sdk/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools" emulator "system-images;android-${{ matrix.api }};google_apis;x86_64"; then
+              break
+            fi
+            if [[ "$attempt" = 3 ]]; then exit 1; fi
+            sleep $((attempt * 10))
+          done
           echo "$sdk" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
@@ -78,6 +86,7 @@ jobs:
           QA_HOME_ONLY: ${{ inputs.api == 'home' }}
           QA_UPDATES_ONLY: ${{ inputs.api == 'updates' }}
           QA_EDGES_ONLY: ${{ inputs.api == 'edges' }}
+          QA_MINIMUM_ONLY: ${{ inputs.api == 'minimum' }}
         run: |
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
@@ -104,7 +113,7 @@ jobs:
             sleep 3
           done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
-          if [[ "$QA_EXPERIENCE_ONLY" != true && "$QA_UPDATES_ONLY" != true && "$QA_EDGES_ONLY" != true ]]; then
+          if [[ "$QA_EXPERIENCE_ONLY" != true && "$QA_UPDATES_ONLY" != true && "$QA_EDGES_ONLY" != true && "$QA_MINIMUM_ONLY" != true ]]; then
             npm install --prefix "$RUNNER_TEMP" --ignore-scripts --no-audit --no-fund esbuild@0.25.12 ws@8.18.3 zod@4.1.12
             node android/qa/desktop-fixture.cjs &
             peer=$!

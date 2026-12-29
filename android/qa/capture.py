@@ -217,7 +217,8 @@ def start(width, density, mode):
     shell("am", "force-stop", PACKAGE)
     shell("wm", "size", size)
     shell("wm", "density", density)
-    shell("cmd", "uimode", "night", mode)
+    if os.environ.get("QA_MINIMUM_ONLY") != "true":
+        shell("cmd", "uimode", "night", mode)
     shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity")
     find("浏览项目")
 
@@ -330,10 +331,35 @@ def experience_only():
         encoding="utf-8")
 
 
+def minimum_only():
+    assert shell("getprop", "ro.build.version.sdk") == "24"
+    start(720, 320, "no")
+    find("展开工作卡片")
+    capture("minimum-home")
+    tap("展开工作卡片")
+    find("工作总览")
+    tap("收起卡片")
+    find("展开工作卡片")
+    tap("我的")
+    find("我的电脑")
+    tap("关于与更新")
+    find("检查更新")
+    capture("minimum-updates")
+    shell("input", "keyevent", "BACK")
+    tap("项目")
+    open_chat()
+    tap("android.widget.EditText")
+    find("选择模型")
+    tap("选择模型")
+    find("GPT-5")
+    capture("minimum-chat")
+    (OUT / "minimum.txt").write_text("PASS: API 24 launch, card, profile, update, chat and model popup.\n")
+
+
 def edges_only():
     """只修改一次性模拟器，核对系统栏实际像素与交互控件的物理边界。"""
     evidence = []
-    for mode, theme in (("threebutton", "no"), ("gestural", "yes")):
+    for mode, theme in (("threebutton", "no"), ("gestural", "yes"), ("gestural", "no")):
         overlay = "com.android.internal.systemui.navbar." + mode
         shell("cmd", "overlay", "enable-exclusive", "--category", overlay)
         time.sleep(1.4)
@@ -354,20 +380,26 @@ def edges_only():
         above = rgb(12, h-195)
         evidence.append((mode,top,underneath,bottom,above))
         assert max(abs(x-y) for x,y in zip(top, underneath)) < 15, evidence
-        assert max(abs(x-y) for x,y in zip(bottom, above)) < 15, evidence
+        # 三键导航由系统提供可读性衬底；手势导航则要求背景无色差。
+        if mode == "gestural":
+            assert max(abs(x-y) for x,y in zip(bottom, above)) < 15, evidence
+        system = shell("dumpsys", "window", "windows")
+        (OUT / f"appearance-{mode}.txt").write_text("\n".join(line.strip() for line in system.splitlines()
+            if any(key in line for key in ("appearance=", "mAppearance=", "APPEARANCE_", "LIGHT_NAVIGATION_BARS"))))
+
         assert find("浏览项目")[1] >= 42
         assert find("我的")[3] <= h-(80 if mode == "threebutton" else 38)
         contrast = [abs(x-y) for a in range(w//2-15, w//2+15) for b in range(h-85, h-5)
                     for x,y in zip(rgb(a,b), bottom)]
         evidence.append((mode, "system indicator contrast", max(contrast)))
         (OUT / "insets.txt").write_text(str(evidence))
-        capture("insets-"+mode)
+        capture("insets-"+mode+"-"+theme)
         open_chat()
         tap("android.widget.EditText")
         find("选择模型")
         assert find("发送")[3] < h-220
         assert not has_label("我的")
-        capture("insets-ime-"+mode)
+        capture("insets-ime-"+mode+"-"+theme)
         shell("input", "keyevent", "BACK")
         wait_label("选择模型", present=False)
     shell("settings", "put", "system", "font_scale", "1.35")
@@ -619,6 +651,9 @@ try:
         sys.exit(0)
     if os.environ.get("QA_HOME_ONLY") == "true":
         home_only()
+        sys.exit(0)
+    if os.environ.get("QA_MINIMUM_ONLY") == "true":
+        minimum_only()
         sys.exit(0)
     if os.environ.get("QA_EDGES_ONLY") == "true":
         edges_only()

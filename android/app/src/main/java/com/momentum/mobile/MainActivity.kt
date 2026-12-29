@@ -3,7 +3,6 @@ package com.momentum.mobile
 import android.os.Bundle
 import android.content.Intent
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.core.view.WindowCompat
 import android.content.res.Configuration
 import android.os.Build
@@ -58,13 +57,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) openFromNotification(intent)
-        val clear = android.graphics.Color.TRANSPARENT
-        // 旧系统的导航键只能显示浅色，保留必要的深色衬底。
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(clear, clear),
-            navigationBarStyle = SystemBarStyle.auto(clear, if (Build.VERSION.SDK_INT < 26) 0x8017161B.toInt() else clear)
-        )
-        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        // 状态栏、手势条保持透明。三键导航单独保留系统的对比度保护。
+        enableEdgeToEdge()
         setContent {
             MomentumTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
