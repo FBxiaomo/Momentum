@@ -55,6 +55,10 @@ export function App(): JSX.Element {
   const [settingsLoaded, setSettingsLoaded] = useState(
     () => localStorage.getItem("momentum_setup_complete") === "true"
   );
+  useEffect(() => window.electronAPI.settings.onComposerPredictions?.(settings => {
+    useSettingsStore.getState().syncComposerPredictions(settings);
+  }), []);
+
   // 原生设置（供应商/模型/思考等级）首次投影完整后重取一次：启动首屏那次读取走的是
   // 「文件降级视图」（模型运行时尚未建立），缺的是运行时才发现的内置 provider 与动态模型。
   // 必须排在下面那次 loadFromElectron **之前**建立订阅，否则广播可能早于订阅而漏收。

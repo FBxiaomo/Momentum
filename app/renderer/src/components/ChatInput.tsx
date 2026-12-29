@@ -20,6 +20,7 @@ import { ShellBar } from "./ShellBar";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { ProviderModelMenu, useProviderLabels, type ChooseModel } from "./ProviderModelMenu";
 import { formatTokenWindow } from "../lib/token-format";
+import { useComposerPrediction } from "../lib/use-composer-prediction";
 import { useComposerDraft } from "../lib/use-composer-draft";
 import { BlurMorphText } from "./ui/BlurMorphText";
 import { ThinkingEffortSlider } from "./ui/ThinkingEffortSlider";
@@ -31,6 +32,7 @@ import { ContextUsageIndicator } from "./ContextUsageIndicator";
 interface AttachItem { name: string; path: string; dataUrl?: string; kind: "image" | "doc"; }
 
 interface ChatInputProps {
+  predictionId?: string;
   projectPath: string;
   draftKey: string;
   newConversationDraftKey: string;
@@ -299,7 +301,7 @@ function useComposerLight(active: boolean) {
 }
 
 export const ChatInput = memo(function ChatInput({
-  projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, phase, waiting = false, hasMessages = false, attaches, setAttaches, onSend, restoreQueuedDraft, onStop, onContinue, onPaste,
+  predictionId, projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, phase, waiting = false, hasMessages = false, attaches, setAttaches, onSend, restoreQueuedDraft, onStop, onContinue, onPaste,
   imgInputRef, docInputRef, onImgChange, onDocChange, onPreviewImage,
   permissionMode, onPermissionModeChange, chatModel, providerId, onModelChange,
   thinkingLevel, thinkingCapped, thinkingLevels, onThinkingLevelChange,
@@ -382,6 +384,17 @@ export const ChatInput = memo(function ChatInput({
   const ctxWindow = useStatusStore((s) => s.bySession[sessionId]?.ctxWindow ?? null);
   const compacting = useStatusStore((s) => s.bySession[sessionId]?.compacting ?? false);
 
+  const [composing, setComposing] = useState(false);
+  const { text: suggestion, dismiss } = useComposerPrediction(predictionId, sessionId,
+    JSON.stringify([draftKey, providerId, chatModel]), !active || phase !== "idle" || waiting || compacting
+      || hasDraft || attaches.length > 0 || attachMenuOpen || optimizing || composing);
+  const acceptSuggestion = useCallback(() => {
+    if (!suggestion || textareaRef.current?.value !== "") return;
+    dismiss();
+    setInput(current => current || suggestion);
+    textareaRef.current.focus({ preventScroll: true });
+  }, [suggestion, dismiss, setInput]);
+
   const running = active && busy && !waiting && !compacting;
   // 忙碌且无输入时显示停止按钮。有消息待发时，点击与回车共用发送入口。
   const showStopState = busy && !input.trim() && attaches.length === 0;
@@ -436,6 +449,15 @@ export const ChatInput = memo(function ChatInput({
   }, [captureForSend, attaches.length, onSend, inputHistory]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (composing || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    if (suggestion && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
+      && (e.key === "Tab" || e.key === "Escape")) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Tab") acceptSuggestion();
+      else dismiss();
+      return;
+    }
     // ↑↓ 历史导航
     if (e.key === "ArrowUp" && !e.shiftKey) {
       e.preventDefault();
@@ -457,11 +479,11 @@ export const ChatInput = memo(function ChatInput({
         historyPosRef.current = -1;
         setInput(savedInputRef.current);
       }
-    } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       submit();
     }
-  }, [input, setInput, submit, inputHistory]);
+  }, [input, setInput, submit, inputHistory, composing, suggestion, acceptSuggestion, dismiss]);
 
   return (
     <div ref={cardRef} className="input-card" data-turn-phase={phase}>
@@ -478,12 +500,21 @@ export const ChatInput = memo(function ChatInput({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            onPaste={onPaste}
-            placeholder={instructionPlaceholder}
+            onCompositionStart={() => { setComposing(true); dismiss(); }}
+            onCompositionEnd={() => setComposing(false)}
+            onBlur={() => setComposing(false)}
+            onPaste={event => { dismiss(); onPaste(event); }}
+            placeholder={suggestion || instructionPlaceholder}
             rows={1}
             className="chat-input"
           />
-          {!input && (
+          {suggestion ? (
+            <div className="chat-input-placeholder chat-prediction">
+              <span aria-hidden="true">{suggestion}</span>
+              <button type="button" aria-label={uiText("ui.ChatInput.acceptPrediction")}
+                onMouseDown={event => event.preventDefault()} onClick={acceptSuggestion}>Tab</button>
+            </div>
+          ) : !input && (
             <div className="chat-input-placeholder" aria-hidden="true">{instructionPlaceholder}</div>
           )}
         </div>

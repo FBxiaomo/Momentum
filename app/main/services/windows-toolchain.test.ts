@@ -26,6 +26,14 @@ it.skipIf(process.platform !== "win32")("can prepare MCP inside a dev checkout w
     fs.writeFileSync(path.join(root, "git", "cmd", "git.exe"), "");
     const host = path.join(temp, "host");
     fs.mkdirSync(host);
+    // 建立完整的 PATH 安装，并验证预装的系统 Node 不会抢占它的 npx。
+    const programs = path.join(temp, "ProgramFiles");
+    const fallback = path.join(programs, "nodejs");
+    fs.mkdirSync(fallback, { recursive: true });
+    fs.writeFileSync(path.join(fallback, "node.exe"), "");
+    fs.writeFileSync(path.join(fallback, "npx.cmd"), "@echo off");
+    vi.stubEnv("ProgramFiles", programs);
+    fs.writeFileSync(path.join(host, "node.exe"), "");
     fs.writeFileSync(path.join(host, "npx.cmd"), "@echo off");
     const context = createExecutionContext(workspace, "standard", { PATH: host }, path.join(temp, "runtimes"));
     expect(bundledWindowsToolchain(host)?.root).toBe(root);
@@ -50,8 +58,10 @@ it.skipIf(process.platform !== "win32")("can prepare MCP inside a dev checkout w
     fs.writeFileSync(gitExe, "");
     const packaged = bundledWindowsToolchain(context.workspaceRealPath)!;
     context.windowsToolchainRoot = packaged.root;
+    context.windowsToolchainRoots = packaged.readRoots;
     expect(prepare).toThrow(/安装资源目录重叠/);
   } finally {
+    vi.unstubAllEnvs();
     fixture.isPackaged = false;
     fs.rmSync(temp, { recursive: true, force: true });
   }

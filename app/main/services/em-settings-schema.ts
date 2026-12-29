@@ -47,6 +47,8 @@ export const EM_PATH = {
   closeToTrayNoticeDismissed:"appearance.closeToTrayNoticeDismissed",
   capabilityNativeAi: "capabilities.nativeAi",
   // ── project ──
+  composerPredictions: "chat.composerPredictions",
+  composerPredictionModel: "chat.composerPredictionModel",
   projectDefaultDir: "project.defaultDir",
   projectLastId: "project.lastId",
   projectSetupComplete: "project.setupComplete",
@@ -138,6 +140,8 @@ export const SETTINGS_FIELDS = [
   [EM_PATH.uiLanguage, "uiLanguage"],
   [EM_PATH.closeToTrayNoticeDismissed,"closeToTrayNoticeDismissed"],
   [EM_PATH.capabilityNativeAi, "nativeAi"],
+  [EM_PATH.composerPredictions, "composerPredictions"],
+  [EM_PATH.composerPredictionModel, "composerPredictionModel"],
   [EM_PATH.projectDefaultDir, "defaultProjectDir"],
   [EM_PATH.projectLastId, "lastProjectId"],
   [EM_PATH.projectSetupComplete, "setupComplete"],

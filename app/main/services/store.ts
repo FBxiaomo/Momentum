@@ -1,3 +1,4 @@
+import { readPredictionModel, type PredictionModel } from "../../shared/composer-prediction";
 import { readPerformanceMode, type PerformanceMode } from "../../shared/performance-profile";
 import { parseMemorySettings, type MemorySettings } from "../../shared/memory";
 import type {ProjectRuleOwnership} from "./project-rule-files";
@@ -90,6 +91,8 @@ export interface Settings {
   chatFontScale?: number;
   /** UI 界面字号缩放系数(0.9-1.3,默认 1) */
   uiFontScale?: number;
+  composerPredictions?: boolean;
+  composerPredictionModel?: PredictionModel;
   /** 实验室:新版页面(柔和圆角层级、胶囊主按钮、细描边) */
   labsNewUi?: boolean;
   /** 实验室:Mlin 岁时彩蛋(季节、节气、节日桌面小景) */
@@ -435,6 +438,8 @@ export class Store {
       // 前端 loadFromElectron 才能走 LEGACY_CHAT_FONT_SCALE 旧级别迁移(?? 1 会吞掉迁移)
       chatFontScale: emData.chatFontScale as number | undefined,
       uiFontScale: (emData.uiFontScale as number) ?? 1,
+      composerPredictions: emData.composerPredictions === true,
+      composerPredictionModel: readPredictionModel(emData.composerPredictionModel),
       labsNewUi: emData.labsNewUi === true,
       labsSeasonalMoments: normalizeSeasonalMoments(emData.labsSeasonalMoments),
       glowColorMode: (emData.glowColorMode as "solid" | "multi") ?? "multi",

@@ -148,6 +148,10 @@ import {
   openAuthUrl,
 } from "./services/provider-auth";
 
+import { predictionModelSchema, type PredictionSettings } from "../shared/composer-prediction";
+import { registerPredictionIpc } from "./services/composer-prediction-ipc";
+import { cancelBackgroundPrediction } from "./services/composer-prediction";
+
 interface Services {
   projectService: ProjectService;
   fileService: FileService;
@@ -213,6 +217,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
       botJobs.delete(event.sender.id);
     }
   });
+  registerPredictionIpc(agentService, store);
   const optimizers = new Map<number, { id: string; controller: AbortController }>();
   ipcMain.handle("agent:optimize-prompt", async (event, input: unknown) => {
     if (event.senderFrame !== event.sender.mainFrame) throw new Error("仅桌面输入栏可优化提示词");
@@ -1344,12 +1349,12 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   ipcMain.handle("settings:getUiLanguage", () => getUiLanguageState(store));
 
   // settings:*
-  ipcMain.handle("agent:nativeAiModels", async () => {
+  ipcMain.handle("agent:nativeAiModels", async (_event, scope?: "chat") => {
     const runtime = await (await getNativeConfig(store)).getRuntime();
     const available = (provider: string) => runtime.hasConfiguredAuth(provider);
     return {
       chat: runtime.getModels().filter(model => model.api !== "pi-virtual" && available(model.provider)).map(model => ({ provider: model.provider, model: model.id, name: model.name })),
-      image: (await runtime.getAvailableOfType("image")).map(model => ({ provider: model.provider, model: model.id, name: model.name })),
+      image: scope === "chat" ? [] : (await runtime.getAvailableOfType("image")).map(model => ({ provider: model.provider, model: model.id, name: model.name })),
     };
   });
   ipcMain.handle("settings:get", async () => {
@@ -1363,6 +1368,19 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   // 按文件降级的视图（运行时还没建），这里让渲染层重取一次，把降级结果换成完整结果。
   setNativeRuntimeReadyNotifier(() => broadcast("settings:nativeReady", true));
   ipcMain.handle("settings:set", async (_e, { key, value }) => {
+    if (key === "composerPredictions" || key === "composerPredictionModel") {
+      const settings = store.getSettings();
+      if (key === "composerPredictions") settings.composerPredictions = z.boolean().parse(value);
+      else settings.composerPredictionModel = predictionModelSchema.parse(value);
+      store.saveSettings(settings);
+      cancelBackgroundPrediction();
+      const preferences: PredictionSettings = {
+        composerPredictions: settings.composerPredictions === true,
+        composerPredictionModel: settings.composerPredictionModel ?? { mode: "session" },
+      };
+      broadcastDesktop("settings:composerPredictions", preferences);
+      return;
+    }
     if (key === "uiLanguage") {
       if (!isUiLanguage(value)) throw new Error("Invalid UI language");
       const state = await saveUiLanguage(store, value);

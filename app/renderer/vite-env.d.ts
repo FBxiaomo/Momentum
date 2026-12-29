@@ -250,6 +250,8 @@ interface ElectronAPI {
     reportRenderer(summary: Record<string, unknown>): void;
   };
   squad: import("../shared/squad").SquadApi;
+  predictNext(request: import("@shared/composer-prediction").PredictionRequest): Promise<string>;
+  cancelPrediction(requestId: string): Promise<void>;
   optimizePrompt(request: import("../shared/prompt-optimization").PromptOptimizationRequest): Promise<string>;
   cancelPromptOptimization(id: string): Promise<void>;
   voiceInput: import("../shared/voice-input").VoiceInputApi;
@@ -346,7 +348,7 @@ interface ElectronAPI {
     onSandboxDraftProgress: (callback: (data: { tabId: string; token: string; state: "stopping" }) => void) => () => void;
     formAssist: (request: import("@shared/form-assist").FormAssistRequest) => Promise<string>;
     cancelFormAssist: (requestId: string) => Promise<void>;
-    nativeAiModels: () => Promise<{ chat: Array<import("@shared/native-ai").ModelReference & { name: string }>; image: Array<import("@shared/native-ai").ModelReference & { name: string }> }>;
+    nativeAiModels: (scope?: "chat") => Promise<{ chat: Array<import("@shared/native-ai").ModelReference & { name: string }>; image: Array<import("@shared/native-ai").ModelReference & { name: string }> }>;
     runWorker: (projectPath: string, prompt: string) => Promise<{ runId: string }>;
     sendMessage: (projectPath: string, message: string, opts?: { sessionId?: string | null; workspaceKey?:string; workspaceProjectId?:string; permissionMode?: string; model?: string; provider?: string; memoryMode?: import("../shared/memory").MemoryMode; images?: Array<{ type: "image"; data: string; mimeType: string }>; thinkingLevel?: string; systemPayload?: { customType: string; content: string; display: boolean; details: Record<string, unknown> }; tabId?: string }) => Promise<{ chatId: string; sessionId: string }>;
     steer: (sessionId: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>, tabId?: string) => Promise<void>;
@@ -718,6 +720,7 @@ interface ElectronAPI {
   };
   settings: {
     getUiLanguage: () => Promise<import("../shared/i18n/locale").UiLanguageState>;
+    onComposerPredictions: (callback: (settings: import("@shared/composer-prediction").PredictionSettings) => void) => () => void;
     onUiLanguageChanged: (callback: (state: import("../shared/i18n/locale").UiLanguageState) => void) => () => void;
     /** 原生设置首次投影完整（模型运行时已就绪）后触发一次：首屏 settings:get 拿到的是降级视图。 */
     onNativeReady: (callback: () => void) => () => void;
@@ -740,6 +743,8 @@ interface ElectronAPI {
       uiFontScale?: number;
       chatWidth?: "compact" | "wide";
       performanceMode?: import("@shared/performance-profile").PerformanceMode;
+      composerPredictions?: boolean;
+      composerPredictionModel?: import("@shared/composer-prediction").PredictionModel;
       labsNewUi?: boolean;
       labsSeasonalMoments?: import("../shared/seasonal-moments").SeasonalMomentsSettings;
       notificationTurnComplete?: import("../shared/notifications").NotificationTurnMode;

@@ -11,6 +11,7 @@ vi.mock("../../stores/settings-store", () => {
   const state = {
     sandboxDisabled: false,
     setSandboxDisabled: (): void => { /* 测试不触发 */ },
+    composerPredictions: false,
     defaultProjectDir: "~/MomentumProject",
     setDefaultProjectDir: (): void => { /* 测试不触发 */ },
   };
@@ -23,6 +24,13 @@ const { EnvPanel, nextAutoAction } = await import("../env/EnvPanel");
 const { shouldPersistTavilyKey } = await import("./WebCapabilityConfig");
 
 const countOf = (html: string, needle: string): number => html.split(needle).length - 1;
+
+it("通用设置说明下一句预测的接受方式与费用", () => {
+  const html = renderToStaticMarkup(createElement(GeneralTab));
+  expect(html).toContain("下一句预测");
+  expect(html).toContain("按 Tab 填入草稿");
+  expect(html).toContain("额外模型费用");
+});
 
 describe("环境检测入口", () => {
   it("环境与维护只提供一个重新检测按钮", () => {

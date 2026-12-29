@@ -3,6 +3,7 @@ import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ChatQueueDraft } from "@shared/chat-message-queue";
+import { useSettingsStore } from "../stores/settings-store";
 import { ChatInput } from "./ChatInput";
 import { uiText } from "../lib/i18n";
 
@@ -235,4 +236,102 @@ it("restores an edited queue entry and its attachments without overwriting the c
   expect(input().value).toBe("保留当前草稿\n\n撤回的文字");
   expect(drafts.get("session:one")).toBe(input().value);
   expect(setAttaches.mock.calls[0]![0]([])).toEqual([attachment]);
+});
+
+const pressPredictionKey = (key: string, options: KeyboardEventInit = {}) => act(async () => {
+  input().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
+});
+const showPrediction = async () => {
+  Object.assign(window.electronAPI, { predictNext: vi.fn(async () => "再检查一下"), cancelPrediction: vi.fn(async () => {}) });
+  await render("session:one", "project:one", { predictionId: "turn" });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+};
+
+it("keeps a suggestion out of drafts and Enter until accepted with Tab", async () => {
+  await showPrediction();
+  expect(host.querySelector(".chat-prediction")?.textContent).toContain("再检查一下");
+  expect(input().value).toBe("");
+  await enter();
+  expect(onSend).not.toHaveBeenCalled();
+  expect(storage.save).not.toHaveBeenCalled();
+  await pressPredictionKey("Tab", { shiftKey: true });
+  expect(input().value).toBe("");
+  await pressPredictionKey("Tab");
+  expect(input().value).toBe("再检查一下");
+  expect(onSend).not.toHaveBeenCalled();
+  await type("再检查一下测试");
+  await enter();
+  expect(onSend.mock.calls[0]?.[0]).toBe("再检查一下测试");
+});
+
+it("dismisses without taking over IME or resurrecting on empty input", async () => {
+  await showPrediction();
+  await pressPredictionKey("Tab", { isComposing: true });
+  expect(input().value).toBe("");
+  await pressPredictionKey("Escape");
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  await type("自己的内容");
+  await type("");
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  expect(window.electronAPI.predictNext).toHaveBeenCalledOnce();
+});
+
+it("cancels the pending request on input and ignores its late reply across sessions", async () => {
+  let finish!: (text: string) => void;
+  const predictNext = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+  const cancelPrediction = vi.fn(async () => {});
+  Object.assign(window.electronAPI, { predictNext, cancelPrediction });
+  await render("session:one", "project:one", { predictionId: "turn" });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+  await type("自己写");
+  expect(cancelPrediction).toHaveBeenCalledOnce();
+  await render("session:two");
+  await act(async () => finish("旧会话"));
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  expect(input().value).toBe("");
+});
+
+it("模型切换后不再展示上一模型的候选，也不向新模型重发本轮预测", async () => {
+  await showPrediction();
+  expect(host.querySelector(".chat-prediction")).not.toBeNull();
+  await render("session:one", "project:one", { predictionId: "turn", chatModel: "another" });
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  await render("session:one", "project:one", { predictionId: "turn" });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  expect(window.electronAPI.predictNext).toHaveBeenCalledOnce();
+});
+
+it("输入法组词开始时撤销建议，组词期间的回车不发送", async () => {
+  await showPrediction();
+  await act(async () => { input().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  await type("中文");
+  await enter();
+  expect(onSend).not.toHaveBeenCalled();
+  await act(async () => { input().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
+  await enter();
+  expect(onSend.mock.calls[0]?.[0]).toBe("中文");
+});
+
+it("切换独立预测服务商后清除旧候选，下一轮才按新配置请求", async () => {
+  const previous = useSettingsStore.getState().composerPredictionModel;
+  try {
+    await showPrediction();
+    expect(host.querySelector(".chat-prediction")).not.toBeNull();
+    await act(async () => useSettingsStore.setState({ composerPredictionModel: {
+      mode: "fixed", target: { provider: "another", model: "small" },
+    } }));
+    expect(host.querySelector(".chat-prediction")).toBeNull();
+    await pressPredictionKey("Tab");
+    expect(input().value).toBe("");
+    await render("session:one", "project:one", { predictionId: "next" });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+    expect(window.electronAPI.predictNext).toHaveBeenCalledTimes(2);
+    expect(window.electronAPI.predictNext).toHaveBeenLastCalledWith(expect.objectContaining({
+      modelKey: JSON.stringify(["another", "small"]), predictionId: "next",
+    }));
+  } finally {
+    await act(async () => useSettingsStore.setState({ composerPredictionModel: previous }));
+  }
 });

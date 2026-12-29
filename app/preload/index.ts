@@ -263,6 +263,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
       return () => { ipcRenderer.removeListener("env:changed", handler); };
     },
   },
+  predictNext: (request: import("../shared/composer-prediction").PredictionRequest): Promise<string> =>
+    ipcRenderer.invoke("agent:predict-next", request),
+  cancelPrediction: (requestId: string): Promise<void> => ipcRenderer.invoke("agent:cancel-prediction", requestId),
   optimizePrompt: (request: import("../shared/prompt-optimization").PromptOptimizationRequest): Promise<string> =>
     ipcRenderer.invoke("agent:optimize-prompt", request),
   cancelPromptOptimization: (id: string): Promise<void> => ipcRenderer.invoke("agent:cancel-prompt-optimization", id),
@@ -359,6 +362,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
   settings: {
     getUiLanguage: () => ipcRenderer.invoke("settings:getUiLanguage") as Promise<UiLanguageState>,
+    onComposerPredictions: (callback: (settings: import("../shared/composer-prediction").PredictionSettings) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, settings: import("../shared/composer-prediction").PredictionSettings) => callback(settings);
+      ipcRenderer.on("settings:composerPredictions", handler);
+      return () => ipcRenderer.removeListener("settings:composerPredictions", handler);
+    },
     onUiLanguageChanged: (callback: (state: UiLanguageState) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, state: UiLanguageState) => callback(state);
       ipcRenderer.on("settings:uiLanguageChanged", handler);
@@ -586,7 +594,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     },
     formAssist: (request: import("../shared/form-assist").FormAssistRequest) => ipcRenderer.invoke("agent:form-assist", request) as Promise<string>,
     cancelFormAssist: (requestId: string) => ipcRenderer.invoke("agent:cancel-form-assist", { requestId }) as Promise<void>,
-    nativeAiModels: () => ipcRenderer.invoke("agent:nativeAiModels"),
+    nativeAiModels: (scope?: "chat") => ipcRenderer.invoke("agent:nativeAiModels", scope),
     runWorker: (projectPath: string, prompt: string) =>
       ipcRenderer.invoke("agent:runWorker", { projectPath, prompt }),
     sendMessage: (projectPath: string, message: string, opts?: { sessionId?: string | null; workspaceKey?:string; workspaceProjectId?:string; permissionMode?: string; model?: string; provider?: string; memoryMode?: import("../shared/memory").MemoryMode; images?: Array<{ type: "image"; data: string; mimeType: string }>; thinkingLevel?: string; systemPayload?: { customType: string; content: string; display: boolean; details: Record<string, unknown> }; tabId?: string }) =>
