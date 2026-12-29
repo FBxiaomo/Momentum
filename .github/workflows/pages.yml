@@ -7,6 +7,13 @@ on:
       - 'docs/download.html'
       - 'docs/assets/**'
       - '.github/workflows/pages.yml'
+      - 'scripts/release-index.cjs'
+  release:
+    types: [published, edited, unpublished, deleted]
+  # RC publication uses GITHUB_TOKEN, which does not trigger a release event.
+  workflow_run:
+    workflows: ["Build & Release"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -20,7 +27,8 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' || github.event_name == 'release'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -28,9 +36,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: main
           persist-credentials: false
           sparse-checkout: |
             docs/assets
+            scripts
       - name: Stage the public site only
         shell: bash
         run: |
@@ -40,6 +50,13 @@ jobs:
           cp docs/assets/{mark,wordmark,prompt}.svg docs/assets/laptop.webp _site/assets/
           cp docs/assets/{new-chat,new-chat-light,workspace,mlin,squad,models,theme}.png _site/assets/
           cp docs/assets/providers/* _site/assets/providers/
+      - name: Build the public updater fallback from published releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -eo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | node scripts/release-index.cjs > _site/releases.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
