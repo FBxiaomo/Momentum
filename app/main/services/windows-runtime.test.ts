@@ -54,7 +54,7 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 const oldRuntime = () => { const paths = service.paths(); fs.mkdirSync(paths.root, { recursive: true }); fs.writeFileSync(path.join(paths.root, "old-copy"), "preserve"); return paths; };
 const assertNoStage = () => expect(fs.readdirSync(path.join(root, "owned/git")).some(name => name.includes(".staging-"))).toBe(false);
 
-describe.runIf(process.platform === "win32")("Lite system Git", () => {
+describe.runIf(process.platform === "win32")("System Git for Windows", () => {
   it("finds a custom Git cmd directory without Bash on PATH and rejects a broken shell", async () => {
     const paths = await service.ensure();
     const env = { Path: `;"${path.dirname(paths.git)}";` };

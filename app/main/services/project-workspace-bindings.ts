@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { emHome } from "../utils/paths";
 import { isSafeSessionId } from "../../shared/session-id";
 import { existingWorkspacePath } from "./history-workspaces";
-import { bundledWindowsToolchain } from "./windows-toolchain";
+import { ensureGitBinary } from "./windows-toolchain";
 
 /** Kept outside the repository: editing a checkout must not redirect an agent's tools. */
 function metadata(id:string) {
@@ -29,7 +29,7 @@ export function bindWorkspace(root:string,id:string,key:string,directory:string,
 }
 export async function resolveSessionWorkspacePath(root:string,id?:string|null,git?:string) {
   const row=readWorkspaceBinding(root,id);
-  return row ? existingWorkspacePath(root,row.key,git??bundledWindowsToolchain()?.git??"git") : root;
+  return row ? existingWorkspacePath(root,row.key,git || await ensureGitBinary() || "git") : root;
 }
 
 /** Only our own small registry, never walk project files or Git history. */

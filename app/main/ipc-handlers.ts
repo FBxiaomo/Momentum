@@ -14,7 +14,6 @@ import { generateBot } from "./services/mlin-bot";
 import { botRequest } from "../shared/mlin-bot";
 import { getActiveModel, getModelRuntime } from "./services/pi-init";
 import type { ProjectDelivery, ProjectDeliveryPage } from "../shared/project-deliveries";
-import { IS_LITE } from "../shared/edition";
 import { renderChatDiagram } from "./services/chat-diagram";
 import { createChatHtmlPreview, releaseChatHtmlPreview } from "./services/chat-html-preview";
 import { desk } from "./services/workbench";
@@ -30,7 +29,7 @@ import { bindWorkspace, readWorkspaceBinding, resolveSessionWorkspacePath, works
 import { locateWorkspace, prepareWorkspace, removeManagedWorkspace, inspectManagedWorkspace,previewBranchRemoval,deleteMergedBranch } from "./services/project-workspace-lifecycle";
 import { withGitMutationLock } from "./services/git-commit-lock";
 import { existingWorkspacePath as registeredWorkspacePath } from "./services/history-workspaces";
-import { bundledWindowsToolchain } from "./services/windows-toolchain";
+import { bundledWindowsToolchain, ensureGitBinary } from "./services/windows-toolchain";
 import { checkpointDir, interruptedTasks } from "./services/task/checkpoint";
 import { getPiSessionDir } from "./services/pi-session-dir";
 import { undoRecordedChanges, getTurnFileChangeDetails, listTurnFileChanges } from "./services/turn-file-changes";
@@ -55,7 +54,7 @@ import { getNativeConfig, setNativeRuntimeReadyNotifier } from "./services/nativ
 import { setSandboxDisabledProvider, resetSandboxState } from "./services/sandbox/manager";
 import { probeEnvironment } from "./services/provisioning/probe";
 import { createEnvironmentController } from "./services/provisioning/controller";
-import { ensureWindowsRuntime, resetWindowsRuntimeProbe } from "./services/windows-runtime";
+import { resetWindowsRuntimeProbe } from "./services/windows-runtime";
 import { windowsDraftKey } from "./services/sandbox/windows-draft-prewarm";
 import { refreshWindowsWorkerIdleTimers } from "./services/sandbox/windows-execution-manager";
 import { WINDOWS_SANDBOX_ENABLED } from "../shared/windows-sandbox";
@@ -173,7 +172,6 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   });
   ipcMain.handle("chat-diagram:render", (event, input: unknown) => {
     if (event.senderFrame !== event.sender.mainFrame) throw new Error("预览仅可由主界面打开");
-    if (IS_LITE) throw new Error("Diagram rendering requires Momentum.");
     return renderChatDiagram(expectPayload(z.string().max(32000), input));
   });
   ipcMain.handle("chat-html-preview:open", (event, input: unknown) => {
@@ -1006,7 +1004,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     if (!window || typeof id !== "string" || event.senderFrame !== event.sender.mainFrame || getWindowProjectId(window.id) !== id) return false;
     const project = projectService.get(id);
     if(!project?.exists || !fs.existsSync(p.join(resolveHome(project.path),".git")))return false;
-    try{await gitReadOnly(p.resolve(resolveHome(project.path)),bundledWindowsToolchain()?.git??"git");return !window.isDestroyed()&&getWindowProjectId(window.id)===id}catch{return false}
+    try{await gitReadOnly(p.resolve(resolveHome(project.path)),bundledWindowsToolchain()?.git||"git");return !window.isDestroyed()&&getWindowProjectId(window.id)===id}catch{return false}
   });
   ipcMain.handle("project:desk", async (event, request: DeskAction) => {
     const win = BrowserWindow.fromWebContents(event.sender);
@@ -1056,8 +1054,8 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
       throw Error("Invalid project");
     return p.resolve(resolveHome(project.path));
   }
-  registerHistoryIpc(ipcMain,historyRoot,()=>bundledWindowsToolchain()?.git, dir=>projectService.import_(dir,{seedRules:false}).id);
-  const gitBinary = () => bundledWindowsToolchain()?.git;
+  registerHistoryIpc(ipcMain,historyRoot,ensureGitBinary, dir=>projectService.import_(dir,{seedRules:false}).id);
+  const gitBinary = () => bundledWindowsToolchain()?.git || undefined;
   const gitMatches = (directory: string) => (candidate: string) => pathHitsAny(candidate, [directory], directory)
     || pathHitsAny(directory, [candidate], candidate);
   const gitBusy = (directory: string) => {
@@ -1071,14 +1069,14 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     const releaseAgent = agentService.reserveProjectRemoval(gitMatches(directory));
     return () => { releaseAgent(); release(); };
   };
-  const gitWorkspace = async (event: Electron.IpcMainInvokeEvent, id: unknown, session?: unknown) => {
+  const gitWorkspace = async (event: Electron.IpcMainInvokeEvent, id: unknown, session?: unknown, passive = false) => {
     const root = historyRoot(event, id);
     if (session !== undefined && (typeof session !== "string" || !isSafeSessionId(session))) throw Error("Invalid session");
     if (typeof session === "string") {
       const live = agentService.findActiveChat(session);
       if (!(live?.sessionId === session && !p.relative(root, live.projectPath)) && !await findPiSessionFile(root, session)) throw Error("Invalid session");
     }
-    const directory = await resolveSessionWorkspacePath(root, typeof session === "string" ? session : undefined, gitBinary());
+    const directory = await resolveSessionWorkspacePath(root, typeof session === "string" ? session : undefined, passive ? gitBinary() : await ensureGitBinary());
     if (historyRoot(event, id) !== root) throw Error("Project changed");
     return directory;
   };
@@ -1095,13 +1093,13 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     },
     language: () => getUiLanguageState(store).locale,
   });
-  const merge = registerMergeIpc(ipcMain, historyRoot, gitBinary, p.join(emHome(), "git-merge-drafts"), gitBusy, reserveGit);
+  const merge = registerMergeIpc(ipcMain, historyRoot, gitBinary, p.join(emHome(), "git-merge-drafts"), gitBusy, reserveGit, ensureGitBinary);
   registerGitMergeAiIpc(ipcMain, historyRoot, store, (root, _owner, id, path) => merge.conflict(root, id, path));
-  ipcMain.handle("project:workspace-location",(event,id:unknown,sid?:string)=>locateWorkspace(historyRoot(event,id),sid,bundledWindowsToolchain()?.git));
+  ipcMain.handle("project:workspace-location",(event,id:unknown,sid?:string)=>locateWorkspace(historyRoot(event,id),sid,gitBinary()));
   const preparedWorkspaces=new Map<string,{signature:string;result:ReturnType<typeof prepareWorkspace>}>();
   ipcMain.handle("project:workspace-prepare",async(event,id:unknown,input:unknown,nonce?:string)=>{
     const request=z.discriminatedUnion("kind",[z.object({kind:z.literal("local")}),z.object({kind:z.literal("existing"),key:z.string().regex(/^[a-f0-9]{64}$/)}),z.object({kind:z.literal("new"),base:z.string().min(1).max(512)})]).parse(input);
-    const root=historyRoot(event,id),git=bundledWindowsToolchain()?.git;
+    const root=historyRoot(event,id),git=request.kind==="local"?gitBinary():await ensureGitBinary();
     const prepare=()=>{if(historyRoot(event,id)!==root)throw Error("Project changed");return prepareWorkspace(root,request,git)};
     if(request.kind!=="new")return prepare();
     const token=z.uuid().parse(nonce),signature=JSON.stringify([root,request]),requestKey=event.sender.id+":"+token;
@@ -1110,9 +1108,9 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     try{const value=await result;if(preparedWorkspaces.size>256)preparedWorkspaces.delete(preparedWorkspaces.keys().next().value!);return value}
     catch(error){preparedWorkspaces.delete(requestKey);throw error}
   });
-  ipcMain.handle("project:workspace-managed",(event,id:unknown,key:string)=>inspectManagedWorkspace(historyRoot(event,id),key,bundledWindowsToolchain()?.git));
+  ipcMain.handle("project:workspace-managed",(event,id:unknown,key:string)=>inspectManagedWorkspace(historyRoot(event,id),key,gitBinary()));
   ipcMain.handle("project:branch-remove",async(event,id:unknown,branch:string)=>{
-    const root=historyRoot(event,id),git=bundledWindowsToolchain()?.git,win=BrowserWindow.fromWebContents(event.sender)!;
+    const root=historyRoot(event,id),git=await ensureGitBinary(),win=BrowserWindow.fromWebContents(event.sender)!;
     const preview=await previewBranchRemoval(root,branch,git);
     const confirm=await dialog.showMessageBox(win,{type:"warning",message:t("workspace.branchDeleteConfirm"),detail:branch+" → "+preview.current+" · "+preview.id.slice(0,10),buttons:[t("common.cancel"),t("workspace.branchDelete")],defaultId:0,cancelId:0});
     if(confirm.response!==1)return false;
@@ -1124,7 +1122,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     },git)}finally{release()}
   });
   ipcMain.handle("project:workspace-remove",async(event,id:unknown,key:string)=>{
-    const root=historyRoot(event,id),git=bundledWindowsToolchain()?.git,win=BrowserWindow.fromWebContents(event.sender)!;
+    const root=historyRoot(event,id),git=await ensureGitBinary(),win=BrowserWindow.fromWebContents(event.sender)!;
     const target=await registeredWorkspacePath(root,key,git);
     const count=await workspaceLinkCount(root,key);
     const choice=await dialog.showMessageBox(win,{type:"warning",message:t("workspace.cleanupConfirm"),detail:target+"\n"+t("workspace.linkedCount",{count:String(count)}),buttons:[t("common.cancel"),t("workspace.cleanup")],defaultId:0,cancelId:0});
@@ -1286,7 +1284,10 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   const environment = createEnvironmentController({
     probe: probeEnvironment,
     resetBeforeCheck: async () => {
-      if (process.platform === "win32") resetWindowsRuntimeProbe();
+      if (process.platform === "win32") {
+        resetWindowsRuntimeProbe();
+        (await import("./services/windows-node-runtime")).resetManagedNodeProbe();
+      }
       await resetSandboxState();
     },
     settleRepair: async result => {
@@ -1311,24 +1312,14 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     fixUserns(progress, {}, signal)));
   ipcMain.handle("env:cancel", () => environment.cancel());
 
-  // Portable Git is prepared silently only when neither a verified managed nor system Git+Bash exists.
-  // Elevated system protection remains opt-in.
-  const prepareRuntime = async (attempt: number): Promise<void> => {
-    if (process.platform === "win32" && !environment.state().operation) {
-      try { await ensureWindowsRuntime(); }
-      catch (error) {
-        console.warn(`[provisioning] Git 运行环境准备失败（第 ${attempt + 1} 次）:`, error);
-        if (attempt === 0) setTimeout(() => { void prepareRuntime(1); }, 120_000);
-      }
-      try { const { ensureNodeRuntime } = await import("./services/windows-node-runtime"); await ensureNodeRuntime(); }
-      catch (error) {
-        console.warn(`[provisioning] Node 运行环境准备失败（第 ${attempt + 1} 次）:`, error);
-        if (attempt === 0) setTimeout(() => { void prepareRuntime(1); }, 120_000);
-      }
+  // Startup probes must never download or unpack developer tools.
+  setTimeout(() => {
+    void environment.probe();
+    if (process.platform === "win32") {
+      void import("./services/windows-node-runtime").then(m => m.resolveNodeRuntime())
+        .catch(error => console.warn("[provisioning] Node 检测失败", error));
     }
-    await environment.probe();
-  };
-  if (!IS_LITE) setTimeout(() => { void prepareRuntime(0); }, 1500);
+  }, 1500);
 
   // appearance:* — 渲染层上报「当前生效主题」（单一真相源：theme-store 设置 data-theme 的同一处）
   // 主进程据此切换 macOS Dock 图标；其它平台在 applyDockIcon 内安全跳过
@@ -1801,17 +1792,15 @@ const filePath = p.join(projectPath, "task.json");
   // 配对与设备列表一律复用上面的 mobile-terminal:*，不重造；浏览器设备 deviceId 以 web- 开头。
   ipcMain.handle("mobile-web:get-status", () => mobileWebController.getStatus());
   // 无参：生成独立配对 offer 并登记短码表，只回 {code, expiresAt} 给二维码用。
-  if (!IS_LITE) {
-    ipcMain.handle("mobile-web:create-pair-link", () => mobileWebController.createPairLink());
-    ipcMain.handle("mobile-web:set-enabled", guard(
-      z.object({ enabled: z.boolean() }).loose(),
-      ({ enabled }) => mobileWebController.setEnabled(enabled),
-    ));
-    ipcMain.handle("mobile-web:set-port", guard(
-      z.object({ port: z.number().int().min(MOBILE_WEB_MIN_PORT).max(MOBILE_WEB_MAX_PORT) }).loose(),
-      ({ port }) => mobileWebController.setPort(port),
-    ));
-  }
+  ipcMain.handle("mobile-web:create-pair-link", () => mobileWebController.createPairLink());
+  ipcMain.handle("mobile-web:set-enabled", guard(
+    z.object({ enabled: z.boolean() }).loose(),
+    ({ enabled }) => mobileWebController.setEnabled(enabled),
+  ));
+  ipcMain.handle("mobile-web:set-port", guard(
+    z.object({ port: z.number().int().min(MOBILE_WEB_MIN_PORT).max(MOBILE_WEB_MAX_PORT) }).loose(),
+    ({ port }) => mobileWebController.setPort(port),
+  ));
 
   // 启动时:已配对设备自动连接（保持常驻心跳）
   net.startKeepalive();

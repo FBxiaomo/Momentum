@@ -111,28 +111,8 @@ jobs:
           git diff --exit-code HEAD
           npm run build:ci -- --x64
           git diff --exit-code HEAD
-      - name: Verify full-edition automatic downloads with corrected test harness
+      - name: Verify automatic downloads with corrected test harness
         shell: bash
-        run: |
-          set -euo pipefail
-          harness=scripts/smoke-updater-electron.cjs
-          git restore --source="$GITHUB_SHA" -- "$harness"
-          trap 'git restore --source=HEAD -- "$harness"' EXIT
-          test "$(git diff --name-only HEAD)" = "$harness"
-          node "$harness"
-      - name: Package the optional Windows development tools
-        run: node scripts/package-lite-component.cjs x64
-      - name: Build Momentum Lite from the immutable tag
-        shell: bash
-        run: |
-          set -euo pipefail
-          git diff --exit-code HEAD
-          npm run build:lite -- --x64
-          git diff --exit-code HEAD
-      - name: Verify Lite automatic downloads with corrected test harness
-        shell: bash
-        env:
-          MOMENTUM_EDITION: lite
         run: |
           set -euo pipefail
           harness=scripts/smoke-updater-electron.cjs
@@ -148,7 +128,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           mkdir release-assets
           shopt -s nullglob
-          for file in dist-electron/Momentum-* dist-electron-lite/Momentum-Lite-*; do
+          for file in dist-electron/Momentum-windows-x64.*; do
             case "$file" in
               *.exe|*.zip|*.blockmap)
                 test -s "$file" && cp "$file" release-assets/
@@ -185,7 +165,7 @@ jobs:
         with:
           name: release-windows-x64
           path: dist-electron
-      - name: Verify all 45 official desktop files and generate download guide
+      - name: Verify all official desktop files and generate download guide
         env:
           TAG: ${{ inputs.tag }}
           SOURCE_SHA: ${{ inputs.source_sha }}
@@ -201,15 +181,6 @@ jobs:
           ' CHANGELOG.md)
           test -n "$notes"
           GITHUB_REF_NAME="$TAG" CHANGELOG_NOTES="$notes" node scripts/release-download-guide.cjs
-          for product in Momentum Momentum-Lite; do
-            for arch in x64 arm64; do
-              test -s "dist-electron/$product-windows-$arch.exe.blockmap"
-              test -s "dist-electron/$product-macOS-$arch.dmg.blockmap"
-              test -s "dist-electron/$product-macOS-$arch.zip.blockmap"
-            done
-          done
-          test "$(find dist-electron -maxdepth 1 -type f | wc -l)" -eq 45
-          test "$(find dist-electron -mindepth 1 -maxdepth 1 | wc -l)" -eq 45
       - name: Upload verified desktop files to a stable release draft
         env:
           TAG: ${{ inputs.tag }}
@@ -245,7 +216,8 @@ jobs:
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "${missing[@]}"
           fi
           assets=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100" --slurp)
-          jq -e '[.[][]] | length == 45' <<< "$assets"
+          expected=$(find dist-electron -maxdepth 1 -type f | wc -l)
+          jq -e --argjson expected "$expected" '[.[][]] | length == $expected' <<< "$assets"
           for file in dist-electron/*; do
             size=$(stat -c %s "$file")
             read -r sha _ < <(sha256sum "$file")
@@ -253,4 +225,4 @@ jobs:
             echo "Verified ${file##*/} $size sha256:$sha"
           done
           gh api "repos/$GITHUB_REPOSITORY/releases/$id" | jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == true and .prerelease == false'
-          echo "Verified all 45 desktop files; stable release remains a draft." >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified all $expected desktop files; stable release remains a draft." >> "$GITHUB_STEP_SUMMARY"

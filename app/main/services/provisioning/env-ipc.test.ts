@@ -7,7 +7,8 @@ import { createEnvironmentController } from "./controller";
 
 // Check the actual IPC wiring without loading unrelated Electron singletons.
 const source = ts.createSourceFile("ipc-handlers.ts", fs.readFileSync(path.join(process.cwd(), "app/main/ipc-handlers.ts"), "utf8"), ts.ScriptTarget.Latest, true);
-function wiredController(resetRuntime: () => void, resetSandbox: () => Promise<void>, probe: () => Promise<EnvReport>) {
+function wiredController(resetRuntime: () => void, resetSandbox: () => Promise<void>, probe: () => Promise<EnvReport>,
+  resetNode = () => {}) {
   let call: ts.CallExpression | undefined;
   function visit(node: ts.Node): void {
     if (ts.isCallExpression(node) && node.expression.getText(source) === "createEnvironmentController") call = node;
@@ -18,8 +19,12 @@ function wiredController(resetRuntime: () => void, resetSandbox: () => Promise<v
   const code = ts.transpileModule(`return ${call.getText(source)};`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
-  return new Function("createEnvironmentController", "resetWindowsRuntimeProbe", "resetSandboxState", "probeEnvironment", "process", "broadcast", code)(
-    createEnvironmentController, resetRuntime, resetSandbox, probe, { platform: "win32" }, () => {},
+  const load = (id: string) => {
+    if (id !== "./services/windows-node-runtime") throw new Error("Unexpected IPC dependency " + id);
+    return { resetManagedNodeProbe: resetNode };
+  };
+  return new Function("createEnvironmentController", "resetWindowsRuntimeProbe", "resetSandboxState", "probeEnvironment", "process", "broadcast", "require", code)(
+    createEnvironmentController, resetRuntime, resetSandbox, probe, { platform: "win32" }, () => {}, load,
   ) as ReturnType<typeof createEnvironmentController>;
 }
 
@@ -48,9 +53,10 @@ it("an explicit Windows recheck invalidates cached failures before probing", asy
     () => order.push("runtime"),
     async () => { order.push("sandbox"); },
     async () => { order.push("probe"); return checked; },
+    () => { order.push("node"); },
   );
   expect((await controller.probe(true)).report).toEqual(checked);
-  expect(order).toEqual(["runtime", "sandbox", "probe"]);
+  expect(order).toEqual(["runtime", "node", "sandbox", "probe"]);
 });
 
 it("keeps the install and verified result authoritative over an older probe", async () => {

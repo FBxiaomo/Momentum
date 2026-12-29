@@ -1,6 +1,6 @@
 import { bindWorkspace, readWorkspaceBinding, resolveSessionWorkspacePath } from "./project-workspace-bindings";
 import { existingWorkspacePath } from "./history-workspaces";
-import { bundledWindowsToolchain } from "./windows-toolchain";
+import { ensureGitBinary } from "./windows-toolchain";
 import { continuation, type ContinuationModel, type ContinuationPayload } from "../../shared/continuation";
 import os from "node:os";
 import { StreamReplay } from "./stream-pipeline";
@@ -621,7 +621,7 @@ export class AgentService {
     if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
     const resolvedPath = path.resolve(resolveHome(projectPath));
     if (firstWorkspaceKey && resumeSessionId) throw Error("An existing conversation cannot change workspace");
-    const executionPath=firstWorkspaceKey ? await existingWorkspacePath(resolvedPath,firstWorkspaceKey,bundledWindowsToolchain()?.git) : await resolveSessionWorkspacePath(resolvedPath,resumeSessionId);
+    const executionPath=firstWorkspaceKey ? await existingWorkspacePath(resolvedPath,firstWorkspaceKey,await ensureGitBinary()) : await resolveSessionWorkspacePath(resolvedPath,resumeSessionId);
     this.assertAcceptingWork(executionPath);
     if (systemPayload?.customType === continuation.customType) {
       if (!resumeSessionId) throw new Error("接续需要已有会话");

@@ -109,6 +109,8 @@ export function createExecutionContext(
   const workspaceRealPath = realWorkspace(workspace);
   const managed = readManagedEnvironment();
   const windowsTools = bundledWindowsToolchain(workspaceRealPath, { ...process.env, ...additions });
+  const packagedInstallRoot = process.platform === "win32" && process.resourcesPath && !process.defaultApp
+    ? path.dirname(process.resourcesPath) : undefined;
   // MXC prepares private directories and Git configuration off the main thread.
   const runtime = !usesNativeExecution(mode) && !usesWindowsMxc(process.platform, mode)
     ? ensureDevelopmentRuntime(workspaceRealPath, runtimeBaseRoot)
@@ -125,6 +127,7 @@ export function createExecutionContext(
       mode,
       workspaceRealPath,
       runtimeRoot: runtime.root,
+      packagedInstallRoot,
       windowsToolchainRoots: windowsTools?.readRoots,
       environment: windowsTools ? windowsToolchainEnvironment(fullEnvironment, windowsTools) : fullEnvironment,
       policyVersion: "2",
@@ -141,6 +144,7 @@ export function createExecutionContext(
   if (mode === "auto-review") {
     return {
       mode, workspaceRealPath, runtimeRoot: runtime.root, policyVersion: "2",
+      packagedInstallRoot,
       windowsToolchainRoots: windowsTools?.readRoots,
       environment: windowsTools ? windowsToolchainEnvironment(base, windowsTools) : base,
     };
@@ -212,7 +216,7 @@ export function createExecutionContext(
     && fs.existsSync(path.join(windowsTools.root, "manifest.json")) ? windowsTools.root : undefined;
   return { mode, workspaceRealPath, windowsToolchainRoot: legacyBundleRoot,
     windowsToolchainRoots: windowsTools?.readRoots,
-    packagedInstallRoot: process.platform === "win32" && process.resourcesPath && !process.defaultApp ? path.dirname(process.resourcesPath) : undefined, runtimeRoot: runtime.root, environment: windowsTools ? windowsToolchainEnvironment(environment, windowsTools) : environment, policyVersion: "2" };
+    packagedInstallRoot, runtimeRoot: runtime.root, environment: windowsTools ? windowsToolchainEnvironment(environment, windowsTools) : environment, policyVersion: "2" };
 }
 
 export const executionContextInternals = {

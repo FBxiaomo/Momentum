@@ -34,6 +34,9 @@ interface NodeServiceOptions {
 function archOf(): Arch | undefined {
   return process.arch === "x64" || process.arch === "arm64" ? process.arch : undefined;
 }
+export function hasPackageManager(paths: NodeRuntimePaths, name: "npm" | "npx"): boolean {
+  return fs.existsSync(path.join(paths.root, name + ".cmd")) && fs.existsSync(path.join(paths.root, "node_modules", "npm", "bin", name + "-cli.js"));
+}
 function pathsForRoot(root: string): NodeRuntimePaths {
   return { root, node: path.join(root, "node.exe"), npm: path.join(root, "npm.cmd"), pathEntries: [root] };
 }
@@ -55,7 +58,7 @@ const defaultRunner: Runner = (file, args, opts) => new Promise((resolve, reject
   child.once("close", code => {
     if (timer) clearTimeout(timer);
     opts.signal?.removeEventListener("abort", abort);
-    opts.signal?.throwIfAborted();
+    if (opts.signal?.aborted) return reject(opts.signal.reason);
     if (code === 0) resolve(out);
     else reject(new Error(err.trim() || `退出码 ${code}`));
   });
@@ -94,7 +97,7 @@ async function extractZip(archive: string, target: string): Promise<void> {
 }
 
 export class ManagedNodeService {
-  private preparing?: { promise: Promise<NodeRuntimePaths>; controller: AbortController };
+  private preparing?: { promise: Promise<NodeRuntimePaths>; controller: AbortController; waiters: number };
   private verified?: NodeRuntimePaths;
   constructor(private readonly options: NodeServiceOptions) {}
 
@@ -102,8 +105,13 @@ export class ManagedNodeService {
     return pathsForRoot(path.join(this.options.dataRoot, `node-${this.options.version}-${this.options.arch}`));
   }
   reset(): void { this.verified = undefined; }
+  cached(): NodeRuntimePaths | undefined {
+    return this.verified && fs.existsSync(this.verified.node) && hasPackageManager(this.verified, "npm")
+      && hasPackageManager(this.verified, "npx") ? this.verified : undefined;
+  }
   private async validate(paths: NodeRuntimePaths, signal?: AbortSignal): Promise<string> {
-    for (const file of [paths.node, paths.npm, path.join(paths.root, "node_modules", "npm", "bin", "npm-cli.js")]) {
+    for (const file of [paths.node, paths.npm, path.join(paths.root, "npx.cmd"),
+      ...["npm", "npx"].map(name => path.join(paths.root, "node_modules", "npm", "bin", name + "-cli.js"))]) {
       if (!fs.existsSync(file)) throw new Error(`缺少 Node 运行文件：${path.basename(file)}`);
     }
     const env = sanitizeInheritedEnvironment(process.env, { scope: "strict", stripUnsafeExecution: true });
@@ -113,16 +121,10 @@ export class ManagedNodeService {
     return version;
   }
   async prepared(): Promise<NodeRuntimePaths | undefined> {
-    if (this.verified) {
-      if (fs.existsSync(this.verified.node) && this.verified.root === this.paths().root) return this.verified;
-    }
+    const cached = this.cached();
+    if (cached) return cached;
     const paths = this.paths();
     try {
-      // Fast path: marker written only after full version validation succeeded.
-      if (fs.readFileSync(path.join(paths.root, ".verified-node"), "utf8") === this.options.version && fs.existsSync(paths.node) && fs.existsSync(paths.npm)) {
-        const out = await this.options.run(paths.node, ["--version"], { cwd: paths.root, env: sanitizeInheritedEnvironment(process.env, { scope: "strict" }), timeoutMs: 5000 });
-        if (out.trim() === `v${this.options.version}`) { this.verified = paths; return paths; }
-      }
       await this.validate(paths);
       fs.writeFileSync(path.join(paths.root, ".verified-node"), this.options.version);
       this.verified = paths;
@@ -161,8 +163,17 @@ export class ManagedNodeService {
       fs.writeFileSync(path.join(staged.root, ".verified-node"), this.options.version);
       const finalRoot = target.root;
       await fsp.mkdir(path.dirname(finalRoot), { recursive: true });
-      await fsp.rm(finalRoot, { recursive: true, force: true });
-      await fsp.rename(staged.root, finalRoot);
+      signal.throwIfAborted();
+      const backup = finalRoot + ".previous-" + randomUUID();
+      const replacing = fs.existsSync(finalRoot);
+      if (replacing) await fsp.rename(finalRoot, backup);
+      try {
+        await fsp.rename(staged.root, finalRoot);
+      } catch (error) {
+        if (replacing) await fsp.rename(backup, finalRoot);
+        throw error;
+      }
+      if (replacing) await fsp.rm(backup, { recursive: true, force: true }).catch(() => {});
       published = true;
       this.verified = pathsForRoot(finalRoot);
       return this.verified;
@@ -174,18 +185,22 @@ export class ManagedNodeService {
   }
   async ensure(options: PrepareOptions = {}): Promise<NodeRuntimePaths> {
     options.signal?.throwIfAborted();
+    if (this.preparing?.controller.signal.aborted) await this.preparing.promise.catch(() => {});
+    options.signal?.throwIfAborted();
     if (!this.preparing) {
       const controller = new AbortController();
       const promise = this.prepare(controller.signal, options.onProgress ?? (() => {})).finally(() => {
         if (this.preparing?.promise === promise) this.preparing = undefined;
       });
       void promise.catch(() => {});
-      this.preparing = { promise, controller };
+      this.preparing = { promise, controller, waiters: 0 };
     }
-    const { promise, controller } = this.preparing;
+    const task = this.preparing;
+    task.waiters++;
+    const { promise, controller } = task;
     if (!options.signal) return promise;
     return new Promise((resolve, reject) => {
-      const onAbort = () => { controller.abort(options.signal!.reason); reject(options.signal!.reason); };
+      const onAbort = () => { if (--task.waiters === 0) controller.abort(options.signal!.reason); reject(options.signal!.reason); };
       options.signal!.addEventListener("abort", onAbort, { once: true });
       promise.then(value => { options.signal!.removeEventListener("abort", onAbort); resolve(value); },
         error => { options.signal!.removeEventListener("abort", onAbort); reject(error); });
@@ -194,44 +209,52 @@ export class ManagedNodeService {
 }
 
 /** Synchronous quick lookup of system node.exe (used on hot command paths; validated async by probeSystemNode). */
-export function findSystemNodeExecutable(env: NodeJS.ProcessEnv = process.env): string | undefined {
+function nodeCandidates(env: NodeJS.ProcessEnv): string[] {
   const candidates: string[] = [];
   for (const entry of (env.PATH ?? env.Path ?? "").split(";")) {
     const dir = entry.trim().replace(/^"|"$/g, "");
     if (/^[a-z]:[\\/]/i.test(dir)) candidates.push(path.join(dir, "node.exe"));
   }
   for (const base of [env.ProgramFiles, env["ProgramFiles(x86)"]]) if (base) candidates.push(path.join(base, "nodejs", "node.exe"));
-  for (const candidate of candidates) {
-    try { if (fs.statSync(candidate).isFile()) return candidate; } catch { /* next */ }
-  }
-  return undefined;
+  return [...new Set(candidates)].filter(file => {
+    try { return fs.statSync(file).isFile(); } catch { return false; }
+  });
 }
 
-let systemNodeCache: { at: number; status: NodeRuntimeStatus } | undefined;
-let systemNodeInFlight: Promise<NodeRuntimeStatus> | undefined;
-export async function probeSystemNode(force = false): Promise<NodeRuntimeStatus> {
-  const exe = findSystemNodeExecutable();
-  if (!exe) return { status: "missing" };
-  if (!force && systemNodeCache && Date.now() - systemNodeCache.at < 60_000) return systemNodeCache.status;
-  if (!force && systemNodeInFlight) return systemNodeInFlight;
-  systemNodeInFlight = (async () => {
-    const env = sanitizeInheritedEnvironment(process.env, { scope: "strict", stripUnsafeExecution: true });
-    env.PATH = [path.dirname(exe), env.PATH].filter(Boolean).join(";");
-    try {
-      const out = await defaultRunner(exe, ["-p", "process.version + ':' + process.arch"], { cwd: path.dirname(exe), env, timeoutMs: 5000 });
-      const [version, arch] = out.trim().split(":");
-      if (!version || arch !== process.arch) throw new Error(`架构不匹配：${arch}`);
-      const paths = pathsForRoot(path.dirname(exe));
-      const status: NodeRuntimeStatus = { status: "ready", source: "system", version: version.replace(/^v/, ""), paths };
-      systemNodeCache = { at: Date.now(), status };
-      return status;
-    } catch (error) {
-      const status: NodeRuntimeStatus = { status: "broken", source: "system", detail: error instanceof Error ? error.message : String(error) };
-      systemNodeCache = { at: Date.now(), status };
-      return status;
+export function findSystemNodeExecutable(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return nodeCandidates(env)[0];
+}
+
+const probes = new Map<string, { at: number; result: Promise<NodeRuntimeStatus> }>();
+export async function probeSystemNode(force = false, manager?: "npm" | "npx"): Promise<NodeRuntimeStatus> {
+  let failure: NodeRuntimeStatus = { status: "missing" };
+  for (const exe of nodeCandidates(process.env)) {
+    const paths = pathsForRoot(path.dirname(exe));
+    if (manager && !hasPackageManager(paths, manager)) continue;
+    const key = exe + ":" + (manager ?? "");
+    let probe = probes.get(key);
+    if (!probe || force || Date.now() - probe.at > 60_000) {
+      const result = (async (): Promise<NodeRuntimeStatus> => {
+        const env = sanitizeInheritedEnvironment(process.env, { scope: "strict", stripUnsafeExecution: true });
+        env.PATH = [paths.root, env.PATH].filter(Boolean).join(";");
+        const opts = { cwd: paths.root, env, timeoutMs: 5000 };
+        try {
+          const out = await defaultRunner(exe, ["-p", "process.version + ':' + process.arch"], opts);
+          const [version, arch] = out.trim().split(":");
+          if (!/^v\d+\.\d+\.\d+/.test(version ?? "") || arch !== process.arch) throw new Error("Node 版本或架构无效");
+          if (manager) await defaultRunner(exe, [path.join(paths.root, "node_modules", "npm", "bin", manager + "-cli.js"), "--version"], opts);
+          return { status: "ready", source: "system", version: version!.slice(1), paths };
+        } catch (error) {
+          return { status: "broken", source: "system", detail: String(error) };
+        }
+      })();
+      probe = { at: Date.now(), result };
+      probes.set(key, probe);
     }
-  })().finally(() => { systemNodeInFlight = undefined; });
-  return systemNodeInFlight;
+    failure = await probe.result;
+    if (failure.status === "ready") break;
+  }
+  return failure;
 }
 
 let managedService: ManagedNodeService | undefined;
@@ -247,17 +270,13 @@ function managedNode(): ManagedNodeService {
 function managedNodeService(): ManagedNodeService { return managedService!; }
 
 export function resetManagedNodeProbe(): void {
-  systemNodeCache = undefined;
-  systemNodeInFlight = undefined;
+  probes.clear();
   managedService?.reset();
 }
 
 /** Fast best-effort cached check (no downloads). Used to seed execution contexts immediately. */
 export function cachedNodePaths(): NodeRuntimePaths | undefined {
-  if (managedService) {
-    const paths = managedService.paths();
-    if (fs.existsSync(paths.node) && fs.existsSync(paths.npm) && fs.existsSync(path.join(paths.root, ".verified-node"))) return paths;
-  }
+  if (managedService) return managedService.cached();
   return undefined;
 }
 
@@ -268,15 +287,16 @@ export async function resolveNodeRuntime(): Promise<NodeRuntimeStatus> {
   const service = managedNode();
   const managed = await service.prepared();
   if (managed) {
-    try { fs.writeFileSync(path.join(managed.root, ".verified-node"), "1"); } catch { /* best-effort marker */ }
     return { status: "ready", source: "managed", version: nodeManifest.node.version, paths: managed };
   }
   return { status: "missing" };
 }
 
 /** Ensure Node exists: reuse system Node when available; otherwise download and verify managed Node. */
-export async function ensureNodeRuntime(options?: PrepareOptions): Promise<NodeRuntimePaths> {
-  const system = await probeSystemNode();
+export async function ensureNodeRuntime(options: PrepareOptions = {}, manager?: "npm" | "npx"): Promise<NodeRuntimePaths> {
+  options.signal?.throwIfAborted();
+  const system = await probeSystemNode(false, manager);
+  options.signal?.throwIfAborted();
   if (system.status === "ready" && system.paths) return system.paths;
   const service = managedNode();
   const cached = await service.prepared();

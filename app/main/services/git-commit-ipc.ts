@@ -28,16 +28,16 @@ function commitSubject(text: string) {
     .replace(/^[\x60*"'“「]+|[\x60*"'”」]+$/gu, "").trim();
 }
 
-type ResolveRoot = (event: IpcMainInvokeEvent, id: unknown, sessionId?: unknown) => string | Promise<string>;
+type ResolveRoot = (event: IpcMainInvokeEvent, id: unknown, sessionId?: unknown, passive?: boolean) => string | Promise<string>;
 export function registerGitCommitIpc(
   ipcMain: Pick<IpcMain, "handle">, resolveRoot: ResolveRoot,
   git: () => string | undefined, assertWritable: (root: string) => void | Promise<void>, reserve?: (root:string)=>()=>void,
   naming?: CommitNaming,
 ) {
   ipcMain.handle("project:commit-count", async (event, id: unknown, sessionId?: unknown) => {
-    const root = await resolveRoot(event, id, sessionId);
+    const root = await resolveRoot(event, id, sessionId, true);
     const result = await readGitCommitCount(root, git());
-    if (await resolveRoot(event, id, sessionId) !== root) throw Error("GIT_STALE");
+    if (await resolveRoot(event, id, sessionId, true) !== root) throw Error("GIT_STALE");
     return result;
   });
   ipcMain.handle("project:commit-status", async (event, id: unknown, sessionId?: unknown) => {

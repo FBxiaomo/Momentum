@@ -348,20 +348,31 @@ export async function wrapForSandbox(
           opts.onPreparation?.("正在准备 Windows 系统隔离…");
           return measureSandbox(activeToolMetrics.getStore(), () => launchOwnedWindowsSandbox(context.ownerId, signal,
             async combined => {
-              const { ensureMxcWindowsTools } = await import("../windows-toolchain");
-              const prepared = await ensureMxcWindowsTools(context, combined);
+              const { ensureMxcWindowsTools, requestedWindowsTools } = await import("../windows-toolchain");
+              const prepared = await ensureMxcWindowsTools({ ...context, environment: env }, combined, requestedWindowsTools(command, opts.windowsArgv), opts.onPreparation);
               return startWindowsMxc(prepared, target, prepared.environment, cwd, violationKey, combined, guard);
             }), true);
         },
       };
     }
+    if (usesNativeExecution(opts.context.mode)) {
+      const { ensureMxcWindowsTools, requestedWindowsTools } = await import("../windows-toolchain");
+      const request = requestedWindowsTools(command, opts.windowsArgv);
+      if (request.node || request.git) {
+        opts = { ...opts, context: await ensureMxcWindowsTools(opts.context, opts.signal, request, opts.onPreparation) };
+      }
+    }
     if (opts.windowsArgv && usesNativeExecution(opts.context.mode)) {
       return { kind: "argv", argv: opts.windowsArgv, env: opts.context.environment, windowsCommand: true, ownerId: opts.context.ownerId };
     }
-    const tools = opts.windowsShell === "powershell"
+    let tools = opts.windowsShell === "powershell"
       ? preparedWindowsRuntime()
       : await joinWindowsRuntime({ signal: opts.signal });
     opts.signal?.throwIfAborted();
+    if (opts.windowsShell !== "powershell" && !tools && opts.context.packagedInstallRoot) {
+      const { ensureWindowsRuntime } = await import("../windows-runtime");
+      tools = await ensureWindowsRuntime({ signal: opts.signal, onProgress: opts.onPreparation });
+    }
     if (opts.windowsShell !== "powershell" && !tools) {
       throw new Error("运行环境还没准备好：Git / Bash 缺失或被移走了。到 设置 → 环境检测 点「准备运行环境」即可准备（优先复用系统 Git，否则自动下载）。");
     }

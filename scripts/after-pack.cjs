@@ -25,22 +25,13 @@ function verifyPackagedLinuxSandbox(resources, arch) {
 }
 exports.verifyPackagedLinuxSandbox = verifyPackagedLinuxSandbox;
 
-function verifyLiteArchive(resources) {
-  const archive = path.join(resources, "app.asar");
-  const { listPackage } = require("@electron/asar");
-  const invalid = listPackage(archive).map(file => file.replaceAll("\\", "/")).find(file =>
-    !/^\/(?:app(?:\/(?:main|preload|renderer)(?:\/dist(?:\/|$)|$)|$)|assets(?:\/icon\.(?:ico|icns|png)$|$)|node_modules(?:\/|$)|package\.json$)/.test(file));
-  if (invalid) throw new Error("Momentum Lite contains a file outside the packaged application whitelist");
-}
-
 exports.default = async function (context) {
   const { appOutDir } = context;
-  const lite = context.packager.appInfo.id === "com.momentum.lite";
   if (context.electronPlatformName === "linux") {
     const arch = typeof context.arch === "string" ? context.arch : require("electron-builder").Arch[context.arch];
     verifyPackagedLinuxSandbox(path.join(appOutDir, "resources"), arch);
   }
-  if (context.electronPlatformName === "win32" && !lite) {
+  if (context.electronPlatformName === "win32") {
     const { contextArchitecture } = require("./prepare-windows-runtime.cjs");
     const arch = contextArchitecture(context);
     const resources = path.join(appOutDir, "resources");
@@ -70,7 +61,6 @@ exports.default = async function (context) {
 
   for (const resources of resourcesDirs) {
     if (!fs.existsSync(resources)) continue;
-    if (lite) verifyLiteArchive(resources);
 
     // ① 解包形态：直接改写（保留原有行为——只读文件系统上运行时改不了）
     let patched = false;

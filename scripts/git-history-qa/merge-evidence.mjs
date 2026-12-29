@@ -27,7 +27,7 @@ for (const [entry,out] of [["app/preload/index.ts","preload.cjs"],["app/main/ser
  await esbuild({absWorkingDir:root,entryPoints:[entry],outfile:path.join(dir,out),bundle:true,platform:"node",format:"cjs",external:["electron"],logLevel:"warning"});
 }
 await vite({configFile:false,root,logLevel:"warn",base:"./",plugins:[react(),tailwind()],resolve:{alias:{"@shared":path.join(root,"app/shared"),"@":path.join(root,"app/renderer/src")}},
- define:{"process.env.NODE_ENV":JSON.stringify("production"),"__MOMENTUM_LITE__":"false"},
+ define:{"process.env.NODE_ENV":JSON.stringify("production")},
  build:{outDir:dir,emptyOutDir:false,reportCompressedSize:false,minify:false,lib:{entry:path.join(here,"merge-entry.tsx"),name:"MergeFixture",formats:["iife"],fileName:()=>"preview.js",cssFileName:"preview"},rollupOptions:{output:{inlineDynamicImports:true}}}});
 fs.writeFileSync(path.join(dir,"index.html"),'<!doctype html><html class="dark" data-theme="dark" lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="preview.css"></head><body><div id="root"></div><script src="preview.js"></script></body></html>');
 const run=spawnSync(electron,[path.join(here,"merge-host.cjs"),dir],{stdio:"inherit",env,windowsHide:true,timeout:140000});

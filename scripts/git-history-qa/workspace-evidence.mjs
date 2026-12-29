@@ -22,10 +22,10 @@ git("add",".");git("commit","-qm","Initial fixture");write("layout.ts",'export c
 write("draft.md","staged independently");git("add","draft.md");write("draft.md","still editing");write("notes.txt","untracked");
 git("branch","design");git("worktree","add","-qb","layout-review",path.join(dir,"review"),"main");
 for (const [entry,out] of [["app/preload/index.ts","preload.cjs"],["app/main/services/project-history-ipc.ts","history.cjs"],["app/main/services/project-workspace-lifecycle.ts","workspace.cjs"],["app/main/services/project-workspace-bindings.ts","binding.cjs"]]) {
- await esbuild({absWorkingDir:root,entryPoints:[entry],outfile:path.join(dir,out),bundle:true,platform:"node",format:"cjs",external:["electron"],define:{"__MOMENTUM_LITE__":"false"},logLevel:"warning"});
+ await esbuild({absWorkingDir:root,entryPoints:[entry],outfile:path.join(dir,out),bundle:true,platform:"node",format:"cjs",external:["electron"],logLevel:"warning"});
 }
 await vite({configFile:false,root,logLevel:"warn",base:"./",plugins:[react(),tailwind()],resolve:{alias:{"@shared":path.join(root,"app/shared"),"@":path.join(root,"app/renderer/src")}},
- define:{"process.env.NODE_ENV":JSON.stringify("production"),"__MOMENTUM_LITE__":"false"},
+ define:{"process.env.NODE_ENV":JSON.stringify("production")},
  build:{outDir:dir,emptyOutDir:false,reportCompressedSize:false,minify:false,lib:{entry:path.join(here,"workspace-entry.tsx"),name:"WorkspaceFixture",formats:["iife"],fileName:()=>"preview.js",cssFileName:"preview"}}});
 fs.writeFileSync(path.join(dir,"index.html"),'<!doctype html><html data-theme="dark" lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="preview.css"></head><body><div id="root"></div><script src="preview.js"></script></body></html>');
 const run=spawnSync(electron,[path.join(here,"workspace-host.cjs"),dir],{stdio:"inherit",env,windowsHide:true,timeout:90000});

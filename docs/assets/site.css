@@ -202,9 +202,9 @@ button:focus-visible,a:focus-visible,summary:focus-visible {
 .downloads h1 { font-size:clamp(36px,6.8vw,110px); letter-spacing:-.06em; line-height:1.18; margin-bottom:20px }
 .downloads p,#android { color:#bcbcc2 }
 .downloads .edition,.downloads p a { color:var(--accent) }
-.variants { display:flex; gap:7px; margin:38px 0 21px }
-.variants button,.build a { background:none; color:white; border:1px solid #505157; border-radius:28px; padding:8px 19px }
-.variants button[aria-pressed=true],.build a:hover { background:white; color:#111 }
+.downloads .runtime-note { margin:24px 0 32px; max-width:64ch; line-height:1.7; font-size:15px }
+.build a { background:none; color:white; border:1px solid #505157; border-radius:28px; padding:8px 19px }
+.build a:hover { background:white; color:#111 }
 .packages { border-top:1px solid #494a4e; margin-bottom:26px }
 .packages section { display:grid; grid-template-columns:35% 1fr; align-items:center; padding:26px 0; border-bottom:1px solid #494a4e }
 .packages h2 { margin:0; font-family:Arial,sans-serif }

@@ -1,12 +1,10 @@
 import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
-import { IS_LITE } from "../../shared/edition";
-import { liteWindowsInstalled, liteWindowsRoot } from "./lite-windows-paths";
 import { getResourcesDir } from "../utils/paths";
 import { mergeWindowsPath, normalizeWindowsPath } from "./permission/env-sanitizer";
 import { cachedNodePaths, ensureNodeRuntime, findSystemNodeExecutable, resolveNodeRuntime } from "./windows-node-runtime";
-import { ensureWindowsRuntime } from "./windows-runtime";
+import { cachedGitCli, ensureGitCli } from "./windows-runtime";
 import type { ExecutionContext } from "./permission/execution-context";
 
 export interface ResolvedWindowsToolchain {
@@ -42,9 +40,7 @@ export function windowsToolchainAt(root: string) {
 
 function bundledToolchainRoot(workspaceRealPath?: string): string | undefined {
   if (process.platform !== "win32" || !app) return undefined;
-  if (IS_LITE && !liteWindowsInstalled()) return undefined;
-  const root = IS_LITE ? path.join(liteWindowsRoot(), "windows-toolchain")
-    : app.isPackaged ? path.join(getResourcesDir(), "windows-toolchain")
+  const root = app.isPackaged ? path.join(getResourcesDir(), "windows-toolchain")
     : path.resolve(getResourcesDir(), "..", "temp", "runtime-resources", "windows", process.arch, "toolchain");
   const tools = windowsToolchainAt(root);
   if (!fs.existsSync(tools.node) || !fs.existsSync(tools.git)) return undefined;
@@ -76,7 +72,7 @@ function gitFromPaths(envPath: string | undefined): string | undefined {
 /**
  * Non-blocking toolchain resolution used by hot command paths.
  * Prefers legacy bundled toolchain, then system node/git, then verified managed node.
- * Never downloads here (downloads happen via ensureWindowsToolsBackground).
+ * Never downloads here (downloads happen only for explicit tool requests).
  */
 export function bundledWindowsToolchain(workspaceRealPath?: string, env: NodeJS.ProcessEnv = process.env): ResolvedWindowsToolchain | undefined {
   if (process.platform !== "win32") return undefined;
@@ -85,12 +81,13 @@ export function bundledWindowsToolchain(workspaceRealPath?: string, env: NodeJS.
     const bundled = windowsToolchainAt(bundledRoot);
     return { ...bundled, readRoots: [bundledRoot] };
   }
-  const managedNode = cachedNodePaths();
+  const system = findSystemNodeExecutable(env);
+  const managedNode = system ? undefined : cachedNodePaths();
   const nodeDir = managedNode ? path.dirname(managedNode.node) : undefined;
-  const systemNode = nodeDir ? undefined : findSystemNodeExecutable(env);
+  const systemNode = nodeDir ? undefined : system;
   const resolvedNodeDir = nodeDir ?? (systemNode ? path.dirname(systemNode) : undefined);
 
-  const gitExe = gitFromPaths(env.PATH ?? env.Path);
+  const gitExe = cachedGitCli() ?? gitFromPaths(env.PATH ?? env.Path);
   const gitCmdDir = gitExe ? path.dirname(gitExe) : undefined;
   const gitRoot = gitCmdDir && /^(cmd|bin)$/i.test(path.basename(gitCmdDir)) ? path.dirname(gitCmdDir) : gitCmdDir;
 
@@ -125,51 +122,56 @@ export async function ensureNodeForWorkspace(): Promise<void> {
   await resolveNodeRuntime();
 }
 
-/**
- * Ensure the tools inside an MXC standard-mode command are present and granted read-only.
- * Reuses system tools already in PATH; downloads Portable Git / managed Node only when missing.
- */
-let lastGitPrepareFailure = 0;
-let lastNodePrepareFailure = 0;
-const PREPARE_RETRY_BACKOFF_MS = 10 * 60_000;
+export async function ensureGitBinary(signal?: AbortSignal, onProgress?: (message: string) => void): Promise<string | undefined> {
+  if (process.platform !== "win32") return undefined;
+  const root = bundledToolchainRoot();
+  if (root) return windowsToolchainAt(root).git;
+  return ensureGitCli({ signal, onProgress });
+}
 
-export async function ensureMxcWindowsTools(context: ExecutionContext, signal?: AbortSignal): Promise<ExecutionContext> {
-  if (process.platform !== "win32") return context;
+export type ToolRequest = { git?: boolean; node?: "node" | "npm" | "npx" };
+/** Recognize direct invocations only. Never replay a script to repair a missing dependency. */
+export function requestedWindowsTools(command: string, argv?: readonly string[]): ToolRequest {
+  const request: ToolRequest = {};
+  const add = (word: string) => {
+    const name = word.toLowerCase().replace(/\.(exe|cmd|ps1)$/, "");
+    if (name === "git") request.git = true;
+    if (name === "npm" || name === "npx" || (name === "node" && !request.node)) request.node = name;
+  };
+  if (argv) { add(argv[0] ?? ""); return request; }
+  let head = true, call = false;
+  for (const [word] of command.matchAll(/#[^\r\n]*|"(?:`.|[^"])*"|'(?:''|[^'])*'|[;&|\r\n{}()]|[^\s;&|{}()'"]+/g)) {
+    if (word.startsWith("#")) continue;
+    if (/^[;&|\r\n{}()]$/.test(word)) { head = true; call = word === "&"; continue; }
+    if (head && (call || !/^['"]/.test(word))) add(word.replace(/^['"]|['"]$/g, ""));
+    call = false;
+    head = word === "=";
+  }
+  return request;
+}
+
+export async function ensureMxcWindowsTools(context: ExecutionContext, signal: AbortSignal | undefined,
+  request: ToolRequest, onProgress?: (message: string) => void): Promise<ExecutionContext> {
+  if (!request.git && !request.node) return context;
   signal?.throwIfAborted();
-  const env = { ...context.environment };
-  const pathEntries = (env.PATH ?? "").split(";").map(s => s.trim()).filter(Boolean);
-  const hasGit = pathEntries.some(dir => { try { return fs.statSync(path.join(dir, "git.exe")).isFile(); } catch { return false; } });
-  const hasNode = pathEntries.some(dir => { try { return fs.statSync(path.join(dir, "node.exe")).isFile(); } catch { return false; } });
-  const readRoots = [...(context.windowsToolchainRoots ?? [])];
+  const roots = new Set(context.windowsToolchainRoots ?? []);
   const prepend: string[] = [];
-
-  if (!hasGit && Date.now() - lastGitPrepareFailure > PREPARE_RETRY_BACKOFF_MS) {
-    try {
-      const gitPaths = await ensureWindowsRuntime({ signal });
-      const cmdDir = path.join(gitPaths.root, "cmd");
-      if (!pathEntries.some(d => d.toLowerCase() === cmdDir.toLowerCase())) prepend.push(cmdDir);
-      readRoots.push(gitPaths.root);
-      lastGitPrepareFailure = 0;
-    } catch (error) {
-      if (!signal?.aborted) lastGitPrepareFailure = Date.now();
-      console.warn("[windows-toolchain] 无法准备 Git，继续执行命令:", error instanceof Error ? error.message : error);
-    }
+  const legacy = bundledToolchainRoot(context.workspaceRealPath);
+  if (legacy) return context;
+  if (request.git) {
+    const git = await ensureGitCli({ signal, onProgress });
+    const dir = path.dirname(git);
+    prepend.push(dir);
+    roots.add(path.dirname(dir));
   }
-  if (!hasNode && Date.now() - lastNodePrepareFailure > PREPARE_RETRY_BACKOFF_MS) {
-    try {
-      const nodePaths = await ensureNodeRuntime({ signal });
-      const nodeDir = path.dirname(nodePaths.node);
-      if (!pathEntries.some(d => d.toLowerCase() === nodeDir.toLowerCase()) && !prepend.some(d => d.toLowerCase() === nodeDir.toLowerCase())) prepend.push(nodeDir);
-      readRoots.push(nodeDir);
-      lastNodePrepareFailure = 0;
-    } catch (error) {
-      if (!signal?.aborted) lastNodePrepareFailure = Date.now();
-      console.warn("[windows-toolchain] 无法准备 Node，继续执行命令:", error instanceof Error ? error.message : error);
-    }
+  if (request.node) {
+    const manager = request.node === "node" ? undefined : request.node;
+    const paths = await ensureNodeRuntime({ signal, onProgress }, manager);
+    prepend.push(paths.root);
+    roots.add(paths.root);
   }
-  if (prepend.length) env.PATH = [...prepend, env.PATH].filter(Boolean).join(";");
-  // If a managed Git root is now in PATH, make sure the whole install root (ucrt64 etc.) is readable.
-  const gitInstallRoot = (env.PATH ?? "").split(";").find(dir => /[\\/]cmd$/i.test(dir) && fs.existsSync(path.join(dir, "git.exe")));
-  if (gitInstallRoot) readRoots.push(path.dirname(gitInstallRoot));
-  return { ...context, environment: env, windowsToolchainRoots: [...new Set(readRoots)] };
+  signal?.throwIfAborted();
+  const environment = normalizeWindowsPath(context.environment);
+  environment.PATH = mergeWindowsPath(...prepend, environment.PATH);
+  return { ...context, environment, windowsToolchainRoots: [...roots] };
 }

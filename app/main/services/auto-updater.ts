@@ -6,7 +6,7 @@ import path from "node:path";
 import { app, BrowserWindow, ipcMain, session, shell } from "electron";
 import { registerDiagnostics, record } from "./diagnostics";
 import { valid } from "semver";
-import { IS_LITE, PRODUCT_NAME } from "../../shared/edition";
+import { PRODUCT_NAME } from "../../shared/edition";
 import type { UpdateAction, UpdateProgress, UpdatePreferences } from "../../shared/app-update";
 import {
   createReleaseLookup, isReleaseAssetCdn,
@@ -40,7 +40,7 @@ export async function configureUpdateProxy(updateSession: Pick<Electron.Session,
 }
 
 function skipFile(mock: boolean): string {
-  return path.join(app.getPath("userData"), mock ? "update-mock-skips.json" : IS_LITE ? "update-lite-skips.json" : "update-skips.json");
+  return path.join(app.getPath("userData"), mock ? "update-mock-skips.json" : "update-skips.json");
 }
 
 export function loadSkippedVersions(file: string): Set<string> {
@@ -134,7 +134,7 @@ async function saveReleaseDownload(
   url: string, progress: (value: UpdateProgress) => void, directory: string, signal?: AbortSignal,
 ): Promise<string> {
   await fs.promises.mkdir(directory, { recursive: true });
-  const file = path.join(directory, asset.name.replace(/^Momentum(?:-Lite)?/, prefix => `${prefix}-${release.version}`));
+  const file = path.join(directory, asset.name.replace(/^Momentum/, prefix => `${prefix}-${release.version}`));
   const existing = await fs.promises.lstat(file).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
   });
@@ -241,7 +241,6 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
       const asset = selectDownload(release, mockOrigin ? "win32" : process.platform, mockOrigin ? "x64" : process.arch, {
         portable: !mockOrigin && (!!process.env.PORTABLE_EXECUTABLE_FILE
           || (process.platform === "win32" && !fs.existsSync(path.join(path.dirname(app.getPath("exe")), `Uninstall ${PRODUCT_NAME}.exe`)))),
-        lite: IS_LITE,
         appImage: !!process.env.APPIMAGE,
       });
       if (!asset) throw new Error("No verified update asset for this platform");

@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import type { DiagnosticExport, UpdatePreferences } from "../../shared/app-update";
-import { IS_LITE } from "../../shared/edition";
 import { currentLog, record, startLog, traceFor } from "./diagnostic-log";
 export { record };
 declare const __MOMENTUM_COMMIT__: string;
@@ -63,7 +62,7 @@ export async function saveDiagnostics(hours = 24, note?: string) {
     record("diagnostic.marker");
     await log.flush();
     const environment = {
-      id, version: app.getVersion(), lite: IS_LITE, commit: typeof __MOMENTUM_COMMIT__ === "string" ? __MOMENTUM_COMMIT__ : "unknown",
+      id, version: app.getVersion(), commit: typeof __MOMENTUM_COMMIT__ === "string" ? __MOMENTUM_COMMIT__ : "unknown",
       platform: process.platform, arch: process.arch, release: os.release(), electron: process.versions.electron,
       totalMiB: Math.round(os.totalmem() / 1048576), freeMiB: Math.round(os.freemem() / 1048576),
       uptimeSeconds: Math.round(process.uptime()), update: prefs(), verbose: log.until > Date.now(),

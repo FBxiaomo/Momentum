@@ -45,8 +45,7 @@ function emCspPlugin(mode: string): Plugin {
 }
 
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss(), ...(mode === "lite" ? [] : [monacoEditorPlugin({})]), emCspPlugin(mode)],
-  define: { __MOMENTUM_LITE__: JSON.stringify(mode === "lite") },
+  plugins: [react(), tailwindcss(), monacoEditorPlugin({}), emCspPlugin(mode)],
   root: import.meta.dirname,
   base: "./",
   publicDir: path.resolve(import.meta.dirname, "public"),
@@ -63,10 +62,6 @@ export default defineConfig(({ mode }) => ({
     alias: {
       "@": path.resolve(import.meta.dirname, "src"),
       "@shared": path.resolve(import.meta.dirname, "..", "shared"),
-      ...(mode === "lite" ? {
-        "./EditorPanel": path.resolve(import.meta.dirname, "src/components/LiteFilePreview.tsx"),
-        "../components/EditorPanel": path.resolve(import.meta.dirname, "src/components/LiteFilePreview.tsx"),
-      } : {}),
     },
   },
   logLevel: "warn",

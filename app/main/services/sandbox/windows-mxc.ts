@@ -7,8 +7,6 @@ import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
 import type { MxcRequest } from "@anthropic-ai/sandbox-runtime";
-import { IS_LITE } from "../../../shared/edition";
-import { liteWindowsRoot, liteWindowsInstalled, LITE_WINDOWS_HINT } from "../lite-windows-paths";
 import { getResourcesDir } from "../../utils/paths";
 import { createExecutionContext, type ExecutionContext } from "../permission/execution-context";
 import { windowsToolchainAt } from "../windows-toolchain";
@@ -42,8 +40,7 @@ class Launcher {
 
   constructor(private signal: AbortSignal, onFirstOutput: () => void) {
     signal.throwIfAborted();
-    if (IS_LITE && !liteWindowsInstalled()) throw new Error(LITE_WINDOWS_HINT);
-    const sdkRoot = IS_LITE ? path.join(liteWindowsRoot(), "windows-mxc") : app?.isPackaged ? path.join(getResourcesDir(), "windows-mxc")
+    const sdkRoot = app?.isPackaged ? path.join(getResourcesDir(), "windows-mxc")
       : path.resolve(getResourcesDir(), "..", "temp", "runtime-resources", "windows", process.arch, "mxc-sdk");
     const bundledNode = path.join(path.dirname(sdkRoot), "toolchain", "node", "node.exe");
     const child = this.child = fork(path.join(__dirname, "windows-mxc-worker.cjs"), [sdkRoot], {
@@ -192,7 +189,8 @@ $ErrorActionPreference = 'Stop'
 Write-Output ('EM_POWERSHELL=' + $PSVersionTable.PSVersion)
 foreach ($name in @('node.exe','npm.cmd','git.exe')) {
   Write-Output ('EM_CHECK=' + $name)
-  $exe = (Get-Command -Name $name -CommandType Application | Select-Object -First 1).Source
+  $exe = (Get-Command -Name $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+  if (!$exe) { Write-Output ("EM_MISSING=" + $name); continue }
   $version = & $exe --version
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   $encoded = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($exe))
@@ -203,7 +201,6 @@ foreach ($name in @('node.exe','npm.cmd','git.exe')) {
 export async function checkWindowsMxc(): Promise<{
   ok: boolean; reason?: string; shellVersion?: string; toolsVersion?: string; toolsReason?: string;
 }> {
-  if (IS_LITE && !liteWindowsInstalled()) return { ok: false, reason: LITE_WINDOWS_HINT };
   let root: string | undefined;
   try {
     root = await fsp.mkdtemp(path.join(os.tmpdir(), "momentum-windows-check-"));
@@ -233,6 +230,8 @@ export async function checkWindowsMxc(): Promise<{
       const versions = matched.map(([, , , version]) => version!.replace(/^git version /, ""));
       return { ok: true, shellVersion, toolsVersion: `Node ${versions[0]} · npm ${versions[1]} · Git ${versions[2]}` };
     }
+    const missing = [...output.matchAll(/^EM_MISSING=([^\r\n]+)/gm)].map(match => match[1]);
+    if (missing.length && code === 0) return { ok: true, shellVersion, toolsReason: missing.join("、") + " 将在需要时自动准备。" };
     const checked = [...output.matchAll(/^EM_CHECK=([^\r\n]+)$/gm)].at(-1)?.[1];
     return { ok: true, shellVersion, toolsReason: signal.aborted ? "Windows 工具链测试超时。"
       : !resolvedExpected ? "标准模式未解析到 Momentum 内置工具链。"
@@ -254,7 +253,6 @@ export async function resetWindowsMxc(): Promise<void> {
 export async function startWindowsMxc(
   context: ExecutionContext, target: WindowsInvocation, env: NodeJS.ProcessEnv, cwd: string, commandId: string, signal?: AbortSignal, guard?: () => void,
 ): Promise<WindowsSandboxChild> {
-  if (IS_LITE && !liteWindowsInstalled()) throw new Error(LITE_WINDOWS_HINT);
   const started = performance.now();
   const metrics = activeToolMetrics.getStore();
   let spawnAt: number | undefined;

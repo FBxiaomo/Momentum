@@ -183,8 +183,7 @@ async function runParent() {
   fs.writeFileSync(path.join(root, "untrusted.html"), "<!doctype html><title>Untrusted fixture</title>");
   const bytes = Buffer.alloc(768 * 1024, 86);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
-  const lite = process.env.MOMENTUM_EDITION === "lite";
-  const product = lite ? "Momentum-Lite" : "Momentum";
+  const product = "Momentum";
   const exe = `${product}-windows-x64.exe`;
   const releasePath = `/FBxiaomo/Momentum/releases/download/${fixtureTag}`;
   const asset = (name, size) => ({
@@ -192,7 +191,7 @@ async function runParent() {
   });
   const body = "### Fixes\n\n- **Faster** startup\n\n```sh\nnpm run dev\n```\n\n[Read more](https://example.invalid)\n\n<a href='custom:action'>raw link</a><img src='https://example.invalid/image'>";
   const notes = { tag_name: fixtureTag, draft: false, prerelease: false, published_at: "2026-12-16T12:00:00Z",
-    body, assets: [asset(exe, bytes.length), ...(lite ? [asset("Momentum-windows-x64.exe", bytes.length)] : [])] };
+    body, assets: [asset(exe, bytes.length)] };
   let phase;
   let apiCount = 0;
   let mirrorCount = 0;

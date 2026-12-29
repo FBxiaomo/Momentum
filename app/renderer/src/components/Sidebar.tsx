@@ -14,7 +14,6 @@ import {
 import { ProjectTreePanel } from "./ProjectTreePanel";
 import { ToolboxPanel } from "./toolbox/ToolboxPanel";
 import { DevicePanel } from "./device/DevicePanel";
-import { IS_LITE } from "@shared/edition";
 import { MobileTerminalPanel } from "./device/MobileTerminalPanel";
 import { MobileConnectionGuide, useMobileConnectionGuide } from "./device/MobileConnectionGuide";
 import { ProjectCreationGuide, useProjectCreationGuide } from "./new-project/ProjectCreationGuide";
@@ -267,13 +266,11 @@ export function Sidebar({
                     {t("nav.renameProject")}
                   </button>
                 )}
-                {!IS_LITE && <>
                 <div className="sb-dropdown-div" />
                 <button role="menuitem" className="md-menu-item sb-dropdown-item" onClick={() => { setMenuOpen(false); window.electronAPI?.window?.newWindow?.(); }}>
                   <RoundedIcon name="window" />
                   {t("nav.newWindow")}
                 </button>
-                </>}
               </div>
             )}
           </div>
@@ -383,7 +380,7 @@ export function Sidebar({
 
         {/* Footer（保持 Momentum 原生底部栏） */}
         <div className="sb-foot">
-          {!IS_LITE && !collapsed && mobileGuide.visible && <MobileConnectionGuide onClose={mobileGuide.dismiss} onOpen={() => { mobileGuide.dismiss(); setDevicePanelOpen(false); setMobilePanelOpen(true); }} />}
+          {!collapsed && mobileGuide.visible && <MobileConnectionGuide onClose={mobileGuide.dismiss} onOpen={() => { mobileGuide.dismiss(); setDevicePanelOpen(false); setMobilePanelOpen(true); }} />}
           {!collapsed && environment.visible && !settingsOpen && !mobileGuide.visible && !creationGuide.active && onEnvironmentRepair && (
             <EnvironmentNotice runtime={environment.id === "windowsRuntime"} onLater={() => { environment.dismiss(); settingsButtonRef.current?.focus(); }} onRepair={openEnvironment} />
           )}
@@ -437,7 +434,7 @@ export function Sidebar({
           onOpenMobilePanel={() => { mobileGuide.dismiss(); setDevicePanelOpen(false); setMobilePanelOpen(true); }}
         />
         <DevicePanel open={devicePanelOpen} onClose={() => setDevicePanelOpen(false)} />
-        {!IS_LITE && <MobileTerminalPanel open={mobilePanelOpen} onClose={() => setMobilePanelOpen(false)} />}
+        <MobileTerminalPanel open={mobilePanelOpen} onClose={() => setMobilePanelOpen(false)} />
         {!collapsed && !narrowViewport && (
           <div
             className="sidebar-resize"

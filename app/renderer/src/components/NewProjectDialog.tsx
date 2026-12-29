@@ -6,7 +6,6 @@ import { uiText, useUiLocale } from "../lib/i18n";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { buildFeatureRecommendPrompt, buildInitTriggerPrompt, buildInitInstruction, systemMessage } from "../../../shared/prompts";
 import type { SystemMessagePayload } from "../../../shared/prompts";
-import { IS_LITE } from "@shared/edition";
 import { StepNavigation, Step1Form, Step2Form, Step3Form, Step4Form } from "./new-project/StepComponents";
 import { ALL_STEPS, DEFAULT_DATA, SCENE_OPTIONS, TARGET_OPTIONS, UI_STYLE_OPTIONS, type ProjectFormData, type FeatureItem } from "./new-project/ProjectFormTypes";
 import { useMintChat } from "./new-project/useMintChat";
@@ -51,7 +50,7 @@ function buildContext(data: ProjectFormData, step?: number): string {
   }
 
   // Step 3+: UI style
-  if (!IS_LITE && (!step || step >= 3) && data.targets.some((target) => target !== "cli")) {
+  if ((!step || step >= 3) && data.targets.some((target) => target !== "cli")) {
     const uiLabel = UI_STYLE_OPTIONS.find((o) => o.value === data.uiStyle)?.label || data.uiStyle;
     push(`UI 风格「${uiLabel || "未指定"}」`);
     const designContext = visualSpecPrompt(createVisualSpec(visualSelection(data)));
@@ -260,7 +259,7 @@ export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps):
       // 这里只按 产品形态 / 部署 / AI / 存储 四个维度生成技术规范 platformSpec
       const profile = projectProfile(data);
       // 初始化/重试时同步宿主仍拥有的项目规则，后续按项目规则的既有流程加载。
-      const creationRevision=await saveProjectProfile(project.path, [profile.platformSpec, profile.initSteps, ...deliveryContext(data)].join("\n"), !IS_LITE && hasUi ? visualSelection(data) : undefined);
+      const creationRevision=await saveProjectProfile(project.path, [profile.platformSpec, profile.initSteps, ...deliveryContext(data)].join("\n"), hasUi ? visualSelection(data) : undefined);
       const initPrompt = buildInitTriggerPrompt(project.path, buildContext(data), buildInitInstruction(profile), data.targets, profile);
       await launchSession(project, initPrompt, systemMessage("project-created", initPrompt),creationRevision);
     } catch (e: unknown) {
@@ -298,7 +297,7 @@ export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps):
       case 1: return <Step1Form data={data} onChange={updateData} previewDirName={previewDirName} dirConflict={dirConflict} />;
       case 2: return <Step2Form data={data} onChange={updateData} onRecommendFeatures={handleRecommendFeatures} loadingRec={loadingRec} recommendationFailed={recommendationFailed} />;
       case 3: return <div className="creation-combined-final-step">
-        {!IS_LITE && hasUi && <Step3Form data={data} onChange={updateData} active={stepNumber === 3} />}
+        {hasUi && <Step3Form data={data} onChange={updateData} active={stepNumber === 3} />}
         <Step4Form data={data} onChange={updateData} />
       </div>;
       default: return null;

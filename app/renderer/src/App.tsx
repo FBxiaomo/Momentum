@@ -1,4 +1,3 @@
-import { IS_LITE } from "@shared/edition";
 import { DialogCloseButton } from "./components/ui/DialogCloseButton";
 import { appMessage } from "./lib/i18n";
 import { appText } from "./lib/i18n";
@@ -152,7 +151,7 @@ export function App(): JSX.Element {
     <ErrorBoundary>
       <div id="app-shell">
         <HashRouter>
-          {!settingsLoaded ? null : !setupComplete && !IS_LITE ? (
+          {!settingsLoaded ? null : !setupComplete ? (
             <Suspense fallback={null}>
               <Routes>
                 <Route path="*" element={<OnboardingPage />} />
@@ -173,7 +172,7 @@ export function App(): JSX.Element {
         {/* 配对请求弹窗(全局,接收端确认) */}
         <PairRequestModal />
         {/* 手机（App / 浏览器）配对请求：窗口级弹窗，面板关着也能确认 */}
-        {!IS_LITE && <MobilePairRequestModal />}
+        <MobilePairRequestModal />
         {/* 全局确认框与轻提示（替换 window.confirm / window.alert 的系统弹窗） */}
         <ConfirmHost />
         <CloseToTrayPrompt />

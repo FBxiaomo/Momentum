@@ -41,9 +41,9 @@ jobs:
 
       - name: Run Windows runtime & sandbox tests on Windows
         run: |
-          npx vitest run app/main/services/windows-toolchain.test.ts app/main/services/windows-runtime.test.ts app/main/services/windows-node-runtime.test.ts app/main/services/permission/ app/main/services/sandbox/windows-runtime-routing.test.ts app/main/services/sandbox/windows-paused.test.ts app/main/services/provisioning/ --pool=threads --maxWorkers=2
+          npx vitest run app/main/services/windows-demand.test.ts app/main/services/windows-toolchain.test.ts app/main/services/windows-runtime.test.ts app/main/services/windows-node-runtime.test.ts app/main/services/permission/ app/main/services/sandbox/windows-runtime-routing.test.ts app/main/services/sandbox/windows-paused.test.ts app/main/services/provisioning/ --pool=threads --maxWorkers=2
 
-      - name: Build full installer (MXC bundled, Git/Node on demand)
+      - name: Build Windows installer (MXC bundled, Git/Node on demand)
         run: npm run build:ci -- --win --x64
 
       - name: Verify packaged resources and report installer size
@@ -56,7 +56,7 @@ jobs:
           }
           $exe = Get-Item "dist-electron/Momentum-windows-x64.exe"
           $zip = Get-Item "dist-electron/Momentum-windows-x64.zip"
-          $mb = { param($n) "{0:N2} MB ({1} bytes)" -f ($n / 1MB), $n }
+          $mb = { param($n) "{0:N2} MiB ({1} bytes)" -f ($n / 1MB), $n }
           Write-Output "NSIS installer size: $(& $mb $exe.Length)"
           Write-Output "Portable ZIP size:  $(& $mb $zip.Length)"
           Write-Output "::notice title=Windows installer size::NSIS=$(& $mb $exe.Length) | ZIP=$(& $mb $zip.Length)"

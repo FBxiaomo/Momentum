@@ -38,6 +38,8 @@ describe("ManagedNodeService", () => {
     const zip = await makeZip("node-v24.22.1-win-x64.zip", {
       "node-v24.22.1-win-x64/node.exe": "fake-exe",
       "node-v24.22.1-win-x64/npm.cmd": "@echo off",
+      "node-v24.22.1-win-x64/npx.cmd": "@echo off",
+      "node-v24.22.1-win-x64/node_modules/npm/bin/npx-cli.js": "console.log(1)",
       "node-v24.22.1-win-x64/node_modules/npm/bin/npm-cli.js": "console.log(1)",
     });
     const sha256 = createHash("sha256").update(fs.readFileSync(zip)).digest("hex");

@@ -5,14 +5,14 @@ import { confirmPush, countOutgoing, previewPush } from "./git-push";
 
 export function registerGitPushIpc(
   ipc: Pick<IpcMain, "handle">,
-  resolve: (event: IpcMainInvokeEvent, id: unknown, session?: unknown) => Promise<string>,
+  resolve: (event: IpcMainInvokeEvent, id: unknown, session?: unknown, passive?: boolean) => Promise<string>,
   git: () => string | undefined,
   removing: (root: string) => boolean,
 ) {
   // A renderer cannot invent a preview or reuse one in a different window/session.
   const reviews = new WeakMap<Electron.WebContents, { id: unknown; session: unknown; root: string; preview?: GitPushPreview }>();
   ipc.handle("project:push-count", async (event, id: unknown, session?: unknown) => {
-    const root = await resolve(event, id, session);
+    const root = await resolve(event, id, session, true);
     return countOutgoing(root, git()).catch(() => null);
   });
   function guard(event: IpcMainInvokeEvent, id: unknown, session: unknown, root: string) {

@@ -1,6 +1,6 @@
 import { useEffect, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { IS_LITE, PRODUCT_NAME } from "@shared/edition";
+import { PRODUCT_NAME } from "@shared/edition";
 import type { UpdateCheckResult, UpdatePreferences } from "@shared/app-update";
 import "../../lib/i18n";
 import "./about-page.css";
@@ -198,22 +198,18 @@ export function AboutTab(): JSX.Element {
             </div>
             <div className="about-hero-copy">
               <div className="about-title-row">
-                {IS_LITE ? (
-                  <h2 className="about-product-title">{PRODUCT_NAME}</h2>
-                ) : (
-                  <svg className="about-wordmark" viewBox="0 0 222 34" role="img" aria-label={PRODUCT_NAME}>
-                    <g transform="translate(7 0) skewX(-10)" fill="currentColor" fillRule="evenodd">
-                      <path d="M0 30V4h6l8.8 13.1-3.2 4.7-5.8-8.6V30Zm13-6.4L26 4h5v26h-5.8V13l-8.9 14.9Z" />
-                      <path transform="translate(35 0)" d="M4 11h12l4 4v11l-4 4H4l-4-4V15Zm3 4.2-1.8 1.8v7l1.8 1.8h6l1.8-1.8v-7L13 15.2Z" />
-                      <path transform="translate(59 0)" d="M0 30V11h4.8v2l2-2h5.5l2.8 2.7 2.7-2.7H25l4 4v15h-5.1V17.4l-1.8-1.8h-3l-1.8 1.8V30h-5.1V17.4l-1.8-1.8H7.1l-2 2V30Z" />
-                      <path transform="translate(93 0)" d="M4 11h12l4 4v7.4H5.2v1.8L7 26h12l-2.9 4H4l-4-4V15Zm3 4.2L5.2 17v1.8h9.6V17l-1.7-1.8Z" />
-                      <path transform="translate(117 0)" d="M0 30V11h4.8v2l2-2H16l4 4v15h-5.2V17.4L13 15.6H7.2l-2 2V30Z" />
-                      <path transform="translate(141 0)" d="M3.4 7l5.3-3v7H16l-2.6 4.4H8.7v8.5l1.8 1.8H16L13.3 30H7l-3.6-3.6v-11H0V11h3.4Z" />
-                      <path transform="translate(159 0)" d="M0 11h5.2v12.7L7 25.5h5.8l2-2V11H20v19h-4.8v-2l-2 2H4l-4-4Z" />
-                      <path transform="translate(183 0)" d="M0 30V11h4.8v2l2-2h5.5l2.8 2.7 2.7-2.7H25l4 4v15h-5.1V17.4l-1.8-1.8h-3l-1.8 1.8V30h-5.1V17.4l-1.8-1.8H7.1l-2 2V30Z" />
-                    </g>
-                  </svg>
-                )}
+                <svg className="about-wordmark" viewBox="0 0 222 34" role="img" aria-label={PRODUCT_NAME}>
+                  <g transform="translate(7 0) skewX(-10)" fill="currentColor" fillRule="evenodd">
+                    <path d="M0 30V4h6l8.8 13.1-3.2 4.7-5.8-8.6V30Zm13-6.4L26 4h5v26h-5.8V13l-8.9 14.9Z" />
+                    <path transform="translate(35 0)" d="M4 11h12l4 4v11l-4 4H4l-4-4V15Zm3 4.2-1.8 1.8v7l1.8 1.8h6l1.8-1.8v-7L13 15.2Z" />
+                    <path transform="translate(59 0)" d="M0 30V11h4.8v2l2-2h5.5l2.8 2.7 2.7-2.7H25l4 4v15h-5.1V17.4l-1.8-1.8h-3l-1.8 1.8V30h-5.1V17.4l-1.8-1.8H7.1l-2 2V30Z" />
+                    <path transform="translate(93 0)" d="M4 11h12l4 4v7.4H5.2v1.8L7 26h12l-2.9 4H4l-4-4V15Zm3 4.2L5.2 17v1.8h9.6V17l-1.7-1.8Z" />
+                    <path transform="translate(117 0)" d="M0 30V11h4.8v2l2-2H16l4 4v15h-5.2V17.4L13 15.6H7.2l-2 2V30Z" />
+                    <path transform="translate(141 0)" d="M3.4 7l5.3-3v7H16l-2.6 4.4H8.7v8.5l1.8 1.8H16L13.3 30H7l-3.6-3.6v-11H0V11h3.4Z" />
+                    <path transform="translate(159 0)" d="M0 11h5.2v12.7L7 25.5h5.8l2-2V11H20v19h-4.8v-2l-2 2H4l-4-4Z" />
+                    <path transform="translate(183 0)" d="M0 30V11h4.8v2l2-2h5.5l2.8 2.7 2.7-2.7H25l4 4v15h-5.1V17.4l-1.8-1.8h-3l-1.8 1.8V30h-5.1V17.4l-1.8-1.8H7.1l-2 2V30Z" />
+                  </g>
+                </svg>
                 <span className="about-version-pill">v{appVersion || "..."}</span>
                 {isRcBuild && <span className="about-channel-tag">{t("about.rc")}</span>}
               </div>
@@ -487,19 +483,17 @@ export function AboutTab(): JSX.Element {
           <span className="about-tech-license">GPL-3.0</span>
         </div>
 
-        {!IS_LITE && (
-          <button
-            type="button"
-            className="about-rerun-btn"
-            onClick={() => void handleRerunOnboarding()}
-          >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-              <path d="M3 3v5h5" />
-            </svg>
-            {t("about.rerunOnboarding")}
-          </button>
-        )}
+        <button
+          type="button"
+          className="about-rerun-btn"
+          onClick={() => void handleRerunOnboarding()}
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+          {t("about.rerunOnboarding")}
+        </button>
       </footer>
     </div>
   );

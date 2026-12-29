@@ -34,6 +34,7 @@ it.skipIf(process.platform !== "win32")("can prepare MCP inside a dev checkout w
     const prepare = () => prepareWindowsMxcPolicy({ context, cwd: workspace, env: context.environment,
       target: { argv: ["npx", "--yes", "@playwright/mcp@0.0.85", "--headless"] } });
     const policy = prepare();
+    expect(policy.environment.NODE_DISABLE_COMPILE_CACHE).toBe("1");
     expect(policy.commandLine.toLowerCase()).toContain(path.join(host, "npx.cmd").toLowerCase());
     expect(policy.readRoots).toContain(fs.realpathSync.native(host));
     expect(policy.readRoots).not.toContain(root);

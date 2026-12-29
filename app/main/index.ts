@@ -3,7 +3,6 @@ import os from "node:os";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { powerMonitor } from "electron";
 import { translateAppText } from "../shared/i18n/app-messages";
-import { IS_LITE } from "../shared/edition";
 import { projectWindowRoute } from "../shared/project-window";
 import { applyUiLanguage, mainUiI18n, t } from "./services/ui-language";
 import fs from "fs";
@@ -17,7 +16,6 @@ import { prototypeBaseUrl } from "./utils/prototype-html";
 import { closeAssetPreviews } from "./services/asset-preview-service";
 import { CHAT_PREVIEW_SCHEME, ownsChatHtmlPreview, releaseChatHtmlPreview, serveChatHtmlPreview } from "./services/chat-html-preview";
 import { EditorFileAccess } from "./services/editor-file-access";
-import { registerLiteComponents } from "./services/lite-components";
 import { registerUpdateWindow, startAutoUpdater } from "./services/auto-updater";
 import { readWindowState, trackWindowState, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH } from "./services/window-state";
 
@@ -353,7 +351,6 @@ export async function createWindow(hash?: string, isMain = false, background = f
     // No automatic cleanup needed; old Claude SDK cache cleanup removed
 
     registerIpcHandlers(sharedServices);
-    registerLiteComponents(rendererEntry(), builtRendererEntry());
     registerVoiceInput(store, window.webContents.session, rendererEntry());
     registerDesktopNotify(store, rendererEntry());
     registerWebAccessSettings(store, rendererEntry(), () => agentService.scheduleWebToolRebuild());
@@ -366,7 +363,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
       broadcast,
       isWindows: process.platform === "win32",
     });
-    if (!IS_LITE) void mobileWebController.bootstrap();
+    void mobileWebController.bootstrap();
 
     // Mlin 个人桌面助理：初始化专属工作区、主会话绑定与定时任务调度器。
     let modelConfig: Awaited<ReturnType<typeof getNativeConfig>> | undefined;
@@ -558,7 +555,7 @@ app.whenReady().then(async () => {
   // Windows 的桌面通知需要进程带 Application User Model ID，且要与开始菜单快捷方式的 AUMID
   // 一致（electron-builder 的 appId 写的就是 com.momentum.app）。开发态没有安装快捷方式，
   // 用可执行文件路径兜底，否则系统 toast 不会显示。
-  if (process.platform === "win32") app.setAppUserModelId(isDev ? process.execPath : IS_LITE ? "com.momentum.lite" : "com.momentum.app");
+  if (process.platform === "win32") app.setAppUserModelId(isDev ? process.execPath : "com.momentum.app");
   // Local diagnostics only. Collect process totals, never chat, file or window titles.
   if (process.env.MOMENTUM_PERF === "1") {
     const lag = monitorEventLoopDelay({ resolution: 20 });
@@ -723,11 +720,11 @@ app.whenReady().then(async () => {
         {
           label: t("menu.file"),
           submenu: [
-            ...(!IS_LITE ? [{
+            {
               label: t("menu.newWindow"),
               accelerator: "Cmd+N",
               click: () => createWindow("/?fresh=1"),
-            }] : []),
+            },
             { type: "separator" as const },
             { role: "close" as const },
           ],
@@ -886,9 +883,7 @@ async function openProjectWindow(
 ): Promise<void> {
   const hash = projectWindowRoute(projectId, { sessionId, init });
   sharedServices?.store.setLastProjectId(projectId);
-  const existing = IS_LITE && BrowserWindow.getAllWindows().find(isWorkspaceWindow);
-  if (existing) { loadApp(existing, hash, { openDevTools: false }); focusWindow(existing); }
-  else await createWindow(hash);
+  await createWindow(hash);
 }
 
 /** 将指定本地目录导入并在桌面端打开（已有窗口则聚焦、有空白欢迎页则复用、否则新开窗口） */
@@ -931,7 +926,7 @@ ipcMain.handle("window:focus-project", (_e, { projectId }: { projectId: string }
 });
 
 ipcMain.handle("window:new", () => {
-  if (!IS_LITE) createWindow("/?fresh=1");
+  createWindow("/?fresh=1");
 });
 
 /** Mlin 独立聊天窗：已有则聚焦，否则开新窗（与上游 MiBo 独立窗一致）。 */
@@ -954,7 +949,6 @@ ipcMain.handle("editor:open-current", async (event) => {
 });
 
 ipcMain.handle("editor:open", async (_e, filePath?: string) => {
-  if (IS_LITE) throw new Error("The HTML editor requires Momentum.");
   try {
     // 缺失文件不再静默打开一个空白编辑器。读取完成后才创建窗口。
     const content = filePath ? fs.readFileSync(filePath, "utf-8") : undefined;

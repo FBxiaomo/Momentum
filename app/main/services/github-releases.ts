@@ -142,9 +142,9 @@ export function selectDownload(
   release: GitHubRelease,
   platform: NodeJS.Platform,
   arch: string,
-  { portable = false, appImage = false, lite = false } = {},
+  { portable = false, appImage = false } = {},
 ): { name: string; size: number; sha256: string } | null {
-  const product = lite ? "Momentum-Lite" : "Momentum";
+  const product = "Momentum";
   let name: string;
   switch (platform) {
     case "win32":

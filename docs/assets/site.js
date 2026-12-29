@@ -37,18 +37,6 @@
     }
   }
 
-  function initDownloads() {
-    const variants = document.querySelectorAll('.variants button')
-    variants.forEach((button, index) => button.addEventListener('click', () => {
-      variants.forEach(item => item.setAttribute('aria-pressed', String(item === button)))
-      document.querySelectorAll('[data-package]').forEach(link => {
-        const name = link.dataset.package
-        link.href = 'https://github.com/' + repo + '/releases/latest/download/' +
-          (index ? name.replace('Momentum-', 'Momentum-Lite-') : name)
-      })
-    }))
-  }
-
   function initNavigation() {
     const menu = document.querySelector('.menu')
     const close = () => menu.setAttribute('aria-expanded', 'false')
@@ -210,7 +198,6 @@
 
   loadRelease()
   initNavigation()
-  initDownloads()
   if (document.querySelector('.intro')) {
     initGallery()
     initMotion()

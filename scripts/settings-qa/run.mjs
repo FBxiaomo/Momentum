@@ -14,7 +14,7 @@ const temp = await mkdtemp(path.join(os.tmpdir(), "momentum-settings-runtime-"))
 let server;
 try {
   server = await createServer({ root, configFile: false, cacheDir: path.join(temp, "vite"), publicDir: false,
-    plugins: [react(), tailwindcss()], logLevel: "warn", define: { __MOMENTUM_LITE__: "true" },
+    plugins: [react(), tailwindcss()], logLevel: "warn",
     resolve: { alias: { "@": path.join(root, "app/renderer/src"), "@shared": path.join(root, "app/shared") } },
     optimizeDeps: { entries: ["scripts/settings-qa/index.html"], include: ["react", "react-dom/client", "react-i18next", "i18next", "zustand", "react-router-dom", "marked"] },
     server: { host: "127.0.0.1", port: 0, hmr: false, fs: { allow: [root, await realpath(path.join(root, "node_modules/misans-vf-4web/dist"))] } }

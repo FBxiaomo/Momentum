@@ -1,6 +1,4 @@
 import { app } from "electron";
-import { IS_LITE } from "../../shared/edition";
-import { liteWindowsInstalled, liteWindowsRoot, LITE_WINDOWS_HINT } from "./lite-windows-paths";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { Readable } from "node:stream";
@@ -143,7 +141,7 @@ function probeEnvironment(paths: WindowsRuntimePaths): NodeJS.ProcessEnv {
 
 const BASH_CHECK = "git --version && sed --version >/dev/null && awk 'BEGIN {exit 0}' && find . -maxdepth 0 -print >/dev/null && printf '__EM_RUNTIME_OK__'";
 
-export async function probeSystemGit(env: NodeJS.ProcessEnv, execute: Runner = run): Promise<WindowsRuntimeProbe> {
+function systemGitRoots(env: NodeJS.ProcessEnv) {
   const roots = new Set<string>();
   for (const entry of (env.PATH ?? env.Path ?? "").split(";")) {
     const dir = entry.trim().replace(/^"|"$/g, "");
@@ -153,8 +151,36 @@ export async function probeSystemGit(env: NodeJS.ProcessEnv, execute: Runner = r
   for (const base of [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, "Programs")]) {
     if (base) roots.add(path.join(base, "Git"));
   }
+  return roots;
+}
+
+// Git history and worktrees need git.exe, not an MSYS Bash distribution.
+let cliCache: { file: string; at: number; path: string | undefined } | undefined;
+export function cachedGitCli(): string | undefined {
+  if (cliCache && cliCache.path === process.env.PATH && fs.existsSync(cliCache.file)) return cliCache.file;
+  return preparedWindowsRuntime()?.git;
+}
+export async function ensureGitCli(options: PrepareOptions = {}): Promise<string> {
+  options.signal?.throwIfAborted();
+  if (cliCache && Date.now() - cliCache.at < 60000 && cachedGitCli() === cliCache.file) return cliCache.file;
+  for (const root of systemGitRoots(process.env)) {
+    const paths = pathsFor(root);
+    for (const file of [paths.git, path.join(root, "bin", "git.exe")]) {
+      if (!fs.existsSync(file)) continue;
+      try {
+        const output = await run(file, ["--version"], { cwd: root, env: probeEnvironment(paths), signal: options.signal, timeoutMs: 5000 });
+        if (!/^git version \S+/m.test(output)) continue;
+        cliCache = { file, at: Date.now(), path: process.env.PATH };
+        return file;
+      } catch { options.signal?.throwIfAborted(); }
+    }
+  }
+  return (await ensureWindowsRuntime(options)).git;
+}
+
+export async function probeSystemGit(env: NodeJS.ProcessEnv, execute: Runner = run): Promise<WindowsRuntimeProbe> {
   let broken = false;
-  for (const root of roots) {
+  for (const root of systemGitRoots(env)) {
     const paths = pathsFor(root);
     try {
       if (!REQUIRED_RUNTIME_FILES.every(file => fs.statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile())) continue;
@@ -459,14 +485,13 @@ export class WindowsRuntimeService {
 let service: WindowsRuntimeService | undefined;
 function runtime(): WindowsRuntimeService {
   if (!service) {
-    const resources = IS_LITE ? path.join(liteWindowsRoot(), "windows-runtime") : app?.isPackaged ? path.join(getResourcesDir(), "windows-runtime")
+    const resources = app?.isPackaged ? path.join(getResourcesDir(), "windows-runtime")
       : path.resolve(getResourcesDir(), "..", "temp", "runtime-resources", "windows", process.arch);
-    service = new WindowsRuntimeService({ arch: process.arch, dataRoot: IS_LITE ? liteWindowsRoot() : path.join(emHome(), "runtime-tools"), resources, manifest: runtimeManifest, run });
+    service = new WindowsRuntimeService({ arch: process.arch, dataRoot: path.join(emHome(), "runtime-tools"), resources, manifest: runtimeManifest, run });
   }
   return service;
 }
 export async function probeWindowsRuntime(): Promise<WindowsRuntimeProbe> {
-  if (IS_LITE && !liteWindowsInstalled()) return systemRuntime();
   const bundled = await runtime().probe();
   if (bundled.status === "ready") return bundled;
   // Reuse a verified system Git+Bash installation instead of downloading Portable Git.
@@ -474,13 +499,6 @@ export async function probeWindowsRuntime(): Promise<WindowsRuntimeProbe> {
   return system.status === "ready" ? system : bundled;
 }
 export async function ensureWindowsRuntime(options?: PrepareOptions): Promise<WindowsRuntimePaths> {
-  if (IS_LITE && !liteWindowsInstalled()) {
-    options?.signal?.throwIfAborted();
-    const paths = preparedWindowsRuntime() ?? (await systemRuntime()).paths;
-    options?.signal?.throwIfAborted();
-    if (!paths) throw new Error(LITE_WINDOWS_HINT);
-    return paths;
-  }
   // Prefer a verified system Git+Bash over preparing/downloading Portable Git.
   if (await runtime().probe().then(p => p.status === "ready")) return runtime().prepared()!;
   const system = await systemRuntime();
@@ -489,13 +507,13 @@ export async function ensureWindowsRuntime(options?: PrepareOptions): Promise<Wi
 }
 /** 命令链路用：只加入正在进行的准备，不新建（见 WindowsRuntimeService.join 的说明） */
 export function joinWindowsRuntime(options?: PrepareOptions): Promise<WindowsRuntimePaths | undefined> {
-  if (IS_LITE) return ensureWindowsRuntime(options);
   const prepared = preparedWindowsRuntime();
   if (prepared) return Promise.resolve(prepared);
   if (hostPaths) return Promise.resolve(hostPaths);
   return systemRuntime().then(result => result.paths ?? runtime().join(options), () => runtime().join(options));
 }
 export function resetWindowsRuntimeProbe(): void {
+  cliCache = undefined;
   hostProbe = undefined;
   hostPaths = undefined;
   service?.reset();

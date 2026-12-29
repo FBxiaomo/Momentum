@@ -1,6 +1,4 @@
 import { WINDOWS_SANDBOX_ENABLED } from "../../../shared/windows-sandbox";
-import { IS_LITE } from "../../../shared/edition";
-import { liteWindowsInstalled, LITE_WINDOWS_HINT } from "../lite-windows-paths";
 /**
  * 环境探测层：**防假检测**是这一层的首要目标（方案 §3.5）。
  *
@@ -294,7 +292,7 @@ export async function probeEnvironment(
     if (!(deps.legacyWindowsSandbox ?? WINDOWS_SANDBOX_ENABLED)) {
       const mxc = await (await import("../sandbox/windows-mxc")).checkWindowsMxc();
       items.push({
-        id: "winSandbox", label: "Windows MXC", required: false, status: mxc.ok ? "ok" : mxc.reason === LITE_WINDOWS_HINT ? "missing" : "blocked",
+        id: "winSandbox", label: "Windows MXC", required: false, status: mxc.ok ? "ok" : "blocked",
         version: mxc.ok ? "MXC · PowerShell " + mxc.shellVersion : undefined,
         detail: mxc.reason || mxc.toolsReason || mxc.toolsVersion, fix: {},
       });
@@ -343,23 +341,22 @@ export async function probeEnvironment(
     }
 
     }
-    const needsDownload = IS_LITE && !liteWindowsInstalled();
     try {
       const runtime = await (deps.runtimeProbe ?? probeWindowsRuntime)();
       items.push({
-        id: "windowsRuntime", label: "命令运行环境（Git + Bash）", required: true,
+        id: "windowsRuntime", label: "命令运行环境（Git + Bash）", required: deps.legacyWindowsSandbox ?? WINDOWS_SANDBOX_ENABLED,
         status: runtime.status === "ready" ? "ok" : runtime.status === "missing" ? "missing" : "unknown",
         ...(runtime.version ? { version: runtime.version } : {}),
         ...(runtime.status === "broken" ? { repairNeeded: true } : {}),
-        impact: IS_LITE ? undefined : "缺少或损坏时无法执行 Git 和 Bash 命令；优先复用系统已安装的 Git，没有时自动下载官方 Git 运行环境（约 58 MB 下载、约 400MB 占用）",
+        impact: "普通 PowerShell 命令无需此组件。使用 Git 或 Bash 时优先复用系统工具，缺少时按需下载（约 58 MB，展开后约 400 MB）。",
         ...(runtime.detail ? { detail: runtime.detail } : {}),
-        fix: runtime.status === "ready" || needsDownload ? {} : { auto: { strategy: "windowsRuntime" } },
+        fix: runtime.status === "ready" ? {} : { auto: { strategy: "windowsRuntime" } },
       });
     } catch (error) {
       items.push({
-        id: "windowsRuntime", label: "命令运行环境（Git + Bash）", required: true, status: "unknown",
+        id: "windowsRuntime", label: "命令运行环境（Git + Bash）", required: deps.legacyWindowsSandbox ?? WINDOWS_SANDBOX_ENABLED, status: "unknown",
         detail: error instanceof Error ? error.message : "运行环境检测失败，请重新检测",
-        fix: needsDownload ? {} : { auto: { strategy: "windowsRuntime" } },
+        fix: { auto: { strategy: "windowsRuntime" } },
       });
     }
   }

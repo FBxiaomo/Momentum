@@ -9,7 +9,6 @@ on:
 
 # Use the official registry on hosted runners, including nested npm ci calls.
 env:
-  BUILD_LITE: "false"
   npm_config_replace_registry_host: always
   npm_config_registry: https://registry.npmjs.org/
 
@@ -83,30 +82,18 @@ jobs:
           architecture: ${{ matrix.arch }}
       - run: npm ci
       - run: npm ci --prefix resources/em-mobile-web
+      - name: Verify Windows on-demand runtime routing
+        if: runner.os == 'Windows'
+        run: npx vitest run app/main/services/windows-demand.test.ts app/main/services/windows-runtime.test.ts app/main/services/windows-node-runtime.test.ts app/main/services/windows-toolchain.test.ts app/main/services/sandbox/windows-runtime-routing.test.ts --pool=threads --maxWorkers=1
       - name: Build Momentum
         shell: bash
         run: |
           args=(--${{ matrix.arch }})
           if [[ "$RUNNER_OS" == "macOS" ]]; then args+=(-c.mac.identity=-); fi
           npm run build:ci -- "${args[@]}"
-      - name: Verify full-edition automatic downloads
+      - name: Verify automatic downloads
         if: runner.os == 'Windows' && matrix.arch == 'x64'
         run: node scripts/smoke-updater-electron.cjs
-      - name: Package the optional Windows development tools
-        if: env.BUILD_LITE == 'true' && runner.os == 'Windows'
-        run: node scripts/package-lite-component.cjs ${{ matrix.arch }}
-      - name: Build Momentum Lite
-        if: env.BUILD_LITE == 'true'
-        shell: bash
-        run: |
-          args=(--${{ matrix.arch }})
-          if [[ "$RUNNER_OS" == "macOS" ]]; then args+=(-c.mac.identity=-); fi
-          npm run build:lite -- "${args[@]}"
-      - name: Verify Lite automatic downloads
-        if: env.BUILD_LITE == 'true' && runner.os == 'Windows' && matrix.arch == 'x64'
-        run: node scripts/smoke-updater-electron.cjs
-        env:
-          MOMENTUM_EDITION: lite
       - name: Collect installers and legacy update manifest
         shell: bash
         env:
@@ -114,8 +101,7 @@ jobs:
         run: |
           mkdir release-assets
           shopt -s nullglob
-          files=(dist-electron/Momentum-*)
-          if [[ "$BUILD_LITE" == "true" ]]; then files+=(dist-electron-lite/Momentum-Lite-*); fi
+          files=(dist-electron/Momentum-${{ matrix.platform }}-*)
           for file in "${files[@]}"; do
             case "$file" in
               *.exe|*.dmg|*.zip|*.deb|*.AppImage|*.tar.gz|*.blockmap)
@@ -172,6 +158,8 @@ jobs:
         run: |
           set -euo pipefail
           assets=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" --slurp)
+          expected=$(find dist-electron -maxdepth 1 -type f | wc -l)
+          jq -e --argjson expected "$expected" '[.[][] | select(.name | endswith(".apk") | not)] | length == $expected' <<< "$assets"
           for file in dist-electron/*; do
             size=$(stat -c %s "$file")
             read -r sha _ < <(sha256sum "$file")

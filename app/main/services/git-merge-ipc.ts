@@ -2,13 +2,14 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { MergeChoice, MergeMode, MergePins } from '../../shared/git-merge';
 import { GitMergeService } from './git-merge-service';
 import type { Busy } from './git-merge-plumbing';
-export function registerMergeIpc(ipc: Pick<IpcMain, 'handle'>, rootFor: (e: IpcMainInvokeEvent, id: unknown) => string, git: () => string | undefined, store: string, busy: Busy, reserve?: (directory: string) => () => void) {
+export function registerMergeIpc(ipc: Pick<IpcMain, 'handle'>, rootFor: (e: IpcMainInvokeEvent, id: unknown) => string, git: () => string | undefined, store: string, busy: Busy, reserve?: (directory: string) => () => void, prepareGit?: () => Promise<unknown>) {
     const s = new GitMergeService(store, git, busy, reserve);
     function bind<T extends unknown[], R>(name: string, fn: (root: string, check: () => void, ...args: T) => Promise<R>) {
         ipc.handle('project:merge-' + name, async (e, id: unknown, ...args: T) => {
             const root = rootFor(e, id);
             const check = () => { if (rootFor(e, id) !== root)
                 throw Error('MERGE_PROJECT_CHANGED'); };
+            if (prepareGit && name !== "drafts") { await prepareGit(); check(); }
             const result = await fn(root, check, ...args);
             check();
             return result;

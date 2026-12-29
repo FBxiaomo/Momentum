@@ -70,7 +70,7 @@ function mainOptions(overrides = {}) {
     define: { __MOMENTUM_COMMIT__: JSON.stringify(process.env.GITHUB_SHA || (() => {
       try { return require("node:child_process").execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim(); }
       catch { return "unknown"; }
-    })()), __MOMENTUM_LITE__: String(process.env.MOMENTUM_EDITION === "lite") },
+    })()) },
     outfile: path.join(ROOT, "app/main/dist/main.cjs"),
     external: EXTERNALS,
     ...overrides,
@@ -83,7 +83,6 @@ function preloadOptions(overrides = {}) {
     bundle: true, platform: "node", format: "cjs",
     outfile: path.join(ROOT, "app/preload/dist/preload.cjs"),
     external: ["electron"],
-    define: { __MOMENTUM_LITE__: String(process.env.MOMENTUM_EDITION === "lite") },
     ...overrides,
   };
 }
@@ -125,7 +124,6 @@ function windowsSandboxWorkerOptions(overrides = {}) {
     entryPoints: [path.join(ROOT, "app/main/services/sandbox/windows-sandbox-worker.ts")],
     bundle: true, platform: "node", format: "cjs",
     outfile: path.join(ROOT, "app/main/dist/windows-sandbox-worker.cjs"),
-    define: { __MOMENTUM_LITE__: String(process.env.MOMENTUM_EDITION === "lite") },
     external: EXTERNALS,
     ...overrides,
   };
@@ -235,7 +233,7 @@ if (require.main === module) {
       esbuild.build(diagnosticWorkerOptions({ logLevel: "info", metafile: true })),
       esbuild.build(memoryProbeWorkerOptions({ logLevel: "info", metafile: true })),
       esbuild.build(memoryWorkerOptions({ logLevel: "info", metafile: true })),
-      ...(process.env.MOMENTUM_EDITION === "lite" ? [] : [esbuild.build(chatDiagramWorkerOptions({ logLevel: "info", metafile: true }))]),
+      esbuild.build(chatDiagramWorkerOptions({ logLevel: "info", metafile: true })),
     ]).then(reportBundle).catch((e) => {
       console.error("[build] 构建失败:", e.message);
       process.exit(1);

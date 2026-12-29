@@ -9,7 +9,9 @@ if (!/^v\d+\.\d+\.\d+(?:-rc\.[1-9]\d*)?$/.test(tag ?? "") || !repository || !not
   throw new Error("Missing release tag, repository, or changelog");
 }
 
+const expected = new Set();
 function requireAsset(name) {
+  expected.add(name);
   const stat = fs.statSync(path.join(directory, name), { throwIfNoEntry: false });
   if (!stat?.isFile() || !stat.size) throw new Error(`Missing or empty release asset: ${name}`);
 }
@@ -17,7 +19,8 @@ function link(name, label) {
   requireAsset(name);
   return `[${label}](https://github.com/${repository}/releases/download/${tag}/${name})`;
 }
-function edition(product, system, arch) {
+function downloads(system, arch) {
+  const product = "Momentum";
   const base = `${product}-${system}-${arch}`;
   switch (system) {
     case "windows":
@@ -40,36 +43,40 @@ const rows = [
   ["Linux", "linux", "x64", "x64（Intel / AMD）"],
   ["Linux", "linux", "arm64", "ARM64"],
 ];
-const lite = process.env.BUILD_LITE !== "false";
 const guide = [
   "## 下载安装",
   "",
-  "- **完整版 Momentum** 适合需要代码编辑器、网页预览和完整工具链的用户。",
-  ...(lite ? ["- **轻量版 Momentum Lite** 适合用 AI 辅助编程、希望节省磁盘空间的用户。Windows 开发组件可在应用中按需安装。"] : []),
+  "Windows 版内置 MXC 沙箱。Git 和 Node.js 优先使用本机工具，缺少时按需下载。",
+  "原 Lite 用户请退出旧应用，手动下载下表中对应平台的 Momentum。确认项目和会话可用后再卸载旧版。",
   "",
-  lite ? "| 系统 | 处理器 | 完整版 | 轻量版 |" : "| 系统 | 处理器 | 完整版 |",
-  lite ? "| --- | --- | --- | --- |" : "| --- | --- | --- |",
-  ...rows.map(([label, system, arch, cpu]) => {
-    const columns = [label, cpu, edition("Momentum", system, arch)];
-    if (lite) columns.push(edition("Momentum-Lite", system, arch));
-    return "| " + columns.join(" | ") + " |";
-  }),
+  "| 系统 | 处理器 | 下载 |",
+  "| --- | --- | --- |",
+  ...rows.map(([label, system, arch, cpu]) => `| ${label} | ${cpu} | ${downloads(system, arch)} |`),
   "",
 ];
 
-if (lite) {
-  for (const arch of ["x64", "arm64"]) requireAsset(`Momentum-Lite-component-windows-${arch}.zip`);
-} else if (fs.readdirSync(directory).some(name => name.startsWith("Momentum-Lite-"))) {
-  throw new Error("Unexpected Lite artifact in a full-only release");
+for (const arch of ["x64", "arm64"]) {
+  requireAsset(`Momentum-windows-${arch}.exe.blockmap`);
+  requireAsset(`Momentum-macOS-${arch}.dmg.blockmap`);
+  requireAsset(`Momentum-macOS-${arch}.zip.blockmap`);
 }
 const channel = tag.includes("-rc.") ? "rc" : "latest";
-for (const manifest of [channel + ".yml", channel + "-linux.yml", channel + "-mac.yml"]) {
+for (const [manifest, target] of [
+  [channel + ".yml", /^Momentum-windows-x64\.exe$/],
+  [channel + "-linux.yml", /^Momentum-linux-(?:x86_64\.AppImage|amd64\.deb|x64\.tar\.gz)$/],
+  [channel + "-mac.yml", /^Momentum-macOS-arm64\.(?:zip|dmg)$/],
+]) {
   requireAsset(manifest);
   const yaml = fs.readFileSync(path.join(directory, manifest), "utf8");
   const version = yaml.match(/^version:\s*(\S+)/m)?.[1];
   const asset = yaml.match(/^path:\s*([\w.-]+)\s*$/m)?.[1];
-  if (version !== tag.slice(1) || !asset) throw new Error(`Invalid legacy update manifest: ${manifest}`);
+  if (version !== tag.slice(1) || !asset || !expected.has(asset) || !target.test(asset)) {
+    throw new Error(`Invalid legacy update manifest: ${manifest}`);
+  }
   requireAsset(asset);
+}
+for (const file of fs.readdirSync(directory)) {
+  if (!expected.has(file)) throw new Error(`Unexpected release asset: ${file}`);
 }
 
 fs.writeFileSync("release-notes.md", `${guide.join("\n")}\n${notes.trim()}\n`);
