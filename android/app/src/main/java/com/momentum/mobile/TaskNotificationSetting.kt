@@ -27,15 +27,17 @@ internal fun TaskNotificationSetting(pc: DesktopState) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         blocked = !granted || !pc.enableTaskNotifications(true)
     }
-    ListItem(modifier = Modifier.toggleable(notifications.enabled, role = Role.Switch) { enable ->
+    fun toggle(enable: Boolean) {
         if (enable && Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else blocked = !pc.enableTaskNotifications(enable)
-    }, headlineContent = { Text("任务动态") },
+    }
+    ListItem(modifier = Modifier.toggleable(notifications.enabled, role = Role.Switch, onValueChange = ::toggle),
+        headlineContent = { Text("任务动态") },
         supportingContent = { Text(notifications.status) },
         leadingContent = { MomentumIcon(MomentumGlyph.Activity, null) },
-        trailingContent = { NativeSwitch(checked = notifications.enabled, onCheckedChange = null) },
+        trailingContent = { NativeSwitch(checked = notifications.enabled, onCheckedChange = ::toggle) },
         colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent))
     if (blocked) AlertDialog(onDismissRequest = { blocked = false }, title = { Text("允许显示任务动态") },
         text = { Text("开启系统通知和「任务动态」类别，便可在手机上查看电脑任务的状态。通知中不包含项目名和会话正文。") },

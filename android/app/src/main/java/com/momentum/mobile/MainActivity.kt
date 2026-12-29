@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
     private val desktop by viewModels<DesktopState>()
     private val workspace by viewModels<WorkspaceState>()
     private val updates by viewModels<UpdateCenter>()
-    private var noticeRoute by mutableStateOf<WorkRef?>(null)
+    private var noticeRoute by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -113,11 +113,11 @@ class MainActivity : ComponentActivity() {
 
     private fun openFromNotification(intent: Intent) {
         if (intent.action == TASK_OPEN) {
-            noticeRoute = desktop.notifications.resolve(intent.data?.lastPathSegment)
+            noticeRoute = intent.data?.lastPathSegment
             intent.action = null
             intent.data = null
         }
-        if (BuildConfig.DEBUG) {
+        if (BuildConfig.QA_FIXTURES) {
             intent.getStringExtra("qaPairingUri")?.let {
                 intent.removeExtra("qaPairingUri")
                 desktop.connect(it)
@@ -160,7 +160,7 @@ class WorkspaceState : ViewModel() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Workspace(workspace: WorkspaceState, noticeRoute: WorkRef?, handled: () -> Unit, desktop: DesktopState,
+private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: () -> Unit, desktop: DesktopState,
                       updates: UpdateCenter) {
     var tab by rememberSaveable { mutableStateOf(Tab.Projects) }
     val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -176,11 +176,14 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: WorkRef?, handled:
             text = { Text(message) }, confirmButton = { TextButton(onClick = { desktop.error = null }) { Text("知道了") } })
     }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    LaunchedEffect(noticeRoute, desktop.online, desktop.paired, desktop.busy) {
-        val route = noticeRoute ?: return@LaunchedEffect
+    LaunchedEffect(noticeRoute, desktop.deviceReady, desktop.online, desktop.paired, desktop.busy) {
+        val ticket = noticeRoute ?: return@LaunchedEffect
+        if (!desktop.deviceReady) return@LaunchedEffect
         if (!desktop.paired) { handled(); return@LaunchedEffect }
         if (!desktop.online || desktop.busy) return@LaunchedEffect
+        val route = desktop.notifications.resolve(ticket)
         handled()
+        if (route == null) return@LaunchedEffect
         val target = desktop.projects.find { it.id == route.projectId }
         if (target == null) { desktop.error = "该项目当前不可访问"; return@LaunchedEffect }
         val item = desktop.folderItems(target.id)?.find { it.id == route.sessionId } ?: PcItem(route.sessionId, "任务会话")
@@ -227,7 +230,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: WorkRef?, handled:
             if (name == "Mlin") {
                 conversation = null
                 tab = Tab.Mlin
-            } else if (BuildConfig.DEBUG) conversation = name
+            } else if (BuildConfig.QA_FIXTURES) conversation = name
             choosing = false
         }) {
         val colors = MaterialTheme.colorScheme

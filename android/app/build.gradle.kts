@@ -10,6 +10,7 @@ android {
         applicationId = "com.momentum.mobile"
         minSdk = 24
         targetSdk = 35
+        buildConfigField("boolean", "QA_FIXTURES", "false")
         testInstrumentationRunner = "com.momentum.mobile.UpdateChecks"
         versionCode = providers.gradleProperty("mobileVersionCode").orNull?.toInt() ?: 1
         versionName = groovy.json.JsonSlurper().parse(rootProject.file("../package.json"))
@@ -19,7 +20,12 @@ android {
             providers.gradleProperty("momentum.xiaomiTaskBusiness").orNull.orEmpty().trim())
     }
     buildTypes {
-        debug { applicationIdSuffix = ".debug" }
+        debug {
+            applicationIdSuffix = ".debug"
+            // 示例项目与一次性测试配对入口只编给隔离模拟器，普通调试安装也使用真实工作区。
+            if (providers.gradleProperty("momentumQaFixtures").orNull == "true")
+                buildConfigField("boolean", "QA_FIXTURES", "true")
+        }
     }
     buildFeatures { compose = true; resValues = true; buildConfig = true }
     compileOptions {

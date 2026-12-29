@@ -72,11 +72,16 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         if (!homeSynced.containsKey(project.id)) emptyList()
         else folderSessions[project.id].orEmpty().map { HomeSession(project, it) }
     }
-    private var device: JSONObject? = runCatching { vault.load() }.getOrNull()
+    private var device: JSONObject? = null
+    private var queuedPairing: String? = null
+    var deviceReady by mutableStateOf(false)
+        private set
     private var foreground = false
     private var drawerVisible = false
     private var visibleFolders = emptySet<String>()
     private val pendingFolders = linkedSetOf<String>()
+    private val summaryRequests = mutableMapOf<String, Deferred<List<PcItem>>>()
+    private var projectsReadAt = 0L
     private val folderWake = Channel<Unit>(Channel.CONFLATED)
     private val folderSessions = mutableStateMapOf<String, List<PcItem>>()
     private val folderLoading = mutableStateMapOf<String, Boolean>()
@@ -86,10 +91,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private var dirty = false
     private var sendingKey: Pair<String?, String?>? = null
     private val uncertain = mutableStateMapOf<Pair<String?, String?>, Boolean>()
-    var paired by mutableStateOf(device != null)
+    var paired by mutableStateOf(false)
     var online by mutableStateOf(false)
     var status by mutableStateOf("连接电脑")
-    var name by mutableStateOf(device?.optString("pcName") ?: "")
+    var name by mutableStateOf("")
     var error by mutableStateOf<String?>(null)
     var code by mutableStateOf("")
     var connecting by mutableStateOf(false)
@@ -194,8 +199,19 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private val resumeLink = Channel<Unit>(Channel.CONFLATED)
     private var activityRevision = 0L
     init {
-        notifications.bind(device?.optString("deviceId"))
-        if (paired) connect()
+        // Android Keystore 可能首次初始化，不能让文件读取和密钥操作阻塞 Activity 首屏。
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) { runCatching { vault.load() } }
+            device = loaded.getOrNull()
+            paired = device != null
+            name = device?.optString("pcName").orEmpty()
+            notifications.bind(device?.optString("deviceId"))
+            deviceReady = true
+            val request = queuedPairing
+            queuedPairing = null
+            if (request != null || paired) connect(request)
+            else if (loaded.isFailure) error = "未能读取本机配对记录，请解锁手机后重试或重新配对。"
+        }
     }
 
     fun enableTaskNotifications(value: Boolean): Boolean {
@@ -325,7 +341,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                     operation?.join()
                     homeSyncing = true
                     try {
-                        refreshProjects(link)
+                        refreshProjects(link, useRecent = true)
                         homeProjectListReady = true
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) {
@@ -389,6 +405,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private fun cancelOperations() {
         taskPoll?.cancel()
         taskPoll = null
+        projectsReadAt = 0L
+        val reads = summaryRequests.values.toList()
+        summaryRequests.clear()
+        reads.forEach { it.cancel() }
         notifications.interrupted()
         assistant.attach(null)
         recentConversations.clear()
@@ -436,6 +456,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     fun stop(forget: Boolean = false) {
+        queuedPairing = null
         connection?.cancel()
         connection = null
         online = false
@@ -457,6 +478,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     fun connect(uri: String? = null) {
+        if (!deviceReady) { queuedPairing = uri; return }
         stop()
         error = null
         connecting = true
@@ -535,17 +557,31 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun readSessions(link: DesktopLink, p: String): List<PcItem> =
-        (link.command("session.list", p, data = obj("summaryOnly" to true)) as JSONArray).let { rows ->
-            withContext(Dispatchers.Default) { rows.activeSessions() }
+    private suspend fun readSessions(link: DesktopLink, p: String): List<PcItem> {
+        currentCoroutineContext().ensureActive()
+        if (link !== client) throw LinkInterrupted()
+        summaryRequests[p]?.let { return it.await() }
+        // 首页、侧栏搜索、任务跟踪同时读取同一项目时共享正在传输的摘要。
+        val read = viewModelScope.async(start = CoroutineStart.LAZY) {
+            try {
+                val rows = link.command("session.list", p, data = obj("summaryOnly" to true)) as JSONArray
+                withContext(Dispatchers.Default) { rows.activeSessions() }
+            } finally {
+                if (summaryRequests[p] === coroutineContext[Job]) summaryRequests.remove(p)
+            }
         }
+        summaryRequests[p] = read
+        return read.await()
+    }
 
-    private suspend fun refreshProjects(link: DesktopLink) {
+    private suspend fun refreshProjects(link: DesktopLink, useRecent: Boolean = false) {
+        if (useRecent && projectsReadAt > 0 && android.os.SystemClock.elapsedRealtime() - projectsReadAt < 2_000L) return
         val latest = (link.command("project.list") as JSONArray).rows().map {
             PcItem(it.getString("id"), it.getString("name"))
         }
         currentCoroutineContext().ensureActive()
         if (client !== link || !online) return
+        projectsReadAt = android.os.SystemClock.elapsedRealtime()
         projects = latest
         val visibleIds = projects.mapTo(mutableSetOf()) { it.id }
         notifications.keepProjects(visibleIds)

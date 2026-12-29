@@ -203,7 +203,7 @@ private fun UpdateSheet(center: UpdateCenter, close: () -> Unit) {
                         Row(Modifier.fillMaxWidth().toggleable(center.auto, role = Role.Switch, onValueChange = center::setAutomatic)
                             .heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("启动时检查更新", Modifier.weight(1f))
-                            NativeSwitch(checked = center.auto, onCheckedChange = null)
+                            NativeSwitch(checked = center.auto, onCheckedChange = center::setAutomatic)
                         }
                     }
                 }

@@ -62,11 +62,11 @@ jobs:
         run: python3 android/qa/sync-icons.py --check
       - name: Compile isolated debug app
         working-directory: android
-        run: bash gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace -Pkotlin.compiler.execution.strategy=in-process
+        run: bash gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace -PmomentumQaFixtures=true -Pkotlin.compiler.execution.strategy=in-process
       - name: Compile isolated update checks
         if: inputs.api == 'updates'
         working-directory: android
-        run: bash gradlew :app:assembleDebugAndroidTest --stacktrace -Pkotlin.compiler.execution.strategy=in-process
+        run: bash gradlew :app:assembleDebugAndroidTest --stacktrace -PmomentumQaFixtures=true -Pkotlin.compiler.execution.strategy=in-process
       - name: Run native interaction checks
         if: inputs.api != 'camera'
         timeout-minutes: 25

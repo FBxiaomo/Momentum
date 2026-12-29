@@ -124,7 +124,7 @@ fun ProjectDrawer(
                 if (search) OutlinedTextField(query, { query = it }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().focusRequester(focusSearch), placeholder = { Text("搜索项目或会话") },
                     shape = MomShape.item)
-                val projects = if (desktop.paired) desktop.projects else if (BuildConfig.DEBUG)
+                val projects = if (desktop.paired) desktop.projects else if (BuildConfig.QA_FIXTURES)
                     listOf("Momentum", "Motide", "数码图鉴").map { PcItem(it, it) } else emptyList()
                 val hits = if (!searching) emptyMap() else projects.associate { item ->
                     item.id to desktop.folderItems(item.id).orEmpty().filter { it.name.contains(term, ignoreCase = true) }
@@ -147,7 +147,7 @@ fun ProjectDrawer(
                         }
                         item("section-divider") { HorizontalDivider(Modifier.padding(vertical = 10.dp)) }
                     }
-                    if (desktop.paired || BuildConfig.DEBUG) item("workspace-label") {
+                    if (desktop.paired || BuildConfig.QA_FIXTURES) item("workspace-label") {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             Box(Modifier.size(7.dp).background(if (desktop.online) Color(0xFF269871) else colors.outline, MomShape.capsule))
@@ -223,7 +223,7 @@ fun ProjectDrawer(
                         Text("部分会话同步失败，已显示可用结果。", Modifier.padding(12.dp),
                             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
-                    if (!desktop.paired && !BuildConfig.DEBUG) item("unpaired") {
+                    if (!desktop.paired && !BuildConfig.QA_FIXTURES) item("unpaired") {
                         Text("连接电脑后，这里会显示你的项目。", Modifier.padding(12.dp))
                     } else if (!indexing && results.isEmpty() && (!desktop.paired || desktop.online)) item("no-results") {
                         Text(if (searching) "没有匹配的项目或会话" else "在电脑端打开一个项目后，就能从这里继续。", Modifier.padding(12.dp))
