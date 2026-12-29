@@ -1311,12 +1311,18 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     fixUserns(progress, {}, signal)));
   ipcMain.handle("env:cancel", () => environment.cancel());
 
-  // Portable Git is prepared silently. Elevated system protection remains opt-in.
+  // Portable Git is prepared silently only when neither a verified managed nor system Git+Bash exists.
+  // Elevated system protection remains opt-in.
   const prepareRuntime = async (attempt: number): Promise<void> => {
     if (process.platform === "win32" && !environment.state().operation) {
       try { await ensureWindowsRuntime(); }
       catch (error) {
-        console.warn(`[provisioning] 命令运行环境准备失败（第 ${attempt + 1} 次）:`, error);
+        console.warn(`[provisioning] Git 运行环境准备失败（第 ${attempt + 1} 次）:`, error);
+        if (attempt === 0) setTimeout(() => { void prepareRuntime(1); }, 120_000);
+      }
+      try { const { ensureNodeRuntime } = await import("./services/windows-node-runtime"); await ensureNodeRuntime(); }
+      catch (error) {
+        console.warn(`[provisioning] Node 运行环境准备失败（第 ${attempt + 1} 次）:`, error);
         if (attempt === 0) setTimeout(() => { void prepareRuntime(1); }, 120_000);
       }
     }

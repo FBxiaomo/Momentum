@@ -66,6 +66,8 @@ export interface ExecutionContext {
   workspaceRealPath: string;
   runtimeRoot: string;
   windowsToolchainRoot?: string;
+  /** Read-only tool roots granted to the Windows MXC sandbox (Node, Git, Portable Git). */
+  windowsToolchainRoots?: string[];
   packagedInstallRoot?: string;
   environment: NodeJS.ProcessEnv;
   policyVersion: "2";
@@ -106,7 +108,7 @@ export function createExecutionContext(
 ): ExecutionContext {
   const workspaceRealPath = realWorkspace(workspace);
   const managed = readManagedEnvironment();
-  const windowsTools = bundledWindowsToolchain(workspaceRealPath);
+  const windowsTools = bundledWindowsToolchain(workspaceRealPath, { ...process.env, ...additions });
   // MXC prepares private directories and Git configuration off the main thread.
   const runtime = !usesNativeExecution(mode) && !usesWindowsMxc(process.platform, mode)
     ? ensureDevelopmentRuntime(workspaceRealPath, runtimeBaseRoot)
@@ -123,6 +125,7 @@ export function createExecutionContext(
       mode,
       workspaceRealPath,
       runtimeRoot: runtime.root,
+      windowsToolchainRoots: windowsTools?.readRoots,
       environment: windowsTools ? windowsToolchainEnvironment(fullEnvironment, windowsTools) : fullEnvironment,
       policyVersion: "2",
     };
@@ -138,6 +141,7 @@ export function createExecutionContext(
   if (mode === "auto-review") {
     return {
       mode, workspaceRealPath, runtimeRoot: runtime.root, policyVersion: "2",
+      windowsToolchainRoots: windowsTools?.readRoots,
       environment: windowsTools ? windowsToolchainEnvironment(base, windowsTools) : base,
     };
   }
@@ -203,7 +207,11 @@ export function createExecutionContext(
     const agent = sshAgentSockets().find((socket) => fs.existsSync(socket));
     if (agent) environment.SSH_AUTH_SOCK = agent;
   }
-  return { mode, workspaceRealPath, windowsToolchainRoot: windowsTools?.root,
+  // Only legacy single-root bundles set windowsToolchainRoot; mixed roots use windowsToolchainRoots.
+  const legacyBundleRoot = windowsTools && windowsTools.pathEntries.length === 2
+    && fs.existsSync(path.join(windowsTools.root, "manifest.json")) ? windowsTools.root : undefined;
+  return { mode, workspaceRealPath, windowsToolchainRoot: legacyBundleRoot,
+    windowsToolchainRoots: windowsTools?.readRoots,
     packagedInstallRoot: process.platform === "win32" && process.resourcesPath && !process.defaultApp ? path.dirname(process.resourcesPath) : undefined, runtimeRoot: runtime.root, environment: windowsTools ? windowsToolchainEnvironment(environment, windowsTools) : environment, policyVersion: "2" };
 }
 

@@ -113,9 +113,8 @@ exports.default = async function (context) {
   if (context.electronPlatformName !== "win32") return;
   const arch = contextArchitecture(context);
   const options = { projectDir: context.packager.projectDir };
+  // MXC sandbox SDK ships inside the installer; Git and Node are downloaded on demand.
   require("./prepare-windows-mxc.cjs").prepareWindowsMxc(options.projectDir, arch);
-  await prepareWindowsRuntime(arch, options);
-  await require("./prepare-windows-toolchain.cjs").prepareWindowsToolchain(arch, options);
 };
 exports.prepareWindowsRuntime = prepareWindowsRuntime;
 exports.verifyPackagedWindowsRuntime = verifyPackagedWindowsRuntime;

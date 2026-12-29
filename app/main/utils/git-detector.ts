@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { spawnSync } from "child_process";
 import { preparedWindowsRuntime, windowsRuntimeEnvironment } from "../services/windows-runtime";
 import { sanitizeInheritedEnvironment } from "../services/permission/env-sanitizer";
@@ -12,7 +13,8 @@ export function detectGit(): DetectResult {
   // spawnSync 不走 cmd shell——win 上找不到命令时 cmd 输出 GBK 报错会透传控制台成乱码
   const runtime = process.platform === "win32" ? preparedWindowsRuntime() : undefined;
   const tools = bundledWindowsToolchain();
-  const command = tools?.git ?? runtime?.git ?? "git";
+  const toolsGit = tools?.git && fs.existsSync(tools.git) ? tools.git : undefined;
+  const command = toolsGit ?? runtime?.git ?? "git";
   try {
     const baseEnv = sanitizeInheritedEnvironment(process.env, { scope: "strict", stripUnsafeExecution: true });
     const env = tools ? windowsToolchainEnvironment(baseEnv, tools) : runtime ? windowsRuntimeEnvironment(baseEnv, runtime) : baseEnv;

@@ -74,7 +74,9 @@ export function prepareWindowsMxcPolicy({ context, target, env, cwd }: WindowsMx
   const writeRoots = [context.workspaceRealPath, context.runtimeRoot]
     .map(root => fs.realpathSync.native(root));
   if (writeRoots.some(root => root === path.win32.parse(root).root)) throw new Error("标准模式不能把整个磁盘设为可写。");
-  const toolsRoot = dirIfPresent(context.windowsToolchainRoot, actualCwd);
+  const candidateTools = context.windowsToolchainRoots ?? (context.windowsToolchainRoot ? [context.windowsToolchainRoot] : []);
+  const toolsRoots = [...new Set(candidateTools.map(dir => dirIfPresent(dir, actualCwd)).filter((dir): dir is string => !!dir))];
+  const toolsRoot = toolsRoots[0];
   const managedTools = canonicalPolicyPath(path.join(emHome(), "runtime-tools"), actualCwd);
   const liteTools = IS_LITE && toolsRoot === canonicalPolicyPath(path.join(liteWindowsRoot(), "windows-toolchain"), actualCwd);
   if (liteTools && writeRoots.some(root => isWithin(root, managedTools) || isWithin(managedTools, root))) {
@@ -90,7 +92,7 @@ export function prepareWindowsMxcPolicy({ context, target, env, cwd }: WindowsMx
   const hostProfileRoots = [os.homedir(), process.env.APPDATA, process.env.LOCALAPPDATA].map(file => file && canonicalPolicyPath(file, actualCwd));
   const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
   const installation = context.packagedInstallRoot && canonicalPolicyPath(context.packagedInstallRoot, actualCwd);
-  for (const protectedRoot of [installation, toolsRoot]) {
+  for (const protectedRoot of [installation, ...toolsRoots]) {
     if (protectedRoot && writeRoots.some(root => isWithin(root, protectedRoot) || isWithin(protectedRoot, root))) {
       throw new Error("项目或开发运行区与 Momentum 安装资源目录重叠。");
     }
@@ -101,10 +103,10 @@ export function prepareWindowsMxcPolicy({ context, target, env, cwd }: WindowsMx
       && dir !== path.win32.parse(dir).root
       && !hostProfileRoots.some(root => root && isWithin(dir, root))
       && !denied.some(file => isWithin(file, dir))
-      && (!liteTools || !isWithin(managedTools, dir) || isWithin(toolsRoot, dir))
+      && !toolsRoots.some(toolRoot => isWithin(dir, toolRoot) || isWithin(toolRoot, dir))
       && !writeRoots.some(root => isWithin(root, dir)));
   // A per-user NSIS install may live under AppData. Grant only its bundled tools subtree.
-  const readRoots = [...new Set([...pathReads, ...(toolsRoot ? [toolsRoot] : [])])];
+  const readRoots = [...new Set([...pathReads, ...toolsRoots])];
   const enumeratePaths = [...new Set([...writeRoots, ...readRoots].flatMap(ancestorsOf))]
     .filter(dir => ![...writeRoots, ...readRoots].some(root => isWithin(root, dir)) && !denied.some(file => isWithin(file, dir)));
   const commandLine = "argv" in target

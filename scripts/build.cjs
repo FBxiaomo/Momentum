@@ -133,6 +133,13 @@ function windowsSandboxWorkerOptions(overrides = {}) {
 
 function windowsMxcWorkerOptions(overrides = {}) {
   return windowsSandboxWorkerOptions({
+    // The fork runs as Node. Drop unused Electron imports from shared helpers.
+    plugins: [{
+      name: "mxc-node-only",
+      setup(build) {
+        build.onResolve({ filter: /^electron$/ }, () => ({ path: "electron", external: true, sideEffects: false }));
+      },
+    }],
     entryPoints: [path.join(ROOT, "app/main/services/sandbox/windows-mxc-worker.ts")],
     outfile: path.join(ROOT, "app/main/dist/windows-mxc-worker.cjs"), ...overrides,
   });

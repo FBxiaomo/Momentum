@@ -347,7 +347,11 @@ export async function wrapForSandbox(
         start: (env, cwd, signal, guard) => {
           opts.onPreparation?.("正在准备 Windows 系统隔离…");
           return measureSandbox(activeToolMetrics.getStore(), () => launchOwnedWindowsSandbox(context.ownerId, signal,
-            combined => startWindowsMxc(context, target, env, cwd, violationKey, combined, guard)), true);
+            async combined => {
+              const { ensureMxcWindowsTools } = await import("../windows-toolchain");
+              const prepared = await ensureMxcWindowsTools(context, combined);
+              return startWindowsMxc(prepared, target, prepared.environment, cwd, violationKey, combined, guard);
+            }), true);
         },
       };
     }
@@ -359,7 +363,7 @@ export async function wrapForSandbox(
       : await joinWindowsRuntime({ signal: opts.signal });
     opts.signal?.throwIfAborted();
     if (opts.windowsShell !== "powershell" && !tools) {
-      throw new Error("运行环境还没准备好：自带的 Git / Bash 缺失或被移走了。到 设置 → 环境检测 点「准备运行环境」就好（通常 1–3 分钟），修好之后命令就能继续跑。");
+      throw new Error("运行环境还没准备好：Git / Bash 缺失或被移走了。到 设置 → 环境检测 点「准备运行环境」即可准备（优先复用系统 Git，否则自动下载）。");
     }
     if (tools) {
       gitBashPath = tools.bash;

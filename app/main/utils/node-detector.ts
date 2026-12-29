@@ -23,7 +23,8 @@ const NODE_PATHS = process.platform === "win32"
 
 export function detectNode(): DetectResult {
   const bundled = bundledWindowsToolchain();
-  for (const p of bundled ? [bundled.node, ...NODE_PATHS] : NODE_PATHS) {
+  const candidates = bundled?.node && fs.existsSync(bundled.node) ? [bundled.node, ...NODE_PATHS] : NODE_PATHS;
+  for (const p of candidates) {
     try {
       if (fs.existsSync(p) || p === "node") {
         // spawnSync 不走 cmd shell——win 上找不到命令时 cmd 输出 GBK 报错会透传控制台成乱码

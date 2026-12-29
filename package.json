@@ -229,22 +229,6 @@
             "!.package-lock.json",
             "!**/*.pdb"
           ]
-        },
-        {
-          "from": "temp/runtime-resources/windows/${arch}/toolchain",
-          "to": "windows-toolchain"
-        },
-        {
-          "from": "temp/runtime-resources/windows/${arch}",
-          "to": "windows-runtime",
-          "filter": [
-            "manifest.json",
-            "portable-git.7z.exe",
-            "7za.exe",
-            "NOTICE.txt",
-            "7zip-LICENSE.txt",
-            "7zip-README.txt"
-          ]
         }
       ],
       "target": [

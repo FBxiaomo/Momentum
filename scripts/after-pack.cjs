@@ -41,11 +41,13 @@ exports.default = async function (context) {
     verifyPackagedLinuxSandbox(path.join(appOutDir, "resources"), arch);
   }
   if (context.electronPlatformName === "win32" && !lite) {
-    const { verifyPackagedWindowsRuntime, contextArchitecture } = require("./prepare-windows-runtime.cjs");
+    const { contextArchitecture } = require("./prepare-windows-runtime.cjs");
     const arch = contextArchitecture(context);
-    await verifyPackagedWindowsRuntime(path.join(appOutDir, "resources"), arch);
-    require("./prepare-windows-mxc.cjs").verifyWindowsMxc(path.join(appOutDir, "resources", "windows-mxc"), arch);
-    await require("./prepare-windows-toolchain.cjs").verifyWindowsToolchain(path.join(appOutDir, "resources", "windows-toolchain"), arch);
+    const resources = path.join(appOutDir, "resources");
+    for (const removed of ["windows-toolchain", "windows-runtime"]) {
+      if (fs.existsSync(path.join(resources, removed))) throw new Error(`On-demand Windows component must not be bundled: ${removed}`);
+    }
+    require("./prepare-windows-mxc.cjs").verifyWindowsMxc(path.join(resources, "windows-mxc"), arch);
   }
   const resourcesDirs = [
     path.join(appOutDir, "resources"),

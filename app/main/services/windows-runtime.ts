@@ -3,6 +3,8 @@ import { IS_LITE } from "../../shared/edition";
 import { liteWindowsInstalled, liteWindowsRoot, LITE_WINDOWS_HINT } from "./lite-windows-paths";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -25,6 +27,7 @@ interface PrepareOptions { signal?: AbortSignal; onProgress?: (message: string) 
 type Arch = keyof typeof runtimeManifest.archives;
 type Manifest = typeof runtimeManifest;
 type Runner = (file: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal; timeoutMs?: number }) => Promise<string>;
+type Downloader = (url: string, target: string, signal?: AbortSignal) => Promise<void>;
 interface RuntimeOptions {
   arch: string;
   dataRoot: string;
@@ -33,7 +36,23 @@ interface RuntimeOptions {
   run: Runner;
   /** 审计日志落点（单测注入用；生产默认写 provisioning.log，见 provisioning/log.ts） */
   log?: (line: string) => void;
+  /** 无内置安装包时用于从上游下载官方 SFX；测试可注入假实现 */
+  download?: Downloader;
 }
+
+const defaultDownloader: Downloader = async (url, target, signal) => {
+  await fsp.mkdir(path.dirname(target), { recursive: true });
+  const partial = `${target}.${randomUUID()}.partial`;
+  try {
+    const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(600_000)]) : AbortSignal.timeout(600_000) });
+    if (!response.ok || !response.body) throw new Error(`运行环境下载失败：HTTP ${response.status}`);
+    const stream = Readable.fromWeb(response.body as import("node:stream/web").ReadableStream);
+    await pipeline(stream, fs.createWriteStream(partial));
+    await fsp.rename(partial, target);
+  } finally {
+    await fsp.rm(partial, { force: true }).catch(() => {});
+  }
+};
 const run: Runner = (file, args, opts) => new Promise((resolve, reject) => {
   opts.signal?.throwIfAborted();
   const child = spawn(file, args, { cwd: opts.cwd, env: opts.env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -244,15 +263,40 @@ export class WindowsRuntimeService {
       const current = await this.probe();
       if (current.status === "ready") return current.paths!;
       const paths = this.paths(), arch = this.arch();
-      const archive = path.join(this.options.resources, "portable-git.7z.exe");
-      const manifest = JSON.parse(await fsp.readFile(path.join(this.options.resources, "manifest.json"), "utf8")) as { version?: string; arch?: string; fileName?: string; sha256?: string; extractor?: { fileName?: string; sha256?: string } };
-      const expected = this.options.manifest.archives[arch].sha256;
-      const extractorHash = this.options.manifest.extractor.archives[arch].sha256;
-      if (manifest.version !== this.options.manifest.version || manifest.arch !== arch || manifest.fileName !== "portable-git.7z.exe" || manifest.sha256 !== expected) throw new Error("Bundled Windows runtime manifest mismatch");
-      if (manifest.extractor?.fileName !== "7za.exe" || manifest.extractor.sha256 !== extractorHash) throw new Error("Bundled extractor manifest mismatch");
-      const extractor = path.join(this.options.resources, "7za.exe");
-      progress("正在校验内置运行环境…");
-      if (await digestFile(archive, signal) !== expected || await digestFile(extractor, signal) !== extractorHash) throw new Error("Bundled Windows runtime checksum mismatch");
+      const asset = this.options.manifest.archives[arch];
+      const expected = asset.sha256;
+      let archive = path.join(this.options.resources, "portable-git.7z.exe");
+      let extractor = path.join(this.options.resources, "7za.exe");
+      let cwd = this.options.resources;
+      let useBundled = false;
+      if (fs.existsSync(archive) || fs.existsSync(extractor)) {
+        // Bundled payload is present: never silently replace altered local files via network downloads.
+        const manifest = JSON.parse(await fsp.readFile(path.join(this.options.resources, "manifest.json"), "utf8")) as { version?: string; arch?: string; fileName?: string; sha256?: string; extractor?: { fileName?: string; sha256?: string } };
+        const extractorHash = this.options.manifest.extractor.archives[arch].sha256;
+        if (manifest.version !== this.options.manifest.version || manifest.arch !== arch || manifest.fileName !== "portable-git.7z.exe" || manifest.sha256 !== expected) throw new Error("Bundled Windows runtime manifest mismatch");
+        if (manifest.extractor?.fileName !== "7za.exe" || manifest.extractor.sha256 !== extractorHash) throw new Error("Bundled extractor manifest mismatch");
+        progress("正在校验内置运行环境…");
+        if (await digestFile(archive, signal) !== expected || await digestFile(extractor, signal) !== extractorHash) throw new Error("Bundled Windows runtime checksum mismatch");
+        useBundled = true;
+      }
+      if (!useBundled) {
+        // Installer no longer bundles Git: fetch the official PortableGit SFX (self-extracting, no 7za needed)
+        // into a persistent verified download cache and reuse it on retries.
+        const downloadsDir = path.join(this.options.dataRoot, "downloads");
+        archive = path.join(downloadsDir, asset.fileName);
+        progress("正在下载 Git 运行环境（约 58 MB）…");
+        const downloader = this.options.download ?? defaultDownloader;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (await digestFile(archive, signal).catch(() => "") !== expected) {
+            await fsp.rm(archive, { force: true });
+            await downloader(asset.url, archive, signal);
+          }
+          if (await digestFile(archive, signal) === expected) break;
+          if (attempt === 1) throw new Error("PortableGit 下载校验失败（SHA-256 不匹配）");
+        }
+        extractor = archive; // Official SFX supports `portable-git.7z.exe -y -o<dir>` directly.
+        cwd = downloadsDir;
+      }
       const stage = `${paths.root}.staging-${randomUUID()}`, backup = `${paths.root}.previous-${randomUUID()}`;
       await fsp.mkdir(path.dirname(stage), { recursive: true });
       let moved = false, installed = false;
@@ -261,7 +305,9 @@ export class WindowsRuntimeService {
         // 官方SFX有GUI进度；使用随包CLI解压并隐藏控制台，随后按官方要求执行post-install。
         // 解压量是 ~400MB / 9600 个文件，带实时扫描的机器上 3 分钟不够——超时被当成失败会留下半截
         // stage，用户看到的是"未安装"（2026-11-15 的真实现场），故留 5 分钟余量。
-        await this.options.run(extractor, ["x", "-y", "-bd", `-o${stage}`, archive], { cwd: this.options.resources, env: probeEnvironment(pathsFor(stage)), signal, timeoutMs: 300_000 });
+        // Official SFX takes `-y -o<dir>` (no `x` subcommand); 7za takes `x -y -bd -o<dir> <archive>`.
+        const extractArgs = useBundled ? ["x", "-y", "-bd", `-o${stage}`, archive] : ["-y", `-o${stage}`];
+        await this.options.run(extractor, extractArgs, { cwd, env: probeEnvironment(pathsFor(stage)), signal, timeoutMs: 300_000 });
         const staged = pathsFor(stage);
         const postInstall = path.join(stage, "post-install.bat");
         const postInstallMarker = path.join(stage, "etc", "post-install");
@@ -419,8 +465,13 @@ function runtime(): WindowsRuntimeService {
   }
   return service;
 }
-export function probeWindowsRuntime(): Promise<WindowsRuntimeProbe> {
-  return IS_LITE && !liteWindowsInstalled() ? systemRuntime() : runtime().probe();
+export async function probeWindowsRuntime(): Promise<WindowsRuntimeProbe> {
+  if (IS_LITE && !liteWindowsInstalled()) return systemRuntime();
+  const bundled = await runtime().probe();
+  if (bundled.status === "ready") return bundled;
+  // Reuse a verified system Git+Bash installation instead of downloading Portable Git.
+  const system = await systemRuntime();
+  return system.status === "ready" ? system : bundled;
 }
 export async function ensureWindowsRuntime(options?: PrepareOptions): Promise<WindowsRuntimePaths> {
   if (IS_LITE && !liteWindowsInstalled()) {
@@ -430,12 +481,19 @@ export async function ensureWindowsRuntime(options?: PrepareOptions): Promise<Wi
     if (!paths) throw new Error(LITE_WINDOWS_HINT);
     return paths;
   }
+  // Prefer a verified system Git+Bash over preparing/downloading Portable Git.
+  if (await runtime().probe().then(p => p.status === "ready")) return runtime().prepared()!;
+  const system = await systemRuntime();
+  if (system.status === "ready" && system.paths) return system.paths;
   return runtime().ensure(options);
 }
 /** 命令链路用：只加入正在进行的准备，不新建（见 WindowsRuntimeService.join 的说明） */
 export function joinWindowsRuntime(options?: PrepareOptions): Promise<WindowsRuntimePaths | undefined> {
   if (IS_LITE) return ensureWindowsRuntime(options);
-  return runtime().join(options);
+  const prepared = preparedWindowsRuntime();
+  if (prepared) return Promise.resolve(prepared);
+  if (hostPaths) return Promise.resolve(hostPaths);
+  return systemRuntime().then(result => result.paths ?? runtime().join(options), () => runtime().join(options));
 }
 export function resetWindowsRuntimeProbe(): void {
   hostProbe = undefined;

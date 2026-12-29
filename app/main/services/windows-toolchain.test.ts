@@ -20,6 +20,10 @@ it.skipIf(process.platform !== "win32")("can prepare MCP inside a dev checkout w
     const root = path.join(workspace, "temp", "runtime-resources", "windows", process.arch, "toolchain");
     fs.mkdirSync(root, { recursive: true });
     fs.writeFileSync(path.join(root, "manifest.json"), "{}");
+    fs.mkdirSync(path.dirname(path.join(root, "node", "node.exe")), { recursive: true });
+    fs.writeFileSync(path.join(root, "node", "node.exe"), "");
+    fs.mkdirSync(path.dirname(path.join(root, "git", "cmd", "git.exe")), { recursive: true });
+    fs.writeFileSync(path.join(root, "git", "cmd", "git.exe"), "");
     const host = path.join(temp, "host");
     fs.mkdirSync(host);
     fs.writeFileSync(path.join(host, "npx.cmd"), "@echo off");
@@ -34,12 +38,47 @@ it.skipIf(process.platform !== "win32")("can prepare MCP inside a dev checkout w
     expect(policy.readRoots).toContain(fs.realpathSync.native(host));
     expect(policy.readRoots).not.toContain(root);
     fixture.isPackaged = true;
+    const resolvedBeforeDownload = bundledWindowsToolchain();
+    expect(resolvedBeforeDownload?.root).not.toBe(path.join(fixture.resources, "windows-toolchain"));
+    const packagedRoot = path.join(fixture.resources, "windows-toolchain");
+    const nodeExe = path.join(packagedRoot, "node", "node.exe");
+    const gitExe = path.join(packagedRoot, "git", "cmd", "git.exe");
+    fs.mkdirSync(path.dirname(nodeExe), { recursive: true });
+    fs.writeFileSync(nodeExe, "");
+    fs.mkdirSync(path.dirname(gitExe), { recursive: true });
+    fs.writeFileSync(gitExe, "");
     const packaged = bundledWindowsToolchain(context.workspaceRealPath)!;
-    fs.mkdirSync(packaged.root, { recursive: true });
     context.windowsToolchainRoot = packaged.root;
     expect(prepare).toThrow(/安装资源目录重叠/);
   } finally {
     fixture.isPackaged = false;
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(process.platform !== "win32")("grants multiple component roots read-only access even outside system drive or user profile filters", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "momentum-multi-tools-"));
+  try {
+    const workspace = path.join(temp, "workspace");
+    fs.mkdirSync(workspace);
+    const nodeRoot = path.join(temp, "node-comp");
+    const gitRoot = path.join(temp, "git-comp");
+    fs.mkdirSync(nodeRoot);
+    fs.mkdirSync(gitRoot);
+    const context = createExecutionContext(workspace, "standard", {}, path.join(temp, "runtimes"));
+    context.windowsToolchainRoot = undefined;
+    context.windowsToolchainRoots = [nodeRoot, gitRoot, nodeRoot, path.join(temp, "not-installed")];
+    const policy = prepareWindowsMxcPolicy({ context, cwd: workspace, env: { ...context.environment, PATH: [path.join(nodeRoot, "bin"), gitRoot, process.env.SystemRoot + "\\System32"].join(";") },
+      target: { shell: "powershell", command: "node --version" } });
+    expect(policy.readRoots).toContain(fs.realpathSync.native(nodeRoot));
+    expect(policy.readRoots).toContain(fs.realpathSync.native(gitRoot));
+    expect(policy.readRoots.filter(r => r === fs.realpathSync.native(nodeRoot))).toHaveLength(1);
+    expect(policy.readRoots).not.toContain(path.join(fs.realpathSync.native(nodeRoot), "bin"));
+    expect(policy.writeRoots).toEqual(expect.not.arrayContaining(policy.readRoots.filter(r => r.startsWith(fs.realpathSync.native(temp)))));
+
+    context.windowsToolchainRoots = [workspace];
+    expect(() => prepareWindowsMxcPolicy({ context, cwd: workspace, env: context.environment, target: { shell: "powershell", command: "echo 1" } })).toThrow(/安装资源目录重叠/);
+  } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });

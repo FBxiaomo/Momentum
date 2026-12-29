@@ -248,4 +248,53 @@ describe("bundled Windows runtime lifecycle", () => {
     // 用户设的 GIT_EXEC_PATH 指向另一份 Git：留着会让自带 git 去调系统的辅助程序，必须剔除
     expect(env.GIT_EXEC_PATH).toBeUndefined();
   });
+
+  it("downloads official PortableGit SFX when bundled payload is absent and reuses verified downloads", async () => {
+    const downloadsRoot = path.join(root, "empty-resources");
+    fs.mkdirSync(downloadsRoot, { recursive: true });
+    const sfxBytes = Buffer.from("verified archive");
+    const downloader = vi.fn(async (_url: string, target: string) => {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, sfxBytes);
+    });
+    const sfxRun: typeof run = vi.fn(async (file: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal }) => {
+      if (file.endsWith(".7z.exe")) {
+        expect(args[0]).toBe("-y");
+        const stage = args.find(value => value.startsWith("-o"))!.slice(2);
+        for (const rel of ["cmd/git.exe", "bin/bash.exe", "usr/bin/sed.exe", "usr/bin/awk.exe", "usr/bin/find.exe"]) {
+          fs.mkdirSync(path.dirname(path.join(stage, rel)), { recursive: true });
+          fs.writeFileSync(path.join(stage, rel), "fixture");
+        }
+        return "";
+      }
+      return run(file, args, opts);
+    });
+    const online = new WindowsRuntimeService({
+      arch: "x64", dataRoot: path.join(root, "owned"), resources: downloadsRoot,
+      manifest: sourceManifest, run: sfxRun, log, download: downloader,
+    });
+    const paths = await online.ensure();
+    expect(paths.git).toBe(online.paths().git);
+    expect(downloader).toHaveBeenCalledTimes(1);
+    fs.rmSync(paths.root, { recursive: true, force: true });
+    online.reset();
+    await online.ensure();
+    expect(downloader).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects downloaded PortableGit when SHA-256 never matches and retries only twice", async () => {
+    const emptyResources = path.join(root, "empty-resources-2");
+    fs.mkdirSync(emptyResources, { recursive: true });
+    const downloader = vi.fn(async (_url: string, target: string) => {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, "tampered-bytes");
+    });
+    const online = new WindowsRuntimeService({
+      arch: "x64", dataRoot: path.join(root, "owned-2"), resources: emptyResources,
+      manifest: sourceManifest, run, log, download: downloader,
+    });
+    await expect(online.ensure()).rejects.toThrow(/SHA-256/);
+    expect(downloader).toHaveBeenCalledTimes(2);
+    expect(fs.existsSync(online.paths().root)).toBe(false);
+  });
 });

@@ -351,7 +351,7 @@ export async function probeEnvironment(
         status: runtime.status === "ready" ? "ok" : runtime.status === "missing" ? "missing" : "unknown",
         ...(runtime.version ? { version: runtime.version } : {}),
         ...(runtime.status === "broken" ? { repairNeeded: true } : {}),
-        impact: IS_LITE ? undefined : "缺少或损坏时无法执行 Git 和 Bash 命令；修复会从安装包内置组件解压约 400MB，通常 1–3 分钟",
+        impact: IS_LITE ? undefined : "缺少或损坏时无法执行 Git 和 Bash 命令；优先复用系统已安装的 Git，没有时自动下载官方 Git 运行环境（约 58 MB 下载、约 400MB 占用）",
         ...(runtime.detail ? { detail: runtime.detail } : {}),
         fix: runtime.status === "ready" || needsDownload ? {} : { auto: { strategy: "windowsRuntime" } },
       });
