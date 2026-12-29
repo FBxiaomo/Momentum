@@ -2,12 +2,14 @@ package com.momentum.mobile
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.spring
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -132,17 +134,20 @@ private fun ModelPopover(
     fun changePage(next: ModelPage) { page = next }
     LaunchedEffect(expanded) { if (expanded) changePage(ModelPage.Models) }
     val origin = TransformOrigin(1f, 1f)
-    Popup(popupPositionProvider = position, onDismissRequest = onClose,
-        properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)) {
+    // 焦点属于 Popup 窗口，Activity 的返回回调收不到它消费的返回键。
+    // 子页面先回模型列表，根页面再关闭。
+    Popup(popupPositionProvider = position, onDismissRequest = {
+        if (page != ModelPage.Models) changePage(ModelPage.Models) else onClose()
+    }, properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)) {
         AnimatedVisibility(visibleState = visibility,
-            enter = fadeIn(tween(115)) + scaleIn(spring(dampingRatio = .82f, stiffness = 750f),
+            enter = fadeIn(tween(MomMotion.fadeMillis)) + scaleIn(MomMotion.spatial(),
                 initialScale = .94f, transformOrigin = origin),
-            exit = fadeOut(tween(95)) + scaleOut(tween(95), targetScale = .97f, transformOrigin = origin)) {
+            exit = fadeOut(tween(MomMotion.fadeMillis)) + scaleOut(tween(MomMotion.fadeMillis), targetScale = .97f, transformOrigin = origin)) {
             Surface(modifier = Modifier.width(maxWidth).heightIn(max = availableHeight.coerceAtMost(420.dp)),
-                shape = RoundedCornerShape(18.dp), color = colors.surface, shadowElevation = 10.dp,
+                shape = MomShape.panel, color = colors.surface, shadowElevation = 10.dp,
                 border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .6f))) {
-                Crossfade(page, animationSpec = tween(130), label = "model-menu-page") { activePage ->
-                    val compactScroll = availableHeight < 230.dp || activePage != ModelPage.Models
+                Crossfade(page, animationSpec = tween(MomMotion.fadeMillis), label = "model-menu-page") { activePage ->
+                    val compactScroll = activePage != ModelPage.Models
                     Column(Modifier.then(if (compactScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         when (activePage) {
@@ -166,29 +171,36 @@ private fun ModelPopover(
                                 }
                             }
                             ModelPage.Models -> {
-                                catalog.providerName?.let { name ->
-                                    MenuRow(name, trailing = catalog.models.size.toString(), chevron = true,
-                                        emphasized = true, onClick = { changePage(ModelPage.Providers) })
+                                // Virtualize authorized models; even a very large catalogue should open
+                                // without composing every row. Pin thinking on normal-height windows.
+                                val uniqueModels = remember(catalog.models) { catalog.models.distinctBy { it.id } }
+                                val compact = availableHeight < 220.dp
+                                val levels = selectableThinking(thinkingLevels)
+                                val thinkingRow: @Composable () -> Unit = {
+                                    HorizontalDivider(Modifier.padding(vertical = 5.dp))
+                                    MenuRow("思考强度", trailing = thinkingLabel(options.thinkingLevel),
+                                        chevron = levels.isNotEmpty(), enabled = available && levels.isNotEmpty(),
+                                        onClick = { changePage(ModelPage.Thinking) })
                                 }
-                                val models = catalog.models
-                                Column(if (compactScroll) Modifier.fillMaxWidth()
-                                    else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                                    if (models.isEmpty()) EmptyMenu("没有可用模型")
-                                    models.forEach { model ->
+                                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                                    catalog.providerName?.let { name ->
+                                        item("provider") {
+                                            MenuRow(name, trailing = catalog.models.size.toString(), chevron = true,
+                                                emphasized = true, onClick = { changePage(ModelPage.Providers) })
+                                        }
+                                    }
+                                    if (uniqueModels.isEmpty()) item("empty") { EmptyMenu("没有可用模型") }
+                                    items(uniqueModels, key = { "model:" + it.id }) { model ->
                                         val selected = model.id == options.model &&
                                             (options.providerId == null || options.providerId == catalog.providerId)
-                                        MenuRow(model.name, selected = selected, enabled = available,
-                                            onClick = {
-                                                if (!selected) onOptions(options.copy(model = model.id, providerId = catalog.providerId))
-                                                onClose()
-                                            })
+                                        MenuRow(model.name, selected = selected, enabled = available, onClick = {
+                                            if (!selected) onOptions(options.copy(model = model.id, providerId = catalog.providerId))
+                                            onClose()
+                                        })
                                     }
+                                    if (compact) item("thinking") { thinkingRow() }
                                 }
-                                HorizontalDivider(Modifier.padding(vertical = 5.dp))
-                                MenuRow("思考强度", trailing = thinkingLabel(options.thinkingLevel),
-                                    chevron = selectableThinking(thinkingLevels).isNotEmpty(),
-                                    enabled = available && selectableThinking(thinkingLevels).isNotEmpty(),
-                                    onClick = { changePage(ModelPage.Thinking) })
+                                if (!compact) thinkingRow()
                             }
                         }
                     }
@@ -203,13 +215,15 @@ private fun MenuRow(title: String, trailing: String? = null, leading: MomentumGl
                     chevron: Boolean = false, selected: Boolean = false, emphasized: Boolean = false,
                     enabled: Boolean = true, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(10.dp), color = when {
+    val interaction = remember { MutableInteractionSource() }
+    Surface(shape = MomShape.item, color = when {
         selected -> colors.primary.copy(alpha = .10f)
         emphasized -> colors.onSurface.copy(alpha = .05f)
         else -> Color.Transparent
     }) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
-            .selectable(selected = selected, enabled = enabled, role = Role.Button, onClick = onClick)
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).momPress(interaction)
+            .selectable(selected = selected, enabled = enabled, role = Role.Button,
+                interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             leading?.let { MomentumIcon(it, null, Modifier.size(18.dp)) }
@@ -242,7 +256,7 @@ fun PermissionSheet(options: ChatOptions, onOptions: (ChatOptions) -> Unit, offl
             Permission.entries.forEach { mode ->
                 val choice = options.copy(permission = mode)
                 Surface(selected = choice == options, onClick = {
-                    onOptions(choice)
+                    if (choice != options) onOptions(choice)
                     scope.launch { sheet.hide(); if (!sheet.isVisible) onClose() }
                 }, shape = MaterialTheme.shapes.large, color = if (choice == options)
                     MaterialTheme.colorScheme.primary.copy(alpha = .09f) else Color.Transparent) {

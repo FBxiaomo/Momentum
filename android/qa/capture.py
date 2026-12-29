@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import re
+from experience_evidence import measure, record_synthetic, render_metrics
 import shlex
 import struct
 import subprocess
@@ -230,6 +231,70 @@ def open_chat():
     return editor
 
 
+def await_marker(path, count, timeout=25):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists() and len(path.read_text().splitlines()) >= count:
+            return
+        time.sleep(.1)
+    raise AssertionError(f"Missing fixture completion {path.name} #{count}")
+
+
+def center(label):
+    x, y, r, b = find(label)
+    return (x + r) // 2, (y + b) // 2
+
+
+def experience_only():
+    # Only disposable QA data. Never pair, check online updates, or capture pairing credentials.
+    for mode in ("no", "yes"):
+        start(1080, 440, mode)
+        for repeat in range(3):
+            xy = center("展开工作卡片")  # Resolve labels before measuring; XML dumps are expensive.
+            with measure(shell, OUT, PACKAGE, f"card-{mode}-{repeat+1}"):
+                shell("input", "tap", *xy)
+            find("工作总览")
+            shell("input", "keyevent", "BACK")
+            find("展开工作卡片")
+        xy = center("展开工作卡片")
+        with record_synthetic(OUT, f"card-{mode}", adb):
+            shell("input", "tap", *xy)
+            time.sleep(1.15)
+            shell("input", "keyevent", "BACK")
+        find("展开工作卡片")
+        tap("我的")
+        find("我的电脑")
+        tap("关于与更新")
+        find("检查更新")
+        tap("下载来源")
+        find("GitHub 官方")
+        find("GH-Proxy 镜像")
+        tap("GH-Proxy 镜像" if mode == "no" else "GitHub 官方")
+        find("检查更新")
+        tap("版本渠道")
+        find("正式版")
+        find("正式版和候选版")
+        tap("正式版和候选版" if mode == "no" else "正式版")
+        find("检查更新")
+        find("GH-Proxy 镜像" if mode == "no" else "GitHub 官方")
+        find("正式版和候选版" if mode == "no" else "正式版")
+        capture(f"experience-profile-{mode}")
+        shell("input", "keyevent", "BACK")
+        tap("项目")
+        open_chat()
+        tap("android.widget.EditText")
+        xy = center("选择模型")
+        with measure(shell, OUT, PACKAGE, f"model-menu-{mode}"):
+            shell("input", "tap", *xy)
+        find("GPT-5")
+        capture(f"experience-chat-menu-{mode}")
+        shell("input", "keyevent", "BACK")
+    render_metrics(OUT)
+    (OUT / "experience.txt").write_text("PASS: native home cards, profile updater choices (no network/install), "
+        "chat menu; sampled frames and separate motion video. See device metadata; not a physical-device benchmark.\n",
+        encoding="utf-8")
+
+
 def home_only():
     start(1080, 440, "no")
     find("展开工作卡片")
@@ -322,199 +387,203 @@ try:
         shell("content", "call", "--uri", "content://media", "--method", "scan_file", "--arg", "/sdcard/Pictures/qa-image.png")
     except Exception:
         pass  # The Images root lists MediaStore images; the system watcher usually indexes adb pushes too.
+    if os.environ.get("QA_EXPERIENCE_ONLY") == "true":
+        experience_only()
+        sys.exit(0)
     if os.environ.get("QA_HOME_ONLY") == "true":
         home_only()
         sys.exit(0)
-    start(1080, 440, "no")
-    capture("01-home")
-    left = find("项目")
-    mid = find("Mlin")
-    y = (left[1] + left[3]) // 2
-    drag = subprocess.Popen(["adb", "-s", "emulator-5554", "shell", "input", "draganddrop",
-                             str((left[0]+left[2])//2), str(y), str((mid[0]+mid[2])//2), str(y), "1800"])
-    time.sleep(1.45)
-    capture("01a-sliding")
-    assert drag.wait(timeout=10) == 0
-    find("打开示例对话")
-    capture("02-mlin")
-    tap("我的")
-    find("我的电脑")
-    capture("03-profile")
-    tap("我的电脑")
-    find("扫码连接")
-    capture("03a-pair")
-    # Real ZXing CaptureActivity on an actual emulator with the rear camera enabled.
-    shell("settings", "put", "system", "accelerometer_rotation", "0")
-    shell("settings", "put", "system", "user_rotation", "0")
-    shell("pm", "grant", PACKAGE, "android.permission.CAMERA")
-    tap("扫码连接")
-    find("扫描 Momentum 电脑端的 App 二维码")
-    time.sleep(2)
-    assert "com.journeyapps.barcodescanner.CaptureActivity" in shell("dumpsys", "activity", "activities")
-    capture("03b-scanner-portrait")
-    sweep_positions = []
-    for _ in range(9):
-        y = scanner_line_y()
-        if y is not None:
-            sweep_positions.append(y)
-        time.sleep(.16)
-    assert len(sweep_positions) >= 2 and max(sweep_positions) - min(sweep_positions) >= 100, sweep_positions
-    (OUT / "scanner-frame-motion.txt").write_text(
-        f"PASS: native camera viewfinder green sweep moved through screen Y coordinates {sweep_positions}.\n",
-        encoding="utf-8")
-    shell("input", "keyevent", "BACK")
-    find("扫码连接")
-    capture("03c-scanner-return")
-    (OUT / "scanner-orientation.txt").write_text("PASS: real camera CaptureActivity opened with portrait 1080x2340 pixels, user rotation locked portrait; Back returned to pairing sheet. Camera frame QR verified separately by camera-image fixture where supported.\n", encoding="utf-8")
-    shell("input", "keyevent", "BACK")
-    tap("项目")
-    tap("浏览项目")
-    find("示例工作区")
-    edge = find("关闭项目侧栏")
-    assert .74 < edge[0] / edge[2] < .9, edge
-    capture("04-projects")
-    shell("input", "keyevent", "BACK")
-    initial = open_chat()
-    capture("05-chat")
-    tap("浏览项目")
-    find("项目与会话")
-    capture("05a-project-drawer")
-    tap("关闭项目侧栏")
-    assert find("android.widget.EditText") == initial
-    tap("android.widget.EditText")
-    shell("input", "text", "Momentum")
-    raised = find("android.widget.EditText")
-    assert raised[3] < initial[3] - 100, (raised, initial)
-    find("自动")
-    plus = find("添加附件")
-    shield = find("会话权限，标准")
-    model = find("自动")
-    send = find("发送")
-    assert plus[0] < shield[0] < model[0] < send[0]
-    assert model[0] > (plus[0] + send[0]) / 2
-    assert max(abs(sum(b[1::2]) - sum(send[1::2])) for b in (plus, shield, model)) < 24
-    capture("06-keyboard")
-    tap("选择模型")
-    find("GPT-5")
-    capture("06a-models")
-    tap("GPT-5")
-    tap("会话权限，标准")
-    find("只读")
-    capture("06b-permissions")
-    tap("只读")
-    find("会话权限，只读")
-    find("GPT-5")
-    assert draft_text() == "Momentum"
-    assert find("android.widget.EditText")[3] < initial[3] - 100
-    capture("06c-selected")
-    shell("input", "keyevent", "BACK")
-    time.sleep(.7)
-    assert abs(find("android.widget.EditText")[3] - initial[3]) < 12
-    assert not any(n.get("content-desc") == "选择模型" for n in tree().iter("node"))
-    tap("浏览项目")
-    tap("搜索项目")
-    tap("android.widget.EditText")
-    shell("input", "text", "moti")
-    find("Motide")
-    capture("06d-search")
-    tap("结束搜索")
-    tap("Momentum")
-    assert draft_text() == "Momentum"
-    tap("android.widget.EditText")
-    find("GPT-5")
-    for _ in range(5):
-        shell("input", "keyevent", "ENTER")
-        shell("input", "text", "draft")
-    multi = find("android.widget.EditText")
-    assert multi[3] - multi[1] > raised[3] - raised[1]
-    capture("07-multiline")
-    original = draft_text()
-    assert "Momentum" in original and original.count("draft") == 5
-    tap("添加附件")
-    find("上传图片")
-    find("上传文档")
-    assert not has_label("全屏编辑"), "Full-screen draft editor must be removed"
-    assert not has_label("编辑草稿"), "Full-screen draft editor must be removed"
-    capture("07a-attachment-menu")
-    shell("input", "keyevent", "BACK")
-    assert not has_label("上传图片")
-    tap("添加附件")
-    tap("上传图片")
-    pick_qa_image()
-    find("移除 qa-image.png")
-    assert draft_text() == original, "Picking an attachment must preserve the draft"
-    capture("07b-attachment-picked")
-    tap("移除 qa-image.png")
-    time.sleep(.4)
-    assert not has_label("移除 qa-image.png")
-    tap("添加附件")
-    tap("上传图片")
-    pick_qa_image()
-    find("移除 qa-image.png")
-    capture("07c-attachment-ready")
-    tap("发送")
-    find("离线演示 · 消息仅保留在本机内存")
-    find("[图片] qa-image.png")
-    capture("07d-attachment-sent")
-    shell("input", "keyevent", "BACK")
-    time.sleep(.6)
-    shell("input", "swipe", 500, 550, 500, 1800, 380)
-    find("回到最新消息")
-    capture("08a-latest-arrow")
-    tap("回到最新消息")
-    find("离线演示 · 消息仅保留在本机内存")
-    capture("08-latest")
-    start(1080, 440, "no")
-    shell("pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
-    tap("我的")
-    tap("演示任务动态")
-    time.sleep(1)
-    capture("10a-task-mode")
-    shell("input", "keyevent", "HOME")
-    time.sleep(1)
-    capture("11-task-status-bar")
-    shell("cmd", "statusbar", "expand-notifications")
-    find("示例任务进行中", "com.android.systemui")
-    capture("11-task-running")
-    (OUT / "task-surface.txt").write_text(shell("logcat", "-d", "-s", "TaskSurface:I"), encoding="utf-8")
-    tap("Momentum · 任务动态演示", "com.android.systemui")
-    find("返回")
-    find("Momentum")
-    # Wait for the offline demo to replace its running notification with the completion notice.
-    time.sleep(25)
-    shell("cmd", "statusbar", "expand-notifications")
-    find("示例任务已完成", "com.android.systemui")
-    capture("12-task-completed")
-    shell("cmd", "statusbar", "collapse")
-    time.sleep(1)
-    start(720, 320, "yes")
-    capture("09b-dark-home")
-    tap("我的")
-    find("我的电脑")
-    capture("09c-dark-profile")
-    tap("我的电脑")
-    find("扫码连接")
-    capture("09d-dark-pair")
-    shell("input", "keyevent", "BACK")
-    tap("项目")
-    open_chat()
-    capture("09-dark-compact")
-    message = find("帮我梳理一下手机聊天页的改进方案。")
-    tap("浏览项目")
-    edge = find("关闭项目侧栏")
-    capture("09a-dark-drawer")
-    shell("input", "swipe", edge[0] + 20, 640, 50, 640, 320)
-    assert find("帮我梳理一下手机聊天页的改进方案。") == message
-    tap("android.widget.EditText")
-    shell("input", "text", "Momentum")
-    find("会话权限，标准")
-    capture("10-dark-composer")
-    tap("会话权限，标准")
-    find("只读")
-    capture("10b-dark-permissions")
-    tap("只读")
-    find("会话权限，只读")
-    shell("input", "keyevent", "BACK")
+    if os.environ.get("QA_SESSION_ONLY") != "true":
+        start(1080, 440, "no")
+        capture("01-home")
+        left = find("项目")
+        mid = find("Mlin")
+        y = (left[1] + left[3]) // 2
+        drag = subprocess.Popen(["adb", "-s", "emulator-5554", "shell", "input", "draganddrop",
+                                 str((left[0]+left[2])//2), str(y), str((mid[0]+mid[2])//2), str(y), "1800"])
+        time.sleep(1.45)
+        capture("01a-sliding")
+        assert drag.wait(timeout=10) == 0
+        find("打开示例对话")
+        capture("02-mlin")
+        tap("我的")
+        find("我的电脑")
+        capture("03-profile")
+        tap("我的电脑")
+        find("扫码连接")
+        capture("03a-pair")
+        # Real ZXing CaptureActivity on an actual emulator with the rear camera enabled.
+        shell("settings", "put", "system", "accelerometer_rotation", "0")
+        shell("settings", "put", "system", "user_rotation", "0")
+        shell("pm", "grant", PACKAGE, "android.permission.CAMERA")
+        tap("扫码连接")
+        find("扫描 Momentum 电脑端的 App 二维码")
+        time.sleep(2)
+        assert "com.journeyapps.barcodescanner.CaptureActivity" in shell("dumpsys", "activity", "activities")
+        capture("03b-scanner-portrait")
+        sweep_positions = []
+        for _ in range(9):
+            y = scanner_line_y()
+            if y is not None:
+                sweep_positions.append(y)
+            time.sleep(.16)
+        assert len(sweep_positions) >= 2 and max(sweep_positions) - min(sweep_positions) >= 100, sweep_positions
+        (OUT / "scanner-frame-motion.txt").write_text(
+            f"PASS: native camera viewfinder green sweep moved through screen Y coordinates {sweep_positions}.\n",
+            encoding="utf-8")
+        shell("input", "keyevent", "BACK")
+        find("扫码连接")
+        capture("03c-scanner-return")
+        (OUT / "scanner-orientation.txt").write_text("PASS: real camera CaptureActivity opened with portrait 1080x2340 pixels, user rotation locked portrait; Back returned to pairing sheet. Camera frame QR verified separately by camera-image fixture where supported.\n", encoding="utf-8")
+        shell("input", "keyevent", "BACK")
+        tap("项目")
+        tap("浏览项目")
+        find("示例工作区")
+        edge = find("关闭项目侧栏")
+        assert .74 < edge[0] / edge[2] < .9, edge
+        capture("04-projects")
+        shell("input", "keyevent", "BACK")
+        initial = open_chat()
+        capture("05-chat")
+        tap("浏览项目")
+        find("项目与会话")
+        capture("05a-project-drawer")
+        tap("关闭项目侧栏")
+        assert find("android.widget.EditText") == initial
+        tap("android.widget.EditText")
+        shell("input", "text", "Momentum")
+        raised = find("android.widget.EditText")
+        assert raised[3] < initial[3] - 100, (raised, initial)
+        find("自动")
+        plus = find("添加附件")
+        shield = find("会话权限，标准")
+        model = find("自动")
+        send = find("发送")
+        assert plus[0] < shield[0] < model[0] < send[0]
+        assert model[0] > (plus[0] + send[0]) / 2
+        assert max(abs(sum(b[1::2]) - sum(send[1::2])) for b in (plus, shield, model)) < 24
+        capture("06-keyboard")
+        tap("选择模型")
+        find("GPT-5")
+        capture("06a-models")
+        tap("GPT-5")
+        tap("会话权限，标准")
+        find("只读")
+        capture("06b-permissions")
+        tap("只读")
+        find("会话权限，只读")
+        find("GPT-5")
+        assert draft_text() == "Momentum"
+        assert find("android.widget.EditText")[3] < initial[3] - 100
+        capture("06c-selected")
+        shell("input", "keyevent", "BACK")
+        time.sleep(.7)
+        assert abs(find("android.widget.EditText")[3] - initial[3]) < 12
+        assert not any(n.get("content-desc") == "选择模型" for n in tree().iter("node"))
+        tap("浏览项目")
+        tap("搜索项目")
+        tap("android.widget.EditText")
+        shell("input", "text", "moti")
+        find("Motide")
+        capture("06d-search")
+        tap("结束搜索")
+        tap("Momentum")
+        assert draft_text() == "Momentum"
+        tap("android.widget.EditText")
+        find("GPT-5")
+        for _ in range(5):
+            shell("input", "keyevent", "ENTER")
+            shell("input", "text", "draft")
+        multi = find("android.widget.EditText")
+        assert multi[3] - multi[1] > raised[3] - raised[1]
+        capture("07-multiline")
+        original = draft_text()
+        assert "Momentum" in original and original.count("draft") == 5
+        tap("添加附件")
+        find("上传图片")
+        find("上传文档")
+        assert not has_label("全屏编辑"), "Full-screen draft editor must be removed"
+        assert not has_label("编辑草稿"), "Full-screen draft editor must be removed"
+        capture("07a-attachment-menu")
+        shell("input", "keyevent", "BACK")
+        assert not has_label("上传图片")
+        tap("添加附件")
+        tap("上传图片")
+        pick_qa_image()
+        find("移除 qa-image.png")
+        assert draft_text() == original, "Picking an attachment must preserve the draft"
+        capture("07b-attachment-picked")
+        tap("移除 qa-image.png")
+        time.sleep(.4)
+        assert not has_label("移除 qa-image.png")
+        tap("添加附件")
+        tap("上传图片")
+        pick_qa_image()
+        find("移除 qa-image.png")
+        capture("07c-attachment-ready")
+        tap("发送")
+        find("离线演示 · 消息仅保留在本机内存")
+        find("[图片] qa-image.png")
+        capture("07d-attachment-sent")
+        shell("input", "keyevent", "BACK")
+        time.sleep(.6)
+        shell("input", "swipe", 500, 550, 500, 1800, 380)
+        find("回到最新消息")
+        capture("08a-latest-arrow")
+        tap("回到最新消息")
+        find("离线演示 · 消息仅保留在本机内存")
+        capture("08-latest")
+        start(1080, 440, "no")
+        shell("pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
+        tap("我的")
+        tap("演示任务动态")
+        time.sleep(1)
+        capture("10a-task-mode")
+        shell("input", "keyevent", "HOME")
+        time.sleep(1)
+        capture("11-task-status-bar")
+        shell("cmd", "statusbar", "expand-notifications")
+        find("示例任务进行中", "com.android.systemui")
+        capture("11-task-running")
+        (OUT / "task-surface.txt").write_text(shell("logcat", "-d", "-s", "TaskSurface:I"), encoding="utf-8")
+        tap("Momentum · 任务动态演示", "com.android.systemui")
+        find("返回")
+        find("Momentum")
+        # Wait for the offline demo to replace its running notification with the completion notice.
+        time.sleep(25)
+        shell("cmd", "statusbar", "expand-notifications")
+        find("示例任务已完成", "com.android.systemui")
+        capture("12-task-completed")
+        shell("cmd", "statusbar", "collapse")
+        time.sleep(1)
+        start(720, 320, "yes")
+        capture("09b-dark-home")
+        tap("我的")
+        find("我的电脑")
+        capture("09c-dark-profile")
+        tap("我的电脑")
+        find("扫码连接")
+        capture("09d-dark-pair")
+        shell("input", "keyevent", "BACK")
+        tap("项目")
+        open_chat()
+        capture("09-dark-compact")
+        message = find("帮我梳理一下手机聊天页的改进方案。")
+        tap("浏览项目")
+        edge = find("关闭项目侧栏")
+        capture("09a-dark-drawer")
+        shell("input", "swipe", edge[0] + 20, 640, 50, 640, 320)
+        assert find("帮我梳理一下手机聊天页的改进方案。") == message
+        tap("android.widget.EditText")
+        shell("input", "text", "Momentum")
+        find("会话权限，标准")
+        capture("10-dark-composer")
+        tap("会话权限，标准")
+        find("只读")
+        capture("10b-dark-permissions")
+        tap("只读")
+        find("会话权限，只读")
+        shell("input", "keyevent", "BACK")
     start(1080, 440, "no")
     tmp = Path(os.environ["RUNNER_TEMP"])
     # Supply the disposable QR payload through the debug-only scan-result entry point.
@@ -567,11 +636,51 @@ try:
     find("项目与会话")
     find("跨端连接检查")
     find("辅助项目会话")
-    tap("辅助项目会话")
+    # Keep the actual relay snapshot pending. Navigation should close the drawer immediately,
+    # render the requested title and meaningful feedback, then recover from an inline error.
+    (tmp / "qa-hold-secondary").touch()
+    (tmp / "qa-error-secondary").touch()
+    xy = center("辅助项目会话")
+    observed = time.monotonic()
+    shell("input", "tap", *xy)
+    wait_label("正在加载会话…", timeout=10)
+    ui_bound_ms = round((time.monotonic() - observed)*1000)
+    find("返回")
+    assert not has_label("项目与会话"), "Slow snapshot must not keep the drawer open"
+    assert not has_label("已读取电脑端会话"), "Old conversation leaked into selected chat"
+    capture("13h1-loading-selected-chat")
+    (tmp / "qa-hold-secondary").unlink()
+    wait_label("会话加载失败，请重试", timeout=20)
+    capture("13h2-retryable-chat")
+    (tmp / "qa-error-secondary").unlink()
+    xy = center("重试")
+    observed = time.monotonic()
+    shell("input", "tap", *xy)
     find("辅助项目的会话内容")
+    (OUT / "session-latency.txt").write_text(
+        f"tap to loading UI (held snapshot): <= {ui_bound_ms} ms\n"
+        f"retry tap to visible content: <= {round((time.monotonic()-observed)*1000)} ms\n"
+        "Host observation upper bounds including ADB + accessibility dump; not time-to-frame or phone latency.\n",
+        encoding="utf-8")
     assert not has_label("项目与会话"), "Selecting a chat did not directly open the main chat surface"
     assert (tmp / "qa-project-open-count").read_text() == "0", "Opening a conversation opened a desktop window"
     capture("13h-existing-chat-direct")
+    tap("返回")
+    find("项目与会话")
+    marker = tmp / "qa-secondary-entered"
+    next_request = len(marker.read_text().splitlines()) + 1
+    (tmp / "qa-hold-secondary").touch()
+    tap("辅助项目会话")
+    await_marker(tmp / "qa-secondary-entered", count=next_request)
+    tap("浏览项目")
+    tap("跨端连接检查")
+    wait_label("已读取电脑端会话", timeout=20)
+    (tmp / "qa-hold-secondary").unlink()
+    await_marker(tmp / "qa-secondary-returned", count=next_request)
+    time.sleep(.5)  # Response dispatch precedes composition.
+    assert not has_label("辅助项目的会话内容"), "Late snapshot overwrote newer selected conversation"
+    find("已读取电脑端会话")
+    capture("13h3-newer-selection-wins")
     tap("返回")
     find("项目与会话")
     active = find("执行中任务")
@@ -601,6 +710,29 @@ try:
     tap("辅助项目")
     find("辅助项目会话")
     capture("13l-restored-folders")
+    if os.environ.get("QA_SESSION_ONLY") == "true":
+        # Synthetic 64-turn session; real wire limit/anchor, UI and LazyColumn.
+        tap("很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化")
+        wait_label("历史正文64", timeout=30)
+        def swipe_to_history(label):
+            for _ in range(14):
+                if has_label(label): return
+                shell("input", "swipe", 510, 550, 510, 1740, 120)
+                time.sleep(.35)
+            find(label)
+        swipe_to_history("加载更早消息")
+        prev = find("历史正文17")
+        tap("加载更早消息")
+        await_marker(tmp / "qa-long-expanded", count=1)
+        wait_label("加载更早消息", present=False)
+        # The pre-load anchor should remain on screen, not jump to turn 64 or the top.
+        new = find("历史正文17")
+        assert abs(new[1] - prev[1]) < 160, (prev, new)
+        assert not has_label("历史正文64")
+        swipe_to_history("历史正文01")
+        capture("13l2-paged-history")
+        tap("返回")
+        find("项目与会话")
     tap("跨端连接检查")
     find("已读取电脑端会话")
     tap("android.widget.EditText")
@@ -623,6 +755,9 @@ try:
     find("高")
     assert not has_label("中"), "Unsupported thinking level exposed"
     capture("13o-thinking-submenu")
+    shell("input", "keyevent", "BACK")
+    find("QA Beta")
+    tap("思考强度")
     tap("高")
     # The desktop-like thinking change stays in the root floating menu.
     find("思考强度")

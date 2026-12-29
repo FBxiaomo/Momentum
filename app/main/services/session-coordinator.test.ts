@@ -32,6 +32,61 @@ describe("远程快照 usage", () => {
     });
     expect(nativeMessage.usage).toEqual({ input: 12, output: 8, cacheRead: 4, cacheWrite: 2 });
   });
+
+  it("Android only receives visible history, retaining text and user image attachments without mutating Web history", async () => {
+    const entry = (type: string, content: unknown, details?: unknown) => ({
+      type, uuid: type, session_id: "s", message: { content, details }, parent_tool_use_id: null,
+    });
+    const image = { type: "image", data: "test-image", mimeType: "image/png" };
+    const text = { type: "text", text: "shown" };
+    const tool = { type: "tool_use", input: { output: "x".repeat(1024 * 1024) } };
+    const entries = [entry("user", [text, image], { attachments: [{ name: "image.png", kind: "image" }] }),
+      entry("assistant", [tool, text]), entry("toolResult", [tool]), entry("modelChange", "model")];
+    vi.mocked(getSessionInfo).mockResolvedValue({ sessionId: "s" } as Awaited<ReturnType<typeof getSessionInfo>>);
+    vi.mocked(getSessionMessages).mockResolvedValue(entries as Awaited<ReturnType<typeof getSessionMessages>>);
+    const coordinator = new SessionCoordinator(
+      { getListed: () => ({ id: "project-1", path: "/tmp/p", exists: true }) } as unknown as ProjectService,
+      { getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService,
+    );
+    const compact = await coordinator.getSessionSnapshot("project-1", "s", true);
+    const full = await coordinator.getSessionSnapshot("project-1", "s");
+    expect(compact.messages).toEqual([entries[0], entry("assistant", [text])]);
+    expect(full.messages).toEqual(entries);
+    expect(JSON.stringify(compact.messages).length).toBeLessThan(1000);
+    expect(JSON.stringify(full.messages).length).toBeGreaterThan(2 * 1024 * 1024);
+  });
+  it("returns the newest visible Android turns, extends an anchored window and restores only the current public reply", async () => {
+    const all = Array.from({length: 101}, (_, i) => ({ type: "user", uuid: String(i), session_id: "s",
+      message: {content: "text-" + i}, parent_tool_use_id: null }));
+    const tools = Array.from({length: 57}, (_, i) => ({ type: "assistant", uuid: "t" + i, session_id: "s",
+      message: {content: [{type: "tool_use", input: {opaque: "tool contents"}}]}, parent_tool_use_id: null }));
+    const entries = [...all, ...tools] as unknown as Awaited<ReturnType<typeof getSessionMessages>>;
+    vi.mocked(getSessionInfo).mockResolvedValue({ sessionId: "s" } as Awaited<ReturnType<typeof getSessionInfo>>);
+    vi.mocked(getSessionMessages).mockResolvedValue(entries);
+    const buffer = [{type: "message", partial:true, blocks:[{type: "text", text:"earlier partial"}]},
+      {type: "message", partial:true, eventSequence:34, blocks:[
+        {type:"text",text:"current public reply"}, {type:"tool_use",input:{opaque:"debug-only"}}]},
+      {type: "tool_progress", output:"large trace"}];
+    const c = new SessionCoordinator(
+      {getListed: () => ({id:"p",path:"/tmp/p",exists:true})} as unknown as ProjectService,
+      {getChatStatus: () => "running", getThinkingInfo: () => null, peekBufferedStream: () => buffer} as unknown as AgentService);
+    const first = await c.getSessionSnapshot("p","s",true,48);
+    expect(first.history).toEqual({hasEarlier:true});
+    expect(first.messages.map(m=>m.uuid)).toEqual(all.slice(-48).map(m=>m.uuid));
+    expect(first.bufferedEvents).toEqual([{type:"message",partial:true,eventSequence:34,blocks:[{type:"text",text:"current public reply"}]}]);
+    const next = await c.getSessionSnapshot("p","s",true,96);
+    expect(next.messages.map(m=>m.uuid)).toEqual(all.slice(-96).map(m=>m.uuid));
+    const anchored = await c.getSessionSnapshot("p","s",true,48,next.messages[0].uuid);
+    expect(anchored.messages.map(m=>m.uuid)).toEqual(next.messages.map(m=>m.uuid));
+    expect((await c.getSessionSnapshot("p","s",true,144)).history).toEqual({hasEarlier:false});
+    const full = await c.getSessionSnapshot("p","s");
+    expect(full.messages).toHaveLength(158);
+    expect(full.history).toBeUndefined();
+    expect(full.bufferedEvents).toBe(buffer);
+    buffer.push({type: "turn_end", output:"done"});
+    expect((await c.getSessionSnapshot("p","s",true,48)).bufferedEvents).toEqual([]);
+  });
+
 });
 
 describe("手机会话列表", () => {

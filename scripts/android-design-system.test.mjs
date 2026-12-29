@@ -1,0 +1,40 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import {execFileSync} from 'node:child_process'
+const base=new URL('../android/app/src/main/java/com/momentum/mobile/',import.meta.url)
+const src=n=>fs.readFileSync(new URL(n+'.kt',base),'utf8')
+const design=src('MomentumDesign')
+function hexToLum(h){
+  const values=h.match(/../g).map(x=>parseInt(x,16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4)
+  return values.reduce((a,x,i)=>a+x*[.2126,.7152,.0722][i],0)
+}
+function tokens(t){
+ return Object.fromEntries([...t.matchAll(/(\w+) = (?:Color\(0xFF([A-F0-9]{6})\)|Color\.(White))/g)]
+  .map(x=>[x[1],hexToLum(x[2]||'FFFFFF')]))
+}
+test('theme text has at least 4.5:1 contrast in both modes',()=>{
+ for(const theme of ['day','night']){
+  const values=tokens(design.split('private val '+theme+' = ')[1].split('\n)')[0])
+  for(const [fg,bg] of [['onPrimary','primary'],['onSecondary','secondary'],['onSurface','surface'],['onBackground','background'],['onSurfaceVariant','surfaceVariant'],['onPrimaryContainer','primaryContainer'],['onSecondaryContainer','secondaryContainer'],['primary','surface'],['primary','background']]){
+   const a=values[fg], b=values[bg], ratio=(Math.max(a,b)+.05)/(Math.min(a,b)+.05)
+   assert.ok(ratio>=4.5,theme+' '+fg+'/'+bg+': '+ratio.toFixed(2))
+  }
+ }
+})
+test('checked-in Android motion file tracks desktop source',()=>{
+ execFileSync(process.execPath,['scripts/sync-android-motion.mjs','--check'],{cwd:new URL('..',import.meta.url)})
+})
+test('common surfaces use shared motion rather than private tuning',()=>{
+ for(const name of ['MainActivity','Home','ProjectDrawer']){
+  assert.doesNotMatch(src(name),/\bspring\s*\(/)
+  assert.match(src(name),/MomMotion\./)
+ }
+})
+test('gesture tracking is unsmoothed during drag, click targets remain available',()=>{
+ const drawer=src('ProjectDrawer'),shell=src('MainActivity')
+ assert.match(drawer,/val progress = \(drag \?: slide\)/)
+ assert.match(shell,/val x = if \(finger != null\) target else settled/)
+ assert.match(shell,/selectableGroup\(\)/); assert.match(shell,/role = Role\.Tab/)
+ assert.match(shell,/if \(!WindowInsets\.isImeVisible\) Navigation/)
+})

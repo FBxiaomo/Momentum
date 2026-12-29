@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -43,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,11 +63,11 @@ fun Composer(
     var editing by remember { mutableStateOf(TextFieldValue(value, selection)) }
     val fieldValue = if (editing.text == value) editing else TextFieldValue(value, selection)
     var menu by remember { mutableStateOf(false) }
-    // M3 expressive default spatial spring. Keep the field mounted throughout the transition.
+    // Keep the editor and its IME composition mounted while the actions unfold.
     val progress by animateFloatAsState(if (showControls) 1f else 0f,
-        spring(dampingRatio = .8f, stiffness = 700f), label = "输入框展开")
+        MomMotion.spatial(), label = "输入框展开")
     val inset = (48 - 36 * progress.coerceIn(0f, 1f)).dp
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), shadowElevation = 2.dp) {
+    Surface(Modifier.fillMaxWidth(), shape = MomShape.panel, color = momentumFrostColor(), shadowElevation = 2.dp) {
         Box(Modifier.padding(4.dp)) {
             Column {
                 if (attachments.isNotEmpty()) PendingAttachments(attachments) { onRemoveAttachment?.invoke(it) }
@@ -165,11 +166,10 @@ private fun Base64Image(data: String, modifier: Modifier, description: String) {
                 val bytes = android.util.Base64.decode(data, android.util.Base64.DEFAULT)
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                    while (bounds.outWidth / (sample * 2) >= 256 && bounds.outHeight / (sample * 2) >= 256) sample *= 2
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = thumbnailSampleSize(bounds.outWidth, bounds.outHeight)
                 }
-                val options = BitmapFactory.Options().apply { inSampleSize = sample }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
             }.getOrNull()
         }
@@ -267,21 +267,23 @@ fun ChatScreen(
         if (uris.isEmpty()) return
         scope.launch {
             readingAttachments = true
-            val result = withContext(Dispatchers.IO) {
-                val items = mutableListOf<DraftAttachment>()
-                var problem: String? = null
-                for (uri in uris) {
-                    try { items += readAttachment(context, uri, kind) }
-                    catch (e: AttachmentTooLarge) { problem = e.message }
-                    catch (_: Exception) { problem = "附件读取失败" }
+            val beforePick = latestAttachments
+            val owner = pc?.project?.id to pc?.session?.id
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    readPickedAttachments(beforePick, uris) { uri, remaining ->
+                        readAttachment(context, uri, kind, remaining)
+                    }
                 }
-                items to problem
+                // Access or selection may have changed while the document provider was open.
+                if (owner != (pc?.project?.id to pc?.session?.id)) return@launch
+                val current = latestAttachments
+                val merged = mergeAttachments(current, result.items)
+                if (merged.next != current) applyAttachments(merged.next)
+                attachmentNotice = result.notice ?: merged.notice
+            } finally {
+                readingAttachments = false
             }
-            readingAttachments = false
-            val current = latestAttachments
-            val merged = mergeAttachments(current, result.first)
-            if (merged.next != current) applyAttachments(merged.next)
-            attachmentNotice = result.second ?: merged.notice
         }
     }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -293,8 +295,19 @@ fun ChatScreen(
     val showJump by remember { derivedStateOf { state.canScrollForward } }
     val dragging by state.interactionSource.collectIsDraggedAsState()
     var followLatest by remember { mutableStateOf(true) }
+    var readingAnchor by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    LaunchedEffect(pc?.loadingEarlierMessages, pc?.lines?.size) {
+        val anchor = readingAnchor ?: return@LaunchedEffect
+        if (pc == null || pc.loadingEarlierMessages) return@LaunchedEffect
+        readingAnchor = null
+        val at = pc.lines.indexOfFirst { it.stableKey.isNotEmpty() && "line:" + it.stableKey == anchor.first }
+        if (at >= 0 && !state.isScrollInProgress) {
+            val header = if (pc.hasEarlierMessages) 1 else 0
+            state.scrollToItem(at + header, -anchor.second)
+        }
+    }
     LaunchedEffect(dragging, showJump) {
-        if (dragging) followLatest = false
+        if (dragging) { followLatest = false; readingAnchor = null }
         else if (!showJump) followLatest = true
     }
     suspend fun jumpToEnd(animate: Boolean = true) {
@@ -302,16 +315,25 @@ fun ChatScreen(
         if (last < 0) return
         if (animate) state.animateScrollToItem(last)
         else if (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index != last) state.scrollToItem(last)
-        // The last answer alone can exceed one screen.
-        if (state.canScrollForward) state.scrollBy(state.layoutInfo.visibleItemsInfo.lastOrNull()?.size?.toFloat() ?: 0f)
-        followLatest = true
-    }
-    LaunchedEffect(messages.size, pc?.lines?.size, pc?.liveText) {
-        if (messages.isNotEmpty() || pc?.lines?.isNotEmpty() == true || !pc?.liveText.isNullOrEmpty()) {
-            withFrameNanos { }
-            if (followLatest && !state.isScrollInProgress) jumpToEnd(animate = pc == null)
+        // Scroll only the remaining pixels, not the entire height of a long assistant message.
+        val info = state.layoutInfo
+        val tail = info.visibleItemsInfo.lastOrNull() ?: return
+        if (tail.index == last) {
+            val delta = tail.offset + tail.size + info.afterContentPadding - info.viewportEndOffset
+            if (delta > 0) state.scrollBy(delta.toFloat())
         }
     }
+    LaunchedEffect(state) {
+        // Only follow actual layout changes. Token events that do not add a line must not cancel
+        // pending scrolls, jump ahead of measurement, or recompose the editor on every delta.
+        snapshotFlow {
+            val layout = state.layoutInfo
+            Triple(layout.totalItemsCount, layout.visibleItemsInfo.lastOrNull()?.size, layout.viewportEndOffset)
+        }.conflate().collect {
+            if (followLatest && !state.isScrollInProgress && state.canScrollForward) jumpToEnd(animate = false)
+        }
+    }
+    val hasLiveReply by remember(pc) { derivedStateOf { !pc?.liveText.isNullOrEmpty() } }
     picker?.takeIf { it == Picker.Permission }?.let { activePicker ->
         // Let the activity finish its IME resize before the modal takes window focus.
         val ime = WindowInsets.ime
@@ -319,7 +341,7 @@ fun ChatScreen(
         var ready by remember(activePicker) { mutableStateOf(false) }
         LaunchedEffect(activePicker) {
             keyboard?.hide()
-            withTimeoutOrNull(800) { snapshotFlow { ime.getBottom(density) }.first { it == 0 } }
+            withTimeoutOrNull(320) { snapshotFlow { ime.getBottom(density) }.first { it == 0 } }
             withFrameNanos { }
             ready = true
         }
@@ -347,19 +369,40 @@ fun ChatScreen(
                 TextButton(onClick = pc::acknowledgeUnconfirmed, enabled = pc.online && !pc.busy) { Text("已检查") }
             }
         }
-        if (pc?.busy == true && !pc.navigating) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (pc?.busy == true && !pc.loadingConversation) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), state = state,
+            if (pc?.loadingConversation == true && pc.lines.isEmpty()) {
+                Column(Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    Text("正在加载会话…", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else LazyColumn(Modifier.fillMaxSize(), state = state,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 if (pc != null) {
                     val history = pc.lines
-                    items(history.size) { index ->
+                    if (pc.hasEarlierMessages) item("earlier") {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            TextButton(enabled = pc.online && !pc.busy && !pc.loadingEarlierMessages && !pc.unavailable, onClick = {
+                                followLatest = false
+                                val visible = state.layoutInfo.visibleItemsInfo.firstOrNull {
+                                    (it.key as? String)?.startsWith("line:") == true
+                                }
+                                readingAnchor = visible?.let { it.key.toString() to it.offset }
+                                pc.loadEarlierMessages()
+                            }) { Text(if (pc.loadingEarlierMessages) "正在加载更早消息…" else pc.olderPageError ?: "加载更早消息") }
+                        }
+                    }
+                    items(history.size, key = { i -> history[i].stableKey.takeIf { it.isNotEmpty() }?.let { "line:" + it } ?: "legacy:" + i },
+                        contentType = { i -> if (history[i].user) "sent" else "reply" }) { index ->
                         val line = history[index]
                         if (line.user) SentMessage(line.text, line.attachments)
                         else SelectionContainer { Text(line.text, lineHeight = 25.sp) }
                     }
-                    if (pc.liveText.isNotEmpty()) item("live-reply") {
+                    if (hasLiveReply) item("live-reply") {
                         SelectionContainer { Text(pc.liveText, lineHeight = 25.sp) }
                     }
                 } else {
@@ -373,8 +416,8 @@ fun ChatScreen(
                 }
                 }
             }
-            if (showJump) Surface(onClick = { scope.launch { jumpToEnd() } },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(44.dp),
+            if (showJump && !followLatest) Surface(onClick = { scope.launch { jumpToEnd(); followLatest = true } },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp),
                 shape = CircleShape, shadowElevation = 4.dp) {
                 Box(contentAlignment = Alignment.Center) { MomentumIcon(MomentumGlyph.Latest, "回到最新消息") }
             }
@@ -422,7 +465,7 @@ fun ChatScreen(
                             scope.launch {
                                 // Keep the anchor mounted for the exit animation even if the
                                 // focusable popup temporarily hid the editor's keyboard.
-                                delay(115)
+                                delay(MomMotion.fadeMillis.toLong())
                                 editorFocus.requestFocus()
                                 keyboard?.show()
                                 modelClosing = false

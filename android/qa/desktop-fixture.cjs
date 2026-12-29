@@ -57,7 +57,7 @@ async function main() {
     {id:'bulk-project',name:'长列表项目'},
   ]
   fs.writeFileSync(path.join(tmp,'qa-project-open-count'),'0')
-  const service = new RemoteTerminalService(async (_, {payload,projectId}) => {
+  const service = new RemoteTerminalService(async (_, {payload,projectId,sessionId}) => {
     switch(payload.command) {
       case 'project.list': return projectRows.map(project => ({...project,open:openedProjects.has(project.id)}))
       case 'project.open':
@@ -91,6 +91,12 @@ async function main() {
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {draftId:'qa-draft',permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
       case 'session.snapshot':
+        if (sessionId === 'long' && projectId === 'pc-project') {
+          const {messages, history} = require('./history-page.cjs')(payload.data)
+          if (!history.hasEarlier) fs.appendFileSync(path.join(tmp,'qa-long-expanded'),'expanded\n')
+          return {messages, history, status:'idle'}
+        }
+        if (sessionId === 'secondary-session') await require('./session-gate.cjs')(tmp)
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {messages:projectId === 'pc-project' ? messages :
           [{type:'assistant',message:{content:'辅助项目的会话内容'}}],

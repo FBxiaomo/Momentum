@@ -1,3 +1,4 @@
+import { androidReplyTail } from "./remote-android-reply-tail";
 import type { AgentService } from "./agent-service";
 import { getPendingAskSnapshots } from "./agent-service";
 import type { ProjectService } from "./project-service";
@@ -19,7 +20,29 @@ export class RemoteAccessError extends Error {
   }
 }
 
+// Native Android renders conversation text and user attachment metadata only.
+// Avoid transmitting potentially megabytes of tool output and invisible blocks.
+// The Web/Desktop clients still receive the original full snapshot.
+function androidMessages(messages: Awaited<ReturnType<typeof getSessionMessages>>) {
+  return messages.flatMap((entry) => {
+    if (entry.type !== "user" && entry.type !== "assistant") return [];
+    if (!entry.message || typeof entry.message !== "object") return [entry];
+    const message = entry.message as Record<string, unknown>;
+    const content = message.content;
+    if (!Array.isArray(content)) return [entry];
+    const visible = content.filter((block: unknown) => {
+      if (!block || typeof block !== "object") return false;
+      const type = (block as { type?: string }).type;
+      return type === "text" || (entry.type === "user" && type === "image");
+    });
+    // Tool-only assistant steps have no bubble; don't let them consume the history window.
+    if (entry.type === "assistant" && !visible.some((b) => typeof b.text === "string" && b.text.trim())) return [];
+    return [{ ...entry, message: { ...message, content: visible } }];
+  });
+}
+
 export interface RemoteSessionSnapshot {
+  history?: { hasEarlier: boolean };
   session: Awaited<ReturnType<typeof getSessionInfo>>;
   messages: Awaited<ReturnType<typeof getSessionMessages>>;
   cache: ReturnType<typeof readCache>;
@@ -78,11 +101,23 @@ export class SessionCoordinator {
     }));
   }
 
-  async getSessionSnapshot(projectId: string, sessionId: string): Promise<RemoteSessionSnapshot> {
+  async getSessionSnapshot(projectId: string, sessionId: string, androidView = false, historyLimit?: unknown, historyAnchor?: unknown): Promise<RemoteSessionSnapshot> {
     const { project, session } = await this.requireSession(projectId, sessionId);
-    const messages = await getSessionMessages(sessionId, project.path);
+    const fullMessages = androidView
+      ? await getSessionMessages(sessionId, project.path, false)
+      : await getSessionMessages(sessionId, project.path);
+    const visible = androidView ? androidMessages(fullMessages) : fullMessages;
+    const windowed = androidView && typeof historyLimit === "number" && Number.isSafeInteger(historyLimit) && historyLimit > 0;
+    let start = windowed ? Math.max(0, visible.length - (historyLimit as number)) : 0;
+    if (start && typeof historyAnchor === "string" && historyAnchor) {
+      const index = visible.findIndex(entry => entry.uuid === historyAnchor);
+      if (index >= 0) start = Math.min(start, index);
+    }
+    const messages = start ? visible.slice(start) : visible;
+    const buffer = this.agentService.peekBufferedStream(sessionId);
     return {
       session,
+      ...(windowed ? { history: { hasEarlier: start > 0 } } : {}),
       // 手机快照与流式 message_end 使用同一套字段；桌面历史读取仍保留 Pi 原生形状。
       messages: messages.map((entry) => {
         if (entry.type !== "assistant" || !entry.message || typeof entry.message !== "object") return entry;
@@ -107,9 +142,9 @@ export class SessionCoordinator {
       status: this.agentService.getChatStatus(sessionId),
       thinking: this.agentService.getThinkingInfo(sessionId),
       pendingAsks: getPendingAskSnapshots(sessionId),
-      bufferedEvents: this.agentService.peekBufferedStream(sessionId),
+      bufferedEvents: androidView ? androidReplyTail(buffer) : buffer,
       eventSequence: appEventBus.currentSequence(),
-      background: {
+      background: androidView ? { shells: [], agents: [] } : {
         shells: backgroundShellRegistry.list()
           .filter((shell) => shell.sessionId === sessionId)
           .map(({ id, command, startedAt, status, output }) => ({ id, command, startedAt, status, output })),

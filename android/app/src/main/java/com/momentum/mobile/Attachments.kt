@@ -7,6 +7,7 @@ import android.util.Base64
 import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 
 enum class AttachmentKind(val wire: String) { Image("image"), Doc("doc") }
 
@@ -62,7 +63,39 @@ internal fun attachmentPayload(items: List<DraftAttachment>): JSONArray = JSONAr
     }
 }
 
-internal fun readAttachment(context: Context, uri: Uri, kind: AttachmentKind): DraftAttachment {
+private class BatchLimitReached : Exception()
+private const val BATCH_LIMIT_MESSAGE = "单次发送的附件总量不能超过 15 MB"
+
+internal data class PickedAttachments(val items: List<DraftAttachment>, val notice: String?)
+
+// Apply the protocol limits before opening providers, not after decoding every URI into memory.
+// Size may be unknown or wrong: the streaming check in readAttachment enforces the same budget.
+internal fun <T> readPickedAttachments(current: List<DraftAttachment>, picked: List<T>,
+                                        read: (T, Int) -> DraftAttachment): PickedAttachments {
+    val slots = (MAX_ATTACHMENT_COUNT - current.size).coerceAtLeast(0)
+    val candidates = picked.take(slots)
+    val ignored = picked.size - candidates.size
+    var available = (MAX_ATTACHMENT_TOTAL_BYTES - current.sumOf { it.size.toLong() })
+        .coerceIn(0L, MAX_ATTACHMENT_TOTAL_BYTES.toLong()).toInt()
+    val collected = mutableListOf<DraftAttachment>()
+    var notice: String? = null
+    for (candidate in candidates) {
+        if (available == 0) return PickedAttachments(emptyList(), BATCH_LIMIT_MESSAGE)
+        try {
+            val attachment = read(candidate, available)
+            if (attachment.size > available) return PickedAttachments(emptyList(), BATCH_LIMIT_MESSAGE)
+            collected += attachment
+            available -= attachment.size
+        } catch (e: CancellationException) { throw e }
+        catch (_: BatchLimitReached) { return PickedAttachments(emptyList(), BATCH_LIMIT_MESSAGE) }
+        catch (e: AttachmentTooLarge) { notice = e.message }
+        catch (_: Exception) { notice = "部分附件读取失败，请重新选择" }
+    }
+    return PickedAttachments(collected, notice ?: if (ignored > 0) "单次最多发送 $MAX_ATTACHMENT_COUNT 个附件，已忽略 $ignored 个" else null)
+}
+
+internal fun readAttachment(context: Context, uri: Uri, kind: AttachmentKind,
+                            remainingBytes: Int = MAX_ATTACHMENT_FILE_BYTES): DraftAttachment {
     val resolver = context.contentResolver
     var name = ""
     var declared = -1L
@@ -77,6 +110,7 @@ internal fun readAttachment(context: Context, uri: Uri, kind: AttachmentKind): D
     if (name.isBlank()) name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':').orEmpty()
     if (name.isBlank()) name = if (kind == AttachmentKind.Image) "图片" else "文件"
     if (declared > MAX_ATTACHMENT_FILE_BYTES) throw AttachmentTooLarge("$name 超过 15 MB")
+    if (declared > remainingBytes) throw BatchLimitReached()
     val bytes = resolver.openInputStream(uri)?.use { input ->
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(64 * 1024)
@@ -86,6 +120,7 @@ internal fun readAttachment(context: Context, uri: Uri, kind: AttachmentKind): D
             if (read < 0) break
             total += read
             if (total > MAX_ATTACHMENT_FILE_BYTES) throw AttachmentTooLarge("$name 超过 15 MB")
+            if (total > remainingBytes) throw BatchLimitReached()
             out.write(buffer, 0, read)
         }
         out.toByteArray()
@@ -96,6 +131,16 @@ internal fun readAttachment(context: Context, uri: Uri, kind: AttachmentKind): D
         sniffImageMime(data) ?: resolver.getType(uri)?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
     } else resolver.getType(uri)?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
     return DraftAttachment(UUID.randomUUID().toString(), name.take(255), kind, mime.take(120), bytes.size, data)
+}
+
+// Bound the longer edge, including narrow panoramas. The old "both edges" rule could
+// decode a 60,000 × 80 image at full resolution on the chat screen.
+internal fun thumbnailSampleSize(width: Int, height: Int, maxEdge: Int = 512): Int {
+    require(maxEdge > 0)
+    val longest = maxOf(width, height).toLong()
+    var sample = 1
+    while (longest > maxEdge.toLong() * sample && sample < (1 shl 30)) sample *= 2
+    return sample
 }
 
 /** Attachment shown in a sent user bubble. [data] is present when the snapshot kept the image pixels. */

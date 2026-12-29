@@ -7,7 +7,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -105,7 +110,7 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
         }
         if (!pc.paired || !pc.online) {
             add(HomeCard(if (pc.paired) "回到你的工作" else "连接你的电脑",
-                if (pc.paired) status else "连接 Momentum 电脑端，让工作随身可见。", "设备管理", MomentumGlyph.Desktop, onClick = devices))
+                if (pc.paired) status else "扫描电脑上的配对码，继续你的项目。", "设备管理", MomentumGlyph.Desktop, onClick = devices))
         } else {
             add(HomeCard("开始一项新任务", if (pc.projects.isEmpty()) "先在电脑端添加项目，便可在手机继续工作。"
                 else "选择一个项目，开启新的会话。", "选择项目", MomentumGlyph.Compose, onClick = projects))
@@ -114,31 +119,38 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             FilledIconButton(onClick = projects, modifier = Modifier.size(48.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.surface)) {
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = momentumFrostColor())) {
                 MomentumIcon(MomentumGlyph.Menu, "浏览项目", tint = colors.onSurface)
             }
             FilledIconButton(onClick = devices, modifier = Modifier.size(48.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.surface)) {
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = momentumFrostColor())) {
                 MomentumIcon(MomentumGlyph.Devices, "设备管理", tint = colors.onSurface)
             }
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val top by animateDpAsState(if (expanded) 20.dp else (maxHeight * .29f).coerceAtLeast(16.dp),
-                spring(dampingRatio = .9f, stiffness = 360f), label = "首页工作卡")
+                MomMotion.spatial(), label = "首页工作卡")
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = top, bottom = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(greeting.first, fontSize = 23.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(6.dp))
                 Text(greeting.second, color = colors.onSurfaceVariant, fontSize = 15.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(26.dp))
-                AnimatedVisibility(!expanded, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                AnimatedVisibility(!expanded, enter = fadeIn(tween(MomMotion.fadeMillis)) + expandVertically(MomMotion.spatial()),
+                    exit = fadeOut(tween(MomMotionTokens.exitMillis)) + shrinkVertically(MomMotion.spatial())) {
                     val first = cards.first()
-                    Box(Modifier.fillMaxWidth().heightIn(min = 116.dp)) {
-                        if (cards.size > 1) Box(Modifier.fillMaxWidth().height(82.dp).padding(horizontal = 12.dp)
-                            .offset(y = 11.dp).background(colors.surfaceVariant.copy(alpha = .8f), RoundedCornerShape(23.dp)))
-                        Surface(onClick = { expanded = true }, shape = RoundedCornerShape(23.dp),
-                            color = colors.surface, modifier = Modifier.fillMaxWidth().semantics { stateDescription = "已折叠" }) {
-                            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                    val press = remember { MutableInteractionSource() }
+                    val wash = remember(colors) { Brush.linearGradient(listOf(
+                        lerp(colors.surface, colors.primaryContainer, .39f), colors.surface,
+                        lerp(colors.surface, colors.secondaryContainer, .26f))) }
+                    Box(Modifier.widthIn(max = 540.dp).fillMaxWidth().padding(bottom = if (cards.size > 1) 10.dp else 0.dp)) {
+                        // Match the front card so large fonts don't hide the stack.
+                        if (cards.size > 1) Box(Modifier.matchParentSize().padding(horizontal = 10.dp)
+                            .offset(y = 7.dp).background(lerp(colors.surfaceVariant, colors.primaryContainer, .36f), MomShape.panel))
+                        Surface(onClick = { expanded = true }, shape = MomShape.panel, interactionSource = press,
+                            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .59f)),
+                            color = colors.surface, modifier = Modifier.fillMaxWidth().momPress(press).semantics { stateDescription = "已折叠" }) {
+                            Row(Modifier.fillMaxWidth().background(wash).padding(18.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 MomentumIcon(first.glyph, null, Modifier.size(30.dp), colors.primary)
                                 Column(Modifier.weight(1f)) {
@@ -151,14 +163,16 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
                         }
                     }
                 }
-                AnimatedVisibility(expanded, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                AnimatedVisibility(expanded, enter = fadeIn(tween(MomMotion.fadeMillis)) + expandVertically(MomMotion.spatial()),
+                    exit = fadeOut(tween(MomMotionTokens.exitMillis)) + shrinkVertically(MomMotion.spatial())) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("工作总览", color = colors.onSurfaceVariant, fontSize = 13.sp)
                             TextButton(onClick = { expanded = false }) { Text("收起卡片") }
                         }
                         cards.forEach { card ->
-                            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = colors.surface) {
+                            Surface(Modifier.fillMaxWidth(), shape = MomShape.panel,
+                                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .48f)), color = colors.surface) {
                                 Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Text(card.title, fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
@@ -176,7 +190,7 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(status, fontSize = 12.sp, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
+                if (pc.online || !pc.paired) Text(status, fontSize = 12.sp, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 10.dp))
             }
         }

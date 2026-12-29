@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -59,11 +60,11 @@ fun ProjectDrawer(
         val pixels = with(LocalDensity.current) { width.toPx() }
         var drag by remember(open) { mutableStateOf<Float?>(null) }
         val slide by animateFloatAsState(drag ?: if (open) 1f else 0f,
-            if (drag != null) snap() else spring(dampingRatio = .9f, stiffness = 620f), label = "项目侧栏")
+            if (drag != null) snap() else MomMotion.track(), label = "项目侧栏")
         val progress = (drag ?: slide).coerceIn(0f, 1f)
         val x = width * progress
         val gap = 7.dp * progress
-        val visiblePage = maxWidth - x - gap
+        val visiblePage = (maxWidth - x - gap).coerceAtLeast(0.dp)
         val swipe = Modifier.draggable(
             state = rememberDraggableState { delta ->
                 drag = ((drag ?: progress) + delta / pixels.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -101,14 +102,14 @@ fun ProjectDrawer(
                 Row(Modifier.fillMaxWidth().height(68.dp).padding(start = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("项目与会话", Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
-                    IconButton(onClick = { search = !search; query = "" }) {
+                    IconButton(onClick = { if (search) focus.clearFocus(); search = !search; query = "" }) {
                         MomentumIcon(if (search) MomentumGlyph.Close else MomentumGlyph.Search,
                             if (search) "结束搜索" else "搜索项目")
                     }
                 }
                 if (search) OutlinedTextField(query, { query = it }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), placeholder = { Text("输入项目名称") },
-                    shape = RoundedCornerShape(18.dp))
+                    shape = MomShape.item)
                 val projects = if (desktop.paired) desktop.projects else if (BuildConfig.DEBUG)
                     listOf("Momentum", "Motide", "数码图鉴").map { PcItem(it, it) } else emptyList()
                 val results = projects.filter { it.name.contains(query.trim(), ignoreCase = true) }
@@ -221,7 +222,7 @@ private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canO
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Surface(onClick = toggle,
             modifier = Modifier.weight(1f).semantics { stateDescription = if (expanded) "已展开" else "已折叠" },
-            shape = RoundedCornerShape(13.dp),
+            shape = MomShape.item,
             color = if (current) colors.primary.copy(alpha = .08f) else Color.Transparent,
             contentColor = colors.onSurface) {
             Row(Modifier.fillMaxWidth().heightIn(min = 49.dp).padding(horizontal = 10.dp),
@@ -229,6 +230,9 @@ private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canO
                 MomentumIcon(if (expanded) MomentumGlyph.FolderOpen else MomentumGlyph.Folder,
                     contentDescription = null, modifier = Modifier.size(23.dp), tint = colors.onSurfaceVariant)
                 Text(project.name, Modifier.weight(1f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val angle = animateFloatAsState(if (expanded) 90f else 0f, MomMotion.track(), label = "folder-chevron")
+                MomentumIcon(MomentumGlyph.Chevron, null,
+                    Modifier.size(14.dp).graphicsLayer { rotationZ = angle.value }, colors.onSurfaceVariant)
             }
         }
         // Like the desktop project row, new chat belongs to the project, not a second screen.
@@ -248,9 +252,9 @@ private fun DrawerSessionRow(item: PcItem, selected: Boolean, enabled: Boolean, 
     Surface(onClick = action, enabled = enabled,
         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 4.dp)
             .then(if (selected) Modifier.semantics { stateDescription = "当前会话" } else Modifier),
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) colors.primary.copy(alpha = .12f) else Color.Transparent,
-        contentColor = if (selected) colors.primary else colors.onSurface) {
+        shape = MomShape.item,
+        color = if (selected) colors.primaryContainer else Color.Transparent,
+        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.width(13.dp), Alignment.Center) {
@@ -264,9 +268,9 @@ private fun DrawerSessionRow(item: PcItem, selected: Boolean, enabled: Boolean, 
 @Composable
 private fun DrawerItem(title: String, selected: Boolean, icon: @Composable () -> Unit, action: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(onClick = action, shape = RoundedCornerShape(15.dp),
-        color = if (selected) colors.primary.copy(alpha = .12f) else Color.Transparent,
-        contentColor = if (selected) colors.primary else colors.onSurface) {
+    Surface(onClick = action, shape = MomShape.item,
+        color = if (selected) colors.primaryContainer else Color.Transparent,
+        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface) {
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             icon()

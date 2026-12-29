@@ -215,6 +215,7 @@ export async function listDesignSessions(projectPath: string): Promise<SessionLi
 export async function getSessionMessages(
   sessionId: string,
   projectPath: string,
+  includeToolResult = true,
 ): Promise<SessionMessage[]> {
   const resolved = path.resolve(resolveHome(projectPath));
   const file = await findPiSessionFile(resolved, sessionId);
@@ -223,7 +224,7 @@ export async function getSessionMessages(
     const SM = await getSessionManagerClass();
     const mgr = SM.open(file, getPiSessionDir(resolved), resolved);
     // includeToolResult: 主会话历史也带工具结果(前端 mapSessionMessages 按 toolCallId 关联显示)
-    return parseEntriesToMessages(mgr, sessionId, true);
+    return parseEntriesToMessages(mgr, sessionId, includeToolResult);
   } catch {
     return [];
   }

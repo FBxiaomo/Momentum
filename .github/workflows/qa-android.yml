@@ -3,23 +3,28 @@ on:
   workflow_dispatch:
     inputs:
       api:
-        description: 'Android API (all runs both; camera runs only API35 QR smoke; home runs only API36 focused home QA)'
+        description: 'experience=API36 motions/profile; legacy=API30 fallback; session=API36 relay regression; all=full API35+36'
         required: true
         type: choice
-        default: 'all'
+        default: 'experience'
         options:
           - 'all'
           - '35'
           - '36'
           - 'camera'
           - 'home'
+          - 'experience'
+          - 'legacy'
+          - 'session'
   push:
     branches: ['qa/momentum-android-*']
     paths: ['android/**', 'mobile-relay/**', 'app/main/services/mobile-relay.ts', 'app/main/services/remote-terminal-service.ts', '.github/workflows/qa-android.yml']
 permissions:
   contents: read
 concurrency:
-  group: android-ui-${{ github.ref }}
+  # Different explicit review modes may run concurrently on isolated runners;
+  # newer runs of the same mode still replace stale runs on the same branch.
+  group: android-ui-${{ github.ref }}-${{ inputs.api || 'all' }}
   cancel-in-progress: true
 jobs:
   screenshots:
@@ -28,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || (inputs.api == '36' || inputs.api == 'home') && '[36]' || '[35,36]') }}
+        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == 'legacy' && '[30]' || (inputs.api == '36' || inputs.api == 'home' || inputs.api == 'session' || inputs.api == 'experience') && '[36]' || '[35,36]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -38,6 +43,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Test evidence parser and delayed-session fixture
+        run: |
+          python3 -B -m unittest discover -s android/qa -p 'test_experience_evidence.py'
+          node --test android/qa/session-gate.test.cjs android/qa/history-page.test.cjs
       - name: Prepare Android SDK
         run: |
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
@@ -52,8 +61,10 @@ jobs:
         run: bash gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace -Pkotlin.compiler.execution.strategy=in-process
       - name: Run native interaction checks
         if: inputs.api != 'camera'
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
+          QA_SESSION_ONLY: ${{ inputs.api == 'session' }}
+          QA_EXPERIENCE_ONLY: ${{ inputs.api == 'experience' || inputs.api == 'legacy' }}
           QA_HOME_ONLY: ${{ inputs.api == 'home' }}
         run: |
           test -c /dev/kvm
@@ -81,16 +92,18 @@ jobs:
             sleep 3
           done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
-          npm install --prefix "$RUNNER_TEMP" --ignore-scripts --no-audit --no-fund esbuild@0.25.12 ws@8.18.3 zod@4.1.12
-          node android/qa/desktop-fixture.cjs &
-          peer=$!
-          trap 'kill "$peer" || true; adb -s emulator-5554 emu kill || true' EXIT
-          for _ in {1..120}; do
-            kill -0 "$peer" || { echo "::error::Desktop fixture exited before pairing"; exit 1; }
-            test -s "$RUNNER_TEMP/qa-uri" && break
-            sleep .25
-          done
-          test -s "$RUNNER_TEMP/qa-uri"
+          if [[ "$QA_EXPERIENCE_ONLY" != true ]]; then
+            npm install --prefix "$RUNNER_TEMP" --ignore-scripts --no-audit --no-fund esbuild@0.25.12 ws@8.18.3 zod@4.1.12
+            node android/qa/desktop-fixture.cjs &
+            peer=$!
+            trap 'kill "$peer" || true; adb -s emulator-5554 emu kill || true' EXIT
+            for _ in {1..120}; do
+              kill -0 "$peer" || { echo "::error::Desktop fixture exited before pairing"; exit 1; }
+              test -s "$RUNNER_TEMP/qa-uri" && break
+              sleep .25
+            done
+            test -s "$RUNNER_TEMP/qa-uri"
+          fi
           adb shell settings put secure show_ime_with_hard_keyboard 1
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
@@ -153,7 +166,7 @@ jobs:
           adb shell wm dismiss-keyguard
           adb install -r android/app/build/outputs/apk/debug/app-debug.apk
           python3 android/qa/scan-fixture.py "$RUNNER_TEMP/screens" "$peer_dir"
-      - name: Upload simulator screenshots
+      - name: Upload native evidence (screenshots / motion / frames)
         if: always()
         uses: actions/upload-artifact@v7
         with:

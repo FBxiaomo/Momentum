@@ -118,7 +118,9 @@ export class RemoteCommandRouter {
         : this.coordinator.listProjectSessions(requireProjectId(command));
     }
     if (name === "session.snapshot") {
-      return this.coordinator.getSessionSnapshot(requireProjectId(command), requireSessionId(command));
+      const data = dataObject(command);
+      return this.coordinator.getSessionSnapshot(requireProjectId(command), requireSessionId(command),
+        data.view === "android", data.historyLimit, data.historyAnchor);
     }
     if (name === "session.create") {
       this.coordinator.requireProject(requireProjectId(command));

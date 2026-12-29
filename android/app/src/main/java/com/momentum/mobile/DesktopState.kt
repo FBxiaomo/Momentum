@@ -11,7 +11,7 @@ import org.json.JSONObject
 
 data class PcItem(val id: String, val name: String, val running: Boolean = false,
     val updatedAt: Long = 0L, val awaitingInput: Boolean = false)
-data class PcLine(val user: Boolean, val text: String, val attachments: List<PcAttachment> = emptyList())
+data class PcLine(val user: Boolean, val text: String, val attachments: List<PcAttachment> = emptyList(), val stableKey: String = "")
 private fun JSONArray.rows() = (0 until length()).mapNotNull { optJSONObject(it) }
 private fun JSONArray.strings() = (0 until length()).mapNotNull { opt(it) as? String }
 private fun JSONObject.textOrNull(key: String) = (opt(key) as? String)?.takeIf { it.isNotBlank() }
@@ -118,6 +118,28 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private var opening by mutableStateOf<Pair<String, String>?>(null)
     val canNavigate get() = online && (!busy || opening != null)
     val navigating get() = opening != null
+    private var historyLimit = 48
+    private var historyAnchor: String? = null
+    var hasEarlierMessages by mutableStateOf(false)
+        private set
+    var loadingEarlierMessages by mutableStateOf(false)
+        private set
+    var olderPageError by mutableStateOf<String?>(null)
+        private set
+    private fun historyOptions() = obj("view" to "android", "historyLimit" to historyLimit, "historyAnchor" to historyAnchor)
+    private fun resetHistoryWindow() {
+        historyLimit = 48; historyAnchor = null
+        hasEarlierMessages = false; loadingEarlierMessages = false; olderPageError = null
+    }
+    fun loadEarlierMessages() {
+        if (!foreground || !online || busy || unavailable || !hasEarlierMessages || loadingEarlierMessages) return
+        historyAnchor = lines.firstOrNull()?.stableKey
+        if (olderPageError == null) historyLimit = (maxOf(historyLimit, lines.size).toLong() + 48).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        olderPageError = null
+        loadingEarlierMessages = true
+        scheduleRefresh()
+    }
+    val loadingConversation get() = opening != null && project?.id == opening?.first && session?.id == opening?.second
     fun isOpening(projectId: String, sessionId: String) = opening == (projectId to sessionId)
     private var catalogLoaded = false
     private var releaseSupported = false
@@ -249,6 +271,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         operation?.cancel()
         operation = null
         opening = null
+        loadingEarlierMessages = false
         catalogLoaded = false
         streamSequence = -1L
         releaseSupported = false
@@ -256,6 +279,22 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         modelRefresh?.cancel()
         dirty = false
         busy = false
+    }
+
+    private fun clearDeviceWorkspace() {
+        leave()
+        projects = emptyList()
+        expandedProjects = emptySet()
+        pendingFolders.clear()
+        folderSessions.clear()
+        folderLoading.clear()
+        folderErrors.clear()
+        drafts.clear()
+        pendingAttachments.clear()
+        uncertain.clear()
+        modelCatalog = PhoneModelCatalog()
+        sessionThinking = null
+        options = ChatOptions()
     }
 
     fun stop(forget: Boolean = false) {
@@ -270,19 +309,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         retrying = false
         code = ""
         if (forget) {
-            leave()
+            clearDeviceWorkspace()
             vault.clear()
             device = null
-            projects = emptyList()
-            expandedProjects = emptySet()
-            pendingFolders.clear()
-            folderSessions.clear()
-            folderLoading.clear()
-            folderErrors.clear()
-            drafts.clear()
-            pendingAttachments.clear()
-            uncertain.clear()
-            modelCatalog = PhoneModelCatalog()
             paired = false
             name = ""
         }
@@ -300,7 +329,11 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 val pairing = DesktopLink()
                 try {
                     val saved = pairing.pair(uri) { code = it; status = "等待电脑确认" }
+                    currentCoroutineContext().ensureActive()
                     vault.save(saved)
+                    // A new pairing is a distinct authorization scope even for identical project IDs.
+                    // Preserve the old pairing until the handshake AND credential save succeed.
+                    clearDeviceWorkspace()
                     device = saved
                     paired = true
                     name = saved.getString("pcName")
@@ -327,7 +360,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         status = "已连接 · $name"
                         // The new authenticated link must restore subscriptions and snapshots,
                         // not just the project picker. Never replay a mutation such as session.send.
-                        load { restore(it) }
+                        val restoring = project?.id?.let { p -> session?.id?.let { p to it } }
+                        load(restoring) { restore(it) }
                         pollVisibleFolders(link)
                         syncHome()
                     }, ::onEvent)
@@ -394,16 +428,21 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         }
         project = current
         if (!sid.isNullOrBlank()) {
-            val snapshot = link.command("session.snapshot", p, sid) as JSONObject
+            val snapshot = link.command("session.snapshot", p, sid, historyOptions()) as JSONObject
             if (key != (p to sid) || client !== link) return
             applySnapshot(snapshot)
         }
         unavailableReason = null
+        updatePresence()
         refreshModelCatalog()
     }
 
     fun retryAccess() {
-        if (online && !busy) load { restore(it) }
+        if (!online || busy) return
+        val target = project
+        val item = session
+        if (target != null && item != null) openFromFolder(target, item) {}
+        else load { restore(it) }
     }
 
     // Keep the viewed session alive if the desktop user closes its tab.
@@ -494,16 +533,17 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         if (!online || link == null) return
         operation?.cancel()
         opening = target
+        busy = true
         operation = viewModelScope.launch {
-            busy = true
             try { block(link) }
             catch (e: Exception) {
                 // Transport loss is handled once by the connection loop; don't stack modal errors.
                 if (isActive && online && e !is LinkInterrupted) {
-                    if (target == null && session != null && e is LinkError && e.unavailable)
+                    if (target != null && key == target) {
+                        unavailableReason = (e as? LinkError)?.detail ?: "会话加载失败，请重试"
+                    } else if (target == null && session != null && e is LinkError && e.unavailable) {
                         unavailableReason = e.detail
-                    else error = (e as? LinkError)?.detail ?: if (target != null) "加载失败，请重试" else "操作未确认，请刷新会话后检查结果"
-                    if (target != null) scheduleRefresh()
+                    } else error = (e as? LinkError)?.detail ?: "操作未确认，请刷新会话后检查结果"
                 }
             } finally {
                 if (isActive) { busy = false; opening = null }
@@ -532,6 +572,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         dirty = false
         busy = false
         unavailableReason = null
+        resetHistoryWindow()
         project = null
         session = null
         liveText = ""
@@ -539,49 +580,64 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         lines = emptyList()
     }
 
+    // Navigate locally before waiting for a potentially large desktop snapshot.
     // A newer tap supersedes only a read, never a send or settings change.
     fun openFromFolder(target: PcItem, item: PcItem, opened: () -> Unit) {
-        if (!canNavigate || isOpening(target.id, item.id)) return
+        if (!canNavigate) return
+        if (isOpening(target.id, item.id)) {
+            opened()
+            return
+        }
         if (key == (target.id to item.id) && !unavailable) {
-            cancelOpening()
             opened()
             return
         }
         val latest = projects.find { it.id == target.id } ?: return
+        operation?.cancel()
+        presence?.cancel()
+        updates?.cancel()
+        updates = null
+        modelRefresh?.cancel()
+        dirty = false
+        project = latest
+        resetHistoryWindow()
+        unavailableReason = null
+        expandedProjects = expandedProjects + target.id
+        sessionThinking = null
+        options = ChatOptions(modelCatalog.currentModel ?: "默认模型", providerId = modelCatalog.providerId)
+        liveText = ""
+        streamSequence = -1L
+        lines = emptyList()
+        chatViewGeneration++
+        session = item
         load(target.id to item.id) { link ->
-            val data = link.command(conversationReadCommand(item.id), target.id, item.id.takeIf { it.isNotEmpty() }) as JSONObject
+            val data = link.command(conversationReadCommand(item.id), target.id, item.id.takeIf { it.isNotEmpty() },
+                if (item.id.isNotEmpty()) historyOptions() else null) as JSONObject
             currentCoroutineContext().ensureActive()
-            // Don't put the model directory on the critical path of every navigation.
+            if (client !== link || key != (target.id to item.id)) return@load
             val catalog = modelCatalog
             val cache = data.optJSONObject("cache") ?: data
             val model = cache.optString("model").ifEmpty { catalog.currentModel.orEmpty() }
-            val settings = ChatOptions(model.ifEmpty { "默认模型" },
+            options = ChatOptions(model.ifEmpty { "默认模型" },
                 Permission.entries.find { it.wire() == cache.optString("permissionMode") } ?: Permission.Standard,
                 cache.textOrNull("thinkingLevel"), cache.textOrNull("provider") ?: catalog.providerId)
-            // Do not clear the previous conversation or dismiss the drawer before the selected
-            // chat is ready; a disconnection during loading preserves the existing selection.
-            updates?.cancel()
-            updates = null
-            dirty = false
-            project = latest
+            if (item.id.isNotEmpty()) applySnapshot(data)
+            currentCoroutineContext().ensureActive()
+            if (client !== link || key != (target.id to item.id)) return@load
             unavailableReason = null
-            expandedProjects = expandedProjects + target.id
-            sessionThinking = null
-            options = settings
-            liveText = ""
-            streamSequence = -1L
-            chatViewGeneration++
-            session = item
-            if (item.id.isEmpty()) lines = emptyList() else applySnapshot(data)
-            opening = null
-            opened()
             if (item.id.isEmpty()) releaseSubscription()
             else updatePresence()
             if (!catalogLoaded) refreshModelCatalog()
         }
+        opened()
     }
 
-    private fun applySnapshot(data: JSONObject) {
+    private suspend fun applySnapshot(data: JSONObject) {
+        val current = key
+        val entries = data.optJSONArray("messages")
+        val parsed = entries?.let { withContext(Dispatchers.Default) { parseSnapshotLines(it) } }
+        currentCoroutineContext().ensureActive()
+        if (key != current) return
         val item = session ?: return
         if (data.has("status")) {
             val updated = item.copy(running = data.optString("status") == "running",
@@ -619,10 +675,18 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
-        val entries = data.optJSONArray("messages") ?: return
-        lines = entries.rows().mapNotNull { row ->
+        if (parsed != null) {
+            lines = parsed
+            olderPageError = null
+            hasEarlierMessages = data.optJSONObject("history")?.optBoolean("hasEarlier") == true
+            if (historyLimit > 48) historyAnchor = parsed.firstOrNull()?.stableKey ?: historyAnchor
+        }
+    }
+
+    private fun parseSnapshotLines(entries: JSONArray): List<PcLine> = entries.rows().mapIndexedNotNull { index, row ->
             val role = row.optString("type")
-            if (role != "user" && role != "assistant") return@mapNotNull null
+            if (role != "user" && role != "assistant") return@mapIndexedNotNull null
+            val stableKey = row.textOrNull("uuid") ?: "legacy:$index:$role"
             val message = row.optJSONObject("message")
             val body = message?.opt("content") ?: row.opt("message")
             val text = when (body) {
@@ -630,7 +694,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 is String -> body
                 else -> ""
             }
-            if (role == "assistant") return@mapNotNull if (text.isBlank()) null else PcLine(false, text)
+            if (role == "assistant") return@mapIndexedNotNull if (text.isBlank()) null else PcLine(false, text, stableKey = stableKey)
             val images = (body as? JSONArray)?.rows().orEmpty()
                 .filter { it.optString("type") == "image" && it.opt("data") is String }
                 .map { (it.optString("mimeType").ifBlank { "image/jpeg" }) to it.getString("data") }
@@ -638,9 +702,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             val declared = details?.optJSONArray("attachments")?.rows().orEmpty().map {
                 DeclaredAttachment(it.optString("name"), if (it.optString("kind") == "image") "image" else "doc")
             }
-            userLine(text, images, declared)
+            userLine(text, images, declared)?.copy(stableKey = stableKey)
         }
-    }
     private fun onEvent(sid: String?, payload: JSONObject) {
         if (!foreground || !online || unavailable || sid == null || sid != session?.id) return
         when (payload.optString("channel")) {
@@ -673,20 +736,29 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         if (updates?.isActive == true) return
         updates = viewModelScope.launch {
             while (dirty) {
-                delay(350)
+                if (!loadingEarlierMessages) delay(350)
                 while (busy) operation?.join() ?: return@launch
-                if (!foreground) return@launch
+                if (!foreground) { loadingEarlierMessages = false; return@launch }
                 dirty = false
                 val p = project?.id ?: return@launch
                 val sid = session?.id?.takeIf { it.isNotBlank() } ?: return@launch
                 val link = client ?: return@launch
+                val requestedLimit = historyLimit
                 try {
-                    val data = link.command("session.snapshot", p, sid) as JSONObject
+                    val data = link.command("session.snapshot", p, sid, historyOptions()) as JSONObject
                     if (client === link && key == (p to sid)) applySnapshot(data)
                 } catch (e: LinkError) {
-                    if (isActive && e.unavailable && client === link && key == (p to sid))
-                        unavailableReason = e.detail
-                } catch (_: Exception) { /* next event or reconnect will recover the snapshot */ }
+                    if (isActive && client === link && key == (p to sid)) {
+                        if (e.unavailable) unavailableReason = e.detail
+                        else if (loadingEarlierMessages) olderPageError = "更早消息未加载，点此重试"
+                    }
+                } catch (_: Exception) {
+                    if (isActive && online && client === link && key == (p to sid) && loadingEarlierMessages)
+                        olderPageError = "更早消息未加载，点此重试"
+                }
+                finally {
+                    if (isActive && key == (p to sid) && historyLimit == requestedLimit) loadingEarlierMessages = false
+                }
             }
         }
     }
@@ -728,7 +800,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 // This may have reached the PC before the acknowledgement was lost.
                 // Preserve the draft and require explicit acknowledgement before another send.
-                if (paired && e !is LinkError) uncertain[previous] = true
+                if (paired && client === link && e !is LinkError) uncertain[previous] = true
                 throw e
             } finally { if (sendingKey == previous) sendingKey = null }
         }
@@ -787,7 +859,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                     options = next
                 }
             }
-            if (modelChanged || levelChanged) applySnapshot(link.command("session.snapshot", p, sid) as JSONObject)
+            if (modelChanged || levelChanged) applySnapshot(link.command("session.snapshot", p, sid, historyOptions()) as JSONObject)
         }
     }
     override fun onCleared() { client?.close() }

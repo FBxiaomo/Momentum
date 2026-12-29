@@ -1,0 +1,13 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const page = require('./history-page.cjs')
+test('first window omits 16 turns; expansion retains the old stable key and exposes the earliest', () => {
+  const first=page({view:'android',historyLimit:48})
+  assert.equal(first.messages.length,48); assert.equal(first.messages[0].uuid,'qa-row-17')
+  assert.equal(first.history.hasEarlier,true)
+  const more=page({view:'android',historyLimit:96,historyAnchor:first.messages[0].uuid})
+  assert.equal(more.messages.length,64); assert.equal(more.history.hasEarlier,false)
+  assert.deepEqual(more.messages.slice(16),first.messages)
+  assert.throws(() => page({view:'android',historyLimit:96}),/anchor/)
+  assert.throws(() => page({}),/Expected/)
+})

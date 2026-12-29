@@ -262,7 +262,8 @@ internal class DesktopLink {
         keys.verify(ack, "hello-ack:$device:$cid:$nonce")
         connected()
         while (true) {
-            val envelope = keys.open(cid, ++received, read())
+            val sequence = ++received
+            val envelope = withContext(Dispatchers.Default) { keys.open(cid, sequence, read()) }
             if (envelope.optString("kind") == "event") {
                 changed(envelope.optString("sessionId").takeIf { it.isNotBlank() },
                     envelope.getJSONObject("payload"))

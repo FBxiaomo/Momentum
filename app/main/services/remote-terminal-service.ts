@@ -1,3 +1,4 @@
+import { androidReplyTail } from "./remote-android-reply-tail";
 import { EventEmitter } from "node:events";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -882,7 +883,7 @@ export class RemoteTerminalService extends EventEmitter {
         const handled = await this.commandHandler(connection.deviceId, command);
         // 快照生成与订阅正式生效之间的帧从应用事件环形缓冲补齐；之后的新帧走实时订阅。
         const data = command.payload.command === "session.snapshot" && command.sessionId
-          ? this.catchUpSnapshot(handled, command.sessionId)
+          ? this.catchUpSnapshot(handled, command.sessionId, (command.payload.data as { view?: string } | undefined)?.view === "android")
           : handled;
         cached = {
           expiresAt: Date.now() + 10 * 60_000,
@@ -939,7 +940,7 @@ export class RemoteTerminalService extends EventEmitter {
     connection.socket.send(JSON.stringify({ type: "mobile-encrypted", ...encrypted }));
   }
 
-  private catchUpSnapshot(result: unknown, sessionId: string): unknown {
+  private catchUpSnapshot(result: unknown, sessionId: string, androidView: boolean): unknown {
     if (!result || typeof result !== "object") return result;
     const snapshot = result as Record<string, unknown>;
     const cursor = snapshot.eventSequence;
@@ -950,8 +951,10 @@ export class RemoteTerminalService extends EventEmitter {
       return typeof data === "object" && data !== null && (data as { sessionId?: unknown }).sessionId === sessionId;
     });
     if (missed === null) throw new Error("快照期间事件缓冲已过期，请重新打开会话");
-    return { ...snapshot, bufferedEvents: [...snapshot.bufferedEvents,
-      ...missed.map((event) => ({ ...(event.data as Record<string, unknown>), eventSequence: event.sequence }))] };
+    if (!missed.length) return result;
+    const frames = [...snapshot.bufferedEvents,
+      ...missed.map((event) => ({ ...(event.data as Record<string, unknown>), eventSequence: event.sequence }))];
+    return { ...snapshot, bufferedEvents: androidView ? androidReplyTail(frames) : frames };
   }
 
   private updateSubscriptions(deviceId: string, command: RemoteCommandEnvelope, result: unknown): void {
