@@ -18,6 +18,8 @@ on:
           - 'session'
           - 'tasks'
           - 'assistant'
+          - 'updates'
+          - 'edges'
   push:
     branches: ['qa/momentum-android-*']
     paths: ['android/**', 'mobile-relay/**', 'app/main/services/mobile-relay.ts', 'app/main/services/remote-terminal-service.ts', '.github/workflows/qa-android.yml']
@@ -35,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == 'legacy' && '[30]' || (inputs.api == '36' || inputs.api == 'home' || inputs.api == 'tasks' || inputs.api == 'assistant' || inputs.api == 'session' || inputs.api == 'experience') && '[36]' || '[35,36]') }}
+        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == 'legacy' && '[30]' || (inputs.api == '36' || inputs.api == 'home' || inputs.api == 'tasks' || inputs.api == 'assistant' || inputs.api == 'updates' || inputs.api == 'edges' || inputs.api == 'session' || inputs.api == 'experience') && '[36]' || '[35,36]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -61,6 +63,10 @@ jobs:
       - name: Compile isolated debug app
         working-directory: android
         run: bash gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace -Pkotlin.compiler.execution.strategy=in-process
+      - name: Compile isolated update checks
+        if: inputs.api == 'updates'
+        working-directory: android
+        run: bash gradlew :app:assembleDebugAndroidTest --stacktrace -Pkotlin.compiler.execution.strategy=in-process
       - name: Run native interaction checks
         if: inputs.api != 'camera'
         timeout-minutes: 25
@@ -70,6 +76,8 @@ jobs:
           QA_ASSISTANT_ONLY: ${{ inputs.api == 'assistant' }}
           QA_EXPERIENCE_ONLY: ${{ inputs.api == 'experience' || inputs.api == 'legacy' }}
           QA_HOME_ONLY: ${{ inputs.api == 'home' }}
+          QA_UPDATES_ONLY: ${{ inputs.api == 'updates' }}
+          QA_EDGES_ONLY: ${{ inputs.api == 'edges' }}
         run: |
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
@@ -96,7 +104,7 @@ jobs:
             sleep 3
           done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
-          if [[ "$QA_EXPERIENCE_ONLY" != true ]]; then
+          if [[ "$QA_EXPERIENCE_ONLY" != true && "$QA_UPDATES_ONLY" != true && "$QA_EDGES_ONLY" != true ]]; then
             npm install --prefix "$RUNNER_TEMP" --ignore-scripts --no-audit --no-fund esbuild@0.25.12 ws@8.18.3 zod@4.1.12
             node android/qa/desktop-fixture.cjs &
             peer=$!
@@ -112,7 +120,14 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           adb install android/app/build/outputs/apk/debug/app-debug.apk
-          python3 android/qa/capture.py "$RUNNER_TEMP/screens"
+          if [[ "$QA_UPDATES_ONLY" == true ]]; then
+            mkdir -p "$RUNNER_TEMP/screens"
+            adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w com.momentum.mobile.debug.test/com.momentum.mobile.UpdateChecks | tee "$RUNNER_TEMP/screens/update-checks.txt"
+            grep -F 'UPDATE_OK' "$RUNNER_TEMP/screens/update-checks.txt"
+          else
+            python3 android/qa/capture.py "$RUNNER_TEMP/screens"
+          fi
       - name: Decode disposable pairing QR through emulator camera
         if: matrix.api == 35
         timeout-minutes: 10

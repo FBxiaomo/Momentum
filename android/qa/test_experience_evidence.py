@@ -2,6 +2,18 @@ import unittest
 from experience_evidence import parse_frames, summarize
 
 class FrameEvidenceTest(unittest.TestCase):
+    def test_impossible_gpu_clock_is_not_a_multi_day_frame(self):
+        body = """Uptime: 194000 Realtime: 196000
+---PROFILEDATA---
+Flags,FrameCompleted,IntendedVsync,FrameDeadline,
+0,20548107098128495,191385397661,191402064327,
+0,191635556500,191202064335,191368730995,
+---PROFILEDATA---"""
+        result = summarize(*parse_frames(body))
+        self.assertEqual(result["invalid_rows"], 1)
+        self.assertEqual(result["p95_ms"], 433.492)
+        self.assertEqual(result["missed_deadlines"], 1)
+
     def test_multiple_tables_flags_sentinel_deadline_and_duplicates(self):
         body = """---PROFILEDATA---
 Flags,FrameCompleted,IntendedVsync,FrameDeadline,

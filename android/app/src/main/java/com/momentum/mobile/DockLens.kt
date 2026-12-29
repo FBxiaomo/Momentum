@@ -66,6 +66,9 @@ internal fun Modifier.dockLens(
             runCatching { refraction() }.getOrNull()
         else null
     }
+    LaunchedEffect(glass) {
+        if (BuildConfig.DEBUG) android.util.Log.i("MomentumDock", if (glass == null) "canvas" else "native AGSL")
+    }
     val frameLight = remember(dark, edge) {
         Brush.linearGradient(listOf(Color.White.copy(if (dark) .25f else .92f), edge.copy(.22f),
             edge.copy(.36f), Color.White.copy(if (dark) .15f else .8f)))

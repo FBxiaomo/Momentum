@@ -10,9 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
 import kotlinx.coroutines.*
-import kotlin.coroutines.coroutineContext
 
 internal const val APK_TYPE = "application/vnd.android.package-archive"
 internal enum class UpdateStage { Idle, Checking, Current, Available, Fetching, CheckingFile, Ready, Saving, Failed }
@@ -159,7 +157,7 @@ internal class UpdateCenter(private val app: Application) : AndroidViewModel(app
                 stage = UpdateStage.CheckingFile
                 status = "正在核对包名、版本和签名…"
                 withContext(Dispatchers.IO) { MobileUpdates.checkPackage(app, file, selected) }
-                coroutineContext.ensureActive()
+                currentCoroutineContext().ensureActive()
                 verified = file
                 stage = UpdateStage.Ready
                 status = "文件大小、SHA-256、包名、版本和签名均已验证。"
@@ -179,17 +177,9 @@ internal class UpdateCenter(private val app: Application) : AndroidViewModel(app
             try {
                 withContext(Dispatchers.IO) {
                     if (!file.isFile || file.length() != selected.size) throw IOException("安装包已失效，请重新下载。")
+                    val task = coroutineContext
                     file.inputStream().buffered().use { input ->
-                        val hash = MessageDigest.getInstance("SHA-256")
-                        val buffer = ByteArray(32 * 1024)
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val count = input.read(buffer)
-                            if (count == -1) break
-                            hash.update(buffer,0,count)
-                        }
-                        if (hash.digest().joinToString("") { "%02x".format(it.toInt() and 255) } != selected.sha)
-                            throw IOException("安装包内容已变化，请重新下载。")
+                        UpdatePolicy.copyVerified(input, null, selected) { task.ensureActive() }
                     }
                     MobileUpdates.checkPackage(app, file, selected)
                 }
@@ -209,20 +199,22 @@ internal class UpdateCenter(private val app: Application) : AndroidViewModel(app
 
     fun save(uri: Uri) {
         val file = verified ?: return
+        val selected = asset ?: return
         runStep(UpdateStage.Saving, "正在保存安装包…") {
             withContext(Dispatchers.IO) {
-                if (!file.isFile) throw IOException("缓存已清理，请重新下载安装包。")
-                app.contentResolver.openOutputStream(uri, "w")?.use { output ->
-                    file.inputStream().buffered().use { input ->
-                        val buffer = ByteArray(32 * 1024)
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val n = input.read(buffer)
-                            if (n == -1) break
-                            output.write(buffer, 0, n)
+                try {
+                    if (!file.isFile) throw IOException("缓存已清理，请重新下载安装包。")
+                    val task = coroutineContext
+                    app.contentResolver.openOutputStream(uri, "w")?.buffered()?.use { output ->
+                        file.inputStream().buffered().use { input ->
+                            UpdatePolicy.copyVerified(input, output, selected) { task.ensureActive() }
                         }
-                    }
-                } ?: throw IOException("无法写入所选保存位置。")
+                    } ?: throw IOException("无法写入所选保存位置。")
+                } catch (e: Exception) {
+                    // CreateDocument 返回的是本次专门新建的文件。取消或校验失败时不留下半个 APK。
+                    runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
+                    throw e
+                }
             }
             stage = UpdateStage.Ready
             status = "已保存，可在系统「文件」中打开安装。"

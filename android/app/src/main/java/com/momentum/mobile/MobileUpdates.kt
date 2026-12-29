@@ -120,7 +120,13 @@ internal object MobileUpdates {
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val current = pm.getPackageInfo(context.packageName, flags)
         val incoming = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: throw IOException("文件不是可识别的 Android 安装包。")
-        if (incoming.packageName != current.packageName || incoming.versionName != asset.tag.removePrefix("v"))
+        checkUpgrade(current, incoming, asset)
+    }
+
+    @Suppress("DEPRECATION")
+    internal fun checkUpgrade(current: android.content.pm.PackageInfo, incoming: android.content.pm.PackageInfo, asset: UpdatePolicy.Asset) {
+        if (current.packageName != "com.momentum.mobile" || incoming.packageName != current.packageName ||
+            incoming.versionName != asset.tag.removePrefix("v"))
             throw IOException("安装包名称或版本与官方记录不符。")
         fun signatures(p: android.content.pm.PackageInfo) = (if (Build.VERSION.SDK_INT >= 28)
             p.signingInfo?.apkContentsSigners else p.signatures)?.map { it.toCharsString() }?.toSet().orEmpty()

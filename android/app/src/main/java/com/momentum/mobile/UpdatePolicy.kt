@@ -64,7 +64,7 @@ internal object UpdatePolicy {
                 h == "objects.githubusercontent.com" || (mirror && (h == "gh-proxy.com" || h.endsWith(".gh-proxy.com"))))
     }.getOrDefault(false)
 
-    fun copyVerified(input: InputStream, output: OutputStream, asset: Asset, progress: (Float) -> Unit) {
+    fun copyVerified(input: InputStream, output: OutputStream?, asset: Asset, progress: (Float) -> Unit) {
         val hash = MessageDigest.getInstance("SHA-256")
         var total = 0L; var last = -1
         val buffer = ByteArray(32768)
@@ -73,7 +73,7 @@ internal object UpdatePolicy {
             if (n == -1) break
             total += n
             if (total > asset.size) throw IOException("文件超过官方公布的大小。")
-            hash.update(buffer, 0, n); output.write(buffer, 0, n)
+            hash.update(buffer, 0, n); output?.write(buffer, 0, n)
             val percent = (total * 100 / asset.size).toInt()
             if (percent != last) { last = percent; progress(percent / 100f) }
         }

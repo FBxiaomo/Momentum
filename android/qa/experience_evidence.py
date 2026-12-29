@@ -2,6 +2,7 @@
 import csv
 import json
 import math
+import re
 import subprocess
 import time
 from contextlib import contextmanager
@@ -12,6 +13,10 @@ END = 2**63 - 1
 def parse_frames(raw):
     """Read only PROFILEDATA tables, using column names across Android versions."""
     rows, seen = [], set()
+    # 某些软件模拟器的弹窗把未填充的 GPU 时间戳留成随机大整数。
+    # 用系统报告的本次启动时长识别不可能的未来记录，保留真正耗时的慢帧。
+    clocks = re.search(r"Uptime:\s*(\d+)\s+Realtime:\s*(\d+)", raw)
+    latest = (max(map(int, clocks.groups())) + 2000) * 1_000_000 if clocks else END
     inside, header, dropped, duplicates = False, None, 0, 0
     for line in raw.splitlines():
         line = line.strip()
@@ -30,7 +35,7 @@ def parse_frames(raw):
         try:
             start = int(record["IntendedVsync"])
             end = int(record["FrameCompleted"])
-            if int(record["Flags"]) != 0 or not 0 < start < end < END:
+            if int(record["Flags"]) != 0 or not 0 < start < end < min(END, latest):
                 dropped += 1
                 continue
             if (start, end) in seen:

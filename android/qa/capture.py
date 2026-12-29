@@ -262,6 +262,10 @@ def dock_interaction(mode):
     with record_synthetic(OUT, f"dock-{mode}", adb):
         shell("input", "draganddrop", x, y, end, y, 2350)
     find("我的电脑")
+    renderer = shell("logcat", "-d", "-s", "MomentumDock:I")
+    (OUT / "renderer.txt").write_text(renderer)
+    expected = "native AGSL" if int(shell("getprop", "ro.build.version.sdk")) >= 33 else "canvas"
+    assert expected in renderer, renderer
     capture(f"experience-mine-{mode}")
 
 
@@ -320,6 +324,56 @@ def experience_only():
     (OUT / "experience.txt").write_text("PASS: native home cards, profile updater choices (no network/install), "
         "chat menu; sampled frames and separate motion video. See device metadata; not a physical-device benchmark.\n",
         encoding="utf-8")
+
+
+def edges_only():
+    """只修改一次性模拟器，核对系统栏实际像素与交互控件的物理边界。"""
+    evidence = []
+    for mode, theme in (("threebutton", "no"), ("gestural", "yes")):
+        overlay = "com.android.internal.systemui.navbar." + mode
+        shell("cmd", "overlay", "enable-exclusive", "--category", overlay)
+        time.sleep(1.4)
+        assert "[x] " + overlay in shell("cmd", "overlay", "list")
+        start(720, 320, theme)
+        find("展开工作卡片")
+        raw = adb("exec-out", "screencap")
+        w, h, fmt = struct.unpack("<III", raw[:12])
+        stride = len(raw)-w*h*4
+        assert (w, h) == expected_size and fmt in (1, 2) and stride in (12, 16)
+        def rgb(x, y):
+            i = stride + 4 * (y*w+x)
+            return tuple(raw[i:i+3])
+        # 中央的状态栏空白区、导航条边缘避开时间、图标、手势条与底栏阴影。
+        top = rgb(w//2, 12)
+        underneath = rgb(w//2, 68)
+        bottom = rgb(12, h-8)
+        above = rgb(12, h-195)
+        evidence.append((mode,top,underneath,bottom,above))
+        assert max(abs(x-y) for x,y in zip(top, underneath)) < 15, evidence
+        assert max(abs(x-y) for x,y in zip(bottom, above)) < 15, evidence
+        assert find("浏览项目")[1] >= 42
+        assert find("我的")[3] <= h-(80 if mode == "threebutton" else 38)
+        capture("insets-"+mode)
+        open_chat()
+        tap("android.widget.EditText")
+        find("选择模型")
+        assert find("发送")[3] < h-220
+        assert not has_label("我的")
+        capture("insets-ime-"+mode)
+        shell("input", "keyevent", "BACK")
+        wait_label("选择模型", present=False)
+    shell("settings", "put", "system", "font_scale", "1.35")
+    shell("settings", "put", "global", "animator_duration_scale", "0")
+    start(720, 320, "no")
+    tap("展开工作卡片")
+    find("工作总览")
+    capture("insets-large-font")
+    shell("input", "keyevent", "BACK")
+    find("展开工作卡片")
+    tap("我的")
+    find("我的电脑")
+    capture("insets-mine-large-font")
+    (OUT / "insets.txt").write_text(str(evidence) + "\nPASS: 3-button, gesture navigation, keyboard, large font, disabled animation.\n")
 
 
 def assistant_only():
@@ -538,6 +592,9 @@ try:
         sys.exit(0)
     if os.environ.get("QA_HOME_ONLY") == "true":
         home_only()
+        sys.exit(0)
+    if os.environ.get("QA_EDGES_ONLY") == "true":
+        edges_only()
         sys.exit(0)
     if os.environ.get("QA_ASSISTANT_ONLY") == "true":
         assistant_only()

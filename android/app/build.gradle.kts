@@ -10,6 +10,7 @@ android {
         applicationId = "com.momentum.mobile"
         minSdk = 24
         targetSdk = 35
+        testInstrumentationRunner = "com.momentum.mobile.UpdateChecks"
         versionCode = providers.gradleProperty("mobileVersionCode").orNull?.toInt() ?: 1
         versionName = groovy.json.JsonSlurper().parse(rootProject.file("../package.json"))
             .let { (it as Map<*, *>)["version"] as String }
