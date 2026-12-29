@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ConversationBufferTest {
+    @Test fun formatsOnlyClosedResponsesAndPreservesCodeAndLiteralText() {
+        val rows = replyParts("## 步骤\n- 运行\n\n```kotlin\nval tip = \"**不要替换**\"\n```\n原文")
+        assertTrue(rows.first().heading)
+        assertEquals("•  运行", rows[1].content)
+        assertEquals("kotlin", rows[2].language)
+        assertEquals("val tip = \"**不要替换**\"", rows[2].content)
+        assertEquals("原文", rows.last().content)
+    }
     private val stream = ReplyKey("a","s","chat","run","1")
     @Test fun replyPatchesPreserveHiddenBlockIndexesAndNeverCombineTwoProjects() {
         val cache = ReplyBuffer()

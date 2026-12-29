@@ -1,6 +1,7 @@
 package com.momentum.mobile
 
 import androidx.activity.compose.BackHandler
+import android.text.format.DateUtils
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -105,9 +106,10 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
         motion.animation?.cancel()
         motion.animation = scope.launch { motion.settle(expand) }
     }
-    var greeting by remember { mutableStateOf(localGreeting()) }
+    var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val greeting = remember(clock) { localGreeting() }
     LaunchedEffect(Unit) {
-        while (true) { delay(60_000); greeting = localGreeting() }
+        while (true) { delay(60_000); clock = System.currentTimeMillis() }
     }
     BackHandler(enabled = expanded && allowBack) { move(false) }
     val status = when {
@@ -161,7 +163,13 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
             }) {
             cards.forEachIndexed { index, card ->
                 key(card.kind) {
-                    WorkCard(motion, card, index, settled, card.target == null || pc.canNavigate, { move(true) }) {
+                    val whenUpdated = card.target?.session?.updatedAt ?: 0L
+                    val detail = remember(card, clock) {
+                        if (whenUpdated in 1_000_000_000_000L..clock) card.detail + " · " +
+                            DateUtils.getRelativeTimeSpanString(whenUpdated, clock, DateUtils.MINUTE_IN_MILLIS)
+                        else card.detail
+                    }
+                    WorkCard(motion, card.copy(detail = detail), index, settled, card.target == null || pc.canNavigate, { move(true) }) {
                         when {
                             card.target != null -> open(card.target.project, card.target.session)
                             card.kind == WorkKind.Computer -> devices()

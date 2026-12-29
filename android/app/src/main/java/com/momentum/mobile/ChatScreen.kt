@@ -67,7 +67,10 @@ fun Composer(
     val progress by animateFloatAsState(if (showControls) 1f else 0f,
         MomMotion.spatial(), label = "输入框展开")
     val inset = (48 - 36 * progress.coerceIn(0f, 1f)).dp
-    Surface(Modifier.fillMaxWidth(), shape = MomShape.panel, color = momentumFrostColor(), shadowElevation = 2.dp) {
+    val edge by androidx.compose.animation.animateColorAsState(
+        if (showControls) colors.primary.copy(.40f) else colors.outlineVariant.copy(.56f), label = "输入焦点")
+    Surface(Modifier.fillMaxWidth(), shape = MomShape.panel, color = momentumFrostColor(), shadowElevation = 2.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, edge)) {
         Box(Modifier.padding(4.dp)) {
             Column {
                 if (attachments.isNotEmpty()) PendingAttachments(attachments) { onRemoveAttachment?.invoke(it) }
@@ -191,7 +194,8 @@ private fun Base64Image(data: String, modifier: Modifier, description: String) {
 internal fun SentMessage(text: String, attachments: List<PcAttachment> = emptyList()) {
     Row(Modifier.fillMaxWidth().padding(start = 32.dp), horizontalArrangement = Arrangement.End) {
         Surface(shape = RoundedCornerShape(20.dp, 20.dp, 5.dp, 20.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant) {
+            color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surfaceVariant,
+                MaterialTheme.colorScheme.primaryContainer, .56f)) {
             Column(Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val images = attachments.filter { it.kind == "image" && !it.data.isNullOrEmpty() }
@@ -414,7 +418,7 @@ fun ChatScreen(
                         contentType = { i -> if (history[i].user) "sent" else "reply" }) { index ->
                         val line = history[index]
                         if (line.user) SentMessage(line.text, line.attachments)
-                        else SelectionContainer { Text(line.text, lineHeight = 25.sp) }
+                        else AssistantReply(line.text)
                     }
                     if (hasLiveReply) item("live-reply") {
                         SelectionContainer { Text(pc.liveText, lineHeight = 25.sp) }

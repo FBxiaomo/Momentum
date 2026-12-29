@@ -227,6 +227,10 @@ def open_chat():
     find("项目与会话")
     tap("Momentum")
     header = find("返回")
+    # 小屏或三键导航时会话默认定位到最新消息，先滚回开头再核对标题与正文边界。
+    if not has_label("帮我梳理一下手机聊天页的改进方案。"):
+        w, h = expected_size
+        shell("input", "swipe", w//2, h//3, w//2, 3*h//4, 400)
     message = find("帮我梳理一下手机聊天页的改进方案。")
     editor = find("android.widget.EditText")
     assert header[3] <= message[1] < message[3] <= editor[1]
@@ -353,6 +357,10 @@ def edges_only():
         assert max(abs(x-y) for x,y in zip(bottom, above)) < 15, evidence
         assert find("浏览项目")[1] >= 42
         assert find("我的")[3] <= h-(80 if mode == "threebutton" else 38)
+        contrast = [abs(x-y) for a in range(w//2-15, w//2+15) for b in range(h-85, h-5)
+                    for x,y in zip(rgb(a,b), bottom)]
+        evidence.append((mode, "system indicator contrast", max(contrast)))
+        (OUT / "insets.txt").write_text(str(evidence))
         capture("insets-"+mode)
         open_chat()
         tap("android.widget.EditText")
@@ -373,6 +381,7 @@ def edges_only():
     tap("我的")
     find("我的电脑")
     capture("insets-mine-large-font")
+    assert all(v[2] >= 65 for v in evidence if v[1] == "system indicator contrast"), evidence
     (OUT / "insets.txt").write_text(str(evidence) + "\nPASS: 3-button, gesture navigation, keyboard, large font, disabled animation.\n")
 
 
@@ -526,6 +535,16 @@ def home_only():
     find("正在进行 · 1")
     capture("home-04-paired-expanded")
     render_metrics(OUT)
+    # 只录隔离测试项目的工作卡片，不录配对码、个人项目或真实消息。
+    shell("input", "keyevent", "BACK")
+    find("展开工作卡片")
+    with record_synthetic(OUT, "work-cards", adb):
+        shell("input", "swipe", 520, start_y, 520, start_y - 470, 770)
+        time.sleep(.45)
+        shell("input", "swipe", 530, 500, 530, 1380, 680)
+        time.sleep(.32)
+        shell("input", "swipe", 520, start_y, 520, start_y - 470, 570)
+    find("工作总览")
     assert (tmp / "qa-project-open-count").read_text() == "0", "Home opened a desktop window in background"
     # Show lower cards without opening any project and confirm genuine idle activity label.
     for _ in range(4):
@@ -787,6 +806,14 @@ try:
     find("桌面联调项目")
     assert not has_label("跨端连接检查"), "Initially collapsed folder leaked its children"
     capture("13-paired-folders-collapsed")
+    tap("搜索项目")
+    tap("android.widget.EditText")
+    shell("input", "text", "42")
+    wait_label("历史会话42")
+    assert not has_label("历史会话41")
+    capture("13-search-session")
+    tap("结束搜索")
+    wait_label("历史会话42", present=False)
     tap("桌面联调项目")
     find("项目与会话")  # same sidebar, no second-level screen
     find("关闭项目侧栏")

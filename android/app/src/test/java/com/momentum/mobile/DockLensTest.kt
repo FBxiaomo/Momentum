@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DockLensTest {
+    @Test fun drawerKeepsShortMovesAndRespectsIntentionalFlicks() {
+        assertFalse(drawerDestination(false,.10f,.3f))
+        assertTrue(drawerDestination(false,.42f,.1f))
+        assertTrue(drawerDestination(false,.14f,1.5f))
+        assertTrue(drawerDestination(true,.88f,-.2f))
+        assertFalse(drawerDestination(true,.89f,-1.6f))
+    }
     @Test fun lensTracksTheTouchAndClampsBothEdges() {
         assertEquals(0f,dockPosition(60f,320f,10f),.001f)
         assertEquals(1f,dockPosition(160f,320f,10f),.001f)

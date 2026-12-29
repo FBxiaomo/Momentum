@@ -266,6 +266,36 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         syncHome()
     }
 
+    var searchLoading by mutableStateOf(false)
+        private set
+    var searchPartial by mutableStateOf(false)
+        private set
+
+    // 输入后优先搜索已同步的标题。仅补齐缺失项目，不请求正文、归档或打开电脑窗口。
+    suspend fun fetchSearchTitles() {
+        val desktop = client ?: return
+        searchLoading = true
+        searchPartial = false
+        try {
+            delay(180)
+            for (p in projects) {
+                currentCoroutineContext().ensureActive()
+                if (!foreground || !online || client !== desktop || !drawerVisible) return
+                if (folderSessions[p.id] != null && folderErrors[p.id] != true || folderLoading[p.id] == true) continue
+                operation?.join()
+                try {
+                    val rows = readSessions(desktop, p.id)
+                    currentCoroutineContext().ensureActive()
+                    if (client === desktop && projects.any { it.id == p.id } && drawerVisible) {
+                        updateFolder(p.id, rows)
+                        folderErrors.remove(p.id)
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { searchPartial = true }
+            }
+        } finally { searchLoading = false }
+    }
+
     fun folderItems(id: String): List<PcItem>? = folderSessions[id]
     fun isFolderLoading(id: String): Boolean = folderLoading[id] == true
     fun folderFailed(id: String): Boolean = folderErrors[id] == true
@@ -506,7 +536,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun readSessions(link: DesktopLink, p: String): List<PcItem> =
-        (link.command("session.list", p, data = obj("summaryOnly" to true)) as JSONArray).activeSessions()
+        (link.command("session.list", p, data = obj("summaryOnly" to true)) as JSONArray).let { rows ->
+            withContext(Dispatchers.Default) { rows.activeSessions() }
+        }
 
     private suspend fun refreshProjects(link: DesktopLink) {
         val latest = (link.command("project.list") as JSONArray).rows().map {

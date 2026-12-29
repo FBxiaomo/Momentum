@@ -4,6 +4,8 @@ import android.os.Bundle
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.core.view.WindowCompat
+import android.content.res.Configuration
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -70,6 +72,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        // 从扫码窗口、权限弹层或输入法返回后再次同步系统图标，浅色三键导航保持可读。
+        val light = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        bars.isAppearanceLightStatusBars = light
+        if (Build.VERSION.SDK_INT >= 26) bars.isAppearanceLightNavigationBars = light
     }
 
     override fun onStart() {
@@ -151,6 +163,7 @@ class WorkspaceState : ViewModel() {
 private fun Workspace(workspace: WorkspaceState, noticeRoute: WorkRef?, handled: () -> Unit, desktop: DesktopState,
                       updates: UpdateCenter) {
     var tab by rememberSaveable { mutableStateOf(Tab.Projects) }
+    val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var choosing by rememberSaveable { mutableStateOf(false) }
     var conversation by rememberSaveable { mutableStateOf<String?>(null) }
     val active = conversation
@@ -240,11 +253,17 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: WorkRef?, handled:
                 }
                 return@Column
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (tab) {
-                    Tab.Projects -> Home(desktop, !choosing && !devices, openDrawer, { devices = true }, openRemote)
-                    Tab.Mlin -> AssistantPage(desktop, { devices = true }, openDrawer)
-                    Tab.Profile -> Profile(desktop, updates, { devices = true }) { tab = Tab.Mlin }
+            pages.SaveableStateProvider(tab.name) {
+                val entry = remember { Animatable(0f) }
+                LaunchedEffect(Unit) { entry.animateTo(1f, MomMotion.track()) }
+                Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer {
+                    translationY = (1f - entry.value) * 10.dp.toPx()
+                }) {
+                    when (tab) {
+                        Tab.Projects -> Home(desktop, !choosing && !devices, openDrawer, { devices = true }, openRemote)
+                        Tab.Mlin -> AssistantPage(desktop, { devices = true }, openDrawer)
+                        Tab.Profile -> Profile(desktop, updates, { devices = true }) { tab = Tab.Mlin }
+                    }
                 }
             }
             if (!WindowInsets.isImeVisible) Navigation(tab) { desktop.cancelOpening(); tab = it }

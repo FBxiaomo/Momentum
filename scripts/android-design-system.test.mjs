@@ -33,7 +33,8 @@ test('common surfaces use shared motion rather than private tuning',()=>{
 })
 test('gesture tracking is unsmoothed during drag, click targets remain available',()=>{
  const drawer=src('ProjectDrawer'),shell=src('MainActivity')
- assert.match(drawer,/val progress = \(drag \?: slide\)/)
+ assert.match(drawer,/fun progress\(\) = \(drag \?: slide\.value\)/)
+ assert.match(drawer,/graphicsLayer \{ translationX =/)
  assert.match(shell,/position = \{ finger \?: settled.value \}/)
  assert.match(shell,/awaitLongPressOrCancellation/)
  assert.match(shell,/changedToUpIgnoreConsumed/)

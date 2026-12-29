@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -81,7 +82,13 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 items(state.messages, key = { it.turn + it.user }) {
                     if (it.user) SentMessage(it.text)
-                    else SelectionContainer { Text(it.text, lineHeight = 25.sp) }
+                    else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(20.dp), colors.primary)
+                            Text("Mlin", style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                        }
+                        AssistantReply(it.text)
+                    }
                 }
                 if (state.working) item("typing") { RunningDots("Mlin 正在回复") }
             }
