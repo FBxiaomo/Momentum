@@ -101,6 +101,10 @@ async function main() {
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {messages:projectId === 'pc-project' ? messages :
           [{type:'assistant',message:{content:'辅助项目的会话内容'}}],
+          pendingAsks:sessionId === 'pc-task' && flag('qa-task-waiting') ? [{
+            requestId:'bf403313-f63a-4160-a164-e82da041a10e',sessionId,allowCustom:true,
+            questions:[{id:'q',question:'选择下一步',options:[{value:'continue',label:'继续任务'}]}]
+          }] : [],
           status:sessionId === 'pc-task' ? (flag('qa-task-complete') ? 'idle' : 'running') :
             projectId === 'pc-project' && sending && !flag('qa-send-complete') ? 'running' : 'idle',
           cache:{permissionMode:'readonly',model:chosenModel,provider:'qa-provider',thinkingLevel:chosenLevel},

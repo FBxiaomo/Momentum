@@ -14,6 +14,9 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.unit.*
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDark
+import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLight
 
 // One continuously-curved corner per quadrant. The cubic starts and ends at zero curvature
 // where it meets the straight edge. No path measurement, bitmap blur, or frame allocations
@@ -76,7 +79,21 @@ private val night = darkColorScheme(
 )
 
 @Composable internal fun MomentumTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) night else day, content = content)
+    val dark = isSystemInDarkTheme()
+    val colors = if (dark) night else day
+    val native = remember(dark) {
+        (if (dark) miuixDark() else miuixLight()).copy(
+            primary = colors.primary, onPrimary = colors.onPrimary,
+            primaryContainer = colors.primaryContainer, onPrimaryContainer = colors.onPrimaryContainer,
+            secondary = colors.outlineVariant, onSecondary = Color.White,
+            surface = colors.background, onSurface = colors.onSurface,
+            surfaceContainer = colors.surface, onSurfaceContainer = colors.onSurface,
+            onSurfaceSecondary = colors.onSurfaceVariant)
+    }
+    // Miuix 提供列表边缘的弹性滚动，Material 组件沿用 Momentum 主题。
+    MiuixTheme(colors = native) {
+        MaterialTheme(colorScheme = colors, content = content)
+    }
 }
 
 // Deliberately translucent tone and edge light rather than pretending blur() can sample

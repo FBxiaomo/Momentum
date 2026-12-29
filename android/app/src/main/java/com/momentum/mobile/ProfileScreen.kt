@@ -1,197 +1,269 @@
 package com.momentum.mobile
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
+import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.*
-import java.io.File
-import java.io.IOException
-import kotlin.coroutines.coroutineContext
+import top.yukonga.miuix.kmp.basic.Switch as NativeSwitch
+import top.yukonga.miuix.kmp.basic.Card as NativeCard
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 @Composable
-internal fun Profile(desktop: DesktopState, devices: () -> Unit, onMlin: () -> Unit) {
+internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -> Unit, onMlin: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     var about by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("我的", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-        ProfileLabel("设备")
-        Surface(shape = MomShape.panel) {
-            ListItem(modifier = Modifier.clickable(onClick = devices), headlineContent = { Text("我的电脑") },
-                supportingContent = { Text(desktop.status) },
-                leadingContent = { MomentumIcon(MomentumGlyph.Desktop, null) },
-                trailingContent = { MomentumIcon(MomentumGlyph.Chevron, null) })
-        }
-        ProfileLabel("工具")
-        Surface(shape = MomShape.panel) {
-            Column {
-                ListItem(modifier = Modifier.clickable(onClick = onMlin), headlineContent = { Text("Mlin") },
-                    leadingContent = { Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(25.dp)) },
-                    trailingContent = { MomentumIcon(MomentumGlyph.Chevron, null) })
-                TaskNotificationSetting(desktop)
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = 540.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("我的", modifier = Modifier.padding(top = 4.dp, start = 4.dp),
+                fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+            NativeCard(onClick = devices, cornerRadius = 25.dp, modifier = Modifier.fillMaxWidth(),
+                pressFeedbackType = PressFeedbackType.Sink, showIndication = true) {
+                Row(Modifier.background(Brush.linearGradient(listOf(
+                    lerp(colors.surface, colors.primaryContainer, .78f), colors.surface,
+                    lerp(colors.surface, colors.secondaryContainer, .4f)))).padding(20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("我的电脑", color = colors.primary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(when {
+                            desktop.paired -> desktop.name.ifBlank { "已配对的电脑" }
+                            desktop.pairingInProgress -> "等待配对"
+                            else -> "连接你的电脑"
+                        }, fontSize = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            letterSpacing = (-.4f).sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            if (desktop.connecting) RunningDots() else
+                                Box(Modifier.size(7.dp).background(if (desktop.online) Color(0xFF269871) else colors.outline, MomShape.capsule))
+                            Text(when {
+                                desktop.online -> "已连接 · " + desktop.projects.size + " 个项目"
+                                desktop.connecting -> "连接中"
+                                desktop.paired -> "已断开 · 点此重连"
+                                else -> "扫码配对"
+                            }, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    WorkArtwork(WorkKind.Computer, 76.dp)
+                }
             }
-        }
-        ProfileLabel("应用")
-        Surface(shape = MomShape.panel) {
-            ListItem(modifier = Modifier.clickable { about = true }, headlineContent = { Text("关于与更新") },
-                supportingContent = { Text("Momentum · ${BuildConfig.VERSION_NAME}") },
-                leadingContent = { Icon(painterResource(R.drawable.launcher_brand), null, Modifier.size(26.dp)) },
-                trailingContent = { MomentumIcon(MomentumGlyph.Chevron, null) })
+            ProfileLabel("工作")
+            Surface(shape = MomShape.panel, color = colors.surface) {
+                Column {
+                    ProfileLink("Mlin", "我的助手", onMlin) {
+                        Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(24.dp), tint = colors.primary)
+                    }
+                    DividerInset()
+                    TaskNotificationSetting(desktop)
+                }
+            }
+            ProfileLabel("应用")
+            Surface(shape = MomShape.panel, color = colors.surface) {
+                ProfileLink("关于与更新", when {
+                    updates.stage == UpdateStage.Fetching -> "正在下载 · " + (updates.progress * 100).toInt() + "%"
+                    updates.ready -> "已准备好安装 " + updates.asset?.tag.orEmpty()
+                    updates.asset != null -> "发现新版本 " + updates.asset?.tag.orEmpty()
+                    else -> "Momentum " + BuildConfig.VERSION_NAME
+                }, { about = true }) {
+                    WorkArtwork(WorkKind.Update, 32.dp)
+                }
+            }
+            Text("通知只显示任务状态，项目名和对话内容保留在应用内。",
+                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 8.dp))
         }
     }
-    if (about) UpdateDialog { about = false }
+    if (about) UpdateSheet(updates) { about = false }
 }
 
 @Composable
-private fun ProfileLabel(label: String) = Text(label, modifier = Modifier.padding(start = 8.dp, top = 6.dp),
-    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun DividerInset() = HorizontalDivider(Modifier.padding(start = 56.dp, end = 12.dp),
+    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
 
 @Composable
-private fun UpdateDialog(close: () -> Unit) {
+private fun ProfileLink(label: String, value: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    ListItem(modifier = Modifier.momPress(interaction).clickable(interaction, LocalIndication.current, onClick = onClick),
+        headlineContent = { Text(label, fontWeight = FontWeight.Medium) },
+        supportingContent = { Text(value, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        leadingContent = { Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) { icon() } },
+        trailingContent = { MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(18.dp)) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+}
+
+@Composable
+private fun ProfileLabel(text: String) = Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UpdateSheet(center: UpdateCenter, close: () -> Unit) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("mobile_update_preferences", 0) }
-    var channel by remember { mutableStateOf(prefs.getBoolean("includeRc", BuildConfig.VERSION_NAME.contains("-rc."))) }
-    var mirror by remember { mutableStateOf(prefs.getBoolean("mirror", false)) }
-    var choose by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    var job by remember { mutableStateOf<Job?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var asset by remember { mutableStateOf<UpdatePolicy.Asset?>(null) }
-    var progress by remember { mutableFloatStateOf(-1f) }
-    var verified by remember { mutableStateOf<File?>(null) }
-    var status by remember { mutableStateOf("仅在你点击检查时访问 GitHub 官方发布记录。") }
-    var serial by remember { mutableIntStateOf(0) }
-    DisposableEffect(Unit) { onDispose { job?.cancel(); verified?.delete() } }
-
-    fun clear() {
-        serial++; job?.cancel(); job = null; busy = false; progress = -1f
-        verified?.delete(); verified = null; asset = null
+    val colors = MaterialTheme.colorScheme
+    var choose by rememberSaveable { mutableStateOf("") }
+    val asset = center.asset
+    val stage = center.stage
+    val busy = center.busy
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(APK_TYPE)) { uri ->
+        if (uri != null) center.save(uri)
     }
-    fun start(block: suspend (Int) -> Unit) {
-        if (busy) return
-        val id = ++serial
-        busy = true
-        job = scope.launch {
-            try { block(id) }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (id == serial) status = (e as? IOException)?.localizedMessage
-                ?.takeIf { s -> s.any { c -> c.code in 0x3400..0x9fff } } ?: "未能完成，请检查网络和可用空间后重试。" }
-            finally { if (id == serial) { busy = false; progress = -1f } }
+    val install = {
+        center.install { intent ->
+            try { context.startActivity(intent) }
+            catch (_: ActivityNotFoundException) { center.report("无法打开系统安装器，请先保存安装包。") }
+            catch (_: SecurityException) { center.report("系统未允许安装，请检查安装权限或保存安装包。") }
         }
     }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")) { uri ->
-        val file = verified
-        if (uri != null && file != null) start {
-            status = "正在保存已校验的安装包…"
-            withContext(Dispatchers.IO) {
-                try {
-                    context.contentResolver.openOutputStream(uri, "w")?.use { out ->
-                        file.inputStream().use { src ->
-                            val buffer = ByteArray(32768)
-                            while (true) { coroutineContext.ensureActive(); val n = src.read(buffer); if (n < 0) break; out.write(buffer, 0, n) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (center.installAllowed()) install()
+        else center.report("未获得安装权限。你仍可将安装包保存到系统文件。")
+    }
+    fun requestInstall() {
+        if (center.installAllowed()) install()
+        else if (android.os.Build.VERSION.SDK_INT >= 26) {
+            try { permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.fromParts("package", context.packageName, null))) }
+            catch (_: ActivityNotFoundException) { center.report("请在系统设置中允许安装，或直接保存安装包。") }
+        }
+    }
+    fun releases() {
+        val link = UpdatePolicy.repo + "/releases" + (asset?.let { "/tag/" + it.tag } ?: "")
+        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+        catch (_: ActivityNotFoundException) { center.report("未找到浏览器。请访问 github.com/FBxiaomo/Momentum") }
+    }
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(true),
+        containerColor = colors.background, contentColor = colors.onBackground) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("关于与更新", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
+                IconButton(onClick = close) { MomentumIcon(MomentumGlyph.Close, "关闭", Modifier.size(20.dp)) }
+            }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Surface(shape = MomShape.panel) {
+                    Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(colors.primaryContainer.copy(.6f),
+                        colors.surface,colors.secondaryContainer.copy(.34f)))).padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            WorkArtwork(WorkKind.Update, 56.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(if (asset != null) "Momentum " + asset.tag.removePrefix("v") else "Momentum",
+                                    fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold)
+                                Text("当前版本 " + BuildConfig.VERSION_NAME, color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
                         }
-                    } ?: throw IOException("无法打开所选保存位置。")
-                } catch (e: Exception) {
-                    runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
-                    throw e
+                        Text(center.status, color = if (stage == UpdateStage.Failed) colors.error else colors.onSurface,
+                            style = MaterialTheme.typography.bodyMedium)
+                        if (stage == UpdateStage.Fetching) {
+                            LinearProgressIndicator(progress = { center.progress }, modifier = Modifier.fillMaxWidth())
+                            val total = (asset?.size ?: 0L) / 1_000_000.0
+                            Text("%.1f / %.1f MB     %d%%".format(center.progress * total, total, (center.progress*100).toInt()),
+                                color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                        } else if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (asset != null) {
+                            Text(listOf(asset.published, "%.1f MB".format(asset.size/1_000_000.0)).filter { it.isNotBlank() }.joinToString(" · "),
+                                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                            asset.changes.forEach { Text("•  " + it, style = MaterialTheme.typography.bodyMedium) }
+                        } else if (center.checkedAt > 0L && !busy) {
+                            Text("上次检查  " + DateUtils.formatDateTime(context, center.checkedAt,
+                                DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_SHOW_DATE) +
+                                if (center.viaIndex) " · 官网索引" else "",
+                                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
-            }
-            file.delete(); verified = null; asset = null
-            status = "已保存。请在系统「文件」中打开安装包，由你确认是否安装。"
-        }
-    }
-    fun check() {
-        clear(); status = "正在检查 Android 版本…"
-        start {
-            val next = MobileUpdates.find(channel)
-            val current = UpdatePolicy.parse(BuildConfig.VERSION_NAME)
-            val version = next?.let { UpdatePolicy.parse(it.tag) }
-            when {
-                next == null || current == null || version == null -> status = "近期发布中未找到可校验的 Android 安装包，可查看官方发布页。"
-                version <= current -> status = "未发现更新的 Android 安装包（最近可用：${next.tag}）。"
-                else -> {
-                    asset = next
-                    status = "发现 ${next.tag} · %.1f MB".format(next.size / 1_000_000.0) +
-                        if (BuildConfig.DEBUG) "。调试版无法验证正式签名，请到官方发布页查看。" else ""
+                Surface(shape = MomShape.panel) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
+                        RowSetting("版本渠道", if (center.includeRc) "正式版和候选版" else "正式版", !busy) { choose = "版本渠道" }
+                        HorizontalDivider(color = colors.outlineVariant.copy(.42f))
+                        RowSetting("下载来源", if (center.mirror) "GH-Proxy 镜像" else "GitHub 官方", !busy) { choose = "下载来源" }
+                        HorizontalDivider(color = colors.outlineVariant.copy(.42f))
+                        Row(Modifier.fillMaxWidth().toggleable(center.auto, role = Role.Switch, onValueChange = center::setAutomatic)
+                            .heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("启动时检查更新", Modifier.weight(1f))
+                            NativeSwitch(checked = center.auto, onCheckedChange = null)
+                        }
+                    }
                 }
+                Text("版本信息来自 GitHub 或 Momentum 官网。只在你确认后下载安装包。",
+                    Modifier.padding(horizontal = 6.dp), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+            Button(onClick = {
+                when {
+                    busy -> center.cancel()
+                    center.ready -> requestInstall()
+                    asset == null -> center.check()
+                    BuildConfig.DEBUG -> releases()
+                    else -> center.download()
+                }
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Text(when {
+                    busy -> "取消操作"
+                    center.ready -> "立即安装"
+                    asset == null -> "检查更新"
+                    BuildConfig.DEBUG -> "查看官方安装包"
+                    else -> "下载并校验"
+                })
+            }
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                TextButton(onClick = ::releases) { Text("官方发布页") }
+                if (asset != null && !busy) TextButton(onClick = center::check) { Text("重新检查") }
+                if (center.ready && asset != null && !busy) TextButton(onClick = {
+                    try { save.launch(asset.name) }
+                    catch (_: ActivityNotFoundException) { center.report("未找到系统文件选择器。") }
+                }) { Text("保存安装包") }
             }
         }
     }
-    fun download(next: UpdatePolicy.Asset) = start { id ->
-        progress = 0f; status = "正在下载安装包…"
-        val file = withContext(Dispatchers.IO) {
-            val dir = File(context.cacheDir, "verified-updates")
-            if (!dir.isDirectory && !dir.mkdirs()) throw IOException("无法创建临时目录。")
-            dir.listFiles()?.filter { it.name.startsWith("mobile-") && it.lastModified() < System.currentTimeMillis()-86400000L }?.forEach { it.delete() }
-            if (dir.usableSpace < next.size + 2 * 1024 * 1024) throw IOException("可用空间不足，请清理后再试。")
-            File.createTempFile("mobile-", ".apk", dir)
-        }
-        try {
-            MobileUpdates.fetch(next, mirror, file) { value -> scope.launch { if (serial == id && busy) progress = value } }
-            status = "正在核对包名、版本和签名…"
-            withContext(Dispatchers.IO) { MobileUpdates.checkPackage(context, file, next) }
-            verified = file; status = "SHA-256 和签名一致。保存后可从系统「文件」中安装。"
-        } finally { if (verified != file) file.delete() }
-    }
-
-    if (choose.isEmpty()) AlertDialog(onDismissRequest = { if (!busy) close() }, title = { Text("关于与更新") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Momentum ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium)
-            Text("Android 伴侣端", style = MaterialTheme.typography.bodySmall)
-            Spacer(Modifier.height(8.dp))
-            RowSetting("版本渠道", if (channel) "正式版和候选版" else "正式版", !busy) { choose = "版本渠道" }
-            RowSetting("下载来源", if (mirror) "GH-Proxy 镜像" else "GitHub 官方", !busy) { choose = "下载来源" }
-            Spacer(Modifier.height(6.dp)); Text(status, style = MaterialTheme.typography.bodyMedium)
-            if (progress >= 0f) LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-            TextButton(enabled = !busy, onClick = {
-                try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdatePolicy.repo + "/releases"))) }
-                catch (_: android.content.ActivityNotFoundException) { status = "未找到浏览器。官方仓库：github.com/FBxiaomo/Momentum" }
-            }) { Text("官方发布页") }
-        } },
-        confirmButton = {
-            if (busy) TextButton(onClick = { clear(); status = "已取消。" }) { Text("取消操作") }
-            else if (verified != null && asset != null) TextButton(onClick = { save.launch(asset!!.name) }) { Text("保存安装包") }
-            else if (asset != null && !BuildConfig.DEBUG) TextButton(onClick = { asset?.let { download(it) } }) { Text("下载并校验") }
-            else TextButton(onClick = ::check) { Text("检查更新") }
-        }, dismissButton = { TextButton(enabled = !busy, onClick = close) { Text("关闭") } })
     if (choose.isNotEmpty()) {
-        val isChannel = choose == "版本渠道"
-        val options = if (isChannel) listOf("正式版", "正式版和候选版") else listOf("GitHub 官方", "GH-Proxy 镜像")
+        val channel = choose == "版本渠道"
+        val options = if (channel) listOf("正式版", "正式版和候选版") else listOf("GitHub 官方", "GH-Proxy 镜像")
         AlertDialog(onDismissRequest = { choose = "" }, title = { Text(choose) }, text = {
             Column {
-                options.forEachIndexed { index, option ->
-                    val value = index == 1
-                    RowSetting(option, if ((if (isChannel) channel else mirror) == value) "已选" else "", true) {
-                        if (isChannel) { channel = value; prefs.edit().putBoolean("includeRc", value).apply()
-                            clear(); status = "渠道已选择，请检查更新。" }
-                        else { mirror = value; prefs.edit().putBoolean("mirror", value).apply() }
+                options.forEachIndexed { i, name ->
+                    val checked = (if (channel) center.includeRc else center.mirror) == (i == 1)
+                    RowSetting(name, if (checked) "已选" else "", !busy, arrow = false) {
+                        if (channel) center.chooseChannel(i == 1) else center.chooseMirror(i == 1)
                         choose = ""
                     }
                 }
-                if (!isChannel) Text("镜像仅传输安装包。版本和校验值始终来自 GitHub 官方。", style = MaterialTheme.typography.bodySmall)
+                Text(if (channel) "切换渠道不会安装比当前版本更旧的 APK。" else "镜像只传输文件，校验信息来自官方。",
+                    Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall)
             }
         }, confirmButton = { TextButton(onClick = { choose = "" }) { Text("返回") } })
     }
 }
 
 @Composable
-private fun RowSetting(text: String, value: String, enabled: Boolean, click: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = click).heightIn(min = 48.dp).padding(vertical = 8.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(text, Modifier.weight(1f)); Text(value, style = MaterialTheme.typography.bodySmall,
+private fun RowSetting(label: String, value: String, enabled: Boolean, arrow: Boolean = true, click: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = click).heightIn(min = 54.dp)
+        .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, Modifier.weight(1f))
+        if (value.isNotEmpty()) Text(value, style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (arrow) MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(15.dp), MaterialTheme.colorScheme.outline)
     }
 }

@@ -11,6 +11,7 @@ import java.security.MessageDigest
 internal object UpdatePolicy {
     const val repo = "https://github.com/FBxiaomo/Momentum"
     const val api = "https://api.github.com/repos/FBxiaomo/Momentum"
+    const val officialIndex = "https://fbxiaomo.github.io/Momentum/releases.json"
     const val maxBytes = 96L * 1024 * 1024
     private val syntax = Regex("""^v?(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})(?:-rc\.(0|[1-9]\d{0,5}))?$""")
     data class Version(val major: Int, val minor: Int, val patch: Int, val rc: Int?) : Comparable<Version> {
@@ -20,7 +21,23 @@ internal object UpdatePolicy {
     fun parse(name: String): Version? = syntax.matchEntire(name)?.groupValues?.let {
         Version(it[1].toInt(), it[2].toInt(), it[3].toInt(), it[4].toIntOrNull())
     }
-    data class Asset(val tag: String, val name: String, val url: String, val size: Long, val sha: String)
+    data class Asset(val tag: String, val name: String, val url: String, val size: Long, val sha: String,
+        val changes: List<String> = emptyList(), val published: String = "")
+
+    // 发布说明同时包含各端下载表。手机只展示相关的纯文本，不执行远端 Markdown。
+    fun mobileNotes(body: String): List<String> {
+        val mobile = Regex("Android|安卓|移动端|手机|配对|实时回复|重连|会话切换|远程连接", RegexOption.IGNORE_CASE)
+        return body.take(64_000).lineSequence().map { it.trim() }
+            .filter { it.startsWith("- ") && !it.contains("://") && mobile.containsMatchIn(it) }
+            .map { it.removePrefix("- ").replace("**", "").replace("`", "").trim().take(150) }
+            .filter { it.isNotBlank() }.distinct().take(5).toList()
+    }
+
+    fun isUpgrade(installed: String, next: Asset, includeRc: Boolean): Boolean {
+        val here = parse(installed) ?: return false
+        val there = parse(next.tag) ?: return false
+        return there > here && (includeRc || there.rc == null)
+    }
     fun asset(tag: String, prerelease: Boolean, draft: Boolean, name: String, url: String, size: Long, digest: String): Asset? {
         val v = parse(tag) ?: return null
         if (draft || !tag.startsWith("v") || (v.rc != null) != prerelease ||

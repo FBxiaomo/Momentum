@@ -55,8 +55,9 @@ fun ProjectDrawer(
             }.collect { desktop.setVisibleFolders(it) }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().clipToBounds().background(colors.surfaceVariant)) {
-        val width = (maxWidth * .82f).coerceAtMost(380.dp)
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(colors.surfaceVariant)) {
+        val leftEdge = with(LocalDensity.current) { WindowInsets.safeDrawing.getLeft(this, androidx.compose.ui.unit.LayoutDirection.Ltr).toDp() }
+        val width = ((maxWidth - leftEdge) * .84f).coerceAtMost(380.dp) + leftEdge
         val pixels = with(LocalDensity.current) { width.toPx() }
         var drag by remember(open) { mutableStateOf<Float?>(null) }
         val slide by animateFloatAsState(drag ?: if (open) 1f else 0f,
@@ -96,7 +97,8 @@ fun ProjectDrawer(
         } else Modifier
         if (open || progress > 0f) {
             Column(Modifier.offset(x = x - width).width(width).fillMaxHeight().clip(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp)).then(swipe)
-                .background(colors.surface).padding(horizontal = 14.dp)) {
+                .background(colors.surface).windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 14.dp)) {
                 var search by remember { mutableStateOf(false) }
                 var query by remember { mutableStateOf("") }
                 Row(Modifier.fillMaxWidth().height(68.dp).padding(start = 10.dp),

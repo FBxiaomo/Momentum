@@ -122,9 +122,7 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
     val cards = remember(work, pc.paired, pc.online, pc.projects.size, status) {
         homeCards(work, pc.paired, pc.online, pc.projects.isNotEmpty(), status)
     }
-    val wash = remember(colors) { Brush.verticalGradient(listOf(
-        lerp(colors.background, colors.primaryContainer, .36f), colors.background, colors.background)) }
-    Column(Modifier.fillMaxSize().background(wash), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             val rotation = animateFloatAsState(if (expanded) 90f else 0f, MomMotion.track(), label = "卡片收起")

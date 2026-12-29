@@ -222,6 +222,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
 
     fun setForeground(value: Boolean) {
         foreground = value
+        notifications.setVisible(value)
+        if (value && notifications.enabled) taskWake.trySend(Unit)
         updatePresence()
         if (value && online) {
             scheduleRefresh()
@@ -436,6 +438,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                     }, ::onEvent)
                 } catch (e: Exception) {
                     if (!isActive) return@launch
+                    if (BuildConfig.DEBUG) android.util.Log.i("MomentumTasks", "connection closed: " + e.javaClass.simpleName)
                     if (e is Revoked) {
                         stop(true)
                         error = "配对已失效，请重新扫码"

@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import top.yukonga.miuix.kmp.basic.Switch as NativeSwitch
 
 @Composable
 internal fun TaskNotificationSetting(pc: DesktopState) {
@@ -34,7 +35,7 @@ internal fun TaskNotificationSetting(pc: DesktopState) {
     }, headlineContent = { Text("任务动态") },
         supportingContent = { Text(notifications.status) },
         leadingContent = { MomentumIcon(MomentumGlyph.Activity, null) },
-        trailingContent = { Switch(checked = notifications.enabled, onCheckedChange = null) },
+        trailingContent = { NativeSwitch(checked = notifications.enabled, onCheckedChange = null) },
         colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent))
     if (blocked) AlertDialog(onDismissRequest = { blocked = false }, title = { Text("允许显示任务动态") },
         text = { Text("开启系统通知和「任务动态」类别，便可在手机上查看电脑任务的状态。通知中不包含项目名和会话正文。") },

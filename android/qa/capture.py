@@ -93,54 +93,42 @@ def tap_system(label):
     shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
 
 
-def tap_first_picker_item():
-    """Grid mode can hide file names; tap the first clickable item of the picker list."""
-    for node in tree().iter("node"):
-        if node.get("package") == PACKAGE:
+def picker_action(root, labels):
+    for node in root.iter("node"):
+        if not node.get("package", "").endswith(".documentsui"):
             continue
-        cls = node.get("class", "")
-        if "RecyclerView" not in cls and "GridView" not in cls and "ListView" not in cls:
+        # DocumentsUI grid items include size and date in the accessible name.
+        # Never tap the preview affordance or an arbitrary first list item.
+        label = node.get("text") or node.get("content-desc") or ""
+        if label.split(", ", 1)[0] not in labels:
             continue
-        for item in node.iter("node"):
-            if item.get("clickable") == "true":
-                x, y, right, bottom = bounds(item)
-                shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
-                return True
+        x, y, right, bottom = bounds(node)
+        shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
+        return True
     return False
 
 
 def pick_qa_image(name="qa-image.png"):
-    """Pick the pushed image through the real system document picker (DocumentsUI)."""
-    deadline = time.monotonic() + 20
+    """Pick the named image from Recents or Images > Pictures on a disposable emulator."""
+    deadline = time.monotonic() + 50
+    selected = opened_roots = opened_images = opened_pictures = False
     while time.monotonic() < deadline:
-        if any(n.get("package") != PACKAGE for n in tree().iter("node")):
-            break
-        time.sleep(.25)
-    else:
-        raise AssertionError("System file picker did not open")
-    time.sleep(.5)
-    if not has_system_label(name):
-        for root_label in ("Show roots", "Open navigation drawer"):
-            if has_system_label(root_label):
-                tap_system(root_label)
-                break
-        time.sleep(.6)
-        tap_system("Images")
-        time.sleep(.8)
-    if has_system_label(name):
-        tap_system(name)
-    else:
-        assert tap_first_picker_item(), "No image item in system picker"
-    for _ in range(16):
-        if has_label("添加附件"):
-            break
-        time.sleep(.25)
-    if not has_label("添加附件"):
-        for confirm in ("Select", "Open", "Add", "Done", "OK", "SELECT", "OPEN"):
-            if has_system_label(confirm):
-                tap_system(confirm)
-                break
-    wait_label("添加附件", timeout=25)
+        root = tree()
+        if any(n.get("package") == PACKAGE and n.get("content-desc") == "移除 " + name
+               for n in root.iter("node")):
+            return
+        if selected:
+            picker_action(root, {"Select", "Open", "Add", "Done", "OK", "SELECT", "OPEN"})
+        elif picker_action(root, {name}):
+            selected = True
+        elif not opened_pictures and picker_action(root, {"Pictures"}):
+            opened_pictures = True
+        elif not opened_roots and picker_action(root, {"Show roots", "Open navigation drawer"}):
+            opened_roots = True
+        elif opened_roots and not opened_images and picker_action(root, {"Images"}):
+            opened_images = True
+        time.sleep(.5)
+    raise AssertionError(f"DocumentsUI did not attach {name}")
 
 
 def scroll_drawer_to(label, downward=True):
@@ -259,6 +247,23 @@ def center(label):
     return (x + r) // 2, (y + b) // 2
 
 
+def dock_interaction(mode):
+    """长按后悬停、拖动、松手切换。只记录未配对的离线工作区。"""
+    x, y = center("项目")
+    end, _ = center("我的")
+    assert y < expected_size[1] - 45
+    with measure(shell, OUT, PACKAGE, f"dock-{mode}"):
+        shell("input", "draganddrop", x, y, end, y, 1400)
+    find("我的电脑")
+    tap("项目")
+    find("浏览项目")
+    x, y = center("项目")
+    with record_synthetic(OUT, f"dock-{mode}", adb):
+        shell("input", "draganddrop", x, y, end, y, 2350)
+    find("我的电脑")
+    capture(f"experience-mine-{mode}")
+
+
 def experience_only():
     # Only disposable QA data. Never pair, check online updates, or capture pairing credentials.
     for mode in ("no", "yes"):
@@ -283,10 +288,10 @@ def experience_only():
             time.sleep(.65)
             shell("input", "swipe", 520, 510, 520, 1590, 930)
         find("展开工作卡片")
-        tap("我的")
-        find("我的电脑")
+        dock_interaction(mode)
         tap("关于与更新")
         find("检查更新")
+        find("启动时检查更新")
         tap("下载来源")
         find("GitHub 官方")
         find("GH-Proxy 镜像")
@@ -333,6 +338,13 @@ def real_tasks():
     (tmp / "qa-approve").touch()
     tap("完成")
     wait_label("正在进行 · 1")
+    # 等待系统接管真实会话消息服务，再将应用移至后台。
+    for _ in range(15):
+        if "remote conversation active" in shell("logcat", "-d", "-s", "MomentumTasks:I"):
+            break
+        time.sleep(.4)
+    else:
+        raise AssertionError("active paired conversation did not start user-enabled message delivery")
     shell("input", "keyevent", "HOME")
     shell("cmd", "statusbar", "expand-notifications")
     find_system("任务进行中")
@@ -340,8 +352,13 @@ def real_tasks():
     (tmp / "qa-task-waiting").touch()
     find_system("有任务等待你确认", timeout=40)
     capture("tasks-02-waiting")
+    # 等待输入时停止前台服务。用户从通知回到真实会话后再回答。
+    tap_system("有任务等待你确认")
+    find("执行中任务")
+    find("已读取电脑端会话")
     (tmp / "qa-task-waiting").unlink()
     (tmp / "qa-task-complete").touch()
+    shell("cmd", "statusbar", "expand-notifications")
     find_system("本轮任务已结束", timeout=40)
     assert not has_system_label("执行中任务") and not has_system_label("桌面联调项目")
     capture("tasks-03-ended")
@@ -354,6 +371,7 @@ def real_tasks():
     tap("我的")
     tap("任务动态")
     find("跟踪运行进度和待确认事项")
+    (OUT / "task-state.txt").write_text(shell("logcat", "-d", "-s", "MomentumTasks:I"), encoding="utf-8")
     (OUT / "tasks.txt").write_text("PASS: paired desktop summaries, background running/waiting/ended, private notification, exact session return, disable.\n")
 
 
@@ -894,6 +912,10 @@ try:
     time.sleep(2)
     capture("16-app-icon")
 except Exception:
+    (OUT / "task-state.txt").write_text(shell("logcat", "-d", "-s", "MomentumTasks:I"), encoding="utf-8")
+    crash = shell("logcat", "-b", "crash", "-d", "-t", "65")
+    (OUT / "exception-lines.txt").write_text("\n".join(line for line in crash.splitlines()
+        if ("Exception" in line or "com.momentum.mobile." in line) and "://" not in line), encoding="utf-8")
     capture("failure")
     (OUT / "failure.xml").write_bytes(ET.tostring(tree(), encoding="utf-8"))
     raise

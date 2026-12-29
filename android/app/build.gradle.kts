@@ -37,5 +37,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
+    // 此版本使用 compileSdk 36，原生组件在 API 24 也可用。
+    implementation("top.yukonga.miuix.kmp:miuix:0.8.8")
     testImplementation("junit:junit:4.13.2")
 }

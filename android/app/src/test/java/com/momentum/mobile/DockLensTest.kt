@@ -1,0 +1,23 @@
+package com.momentum.mobile
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class DockLensTest {
+    @Test fun lensTracksTheTouchAndClampsBothEdges() {
+        assertEquals(0f,dockPosition(60f,320f,10f),.001f)
+        assertEquals(1f,dockPosition(160f,320f,10f),.001f)
+        assertEquals(1.25f,dockPosition(185f,320f,10f),.001f)
+        assertEquals(2f,dockPosition(340f,320f,10f),.001f)
+        assertEquals(0f,dockPosition(-8f,320f,10f),.001f)
+        assertTrue(dockPosition(4f,0f,10f).isFinite())
+    }
+    @Test fun velocityOnlyTipsNearbyDestinations() {
+        assertEquals(0,dockDestination(.34f,0f))
+        assertEquals(1,dockDestination(.34f,4f))
+        assertEquals(2,dockDestination(1.63f,0f))
+        assertEquals(1,dockDestination(1.63f,-3f))
+        assertEquals(1,dockDestination(1f,300f))
+        assertEquals(0,dockDestination(0f,-400f))
+    }
+}

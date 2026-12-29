@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -27,7 +30,11 @@ internal object MobileUpdates {
     private suspend fun <T> request(url: String, read: (Response) -> T): T = suspendCancellableCoroutine { pending ->
         val call = client.newCall(Request.Builder().url(url)
             .header("User-Agent", "Momentum-Android-Updater")
-            .header("Accept", if (url.startsWith(UpdatePolicy.api + "/")) "application/vnd.github+json" else "application/octet-stream")
+            .header("Accept", when {
+                url.startsWith(UpdatePolicy.api + "/") -> "application/vnd.github+json"
+                url == UpdatePolicy.officialIndex -> "application/json"
+                else -> "application/octet-stream"
+            })
             .build())
         pending.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -40,29 +47,46 @@ internal object MobileUpdates {
             }
         })
     }
-    private suspend fun metadata(path: String): String = request(UpdatePolicy.api + path) { r ->
+    private suspend fun metadata(url: String): String = request(url) { r ->
         if (!r.isSuccessful) throw IOException(if (r.code == 403 || r.code == 429) "官方服务暂时限流，请稍后再试。" else "无法读取官方版本信息（HTTP ${r.code}）。")
         val src = r.body?.source() ?: throw IOException("版本信息为空。")
-        if (src.request(6L * 1024 * 1024 + 1)) throw IOException("版本信息过大，请打开官方发布页。")
+        if (src.request(8L * 1024 * 1024 + 1)) throw IOException("版本信息过大，请打开官方发布页。")
         src.readUtf8()
     }
     private fun readRelease(r: JSONObject): List<UpdatePolicy.Asset> {
+        if (r.optBoolean("draft", true) || r.optString("published_at").isBlank()) return emptyList()
         val items = r.optJSONArray("assets") ?: return emptyList()
         return (0 until items.length()).mapNotNull { i ->
-            val a = items.getJSONObject(i)
+            val a = items.optJSONObject(i) ?: return@mapNotNull null
+            if (a.optString("state") != "uploaded") return@mapNotNull null
             UpdatePolicy.asset(r.optString("tag_name"), r.optBoolean("prerelease"), r.optBoolean("draft"),
                 a.optString("name"), a.optString("browser_download_url"), a.optLong("size"), a.optString("digest"))
+                ?.copy(changes = UpdatePolicy.mobileNotes(r.optString("body")), published = r.optString("published_at").take(10))
         }
     }
-    suspend fun find(includeRc: Boolean): UpdatePolicy.Asset? {
-        // Desktop-only releases are common. Scan in batches, not one request per tag.
-        val found = mutableListOf<UpdatePolicy.Asset>()
-        for (page in 1..4) {
-            val entries = JSONArray(metadata("/releases?per_page=10&page=$page"))
-            for (i in 0 until entries.length()) found += readRelease(entries.getJSONObject(i))
-            if (entries.length() < 10 || UpdatePolicy.latest(found, includeRc) != null) break
+    data class Search(val asset: UpdatePolicy.Asset?, val fromIndex: Boolean)
+    suspend fun find(includeRc: Boolean): Search = withContext(Dispatchers.IO) {
+        fun parse(entries: JSONArray): UpdatePolicy.Asset? {
+            val assets = (0 until entries.length()).flatMap { i ->
+                entries.optJSONObject(i)?.let(::readRelease).orEmpty()
+            }
+            return UpdatePolicy.latest(assets, includeRc)
         }
-        return UpdatePolicy.latest(found, includeRc)
+        try {
+            // 按包含 APK 的发布记录挑版本，不能拿桌面版的 latest 当安卓更新。
+            for (page in 1..4) {
+                val entries = JSONArray(metadata(UpdatePolicy.api + "/releases?per_page=20&page=$page"))
+                val next = parse(entries)
+                if (next != null || entries.length() < 20) return@withContext Search(next, false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            // GitHub 接口不可用或限流时，读取本仓库发布流程生成的官网索引。
+        } catch (_: org.json.JSONException) {
+            // 代理有时返回 HTML 页面，不能把它当成「暂无更新」。
+        }
+        Search(parse(JSONArray(metadata(UpdatePolicy.officialIndex))), true)
     }
     suspend fun fetch(asset: UpdatePolicy.Asset, mirror: Boolean, file: File, progress: (Float) -> Unit) {
         var next = (if (mirror) "https://gh-proxy.com/" else "") + asset.url

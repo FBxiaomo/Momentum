@@ -20,7 +20,7 @@ import java.util.UUID
 import kotlinx.coroutines.*
 
 private const val CHANNEL = "remote_tasks"
-private const val NOTICE_ID = 411
+internal const val NOTICE_ID = 411
 private const val PREFS = "task_dynamics"
 private const val TOKEN = "noticeToken"
 private const val DISMISS = "dismissed"
@@ -37,6 +37,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
     private var lastPost = 0L
     private var device = ""
     private var promotionCheck: Job? = null
+    private var visible = false
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { state, key ->
         if (key == DISMISS && state.getString(DISMISS, null) == state.getString(TOKEN, null)) {
             ledger.dismiss()
@@ -56,6 +57,13 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
     fun bind(id: String?) {
         device = id.orEmpty()
         if (prefs.getString("device", device) != device) reset()
+    }
+    fun setVisible(value: Boolean) {
+        visible = value
+        if (visible && enabled && shown?.ongoing == true && !TaskMessageService.running) {
+            lastPost = -45_000L
+            present(shown)
+        }
     }
     fun prepareChannel(): Boolean {
         if (Build.VERSION.SDK_INT >= 26) {
@@ -93,6 +101,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
     }
     private fun hide() {
         promotionCheck?.cancel()
+        TaskMessageService.finish(app)
         shown = null
         manager.cancel(NOTICE_ID)
         prefs.edit().remove(TOKEN).remove("device").remove("project").remove("session").apply()
@@ -163,6 +172,8 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
             runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
         val surface = taskSurface(value.ongoing, Build.VERSION.SDK_INT, promoted, protocol, business, protocol >= 2)
         val standard = builder.build()
+        if (!value.ongoing) TaskMessageService.finish(app)
+        var posted = standard
         val used = try {
             val rich = when (surface) {
                 TaskSurface.STANDARD -> standard
@@ -172,6 +183,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
                 }
             }
             manager.notify(NOTICE_ID, rich)
+            posted = rich
             surface
         } catch (_: RuntimeException) {
             if (surface == TaskSurface.STANDARD || runCatching { manager.notify(NOTICE_ID, standard) }.isFailure) {
@@ -181,6 +193,8 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
             }
             TaskSurface.STANDARD
         }
+        if (value.ongoing && visible) TaskMessageService.begin(app, posted)
+        if (BuildConfig.DEBUG) android.util.Log.i("MomentumTasks", "phase=${value.phase} active=${value.active} visible=$visible")
         shown = value
         lastPost = now
         promotionCheck?.cancel()
@@ -206,6 +220,7 @@ class DismissTaskReceiver : BroadcastReceiver() {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (ticket != prefs.getString(TOKEN, null)) return
         prefs.edit().putString(DISMISS, ticket).apply()
+        TaskMessageService.finish(context)
         NotificationManagerCompat.from(context).cancel(NOTICE_ID)
     }
 }

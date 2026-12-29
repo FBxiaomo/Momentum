@@ -26,6 +26,19 @@ class UpdatePolicyTest {
         assertNull(candidate(tag, url = "https://evil.invalid/apk")); assertNull(candidate(tag, digest = ""))
         assertNull(candidate(tag, digest = "sha256:abcd")); assertNull(candidate(tag, size = UpdatePolicy.maxBytes + 1))
     }
+    @Test fun mobileUpdatesSkipDesktopOnlyReleasesAndNeverDowngrade() {
+        val stable = candidate("v1.7.0")!!
+        val rc = candidate("v1.8.0-rc.1")!!
+        assertTrue(UpdatePolicy.isUpgrade("1.7.0", rc, true))
+        assertFalse(UpdatePolicy.isUpgrade("1.7.0", rc, false))
+        assertFalse(UpdatePolicy.isUpgrade("1.8.0-rc.4", stable, false))
+        assertFalse(UpdatePolicy.isUpgrade("1.8.0-rc.1", rc, true))
+        assertTrue(UpdatePolicy.isUpgrade("1.7.0-rc.9", stable, false))
+        assertFalse(UpdatePolicy.isUpgrade("1.8.0", rc, true))
+        assertFalse(UpdatePolicy.isUpgrade("dev", rc, true))
+        assertEquals(listOf("安卓端显示附件", "会话切换更快"), UpdatePolicy.mobileNotes(
+            "- **安卓端**显示附件\n- [Android](https://invalid.example)\n- Git 设置\n- 会话切换更快\n- 会话切换更快"))
+    }
     @Test fun forwardSignatureRotationOnly() {
         fun ok(a: String, b: String, h: List<String>) = UpdatePolicy.acceptsSigner(setOf(a), setOf(b), h)
         assertTrue(ok("a", "a", emptyList()))
