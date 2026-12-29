@@ -334,7 +334,8 @@ def experience_only():
 
 def minimum_only():
     assert shell("getprop", "ro.build.version.sdk") == "24"
-    start(720, 320, "no")
+    # API 24 的 screencap 输出物理面板分辨率，保持显示与触摸坐标一致。
+    start(1080, 440, "no")
     find("展开工作卡片")
     capture("minimum-home")
     tap("展开工作卡片")
@@ -381,7 +382,7 @@ def edges_only():
         above = rgb(12, h-195)
         evidence.append((mode,top,underneath,bottom,above))
         assert max(abs(x-y) for x,y in zip(top, underneath)) < 15, evidence
-        # 三键导航由系统提供可读性衬底；手势导航则要求背景无色差。
+        # 三键区要求实际可读；手势导航要求背景无色差。
         if mode == "gestural":
             assert max(abs(x-y) for x,y in zip(bottom, above)) < 15, evidence
         system = shell("dumpsys", "window", "windows")
@@ -390,8 +391,9 @@ def edges_only():
 
         assert find("浏览项目")[1] >= 42
         assert find("我的")[3] <= h-(80 if mode == "threebutton" else 38)
+        # 同一行采样对比，防止渐变本身被错认成导航键。
         contrast = [abs(x-y) for a in range(w//2-15, w//2+15) for b in range(h-85, h-5)
-                    for x,y in zip(rgb(a,b), bottom)]
+                    for x,y in zip(rgb(a,b), rgb(12,b))]
         evidence.append((mode, "system indicator contrast", max(contrast)))
         (OUT / "insets.txt").write_text(str(evidence))
         capture("insets-"+mode+"-"+theme)
@@ -641,13 +643,6 @@ def home_only():
 
 try:
     time.sleep(6)  # Let System UI finish booting before changing display metrics.
-    # Real image fixture for the system picker used by the attachment checks.
-    shell("mkdir", "-p", "/sdcard/Pictures")
-    adb("push", "assets/screenshots/momentum-workspace-zh-CN.png", "/sdcard/Pictures/qa-image.png")
-    try:
-        shell("content", "call", "--uri", "content://media", "--method", "scan_file", "--arg", "/sdcard/Pictures/qa-image.png")
-    except Exception:
-        pass  # The Images root lists MediaStore images; the system watcher usually indexes adb pushes too.
     if os.environ.get("QA_EXPERIENCE_ONLY") == "true":
         experience_only()
         sys.exit(0)
@@ -666,6 +661,13 @@ try:
     if os.environ.get("QA_TASKS_ONLY") == "true":
         real_tasks()
         sys.exit(0)
+    # Real image fixture for the system picker used by the attachment checks.
+    shell("mkdir", "-p", "/sdcard/Pictures")
+    adb("push", "assets/screenshots/momentum-workspace-zh-CN.png", "/sdcard/Pictures/qa-image.png")
+    try:
+        shell("content", "call", "--uri", "content://media", "--method", "scan_file", "--arg", "/sdcard/Pictures/qa-image.png")
+    except Exception:
+        pass  # The Images root lists MediaStore images; the system watcher usually indexes adb pushes too.
     if os.environ.get("QA_SESSION_ONLY") != "true":
         start(1080, 440, "no")
         capture("01-home")

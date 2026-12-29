@@ -52,6 +52,8 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
     val watchedProjects get() = ledger.projectIds
 
     init {
+        if (Build.VERSION.SDK_INT >= 26 && system?.getNotificationChannel("task_preview") != null)
+            system.deleteNotificationChannel("task_preview")
         prefs.registerOnSharedPreferenceChangeListener(listener)
         if (enabled) prepareChannel()
     }

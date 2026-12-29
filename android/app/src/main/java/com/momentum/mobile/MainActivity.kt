@@ -21,6 +21,7 @@ import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
@@ -53,16 +54,35 @@ class MainActivity : ComponentActivity() {
     private val workspace by viewModels<WorkspaceState>()
     private val updates by viewModels<UpdateCenter>()
     private var noticeRoute by mutableStateOf<String?>(null)
+    private var buttonBackdrop = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) openFromNotification(intent)
-        // 状态栏、手势条保持透明。三键导航单独保留系统的对比度保护。
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         setContent {
             MomentumTheme {
+                val density = LocalDensity.current
+                val nav = WindowInsets.navigationBars.getBottom(density)
+                val buttons = WindowInsets.tappableElement.getBottom(density)
+                val protectButtons = Build.VERSION.SDK_INT >= 29 && !isSystemInDarkTheme() &&
+                    buttons > 0 && nav >= with(density) { 34.dp.roundToPx() }
+                SideEffect {
+                    if (buttonBackdrop != protectButtons) {
+                        buttonBackdrop = protectButtons
+                        updateSystemBars()
+                    }
+                }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Workspace(workspace, noticeRoute, { noticeRoute = null }, desktop, updates)
+                    Box(Modifier.fillMaxSize()) {
+                        Workspace(workspace, noticeRoute, { noticeRoute = null }, desktop, updates)
+                        // 部分系统即使收到浅色导航栏标志也仍画白键。仅为可点击的三键区铺渐变，
+                        // 状态栏、手势条、内容和输入框都不加遮罩。
+                        if (protectButtons) Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .height(with(density) { nav.toDp() }).background(Brush.verticalGradient(
+                                0f to Color.Transparent, .34f to Color(0x98403B51), 1f to Color(0xAD39354A))))
+                    }
                 }
             }
         }
@@ -70,12 +90,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) return
+        if (hasFocus) updateSystemBars()
+    }
+
+    private fun updateSystemBars() {
         // 从扫码窗口、权限弹层或输入法返回后再次同步系统图标，浅色三键导航保持可读。
         val light = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
         val bars = WindowCompat.getInsetsController(window, window.decorView)
         bars.isAppearanceLightStatusBars = light
-        if (Build.VERSION.SDK_INT >= 26) bars.isAppearanceLightNavigationBars = light
+        if (Build.VERSION.SDK_INT >= 26) bars.isAppearanceLightNavigationBars = light && !buttonBackdrop
     }
 
     override fun onStart() {
