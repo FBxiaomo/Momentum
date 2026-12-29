@@ -257,10 +257,17 @@ def experience_only():
             shell("input", "keyevent", "BACK")
             find("展开工作卡片")
         xy = center("展开工作卡片")
+        capture(f"experience-deck-rest-{mode}")
+        with measure(shell, OUT, PACKAGE, f"drag-{mode}"):
+            shell("input", "swipe", 520, xy[1], 520, 380, 640)
+        find("工作总览")
+        capture(f"experience-deck-open-{mode}")
+        shell("input", "swipe", 520, 510, 520, 1590, 580)
+        find("展开工作卡片")
         with record_synthetic(OUT, f"card-{mode}", adb):
-            shell("input", "tap", *xy)
-            time.sleep(1.15)
-            shell("input", "keyevent", "BACK")
+            shell("input", "swipe", 520, xy[1], 520, 380, 850)
+            time.sleep(.65)
+            shell("input", "swipe", 520, 510, 520, 1590, 930)
         find("展开工作卡片")
         tap("我的")
         find("我的电脑")
@@ -318,6 +325,9 @@ def home_only():
     # Vertical motion may scroll, but cannot open the horizontal drawer.
     shell("input", "swipe", 500, 1000, 500, 450, 550)
     assert not has_label("项目与会话")
+    find("工作总览")
+    shell("input", "swipe", 520, 510, 520, 1590, 580)
+    find("展开工作卡片")
     tmp = Path(os.environ["RUNNER_TEMP"])
     (tmp / "qa-home-pending").touch()
     shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity",
@@ -329,11 +339,15 @@ def home_only():
     wait_label("等待确认 · 1")
     assert not has_label("已归档历史")
     capture("home-03-paired-compact")
-    tap("展开工作卡片")
+    # 手指未松开时采样卡片中间态，确认连续展开而不是在松手后切两套页面。
+    start_y = center("展开工作卡片")[1]
+    with measure(shell, OUT, PACKAGE, "deck-live-drag"):
+        shell("input", "swipe", 520, start_y, 520, start_y - 460, 820)
     find("工作总览")
     find("等待确认 · 1")
     find("正在进行 · 1")
     capture("home-04-paired-expanded")
+    render_metrics(OUT)
     assert (tmp / "qa-project-open-count").read_text() == "0", "Home opened a desktop window in background"
     # Show lower cards without opening any project and confirm genuine idle activity label.
     for _ in range(4):

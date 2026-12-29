@@ -1,0 +1,182 @@
+package com.momentum.mobile
+
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.animateTo
+import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.*
+
+internal fun deckTarget(fraction: Float, speed: Float, wasOpen: Boolean): Boolean = when {
+    speed > 1.35f -> true
+    speed < -1.35f -> false
+    else -> fraction >= if (wasOpen) .64f else .36f
+}
+
+internal fun deckReveal(progress: Float, start: Float, end: Float): Float {
+    val x = ((progress - start) / (end - start)).coerceIn(0f, 1f)
+    return x * x * (3f - 2f * x)
+}
+
+// 一个坐标贯穿叠放、展开、滚动。拖动直接改变它，松手才启用衰减或吸附。
+@Stable
+internal class DeckMotion(val initialOpen: Boolean = false) {
+    var fraction by mutableFloatStateOf(if (initialOpen) 1f else 0f)
+        private set
+    var scroll by mutableFloatStateOf(0f)
+        private set
+    var pull by mutableFloatStateOf(0f)
+        private set
+    var travel = 1f
+    var maxScroll = 0f
+    var animation: Job? = null
+    var targetOpen by mutableStateOf(initialOpen)
+    val position get() = fraction * travel + scroll.coerceAtMost(maxScroll) + pull
+    fun moveTo(px: Float, elastic: Boolean = false) {
+        val limit = travel + maxScroll
+        val next = px.coerceIn(0f, limit)
+        fraction = (next / travel).coerceIn(0f, 1f)
+        scroll = (next - travel).coerceIn(0f, maxScroll)
+        pull = if (elastic) (px - next).coerceIn(-travel * .13f, travel * .13f) else 0f
+    }
+    fun dragBy(delta: Float) {
+        val amount = position + delta
+        val bounded = amount.coerceIn(0f, travel + maxScroll)
+        val beyond = amount - bounded
+        val previous = if (beyond * pull > 0) pull else 0f
+        moveTo(bounded + previous + (beyond - previous) * .18f, true)
+    }
+    suspend fun settle(open: Boolean, speed: Float = 0f) {
+        targetOpen = open
+        val end = if (open) travel else 0f
+        val start = position
+        val v = speed.coerceIn(-travel * 3f, travel * 3f)
+        AnimationState(start, v).animateTo(end, MomMotion.spatial()) {
+            // 松手后的微量越界只移动整体，不让内容从已展开变回半透明。
+            if (open && value > travel && start <= travel) {
+                moveTo(travel)
+                pull = (value - travel).coerceAtMost(travel * .05f)
+            } else moveTo(value, elastic = true)
+        }
+        moveTo(end)
+    }
+}
+
+@Composable
+internal fun WorkDeck(
+    motion: DeckMotion, modifier: Modifier, onOpenChange: (Boolean) -> Unit,
+    greeting: @Composable () -> Unit, cards: @Composable () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val decay = rememberSplineBasedDecay<Float>()
+    val drag = rememberDraggableState { delta -> motion.dragBy(-delta) }
+    // 系统返回、点击和松手共用同一条动画路径，新的触摸可在任意帧接管。
+    val expanded by remember(motion) { derivedStateOf { motion.fraction >= .995f } }
+    val action by rememberUpdatedState(onOpenChange)
+    val moving by remember(motion) { derivedStateOf { motion.fraction > .001f && motion.fraction < .999f } }
+    Layout(content = {
+        greeting()
+        cards()
+    }, modifier = modifier.clipToBounds().semantics {
+        if (expanded) {
+            collapse("收起工作卡片") { action(false); true }
+            verticalScrollAxisRange = ScrollAxisRange(
+                { motion.scroll.coerceAtMost(motion.maxScroll) }, { motion.maxScroll })
+            scrollBy { _, y ->
+                motion.animation?.cancel()
+                motion.moveTo((motion.position + y).coerceAtLeast(motion.travel))
+                true
+            }
+        } else expand("展开工作卡片") { action(true); true }
+    }.draggable(drag, Orientation.Vertical, startDragImmediately = moving,
+        onDragStarted = { motion.animation?.cancel() },
+        onDragStopped = { velocity ->
+            val speed = -velocity
+            motion.animation = scope.launch {
+                if (motion.fraction >= 1f && (motion.scroll > 0 || speed > 0f)) {
+                    motion.targetOpen = true
+                    motion.moveTo(motion.position)
+                    AnimationState(motion.position, speed).animateDecay(decay) {
+                        val bounded = value.coerceIn(motion.travel, motion.travel + motion.maxScroll)
+                        motion.moveTo(bounded)
+                        if (bounded != value) cancelAnimation()
+                    }
+                } else {
+                    val open = deckTarget(motion.fraction, speed / motion.travel, motion.targetOpen)
+                    motion.settle(open, speed)
+                }
+            }
+        })) { children, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val child = Constraints.fixedWidth(width)
+        val title = children.first().measure(child)
+        // 展开内容的尺寸由内层独立测量；拖动不改变文本宽度，不反复排版。
+        val items = children.drop(1).map { it.measure(child) }
+        val inset = 12.dp.roundToPx()
+        val spacing = 12.dp.roundToPx()
+        val lip = 8.dp.roundToPx()
+        val rest = ((height * .48f).roundToInt() - title.height).coerceIn(inset,
+            (height - title.height - 110.dp.roundToPx()).coerceAtLeast(inset))
+        motion.travel = (rest - inset).coerceAtLeast(100.dp.roundToPx()).toFloat()
+        val p = motion.fraction
+        val extent = inset + title.height + items.sumOf { it.height + spacing } + inset
+        if (p >= .999f) motion.maxScroll = (extent - height).coerceAtLeast(0).toFloat()
+        else motion.maxScroll = 0f
+        layout(width, height) {
+            val top = (rest + (inset - rest) * p - motion.scroll.coerceAtMost(motion.maxScroll) - motion.pull).roundToInt()
+            title.placeRelativeWithLayer(0, top) {
+                alpha = 1f - .86f * (motion.scroll / title.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+            }
+            var stackY = top + title.height
+            items.forEachIndexed { i, card ->
+                val fan = if (i == 0) p else deckReveal(p, (i - 1) * .045f, 1f)
+                val depth = i.coerceAtMost(2)
+                val y = stackY
+                card.placeRelativeWithLayer(0, y, zIndex = (items.size - i).toFloat()) {
+                    scaleX = 1f - depth * .049f * (1 - fan)
+                    alpha = if (i < 3) 1f else deckReveal(p, .12f, .65f)
+                }
+                val step = if (i < 2) lip else 0
+                stackY += (step + (card.height + spacing - step) * deckReveal(p, .05f + i * .04f, .97f)).roundToInt()
+            }
+        }
+    }
+}
+
+// 只裁剪卡片外壳。摘要和展开页在同一层中交接，避免两个列表同时增减高度。
+@Composable
+internal fun DeckFace(motion: DeckMotion, index: Int,
+    compact: @Composable () -> Unit, detail: @Composable () -> Unit) {
+    Layout(content = { compact(); detail() }) { children, constraints ->
+        val fixed = Constraints.fixedWidth(constraints.maxWidth)
+        val front = children[0].measure(fixed)
+        val body = children[1].measure(fixed)
+        val p = motion.fraction
+        val fadeOut = deckReveal(p, .02f, .29f)
+        val fadeIn = deckReveal(p, .17f + .04f * index, .75f + .035f * index)
+        val h = (front.height + (body.height - front.height) * p).roundToInt()
+        layout(constraints.maxWidth, h) {
+            if (fadeIn > 0f) body.placeRelativeWithLayer(0, 0) {
+                alpha = fadeIn
+                translationY = -(1f - fadeIn) * 10.dp.toPx()
+            }
+            if (index == 0 && fadeOut < 1f) front.placeRelativeWithLayer(0, 0) {
+                alpha = 1f - fadeOut
+                translationY = fadeOut * 5.dp.toPx()
+            }
+        }
+    }
+}

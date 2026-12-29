@@ -71,7 +71,7 @@ def measure(shell, out, package, name):
             "api":shell("getprop","ro.build.version.sdk"), "model":shell("getprop","ro.product.model"),
             "size":shell("wm","size"), "density":shell("wm","density"),
             "animator_scale":shell("settings","get","global","animator_duration_scale"),
-            "method":"reset gfxinfo, one tap, allow 0.8s to settle, collect app window frame timings; no recorder active"
+            "method":"reset gfxinfo, one gesture, allow 0.8s to settle, collect app window frame timings; no recorder active"
         }, ensure_ascii=False, indent=2), encoding="utf-8")
     shell("dumpsys","gfxinfo",package,"reset")
     yield
