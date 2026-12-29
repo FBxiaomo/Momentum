@@ -20,6 +20,6 @@
              matching the host activity while keeping the original capture/permission flow. -->
         <activity android:name="com.journeyapps.barcodescanner.CaptureActivity"
             android:screenOrientation="user" tools:replace="android:screenOrientation" />
-        <receiver android:name=".DismissTaskPreviewReceiver" android:exported="false" />
+        <receiver android:name=".DismissTaskReceiver" android:exported="false" />
     </application>
 </manifest>

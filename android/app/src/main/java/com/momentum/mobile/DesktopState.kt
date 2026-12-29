@@ -16,6 +16,8 @@ private fun JSONArray.rows() = (0 until length()).mapNotNull { optJSONObject(it)
 private fun JSONArray.strings() = (0 until length()).mapNotNull { opt(it) as? String }
 private fun JSONObject.textOrNull(key: String) = (opt(key) as? String)?.takeIf { it.isNotBlank() }
 private val replyBoundaries = setOf("turn_start", "turn_end", "error", "message", "message_start")
+private val taskBoundaries = setOf("turn_start", "turn_end", "error", "waiting_user")
+private val taskEvents = setOf("agent:exit", "agent:ask-request", "agent:ask-closed", "session:list-changed")
 private fun JSONObject.replyText() = optJSONArray("blocks")?.rows().orEmpty()
     .filter { it.optString("type") == "text" }.joinToString("\n") { it.optString("text") }
 
@@ -156,7 +158,67 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     fun setAttachments(items: List<DraftAttachment>) {
         if (items.isEmpty()) pendingAttachments.remove(key) else pendingAttachments[key] = items
     }
-    init { if (paired) connect() }
+    internal val notifications = TaskNotifications(app, viewModelScope)
+    private var taskPoll: Job? = null
+    private val taskWake = Channel<Unit>(Channel.CONFLATED)
+    private var activityRevision = 0L
+    init {
+        notifications.bind(device?.optString("deviceId"))
+        if (paired) connect()
+    }
+
+    fun enableTaskNotifications(value: Boolean): Boolean {
+        if (!notifications.enable(value)) return false
+        if (value && online) {
+            folderSessions.forEach { (p, rows) -> notifications.refresh(p, rows) }
+            project?.id?.let { p -> session?.let { notifications.update(p, it, true) } }
+        }
+        taskWake.trySend(Unit)
+        return true
+    }
+
+    // 只轮询已观察到运行或待答的项目，不遍历全部历史，不切换电脑或手机的会话订阅。
+    private fun watchTasks(link: DesktopLink) {
+        taskPoll?.cancel()
+        taskPoll = viewModelScope.launch {
+            while (isActive && client === link && online) {
+                if (!notifications.enabled || notifications.watchedProjects.isEmpty()) {
+                    taskWake.receive()
+                    continue
+                }
+                val triggered = withTimeoutOrNull(if (foreground) 8_000L else 12_000L) { taskWake.receive() }
+                if (triggered != null) delay(450)
+                if (!notifications.enabled || !online || client !== link) continue
+                for (p in notifications.watchedProjects) {
+                    if (!notifications.enabled || !online || client !== link) break
+                    if (foreground && drawerVisible && p in visibleFolders && p in expandedProjects) continue
+                    val revision = activityRevision
+                    try {
+                        val rows = readSessions(link, p)
+                        ensureActive()
+                        if (client !== link || revision != activityRevision || !notifications.enabled) continue
+                        if (p !in notifications.watchedProjects) continue
+                        updateFolder(p, rows)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: LinkError) {
+                        if (e.unavailable) notifications.refresh(p, emptyList())
+                    } catch (_: Exception) {
+                        // 暂时失联不等于任务完成；下次轮询或重连再确认。
+                        notifications.interrupted()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun trackCurrent() {
+        val p = project?.id ?: return
+        val item = session ?: return
+        activityRevision++
+        notifications.update(p, item, true)
+        if (item.running || item.awaitingInput) taskWake.trySend(Unit)
+    }
 
     fun setForeground(value: Boolean) {
         foreground = value
@@ -259,6 +321,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     private fun cancelOperations() {
+        taskPoll?.cancel()
+        taskPoll = null
+        notifications.interrupted()
         updates?.cancel()
         updates = null
         listPoll?.cancel()
@@ -282,6 +347,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     private fun clearDeviceWorkspace() {
+        notifications.reset()
+        notifications.bind(null)
         leave()
         projects = emptyList()
         expandedProjects = emptySet()
@@ -335,6 +402,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                     // Preserve the old pairing until the handshake AND credential save succeed.
                     clearDeviceWorkspace()
                     device = saved
+                    notifications.bind(saved.getString("deviceId"))
                     paired = true
                     name = saved.getString("pcName")
                     code = ""
@@ -363,6 +431,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         val restoring = project?.id?.let { p -> session?.id?.let { p to it } }
                         load(restoring) { restore(it) }
                         pollVisibleFolders(link)
+                        watchTasks(link)
                         syncHome()
                     }, ::onEvent)
                 } catch (e: Exception) {
@@ -402,6 +471,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         if (client !== link || !online) return
         projects = latest
         val visibleIds = projects.mapTo(mutableSetOf()) { it.id }
+        notifications.keepProjects(visibleIds)
         expandedProjects = expandedProjects.intersect(visibleIds)
         folderSessions.keys.filterNot { it in visibleIds }.forEach { folderSessions.remove(it) }
         folderErrors.keys.filterNot { it in visibleIds }.forEach { folderErrors.remove(it) }
@@ -478,6 +548,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     private fun updateFolder(id: String, rows: List<PcItem>) {
+        val wasIdle = notifications.watchedProjects.isEmpty()
+        notifications.refresh(id, rows)
+        if (wasIdle && notifications.watchedProjects.isNotEmpty()) taskWake.trySend(Unit)
         folderSessions[id] = rows
         if (project?.id == id) {
             rows.find { it.id == session?.id }?.let { session = it }
@@ -643,6 +716,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             val updated = item.copy(running = data.optString("status") == "running",
                 awaitingInput = (data.optJSONArray("pendingAsks")?.length() ?: 0) > 0)
             session = updated
+            trackCurrent()
             // An already archived active chat stays readable, but must not reappear in the drawer.
             val id = project?.id
             if (id != null) folderSessions[id]?.let { rows ->
@@ -704,8 +778,20 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             }
             userLine(text, images, declared)?.copy(stableKey = stableKey)
         }
-    private fun onEvent(sid: String?, payload: JSONObject) {
-        if (!foreground || !online || unavailable || sid == null || sid != session?.id) return
+    private fun onEvent(pid: String?, sid: String?, payload: JSONObject) {
+        if (!online || sid.isNullOrBlank()) return
+        val channel = payload.optString("channel")
+        val event = if (channel == "agent:stream") payload.optJSONObject("data")?.optString("type") else null
+        val matches = sid == session?.id && (pid == null || pid == project?.id)
+        if (notifications.enabled && (event == null || event in taskBoundaries) &&
+            (matches || pid in notifications.watchedProjects)) {
+            val p = pid ?: project?.id
+            if (p != null && event == "error") notifications.error(WorkRef(p, sid))
+            if (event in taskBoundaries || channel in taskEvents) {
+                taskWake.trySend(Unit)
+            }
+        }
+        if (!foreground || unavailable || !matches) return
         when (payload.optString("channel")) {
             "agent:stream" -> {
                 val frame = payload.optJSONObject("data") ?: return
@@ -788,6 +874,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         running = true, updatedAt = System.currentTimeMillis())
                     else session?.copy(running = true, updatedAt = System.currentTimeMillis())
                 draft = extra
+                trackCurrent()
                 lines = lines + PcLine(true, shown)
                 if (sid == null) {
                     updateCurrentRow()
@@ -862,5 +949,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             if (modelChanged || levelChanged) applySnapshot(link.command("session.snapshot", p, sid, historyOptions()) as JSONObject)
         }
     }
-    override fun onCleared() { client?.close() }
+    override fun onCleared() {
+        notifications.close()
+        client?.close()
+    }
 }

@@ -41,7 +41,7 @@ internal fun Profile(desktop: DesktopState, devices: () -> Unit, onMlin: () -> U
                 ListItem(modifier = Modifier.clickable(onClick = onMlin), headlineContent = { Text("Mlin") },
                     leadingContent = { Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(25.dp)) },
                     trailingContent = { MomentumIcon(MomentumGlyph.Chevron, null) })
-                TaskPreviewSetting()
+                TaskNotificationSetting(desktop)
             }
         }
         ProfileLabel("应用")

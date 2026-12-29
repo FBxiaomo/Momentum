@@ -78,6 +78,7 @@ async function main() {
         return [
           {sessionId:'pc-session',title:'跨端连接检查',updatedAt:3000,status:sending && !flag('qa-send-complete') ? 'running' : 'idle'},
           {sessionId:'pc-task',title:'执行中任务',updatedAt:4000,status:flag('qa-task-complete') ? 'idle' : 'running',
+            awaitingInput:flag('qa-task-waiting'),
             ...(flag('qa-archive-task') ? {archivedAt:Date.now()} : {})},
           {sessionId:'archived',title:'已归档历史',archivedAt:Date.now(),status:'idle'},
           {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle',updatedAt:1500},
@@ -100,7 +101,8 @@ async function main() {
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {messages:projectId === 'pc-project' ? messages :
           [{type:'assistant',message:{content:'辅助项目的会话内容'}}],
-          status:projectId === 'pc-project' && sending && !flag('qa-send-complete') ? 'running' : 'idle',
+          status:sessionId === 'pc-task' ? (flag('qa-task-complete') ? 'idle' : 'running') :
+            projectId === 'pc-project' && sending && !flag('qa-send-complete') ? 'running' : 'idle',
           cache:{permissionMode:'readonly',model:chosenModel,provider:'qa-provider',thinkingLevel:chosenLevel},
           thinking:{level:chosenLevel,available:chosenModel==='QA-Beta'?['low','high']:['low','medium','high']}}
       case 'session.setModel':

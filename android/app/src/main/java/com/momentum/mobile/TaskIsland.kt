@@ -41,8 +41,8 @@ internal object XiaomiFocus {
         } catch (_: RuntimeException) { 0 }
     }
 
-    fun attach(context: Context, notification: Notification, business: String, island: Boolean, percent: Int) {
-        val status = "进行中 $percent%"
+    fun attach(context: Context, notification: Notification, business: String, island: Boolean, active: Int) {
+        val status = if (active == 1) "任务进行中" else "${active} 项任务进行中"
         val body = JSONObject().put("protocol", 1).put("business", business)
             .put("updatable", true).put("timeout", 1).put("filterWhenNoPermission", false)
             .put("islandFirstFloat", false).put("enableFloat", false)
@@ -51,7 +51,7 @@ internal object XiaomiFocus {
         if (island) {
             val pic = JSONObject().put("type", 1).put("pic", PIC)
             val left = JSONObject().put("type", 1).put("picInfo", pic)
-                .put("textInfo", JSONObject().put("title", "$percent%"))
+                .put("textInfo", JSONObject().put("title", "进行中"))
             body.put("param_island", JSONObject().put("islandProperty", 1).put("islandTimeout", 30)
                 .put("bigIslandArea", JSONObject().put("imageTextInfoLeft", left).put("picInfo", pic))
                 .put("smallIslandArea", JSONObject().put("picInfo", pic)))

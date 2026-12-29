@@ -250,7 +250,7 @@ internal class DesktopLink {
         return obj("deviceId" to device, "deviceName" to name, "pcName" to offer.getString(3),
             "host" to host, "port" to port, "relay" to relay, "secret" to secret.b64())
     }
-    suspend fun listen(credential: JSONObject, connected: () -> Unit, changed: (String?, JSONObject) -> Unit) {
+    suspend fun listen(credential: JSONObject, connected: () -> Unit, changed: (String?, String?, JSONObject) -> Unit) {
         connect(credential.getString("host"), credential.getInt("port"), credential.optJSONObject("relay"))
         keys = Keys(credential.getString("secret").bytes64())
         val device = credential.getString("deviceId")
@@ -265,7 +265,8 @@ internal class DesktopLink {
             val sequence = ++received
             val envelope = withContext(Dispatchers.Default) { keys.open(cid, sequence, read()) }
             if (envelope.optString("kind") == "event") {
-                changed(envelope.optString("sessionId").takeIf { it.isNotBlank() },
+                changed((envelope.opt("projectId") as? String)?.takeIf { it.isNotBlank() },
+                    (envelope.opt("sessionId") as? String)?.takeIf { it.isNotBlank() },
                     envelope.getJSONObject("payload"))
                 continue
             }

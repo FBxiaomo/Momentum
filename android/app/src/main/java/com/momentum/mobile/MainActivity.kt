@@ -44,7 +44,7 @@ import androidx.compose.ui.unit.sp
 class MainActivity : ComponentActivity() {
     private val desktop by viewModels<DesktopState>()
     private val workspace by viewModels<WorkspaceState>()
-    private var previewNavigation by mutableIntStateOf(0)
+    private var noticeRoute by mutableStateOf<WorkRef?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MomentumTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Workspace(workspace, previewNavigation, desktop)
+                    Workspace(workspace, noticeRoute, { noticeRoute = null }, desktop)
                 }
             }
         }
@@ -76,7 +76,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openFromNotification(intent: Intent) {
-        if (intent.action == TaskLivePreview.OPEN_ACTION) previewNavigation++
+        if (intent.action == TASK_OPEN) {
+            noticeRoute = desktop.notifications.resolve(intent.data?.lastPathSegment)
+            intent.action = null
+            intent.data = null
+        }
         if (BuildConfig.DEBUG) {
             intent.getStringExtra("qaPairingUri")?.let {
                 intent.removeExtra("qaPairingUri")
@@ -120,7 +124,7 @@ class WorkspaceState : ViewModel() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Workspace(workspace: WorkspaceState, previewNavigation: Int, desktop: DesktopState) {
+private fun Workspace(workspace: WorkspaceState, noticeRoute: WorkRef?, handled: () -> Unit, desktop: DesktopState) {
     var tab by rememberSaveable { mutableStateOf(Tab.Projects) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var conversation by rememberSaveable { mutableStateOf<String?>(null) }
@@ -134,13 +138,20 @@ private fun Workspace(workspace: WorkspaceState, previewNavigation: Int, desktop
             text = { Text(message) }, confirmButton = { TextButton(onClick = { desktop.error = null }) { Text("知道了") } })
     }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    LaunchedEffect(previewNavigation) {
-        if (previewNavigation > 0) {
+    LaunchedEffect(noticeRoute, desktop.online, desktop.paired, desktop.busy) {
+        val route = noticeRoute ?: return@LaunchedEffect
+        if (!desktop.paired) { handled(); return@LaunchedEffect }
+        if (!desktop.online || desktop.busy) return@LaunchedEffect
+        handled()
+        val target = desktop.projects.find { it.id == route.projectId }
+        if (target == null) { desktop.error = "该项目当前不可访问"; return@LaunchedEffect }
+        val item = desktop.folderItems(target.id)?.find { it.id == route.sessionId } ?: PcItem(route.sessionId, "任务会话")
+        desktop.openFromFolder(target, item) {
             focus.clearFocus()
             choosing = false
+            devices = false
             tab = Tab.Projects
-            desktop.leave()
-            conversation = TaskLivePreview.PROJECT
+            conversation = null
         }
     }
     val openDrawer = {

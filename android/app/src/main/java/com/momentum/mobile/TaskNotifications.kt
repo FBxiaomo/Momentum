@@ -1,0 +1,211 @@
+package com.momentum.mobile
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import androidx.compose.runtime.*
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import java.util.UUID
+import kotlinx.coroutines.*
+
+private const val CHANNEL = "remote_tasks"
+private const val NOTICE_ID = 411
+private const val PREFS = "task_dynamics"
+private const val TOKEN = "noticeToken"
+private const val DISMISS = "dismissed"
+internal const val TASK_OPEN = "com.momentum.mobile.OPEN_REMOTE_TASK"
+
+internal class TaskNotifications(private val app: Context, private val scope: CoroutineScope) {
+    private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val manager = NotificationManagerCompat.from(app)
+    private val system = app.getSystemService(NotificationManager::class.java)
+    private val business = app.getString(R.string.xiaomi_task_business)
+    private val ledger = TaskLedger()
+    private var protocol = 0
+    private var shown: TaskNotice? = null
+    private var lastPost = 0L
+    private var device = ""
+    private var promotionCheck: Job? = null
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { state, key ->
+        if (key == DISMISS && state.getString(DISMISS, null) == state.getString(TOKEN, null)) {
+            ledger.dismiss()
+            hide()
+        }
+    }
+    var enabled by mutableStateOf(prefs.getBoolean("enabled", false))
+        private set
+    var status by mutableStateOf(if (enabled) "有任务时通知你" else "跟踪运行进度和待确认事项")
+        private set
+    val watchedProjects get() = ledger.projectIds
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        if (enabled) prepareChannel()
+    }
+    fun bind(id: String?) {
+        device = id.orEmpty()
+        if (prefs.getString("device", device) != device) reset()
+    }
+    fun prepareChannel(): Boolean {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(CHANNEL, "任务动态", NotificationManager.IMPORTANCE_DEFAULT)
+            channel.setSound(null, null)
+            channel.description = "显示任务进度和待确认状态，不显示会话正文。"
+            system?.createNotificationChannel(channel)
+        }
+        if (business.isNotBlank()) scope.launch {
+            protocol = withContext(Dispatchers.IO) { XiaomiFocus.allowedProtocol(app, business) }
+        }
+        return canNotify()
+    }
+
+    private fun canNotify(): Boolean = (Build.VERSION.SDK_INT < 33 ||
+        app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+        manager.areNotificationsEnabled() && (Build.VERSION.SDK_INT < 26 ||
+        system?.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE)
+
+    fun enable(value: Boolean): Boolean {
+        if (value && !prepareChannel()) return false
+        enabled = value
+        prefs.edit().putBoolean("enabled", value).apply()
+        if (!value) reset()
+        else status = "有任务时通知你"
+        return true
+    }
+    fun reset() {
+        ledger.clear()
+        hide()
+    }
+    fun close() {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        reset()
+    }
+    private fun hide() {
+        promotionCheck?.cancel()
+        shown = null
+        manager.cancel(NOTICE_ID)
+        prefs.edit().remove(TOKEN).remove("device").remove("project").remove("session").apply()
+        status = if (enabled) "有任务时通知你" else "跟踪运行进度和待确认事项"
+    }
+
+    // 导出 Activity 只接受随机票据，从本机私有记录解析目标。切换设备后旧通知不能复用。
+    fun resolve(token: String?): WorkRef? {
+        if (!enabled || device.isEmpty() || token.isNullOrEmpty() || token != prefs.getString(TOKEN, null) ||
+            device != prefs.getString("device", null) || token == prefs.getString(DISMISS, null)) return null
+        return WorkRef(prefs.getString("project", null) ?: return null, prefs.getString("session", null) ?: return null)
+    }
+    fun refresh(project: String, rows: List<PcItem>) {
+        if (!enabled) return
+        ledger.refresh(project, rows)
+        present(ledger.current())
+    }
+    fun update(project: String, item: PcItem, select: Boolean = false) {
+        if (!enabled) return
+        ledger.update(project, item, select)
+        present(ledger.current())
+    }
+    fun error(route: WorkRef) = ledger.reportError(route)
+    fun keepProjects(ids: Set<String>) {
+        if (!enabled) return
+        val inaccessible = ledger.projectIds - ids
+        inaccessible.forEach { ledger.forgetProject(it) }
+        if (shown?.route?.projectId?.let { it !in ids } == true) hide()
+    }
+    fun interrupted() {
+        val current = ledger.current() ?: return
+        if (current.active > 0) present(current.copy(phase = WorkPhase.Interrupted))
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun present(value: TaskNotice?) {
+        if (!enabled || device.isBlank()) return
+        if (value == null) {
+            if (shown != null) hide()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        // 只有新观测才续期。连接或进程消失时旧的进行中通知会自行退出。
+        if (shown == value && (!value.ongoing || now - lastPost < 45_000)) return
+        if (!canNotify()) {
+            hide()
+            status = "通知未开启，请检查系统设置"
+            return
+        }
+        val token = if (shown?.route == value.route) prefs.getString(TOKEN, null) else null
+        val ticket = token ?: UUID.randomUUID().toString()
+        if (token == null) {
+            prefs.edit().putString(TOKEN, ticket).putString("device", device)
+                .putString("project", value.route.projectId).putString("session", value.route.sessionId).apply()
+        }
+        val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java)
+            .setAction(TASK_OPEN).setData(android.net.Uri.parse("momentum-task://open/" + ticket))
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        val dismiss = PendingIntent.getBroadcast(app, 0, Intent(app, DismissTaskReceiver::class.java)
+            .setAction("com.momentum.mobile.DISMISS_TASK." + ticket).putExtra(TOKEN, ticket), PendingIntent.FLAG_IMMUTABLE)
+        val builder = NotificationCompat.Builder(app, CHANNEL).setSmallIcon(R.drawable.ic_mai)
+            .setContentTitle(value.headline).setContentText(value.description)
+            .setContentIntent(open).setDeleteIntent(dismiss).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setOnlyAlertOnce(true).setShowWhen(false).setOngoing(value.ongoing)
+            .setAutoCancel(!value.ongoing).setTimeoutAfter(if (value.ongoing) 120_000L else 600_000L)
+        if (value.ongoing) builder.setProgress(0, 0, true).addAction(0, "不再跟踪", dismiss)
+        val promoted = value.ongoing && Build.VERSION.SDK_INT >= 36 &&
+            runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
+        val surface = taskSurface(value.ongoing, Build.VERSION.SDK_INT, promoted, protocol, business, protocol >= 2)
+        val standard = builder.build()
+        val used = try {
+            val rich = when (surface) {
+                TaskSurface.STANDARD -> standard
+                TaskSurface.LIVE -> builder.setRequestPromotedOngoing(true).setShortCriticalText("运行中").build()
+                else -> standard.clone().also {
+                    XiaomiFocus.attach(app, it, business, surface == TaskSurface.ISLAND, value.active)
+                }
+            }
+            manager.notify(NOTICE_ID, rich)
+            surface
+        } catch (_: RuntimeException) {
+            if (surface == TaskSurface.STANDARD || runCatching { manager.notify(NOTICE_ID, standard) }.isFailure) {
+                hide()
+                status = "系统暂时无法显示通知"
+                return
+            }
+            TaskSurface.STANDARD
+        }
+        shown = value
+        lastPost = now
+        promotionCheck?.cancel()
+        status = when (used) {
+            TaskSurface.ISLAND -> "已请求小米超级岛 · " + value.headline
+            TaskSurface.FOCUS -> "已请求焦点通知 · " + value.headline
+            else -> value.headline
+        }
+        if (Build.VERSION.SDK_INT >= 36 && used == TaskSurface.LIVE) {
+            promotionCheck = scope.launch {
+                delay(450)
+                val actual = runCatching { system?.activeNotifications?.find { it.id == NOTICE_ID }?.notification?.flags }.getOrNull()
+                if (shown == value && actual != null && actual and Notification.FLAG_PROMOTED_ONGOING != 0)
+                    status = "实时通知 · " + value.headline
+            }
+        }
+    }
+}
+
+class DismissTaskReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val ticket = intent.getStringExtra(TOKEN) ?: return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (ticket != prefs.getString(TOKEN, null)) return
+        prefs.edit().putString(DISMISS, ticket).apply()
+        NotificationManagerCompat.from(context).cancel(NOTICE_ID)
+    }
+}

@@ -24,8 +24,22 @@ def shell(*args):
 
 
 def tree():
-    shell("uiautomator", "dump", "/sdcard/momentum.xml")
-    return ET.fromstring(adb("exec-out", "cat", "/sdcard/momentum.xml"))
+    # 刚切换 Activity 时可能返回空根节点，不能读取上一次留下的树。
+    failed = None
+    for _ in range(4):
+        result = shell("uiautomator", "dump", "/sdcard/momentum.xml")
+        if "dumped to" not in result.lower():
+            failed = "UIAutomator did not capture the window"
+            time.sleep(.35)
+            continue
+        try:
+            root = ET.fromstring(adb("exec-out", "cat", "/sdcard/momentum.xml"))
+            if len(root):
+                return root
+        except ET.ParseError as exc:
+            failed = str(exc)
+        time.sleep(.35)
+    raise AssertionError(f"Cannot inspect current UI tree: {failed}")
 
 
 def bounds(node):
@@ -302,6 +316,47 @@ def experience_only():
         encoding="utf-8")
 
 
+def real_tasks():
+    tmp = Path(os.environ["RUNNER_TEMP"])
+    start(1080, 440, "no")
+    shell("pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
+    tap("我的")
+    find("任务动态")
+    tap("任务动态")
+    find("有任务时通知你")
+    assert not has_label("演示任务动态")
+    tap("项目")
+    shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity",
+          "--es", "qaPairingUri", shlex.quote((tmp / "qa-uri").read_text()))
+    tap("设备管理")
+    find("核对两端的 6 位数字，完全一致后再在电脑上确认。")
+    (tmp / "qa-approve").touch()
+    tap("完成")
+    wait_label("正在进行 · 1")
+    shell("input", "keyevent", "HOME")
+    shell("cmd", "statusbar", "expand-notifications")
+    find_system("任务进行中")
+    capture("tasks-01-running")
+    (tmp / "qa-task-waiting").touch()
+    find_system("有任务等待你确认", timeout=40)
+    capture("tasks-02-waiting")
+    (tmp / "qa-task-waiting").unlink()
+    (tmp / "qa-task-complete").touch()
+    find_system("本轮任务已结束", timeout=40)
+    assert not has_system_label("执行中任务") and not has_system_label("桌面联调项目")
+    capture("tasks-03-ended")
+    tap_system("本轮任务已结束")
+    find("执行中任务")
+    find("已读取电脑端会话")
+    capture("tasks-04-opened")
+    assert (tmp / "qa-project-open-count").read_text() == "0"
+    tap("返回")
+    tap("我的")
+    tap("任务动态")
+    find("跟踪运行进度和待确认事项")
+    (OUT / "tasks.txt").write_text("PASS: paired desktop summaries, background running/waiting/ended, private notification, exact session return, disable.\n")
+
+
 def home_only():
     start(1080, 440, "no")
     find("展开工作卡片")
@@ -339,7 +394,7 @@ def home_only():
     wait_label("等待确认 · 1")
     assert not has_label("已归档历史")
     capture("home-03-paired-compact")
-    # 手指未松开时采样卡片中间态，确认连续展开而不是在松手后切两套页面。
+    # 在有真实摘要的卡片组上单独记录连续拖动的帧时间。
     start_y = center("展开工作卡片")[1]
     with measure(shell, OUT, PACKAGE, "deck-live-drag"):
         shell("input", "swipe", 520, start_y, 520, start_y - 460, 820)
@@ -406,6 +461,9 @@ try:
         sys.exit(0)
     if os.environ.get("QA_HOME_ONLY") == "true":
         home_only()
+        sys.exit(0)
+    if os.environ.get("QA_TASKS_ONLY") == "true":
+        real_tasks()
         sys.exit(0)
     if os.environ.get("QA_SESSION_ONLY") != "true":
         start(1080, 440, "no")
@@ -548,28 +606,6 @@ try:
         find("离线演示 · 消息仅保留在本机内存")
         capture("08-latest")
         start(1080, 440, "no")
-        shell("pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
-        tap("我的")
-        tap("演示任务动态")
-        time.sleep(1)
-        capture("10a-task-mode")
-        shell("input", "keyevent", "HOME")
-        time.sleep(1)
-        capture("11-task-status-bar")
-        shell("cmd", "statusbar", "expand-notifications")
-        find("示例任务进行中", "com.android.systemui")
-        capture("11-task-running")
-        (OUT / "task-surface.txt").write_text(shell("logcat", "-d", "-s", "TaskSurface:I"), encoding="utf-8")
-        tap("Momentum · 任务动态演示", "com.android.systemui")
-        find("返回")
-        find("Momentum")
-        # Wait for the offline demo to replace its running notification with the completion notice.
-        time.sleep(25)
-        shell("cmd", "statusbar", "expand-notifications")
-        find("示例任务已完成", "com.android.systemui")
-        capture("12-task-completed")
-        shell("cmd", "statusbar", "collapse")
-        time.sleep(1)
         start(720, 320, "yes")
         capture("09b-dark-home")
         tap("我的")
