@@ -9,6 +9,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -98,6 +104,7 @@ internal fun homeCards(work: HomeOverview, paired: Boolean, online: Boolean, has
 internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, devices: () -> Unit, open: (PcItem, PcItem) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
+    var showTasks by remember { mutableStateOf(false) }
     val motion = rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<DeckMotion, Boolean>(
         save = { it.targetOpen }, restore = { DeckMotion(it) })) { DeckMotion() }
     val expanded by remember(motion) { derivedStateOf { motion.fraction > .52f } }
@@ -152,10 +159,19 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
                 MomentumIcon(if (pc.paired) MomentumGlyph.Devices else MomentumGlyph.Scan, "设备管理", Modifier.size(23.dp), colors.onSurface)
             }
         }
-        WorkDeck(motion, Modifier.weight(1f).widthIn(max = 572.dp).fillMaxWidth().padding(horizontal = 18.dp), ::move,
+        val fade = remember(colors) { Brush.verticalGradient(listOf(Color.Transparent, colors.background)) }
+        WorkDeck(motion, Modifier.weight(1f).widthIn(max = 572.dp).fillMaxWidth().padding(horizontal = 18.dp)
+            .drawWithContent {
+                drawContent()
+                // 滚动内容靠近固定底栏时柔和退场，末卡滚到边界后完整显示。
+                if (motion.fraction > .98f && motion.scroll + 1 < motion.maxScroll) {
+                    val h = 22.dp.toPx()
+                    translate(top = size.height - h) { drawRect(fade, Offset.Zero, Size(size.width, h)) }
+                }
+            }, ::move,
             greeting = {
                 Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(greeting.first, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold,
+                    Text(greeting.first, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold,
                         letterSpacing = (-.45f).sp, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(7.dp))
                     Text(greeting.second, color = colors.onSurfaceVariant, fontSize = 15.sp, textAlign = TextAlign.Center)
@@ -179,8 +195,59 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
                 }
             }
         }
-        if (pc.online && work.waiting.size + work.running.size > 1) {
-            TextButton(onClick = projects) { Text("浏览全部项目与会话") }
+        val count = work.waiting.size + work.running.size
+        if (pc.online && count > 1) {
+            TextButton(onClick = { showTasks = true }) {
+                Text("查看全部任务 · $count")
+                Spacer(Modifier.width(4.dp))
+                MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(14.dp))
+            }
+        }
+    }
+    if (showTasks) TaskOverview(work, pc.online, pc.canNavigate, { showTasks = false }) { entry ->
+        showTasks = false
+        open(entry.project, entry.session)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TaskOverview(work: HomeOverview, online: Boolean, canOpen: Boolean,
+                         close: () -> Unit, onSelect: (HomeSession) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(true),
+        containerColor = colors.background) {
+        LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("全部任务", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    IconButton(onClick = close) { MomentumIcon(MomentumGlyph.Close, "关闭", Modifier.size(20.dp)) }
+                }
+            }
+            if (!online || work.running.isEmpty() && work.waiting.isEmpty()) item {
+                Text(if (online) "暂时没有正在进行的任务。" else "正在等待电脑重新连接。",
+                    Modifier.padding(vertical = 20.dp), color = colors.onSurfaceVariant)
+            }
+            for ((title, entries) in listOf("等待确认" to work.waiting, "正在进行" to work.running)) {
+                if (entries.isEmpty()) continue
+                item { Text(title, Modifier.padding(vertical = 6.dp), color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge) }
+                items(entries, key = { android.net.Uri.encode(it.project.id) + "/" + android.net.Uri.encode(it.session.id) }) { entry ->
+                    Surface(onClick = { onSelect(entry) }, enabled = canOpen, color = colors.surface, shape = MomShape.item) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            WorkArtwork(if (entry.session.awaitingInput) WorkKind.Approval else WorkKind.Running, 38.dp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(entry.session.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(entry.project.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            }
+                            MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(17.dp), colors.outline)
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -173,7 +173,7 @@ internal fun DeckFace(motion: DeckMotion, index: Int, modifier: Modifier, wash: 
     var compactPixels by remember { mutableIntStateOf(0) }
     Layout(content = { compact(); detail() }, modifier = modifier.drawWithCache {
         val line = Stroke(1.dp.toPx())
-        val radius = CornerRadius(23.dp.toPx())
+        val radius = CornerRadius(24.dp.toPx())
         val tint = Color.Black.copy(alpha = .045f)
         val dy = androidx.compose.ui.geometry.Offset(0f, 2.dp.toPx())
         onDrawWithContent {

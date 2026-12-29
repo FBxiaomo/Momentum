@@ -46,6 +46,8 @@ internal object MomMotion {
     const val fadeMillis = MomMotionTokens.fadeMillis
     fun <T> spatial(): SpringSpec<T> = spring(MomMotionTokens.spatialDamping, MomMotionTokens.spatialStiffness)
     fun <T> press(): SpringSpec<T> = spring(MomMotionTokens.pressDamping, MomMotionTokens.pressStiffness)
+    fun <T> effects(quick: Boolean = false): SpringSpec<T> = spring(MomMotionTokens.effectsDamping,
+        if (quick) MomMotionTokens.quickEffectsStiffness else MomMotionTokens.effectsStiffness)
     fun <T> track(): SpringSpec<T> = spring(MomMotionTokens.trackDamping, MomMotionTokens.trackStiffness)
 }
 

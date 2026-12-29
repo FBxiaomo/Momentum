@@ -66,6 +66,8 @@ fun Composer(
     // Keep the editor and its IME composition mounted while the actions unfold.
     val progress by animateFloatAsState(if (showControls) 1f else 0f,
         MomMotion.spatial(), label = "输入框展开")
+    val controlsAlpha by animateFloatAsState(if (showControls) 1f else 0f,
+        MomMotion.effects(), label = "工具栏显隐")
     val inset = (48 - 36 * progress.coerceIn(0f, 1f)).dp
     val edge by androidx.compose.animation.animateColorAsState(
         if (showControls) colors.primary.copy(.40f) else colors.outlineVariant.copy(.56f), label = "输入焦点")
@@ -116,10 +118,10 @@ fun Composer(
                     }
                 }
                 Box(Modifier.weight(1f).graphicsLayer {
-                    alpha = progress.coerceIn(0f, 1f)
+                    alpha = controlsAlpha.coerceIn(0f, 1f)
                     translationY = (1f - progress) * 8.dp.toPx()
                 }) {
-                    if (progress > .35f) controls?.invoke()
+                    if (showControls || controlsAlpha > 0f) controls?.invoke()
                 }
                 FilledIconButton(onClick = onAction,
                     enabled = (value.isNotBlank() || attachments.isNotEmpty()) && actionEnabled && !reading) {
@@ -193,7 +195,7 @@ private fun Base64Image(data: String, modifier: Modifier, description: String) {
 @Composable
 internal fun SentMessage(text: String, attachments: List<PcAttachment> = emptyList()) {
     Row(Modifier.fillMaxWidth().padding(start = 32.dp), horizontalArrangement = Arrangement.End) {
-        Surface(shape = RoundedCornerShape(20.dp, 20.dp, 5.dp, 20.dp),
+        Surface(shape = RoundedCornerShape(20.dp, 20.dp, 10.dp, 20.dp),
             color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surfaceVariant,
                 MaterialTheme.colorScheme.primaryContainer, .56f)) {
             Column(Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
@@ -475,7 +477,7 @@ fun ChatScreen(
                 actionEnabled = pc == null || (pc.online && !pc.unavailable && !pc.busy && !pc.sendUnconfirmed)) {
                 OptionBar(options, pc?.modelCatalog, pc?.thinkingLevels,
                     modelExpanded = picker == Picker.Model,
-                    available = pc == null || (pc.online && !pc.busy && !pc.unavailable),
+                    available = showControls && (pc == null || (pc.online && !pc.busy && !pc.unavailable)),
                     onPick = { next ->
                         picker = if (picker == next) null else next
                         if (picker == Picker.Model) pc?.refreshModelCatalog()

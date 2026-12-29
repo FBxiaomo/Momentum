@@ -345,7 +345,7 @@ private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
         .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Tab.entries.forEach { item ->
-            val tint = animateColorAsState(if (item == preview) colors.primary else colors.onSurface,
+            val tint = animateColorAsState(if (item == preview) colors.primary else colors.onSurface, MomMotion.effects(quick = true),
                 label = "底栏图标颜色")
             val focusScale = animateFloatAsState(if (item != preview) 1f else if (holding) 1.13f else 1.04f,
                 MomMotion.press(), label = "底栏图标抬起")

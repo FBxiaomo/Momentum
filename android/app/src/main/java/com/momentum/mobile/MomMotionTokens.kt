@@ -9,6 +9,9 @@ internal object MomMotionTokens {
     const val trackStiffness = 560f
     const val spatialDamping = 0.8f
     const val spatialStiffness = 380f
+    const val effectsDamping = 1f
+    const val effectsStiffness = 1600f
+    const val quickEffectsStiffness = 3800f
     const val selectedLayer = 0.1f
     const val fadeMillis = 150
     const val exitMillis = 180

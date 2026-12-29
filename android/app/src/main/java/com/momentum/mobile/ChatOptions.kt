@@ -69,6 +69,11 @@ internal fun modelPopoverPosition(anchor: IntRect, window: IntSize, content: Int
     return IntOffset(x, y)
 }
 
+// 在横屏、分屏和键盘挤压下，弹层仍然从触发按钮的实际位置展开。
+internal fun modelPopoverOrigin(anchor: IntRect, origin: IntOffset, size: IntSize): TransformOrigin =
+    TransformOrigin(((anchor.right - origin.x).toFloat() / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
+        ((anchor.center.y - origin.y).toFloat() / size.height.coerceAtLeast(1)).coerceIn(0f, 1f))
+
 @Composable
 fun OptionBar(
     options: ChatOptions, catalog: PhoneModelCatalog?, thinkingLevels: List<String>?,
@@ -127,26 +132,28 @@ private fun ModelPopover(
     val maxWidth = with(density) { area.width.toDp() - 24.dp }.coerceIn(120.dp, 292.dp)
     val margin = with(density) { 12.dp.roundToPx() }
     val gap = with(density) { 8.dp.roundToPx() }
+    var origin by remember { mutableStateOf(TransformOrigin(1f, 1f)) }
     val position = remember(margin, gap) { object : PopupPositionProvider {
         override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection,
                                        popupContentSize: IntSize): IntOffset =
-            modelPopoverPosition(anchorBounds, windowSize, popupContentSize, margin, gap)
+            modelPopoverPosition(anchorBounds, windowSize, popupContentSize, margin, gap).also {
+                origin = modelPopoverOrigin(anchorBounds, it, popupContentSize)
+            }
     } }
     var page by remember { mutableStateOf(ModelPage.Models) }
     fun changePage(next: ModelPage) { page = next }
     LaunchedEffect(expanded) { if (expanded) changePage(ModelPage.Models) }
-    val origin = TransformOrigin(1f, 1f)
     // 焦点属于 Popup 窗口，Activity 的返回回调收不到它消费的返回键。
     // 子页面先回模型列表，根页面再关闭。
     Popup(popupPositionProvider = position, onDismissRequest = {
         if (page != ModelPage.Models) changePage(ModelPage.Models) else onClose()
     }, properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)) {
         AnimatedVisibility(visibleState = visibility,
-            enter = fadeIn(tween(MomMotion.fadeMillis)) + scaleIn(MomMotion.spatial(),
+            enter = fadeIn(MomMotion.effects(quick = true)) + scaleIn(MomMotion.spatial(),
                 initialScale = .94f, transformOrigin = origin),
             exit = fadeOut(tween(MomMotion.fadeMillis)) + scaleOut(tween(MomMotion.fadeMillis), targetScale = .97f, transformOrigin = origin)) {
             Surface(modifier = Modifier.width(maxWidth).heightIn(max = availableHeight.coerceAtMost(420.dp)),
-                shape = MomShape.panel, color = colors.surface, shadowElevation = 10.dp,
+                shape = MomShape.panel, color = colors.surface, shadowElevation = 5.dp,
                 border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .6f))) {
                 Crossfade(page, animationSpec = tween(MomMotion.fadeMillis), label = "model-menu-page") { activePage ->
                     val compactScroll = activePage != ModelPage.Models
