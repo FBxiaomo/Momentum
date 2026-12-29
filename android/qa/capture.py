@@ -252,6 +252,7 @@ def dock_interaction(mode):
     x, y = center("项目")
     end, _ = center("我的")
     assert y < expected_size[1] - 45
+    print("Dock gesture", mode, x, y, end, flush=True)
     with measure(shell, OUT, PACKAGE, f"dock-{mode}"):
         shell("input", "draganddrop", x, y, end, y, 1400)
     find("我的电脑")

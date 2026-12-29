@@ -20,7 +20,11 @@ import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -280,14 +284,27 @@ private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
                     finger = null
                 }
             }
-            detectDragGesturesAfterLongPress(
-                onDragStart = {
-                    velocity.resetTracking()
-                    move(it.x, android.os.SystemClock.uptimeMillis())
-                }, onDragCancel = { release(false) }, onDragEnd = { release(true) }
-            ) { change, _ ->
-                change.consume()
-                move(change.position.x, change.uptimeMillis)
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                velocity.resetTracking()
+                move(held.position.x, held.uptimeMillis)
+                var commit = false
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == held.id } ?: break
+                        if (change.isConsumed || event.changes.count { it.pressed } > 1) break
+                        // 系统可合并 MOVE，必须使用 UP 里的最终落点，不能拿上一帧的高亮代替。
+                        val up = change.changedToUpIgnoreConsumed()
+                        move(change.position.x, change.uptimeMillis)
+                        change.consume()
+                        if (up) {
+                            commit = change.position.y in (-size.height.toFloat())..(size.height * 2f)
+                            break
+                        }
+                    }
+                } finally { release(commit) }
             }
         }
         .dockLens(isSystemInDarkTheme(), colors.surface, colors.primaryContainer, colors.outline, colors.primary,
