@@ -44,4 +44,4 @@ export interface UpdateSnapshot {
 }
 
 export type UpdateCheckResult = "available" | "current" | "failed" | "disabled";
-export type UpdateAction = "later" | "skip" | "download" | "show-file";
+export type UpdateAction = "later" | "skip" | "download" | "install" | "cancel";

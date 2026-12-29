@@ -51,7 +51,7 @@ export function AboutTab(): JSX.Element {
   const handlePrimaryUpdateAction = async () => {
     if (offer?.status === "downloaded") {
       try {
-        const ok = await window.electronAPI.app.updateAction(offer.release.version, "show-file");
+        const ok = await window.electronAPI.app.updateAction(offer.release.version, "install");
         if (!ok) toast(t("about.updateActionFailed"));
       } catch {
         toast(t("about.updateActionFailed"));
@@ -114,6 +114,16 @@ export function AboutTab(): JSX.Element {
     e.currentTarget.style.setProperty("--about-my", `${e.clientY - rect.top}px`);
   };
 
+  const handleCancelDownload = async () => {
+    if (!offer) return;
+    try {
+      const ok = await window.electronAPI.app.updateAction(offer.release.version, "cancel");
+      if (!ok) toast(t("about.updateActionFailed"));
+    } catch {
+      toast(t("about.updateActionFailed"));
+    }
+  };
+
   const isChecking = result === "checking";
   const isDownloading = offer?.status === "downloading";
   const isDownloaded = offer?.status === "downloaded";
@@ -156,7 +166,7 @@ export function AboutTab(): JSX.Element {
     : isDownloading
       ? t("about.downloadingShort")
       : isDownloaded
-        ? t("about.showUpdateFile")
+        ? t("about.installUpdate")
         : offer?.status === "available"
           ? t("about.downloadNow")
           : offer?.status === "error"
@@ -229,6 +239,15 @@ export function AboutTab(): JSX.Element {
           </div>
 
           <div className="about-hero-actions">
+            {isDownloading && (
+              <button
+                type="button"
+                className="about-cancel-btn"
+                onClick={() => void handleCancelDownload()}
+              >
+                {t("about.cancelDownload")}
+              </button>
+            )}
             <button
               type="button"
               className="about-primary-btn"
