@@ -133,7 +133,9 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
     }
     fun interrupted() {
         val current = ledger.current() ?: return
-        if (current.active > 0) present(current.copy(phase = WorkPhase.Interrupted))
+        // 已经收到的待答消息仍然有效。系统收回后台网络时，保留入口供点按恢复，
+        // 不能让随后的一次断线通知覆盖待确认事项。
+        if (current.ongoing) present(current.copy(phase = WorkPhase.Interrupted))
     }
 
     @SuppressLint("MissingPermission")
@@ -168,6 +170,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
             .setOnlyAlertOnce(true).setShowWhen(false).setOngoing(value.ongoing)
             .setAutoCancel(!value.ongoing).setTimeoutAfter(if (value.ongoing) 120_000L else 600_000L)
         if (value.ongoing) builder.setProgress(0, 0, true).addAction(0, "不再跟踪", dismiss)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         val promoted = value.ongoing && Build.VERSION.SDK_INT >= 36 &&
             runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
         val surface = taskSurface(value.ongoing, Build.VERSION.SDK_INT, promoted, protocol, business, protocol >= 2)

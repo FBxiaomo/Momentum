@@ -161,6 +161,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     internal val notifications = TaskNotifications(app, viewModelScope)
     private var taskPoll: Job? = null
     private val taskWake = Channel<Unit>(Channel.CONFLATED)
+    private val resumeLink = Channel<Unit>(Channel.CONFLATED)
     private var activityRevision = 0L
     init {
         notifications.bind(device?.optString("deviceId"))
@@ -221,7 +222,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     fun setForeground(value: Boolean) {
+        val resumed = !foreground && value
         foreground = value
+        if (resumed && retrying) resumeLink.trySend(Unit)
         notifications.setVisible(value)
         if (value && notifications.enabled) taskWake.trySend(Unit)
         updatePresence()
@@ -457,7 +460,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 connecting = true
                 retrying = true
                 status = "连接中断，正在自动重连…"
-                delay(reconnectDelayMillis(failures))
+                // 系统收回后台网络后避免在锁屏期间反复握手，点开通知时直接唤醒。
+                if (!foreground && !TaskMessageService.running) resumeLink.receive()
+                else withTimeoutOrNull(reconnectDelayMillis(failures)) { resumeLink.receive() }
                 failures = (failures + 1).coerceAtMost(5)
             }
         }
