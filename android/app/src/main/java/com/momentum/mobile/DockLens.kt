@@ -9,7 +9,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import kotlin.math.*
@@ -67,7 +66,6 @@ internal fun Modifier.dockLens(
             runCatching { refraction() }.getOrNull()
         else null
     }
-    val layer = rememberGraphicsLayer()
     val frameLight = remember(dark, edge) {
         Brush.linearGradient(listOf(Color.White.copy(if (dark) .25f else .92f), edge.copy(.22f),
             edge.copy(.36f), Color.White.copy(if (dark) .15f else .8f)))
@@ -76,7 +74,21 @@ internal fun Modifier.dockLens(
         Brush.linearGradient(listOf(lerp(surface, Color.White, if (dark) .045f else .38f),
             surface, lerp(surface, selected, .12f)))
     }
-    return drawWithContent {
+    val lensLayer = if (glass == null) Modifier else Modifier.graphicsLayer {
+        val power = if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) 0f else lift().coerceIn(0f, 1f)
+        if (power <= .001f || size.width <= 0f) {
+            renderEffect = null
+        } else {
+            val x = position().coerceIn(0f, 2f)
+            val cell = (size.width - 20.dp.toPx()) / 3f
+            val center = Offset(10.dp.toPx() + cell * (x + .5f), size.height / 2f)
+            val drift = abs(stretch()).coerceIn(0f, 1f)
+            val half = cell / 2f + (5.dp.toPx() + drift * 5.dp.toPx()) * power
+            val radius = 24.dp.toPx() + (7f - drift * 2f).dp.toPx() * power
+            renderEffect = glass.effect(center, radius, half, power)
+        }
+    }
+    return then(lensLayer).drawWithContent {
         val power = if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) 0f
             else lift().coerceIn(0f, 1f)
         val x = position().coerceIn(0f, 2f)
@@ -91,32 +103,19 @@ internal fun Modifier.dockLens(
         val bar = Offset(6.dp.toPx(), (size.height - 56.dp.toPx()) / 2f)
         val barSize = Size(size.width - bar.x * 2, 56.dp.toPx())
         val pill = CornerRadius(barSize.height / 2)
-        fun DrawScope.material() {
-            drawRoundRect(Color.Black.copy(if (dark) .22f else .055f), bar + Offset(0f, 2.dp.toPx()), barSize, pill)
-            drawRoundRect(plate, bar, barSize, pill)
-            drawRoundRect(frameLight, bar, barSize, pill, style = Stroke(1.dp.toPx()))
-            drawRoundRect(selected.copy(alpha = 1f - .65f * power), lens, bounds, rounding)
-            if (power > .001f) {
-                drawRoundRect(accent.copy(alpha = power * if (dark) .14f else .075f), lens, bounds, rounding)
-            }
+        drawRoundRect(Color.Black.copy(if (dark) .22f else .055f), bar + Offset(0f, 2.dp.toPx()), barSize, pill)
+        drawRoundRect(plate, bar, barSize, pill)
+        drawRoundRect(frameLight, bar, barSize, pill, style = Stroke(1.dp.toPx()))
+        drawRoundRect(selected.copy(alpha = 1f - .65f * power), lens, bounds, rounding)
+        if (power > .001f) {
+            drawRoundRect(accent.copy(alpha = power * if (dark) .14f else .075f), lens, bounds, rounding)
         }
-        if (power > .001f && glass != null && drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
-            layer.record {
-                material()
-                this@drawWithContent.drawContent()
-            }
-            layer.renderEffect = glass.effect(center, radius, half, power)
-            drawLayer(layer)
-        } else {
-            material()
-            drawContent()
-            if (power > .001f) {
-                // 较旧系统也有局部放大，限定在胶囊内，不需要额外离屏缓冲。
-                val clip = Path().apply { addRoundRect(RoundRect(Rect(lens, bounds), rounding)) }
-                clipPath(clip) {
-                    drawRoundRect(lerp(surface, selected, .65f), lens, bounds, rounding)
-                    scale(1f + .12f * power, 1f + .1f * power, center) { this@drawWithContent.drawContent() }
-                }
+        drawContent()
+        if (power > .001f && glass == null) {
+            val clip = Path().apply { addRoundRect(RoundRect(Rect(lens, bounds), rounding)) }
+            clipPath(clip) {
+                drawRoundRect(lerp(surface, selected, .65f), lens, bounds, rounding)
+                scale(1f + .12f * power, 1f + .1f * power, center) { this@drawWithContent.drawContent() }
             }
         }
         if (power > .001f) {

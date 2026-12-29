@@ -10,7 +10,14 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Constraints
@@ -131,13 +138,14 @@ internal fun WorkDeck(
         val rest = ((height * .48f).roundToInt() - title.height).coerceIn(inset,
             (height - title.height - 110.dp.roundToPx()).coerceAtLeast(inset))
         motion.travel = (rest - inset).coerceAtLeast(100.dp.roundToPx()).toFloat()
-        val p = motion.fraction
         val extent = inset + title.height + items.sumOf { it.height + spacing } + inset
-        if (p >= .999f) motion.maxScroll = (extent - height).coerceAtLeast(0).toFloat()
-        else motion.maxScroll = 0f
+        motion.maxScroll = (extent - height).coerceAtLeast(0).toFloat()
         layout(width, height) {
+            // 手势只更新摆放位置，避免逐帧测量整组卡片和问候语。
+            val p = motion.fraction
             val top = (rest + (inset - rest) * p - motion.scroll.coerceAtMost(motion.maxScroll) - motion.pull).roundToInt()
             title.placeRelativeWithLayer(0, top) {
+                compositingStrategy = CompositingStrategy.ModulateAlpha
                 alpha = 1f - .86f * (motion.scroll / title.height.coerceAtLeast(1)).coerceIn(0f, 1f)
             }
             var stackY = top + title.height
@@ -145,7 +153,9 @@ internal fun WorkDeck(
                 val fan = if (i == 0) p else deckReveal(p, (i - 1) * .045f, 1f)
                 val depth = i.coerceAtMost(2)
                 val y = stackY
-                card.placeRelativeWithLayer(0, y, zIndex = (items.size - i).toFloat()) {
+                if (y < height && y + card.height > 0 && (i < 3 || p > .12f))
+                    card.placeRelativeWithLayer(0, y, zIndex = (items.size - i).toFloat()) {
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
                     scaleX = 1f - depth * .049f * (1 - fan)
                     alpha = if (i < 3) 1f else deckReveal(p, .12f, .65f)
                 }
@@ -156,24 +166,42 @@ internal fun WorkDeck(
     }
 }
 
-// 只裁剪卡片外壳。摘要和展开页在同一层中交接，避免两个列表同时增减高度。
+// 从固定高度的文本层中揭开卡片。仅在画布上插值圆角和高度，避免路径阴影、离屏遮罩和文字重排。
 @Composable
-internal fun DeckFace(motion: DeckMotion, index: Int,
+internal fun DeckFace(motion: DeckMotion, index: Int, modifier: Modifier, wash: Brush, rim: Color,
     compact: @Composable () -> Unit, detail: @Composable () -> Unit) {
-    Layout(content = { compact(); detail() }) { children, constraints ->
+    var compactPixels by remember { mutableIntStateOf(0) }
+    Layout(content = { compact(); detail() }, modifier = modifier.drawWithCache {
+        val line = Stroke(1.dp.toPx())
+        val radius = CornerRadius(23.dp.toPx())
+        val tint = Color.Black.copy(alpha = .045f)
+        val dy = androidx.compose.ui.geometry.Offset(0f, 2.dp.toPx())
+        onDrawWithContent {
+            val p = motion.fraction
+            val h = compactPixels + (size.height - compactPixels) * p
+            val bounds = Size(size.width, h)
+            drawRoundRect(tint, topLeft = dy, size = bounds, cornerRadius = radius)
+            drawRoundRect(wash, size = bounds, cornerRadius = radius)
+            drawRoundRect(rim, size = bounds, cornerRadius = radius, style = line)
+            if (p >= .999f || p == 0f) drawContent()
+            else clipRect(bottom = h) { this@onDrawWithContent.drawContent() }
+        }
+    }) { children, constraints ->
         val fixed = Constraints.fixedWidth(constraints.maxWidth)
         val front = children[0].measure(fixed)
         val body = children[1].measure(fixed)
-        val p = motion.fraction
-        val fadeOut = deckReveal(p, .02f, .29f)
-        val fadeIn = deckReveal(p, .17f + .04f * index, .75f + .035f * index)
-        val h = (front.height + (body.height - front.height) * p).roundToInt()
-        layout(constraints.maxWidth, h) {
+        compactPixels = front.height
+        layout(constraints.maxWidth, max(front.height, body.height)) {
+            val p = motion.fraction
+            val fadeOut = deckReveal(p, .02f, .36f)
+            val fadeIn = deckReveal(p, .18f + .04f * index, .7f + .035f * index)
             if (fadeIn > 0f) body.placeRelativeWithLayer(0, 0) {
+                compositingStrategy = CompositingStrategy.ModulateAlpha
                 alpha = fadeIn
-                translationY = -(1f - fadeIn) * 10.dp.toPx()
+                translationY = -(1f - fadeIn) * 8.dp.toPx()
             }
             if (index == 0 && fadeOut < 1f) front.placeRelativeWithLayer(0, 0) {
+                compositingStrategy = CompositingStrategy.ModulateAlpha
                 alpha = 1f - fadeOut
                 translationY = fadeOut * 5.dp.toPx()
             }

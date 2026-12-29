@@ -4,7 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -185,54 +185,50 @@ private fun WorkCard(motion: DeckMotion, card: HomeCard, index: Int, expanded: B
     val interaction = remember { MutableInteractionSource() }
     val wash = remember(colors, card.kind) { Brush.linearGradient(listOf(
         lerp(colors.surface, accent, .055f), colors.surface, lerp(colors.surface, accent, .085f))) }
-    val visible = expanded || index == 0
-    val role = if (visible) Modifier.semantics { stateDescription = if (expanded) "已展开" else "已折叠" }
-        else Modifier.clearAndSetSemantics {}
-    Surface(onClick = { if (expanded) activate() else expand() }, enabled = if (expanded) enabled else index == 0,
-        interactionSource = interaction, modifier = Modifier.fillMaxWidth().momPress(interaction).then(role),
-        shape = MomShape.panel, color = colors.surface, contentColor = colors.onSurface,
-        shadowElevation = 2.dp, border = BorderStroke(1.dp, lerp(colors.outlineVariant, accent, .20f).copy(.55f))) {
-        Box(Modifier.background(wash)) {
-            DeckFace(motion, index, compact = {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp)
-                    .then(if (expanded) Modifier.clearAndSetSemantics {} else Modifier),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    WorkArtwork(card.kind, 48.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(card.title, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(card.subject, fontSize = 13.sp, lineHeight = 19.sp, color = colors.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val lead = index == 0 && !expanded
+    val role = if (expanded || lead) Modifier else Modifier.clearAndSetSemantics {}
+    DeckFace(motion, index, Modifier.fillMaxWidth().momPress(interaction).then(role), wash,
+        lerp(colors.outlineVariant, accent, .2f).copy(.56f), compact = {
+        Row(Modifier.fillMaxWidth().then(if (lead) Modifier
+            .clickable(interaction, indication = null, role = Role.Button, onClick = expand)
+            .semantics { stateDescription = "已折叠" } else Modifier.clearAndSetSemantics {})
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            WorkArtwork(card.kind, 48.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(card.title, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(card.subject, fontSize = 13.sp, lineHeight = 19.sp, color = colors.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            MomentumIcon(MomentumGlyph.Chevron, "展开工作卡片", Modifier.size(18.dp)
+                .graphicsLayer { rotationZ = -90f }, colors.onSurfaceVariant)
+        }
+    }) {
+        Column(Modifier.fillMaxWidth().then(if (expanded) Modifier
+            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = activate)
+            .semantics { stateDescription = "已展开" } else Modifier.clearAndSetSemantics {}).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (card.kind == WorkKind.Running && expanded) RunningDots()
+                        Text(card.title, style = MaterialTheme.typography.labelLarge, color = accent)
                     }
-                    MomentumIcon(MomentumGlyph.Chevron, "展开工作卡片", Modifier.size(18.dp)
-                        .graphicsLayer { rotationZ = -90f }, colors.onSurfaceVariant)
+                    Text(card.subject, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
-            }) {
-                Column(Modifier.fillMaxWidth().padding(18.dp)
-                    .then(if (expanded) Modifier else Modifier.clearAndSetSemantics {}),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (card.kind == WorkKind.Running && expanded) RunningDots()
-                                Text(card.title, style = MaterialTheme.typography.labelLarge, color = accent)
-                            }
-                            Text(card.subject, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp,
-                                maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        }
-                        WorkArtwork(card.kind, 58.dp)
-                    }
-                    Text(card.detail, fontSize = 14.sp, lineHeight = 21.sp, color = colors.onSurfaceVariant,
-                        maxLines = 4, overflow = TextOverflow.Ellipsis)
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(accent.copy(alpha = .095f), MomShape.capsule)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        Text(card.action, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = accent)
-                        Spacer(Modifier.width(6.dp))
-                        MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(15.dp), accent)
-                    }
-                }
+                WorkArtwork(card.kind, 58.dp)
+            }
+            Text(card.detail, fontSize = 14.sp, lineHeight = 21.sp, color = colors.onSurfaceVariant,
+                maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(accent.copy(alpha = .095f), MomShape.capsule)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Text(card.action, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = accent)
+                Spacer(Modifier.width(6.dp))
+                MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(15.dp), accent)
             }
         }
     }

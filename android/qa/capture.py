@@ -913,9 +913,9 @@ try:
     capture("16-app-icon")
 except Exception:
     (OUT / "task-state.txt").write_text(shell("logcat", "-d", "-s", "MomentumTasks:I"), encoding="utf-8")
-    crash = shell("logcat", "-b", "crash", "-d", "-t", "65")
+    crash = shell("logcat", "-b", "crash", "-d", "-t", "220")
     (OUT / "exception-lines.txt").write_text("\n".join(line for line in crash.splitlines()
-        if ("Exception" in line or "com.momentum.mobile." in line) and "://" not in line), encoding="utf-8")
+        if ("Exception" in line or "Error" in line or "FATAL" in line or "com.momentum.mobile." in line) and "://" not in line), encoding="utf-8")
     capture("failure")
     (OUT / "failure.xml").write_bytes(ET.tostring(tree(), encoding="utf-8"))
     raise
