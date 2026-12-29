@@ -226,7 +226,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
                 tab = Tab.Mlin
             } else if (BuildConfig.QA_FIXTURES) conversation = name
             choosing = false
-        }) {
+        }) { drawerGesture ->
         val colors = MaterialTheme.colorScheme
         val backdrop = remember(colors) { Brush.verticalGradient(listOf(
             androidx.compose.ui.graphics.lerp(colors.background, colors.primaryContainer, .36f),
@@ -253,7 +253,8 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
             pages.SaveableStateProvider(tab.name) {
                 val entry = remember { Animatable(0f) }
                 LaunchedEffect(Unit) { entry.animateTo(1f, MomMotion.track()) }
-                Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer {
+                // 水平抽屉手势只覆盖正文，避免在慢帧或长按边界截获底栏指针。
+                Box(Modifier.weight(1f).fillMaxWidth().then(drawerGesture).graphicsLayer {
                     translationY = (1f - entry.value) * 10.dp.toPx()
                 }) {
                     when (tab) {

@@ -261,6 +261,7 @@ def dock_interaction(mode):
     with measure(shell, OUT, PACKAGE, f"dock-{mode}"):
         shell("input", "draganddrop", x, y, end, y, 1400)
     find("我的电脑")
+    assert not has_label("项目与会话"), "Dock gesture opened the project drawer"
     tap("项目")
     find("浏览项目")
     x, y = center("项目")
@@ -494,6 +495,7 @@ def real_tasks():
     capture("tasks-01-running")
     (tmp / "qa-task-waiting").touch()
     find_system("有任务等待你确认", timeout=40)
+    assert not has_system_label("任务进行中")
     capture("tasks-02-waiting")
     # 等待输入时停止前台服务。用户从通知回到真实会话后再回答。
     tap_system("有任务等待你确认")

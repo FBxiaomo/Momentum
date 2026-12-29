@@ -44,6 +44,8 @@ test('gesture tracking is unsmoothed during drag, click targets remain available
  assert.match(lens,/SDK_INT >= 33 && view.isHardwareAccelerated/)
  assert.match(lens,/createRuntimeShaderEffect/)
  assert.match(lens,/clipPath\(clip\)/)
+ assert.match(shell,/weight\(1f\)\.fillMaxWidth\(\)\.then\(drawerGesture\)/)
+ assert.doesNotMatch(drawer,/then\(openSwipe\)/)
  assert.match(shell,/selectableGroup\(\)/); assert.match(shell,/role = Role\.Tab/)
  assert.match(shell,/if \(!WindowInsets\.isImeVisible\) Navigation/)
 })

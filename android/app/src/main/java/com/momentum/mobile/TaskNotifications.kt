@@ -21,6 +21,7 @@ import kotlinx.coroutines.*
 
 private const val CHANNEL = "remote_tasks"
 internal const val NOTICE_ID = 411
+private const val ACTION_NOTICE_ID = 412
 private const val PREFS = "task_dynamics"
 private const val TOKEN = "noticeToken"
 private const val DISMISS = "dismissed"
@@ -104,6 +105,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
         TaskMessageService.finish(app)
         shown = null
         manager.cancel(NOTICE_ID)
+        manager.cancel(ACTION_NOTICE_ID)
         prefs.edit().remove(TOKEN).remove("device").remove("project").remove("session").apply()
         status = if (enabled) "有任务时通知你" else "跟踪运行进度和待确认事项"
     }
@@ -175,7 +177,13 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
             runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
         val surface = taskSurface(value.ongoing, Build.VERSION.SDK_INT, promoted, protocol, business, protocol >= 2)
         val standard = builder.build()
-        if (!value.ongoing) TaskMessageService.finish(app)
+        // 系统异步摘除前台服务的通知标记。用不同 ID 交接普通通知，
+        // 避免旧的“进行中”覆盖已到达的待答或结束状态。
+        val noticeId = if (value.ongoing) NOTICE_ID else ACTION_NOTICE_ID
+        if (!value.ongoing) {
+            TaskMessageService.finish(app)
+            manager.cancel(NOTICE_ID)
+        } else manager.cancel(ACTION_NOTICE_ID)
         var posted = standard
         val used = try {
             val rich = when (surface) {
@@ -185,11 +193,11 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
                     XiaomiFocus.attach(app, it, business, surface == TaskSurface.ISLAND, value.active)
                 }
             }
-            manager.notify(NOTICE_ID, rich)
+            manager.notify(noticeId, rich)
             posted = rich
             surface
         } catch (_: RuntimeException) {
-            if (surface == TaskSurface.STANDARD || runCatching { manager.notify(NOTICE_ID, standard) }.isFailure) {
+            if (surface == TaskSurface.STANDARD || runCatching { manager.notify(noticeId, standard) }.isFailure) {
                 hide()
                 status = "系统暂时无法显示通知"
                 return
@@ -224,6 +232,9 @@ class DismissTaskReceiver : BroadcastReceiver() {
         if (ticket != prefs.getString(TOKEN, null)) return
         prefs.edit().putString(DISMISS, ticket).apply()
         TaskMessageService.finish(context)
-        NotificationManagerCompat.from(context).cancel(NOTICE_ID)
+        NotificationManagerCompat.from(context).apply {
+            cancel(NOTICE_ID)
+            cancel(ACTION_NOTICE_ID)
+        }
     }
 }

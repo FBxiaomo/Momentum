@@ -46,7 +46,7 @@ import kotlinx.coroutines.flow.collect
 fun ProjectDrawer(
     open: Boolean, current: String?, desktop: DesktopState, onClose: () -> Unit,
     enableHomeSwipe: Boolean, onOpen: () -> Unit, onConnect: () -> Unit, onHome: () -> Unit,
-    onProfile: () -> Unit, onRemote: (PcItem, PcItem) -> Unit, onProject: (String) -> Unit, content: @Composable () -> Unit
+    onProfile: () -> Unit, onRemote: (PcItem, PcItem) -> Unit, onProject: (String) -> Unit, content: @Composable (Modifier) -> Unit
 ) {
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
@@ -239,7 +239,7 @@ fun ProjectDrawer(
                 shape = if (exposed) RoundedCornerShape(topStart = 27.dp, bottomStart = 27.dp)
                     else androidx.compose.ui.graphics.RectangleShape,
                 shadowElevation = 0.dp, color = colors.background) {
-                Box(Modifier.fillMaxSize().then(if (open) Modifier.clearAndSetSemantics {} else Modifier).then(openSwipe)) { content() }
+                Box(Modifier.fillMaxSize().then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) { content(openSwipe) }
                 if (open || exposed) {
                     Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = .30f * progress())) }
                         .semantics { contentDescription = "关闭项目侧栏" }

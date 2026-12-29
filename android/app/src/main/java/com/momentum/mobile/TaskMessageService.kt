@@ -34,7 +34,7 @@ class TaskMessageService : Service() {
             if (!running) return
             pending = null
             active = null
-            service?.stopForeground(STOP_FOREGROUND_DETACH)
+            service?.stopForeground(STOP_FOREGROUND_REMOVE)
             context.stopService(Intent(context, TaskMessageService::class.java))
         }
     }
