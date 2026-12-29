@@ -345,6 +345,8 @@ def assistant_only():
     find("限时授权文档内容")
     capture("assistant-03-document")
     shell("input", "keyevent", "HOME")
+    # 确认切到了桌面，避免 AM 在 HOME 过渡尚未开始时把同一 Activity 直接带回前台。
+    wait_label("限时授权文档内容", present=False)
     shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity")
     find("刷新")
     assert not has_label("限时授权文档内容")
@@ -402,8 +404,11 @@ def real_tasks():
     tap_system("有任务等待你确认")
     find("执行中任务")
     find("已读取电脑端会话")
-    (tmp / "qa-task-waiting").unlink()
-    (tmp / "qa-task-complete").touch()
+    tap("继续任务")
+    tap("提交回答")
+    await_marker(tmp / "qa-task-answered", 1)
+    wait_label("等待你的回答", present=False)
+    assert not (tmp / "qa-task-waiting").exists()
     shell("cmd", "statusbar", "expand-notifications")
     find_system("本轮任务已结束", timeout=40)
     assert not has_system_label("执行中任务") and not has_system_label("桌面联调项目")
@@ -505,6 +510,14 @@ def home_only():
     find("已读取电脑端会话")
     find("android.widget.EditText")
     capture("home-09-real-chat")
+    tap("停止")
+    tap("继续运行")
+    assert not (tmp / "qa-stopped").exists()
+    tap("停止")
+    tap("停止任务")
+    await_marker(tmp / "qa-stopped", 1)
+    wait_label("停止", present=False)
+    assert (tmp / "qa-stopped").read_text().strip() == "1"
     (OUT / "home-ui.txt").write_text(
         "PASS: no homepage composer, collapsed/expanded cards, small/right/vertical gestures, light/dark handheld view, "
         "authorized real home summaries w/no project opens and no archives, pending/running/recent, new-task picker, "
@@ -789,6 +802,9 @@ try:
     (tmp / "qa-hold-secondary").touch()
     tap("辅助项目会话")
     await_marker(tmp / "qa-secondary-entered", count=next_request)
+    # 同一已授权连接中的第二次打开，应在电脑返回快照前就显示本会话的正文。
+    find("辅助项目的会话内容")
+    capture("13h4-cached-return")
     tap("浏览项目")
     tap("跨端连接检查")
     wait_label("已读取电脑端会话", timeout=20)
@@ -884,6 +900,8 @@ try:
     shell("input", "text", "hello")
     tap("发送")
     find("电脑端已收到消息")
+    wait_label("这里是分段传输的长回复，手机应完整显示正文，不显示隐藏工具输出。第二段。第三段。")
+    assert not has_label("隐藏内容不应出现" * 20)
     capture("14-desktop")
     tap("android.widget.EditText")
     shell("input", "text", "draft")

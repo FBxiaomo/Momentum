@@ -17,7 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -119,10 +119,12 @@ private fun ModelPopover(
     if (!expanded && visibility.isIdle && !visibility.currentState) return
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val config = LocalConfiguration.current
-    val ime = WindowInsets.ime.getBottom(density)
-    val availableHeight = (config.screenHeightDp.dp - with(density) { ime.toDp() } - 24.dp).coerceAtLeast(112.dp)
-    val maxWidth = (config.screenWidthDp.dp - 24.dp).coerceAtLeast(120.dp).coerceAtMost(292.dp)
+    val area = LocalWindowInfo.current.containerSize
+    val safe = WindowInsets.safeDrawing
+    val top = safe.getTop(density)
+    val bottom = safe.getBottom(density)
+    val availableHeight = with(density) { (area.height - top - bottom).toDp() - 24.dp }.coerceAtLeast(112.dp)
+    val maxWidth = with(density) { area.width.toDp() - 24.dp }.coerceIn(120.dp, 292.dp)
     val margin = with(density) { 12.dp.roundToPx() }
     val gap = with(density) { 8.dp.roundToPx() }
     val position = remember(margin, gap) { object : PopupPositionProvider {

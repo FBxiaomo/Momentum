@@ -77,6 +77,17 @@ class MainActivity : ComponentActivity() {
         desktop.setForeground(true)
     }
 
+    override fun onPause() {
+        // 快速切后台再回来可能只有 pause/resume。限时授权正文须在失焦时就移除。
+        desktop.assistant.inForeground(false)
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        desktop.assistant.inForeground(true)
+    }
+
     override fun onStop() {
         desktop.setForeground(false)
         super.onStop()
@@ -334,12 +345,33 @@ private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
 }
 
 @Composable
-fun PageHeader(title: String, onBack: () -> Unit, onProjects: () -> Unit) {
+fun PageHeader(title: String, onBack: () -> Unit, onProjects: () -> Unit, pc: DesktopState? = null) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) { MomentumIcon(MomentumGlyph.Back, "返回") }
-        Text(title, fontWeight = FontWeight.Medium, fontSize = 17.sp, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (pc != null) {
+                val projectName = pc.project?.name.orEmpty()
+                val state = when {
+                    pc.loadingConversation && pc.lines.isNotEmpty() -> "正在刷新"
+                    !pc.online -> "连接中断"
+                    pc.question != null -> "待回答"
+                    pc.session?.running == true -> "执行中"
+                    else -> null
+                }
+                Text(listOfNotNull(projectName, state).joinToString(" · "), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (pc != null && pc.session?.running == true && pc.online && !pc.unavailable) {
+            var stopping by remember { mutableStateOf(false) }
+            TextButton(onClick = { stopping = true }, enabled = !pc.busy) { Text("停止") }
+            if (stopping) AlertDialog(onDismissRequest = { stopping = false }, title = { Text("停止这次任务？") },
+                text = { Text("电脑将中断当前回复并清空该会话的待发送队列。") },
+                confirmButton = { TextButton(onClick = { stopping = false; pc.stopReply() }) { Text("停止任务") } },
+                dismissButton = { TextButton(onClick = { stopping = false }) { Text("继续运行") } })
+        }
         IconButton(onClick = onProjects) { MomentumIcon(MomentumGlyph.Menu, "浏览项目") }
     }
 }

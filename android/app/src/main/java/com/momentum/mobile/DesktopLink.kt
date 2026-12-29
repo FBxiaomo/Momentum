@@ -7,6 +7,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -142,6 +144,8 @@ internal class DesktopLink {
     private var ws: WebSocket? = null
     private lateinit var keys: Keys
     private val cid = id()
+    private val outgoing = Mutex()
+    private val replies = ReplyBuffer()
     private var sent = 0L
     private var received = 0L
     private val pending = mutableMapOf<String, CompletableDeferred<Any>>()
@@ -201,8 +205,9 @@ internal class DesktopLink {
         })
         withTimeout(10000) { ready.await() }
     }
-    private fun write(frame: JSONObject) {
-        if (ws?.send(frame.toString()) != true) {
+    private fun write(frame: JSONObject) = writeString(frame.toString())
+    private fun writeString(frame: String) {
+        if (ws?.send(frame) != true) {
             frames.close(LinkInterrupted())
             ws?.cancel()
             throw LinkInterrupted()
@@ -256,6 +261,7 @@ internal class DesktopLink {
         val device = credential.getString("deviceId")
         val nonce = id()
         write(obj("type" to "mobile-hello", "deviceId" to device, "deviceName" to credential.getString("deviceName"),
+            "capabilities" to JSONArray(listOf("stream-delta")),
             "connectionId" to cid, "nonce" to nonce, "proof" to keys.proof("hello:$device:$cid:$nonce").b64()))
         val ack = withTimeout(8000) { read() }
         require(ack.getString("type") == "mobile-hello-ack" && ack.getString("connectionId") == cid)
@@ -263,7 +269,9 @@ internal class DesktopLink {
         connected()
         while (true) {
             val sequence = ++received
-            val envelope = withContext(Dispatchers.Default) { keys.open(cid, sequence, read()) }
+            val envelope = withContext(Dispatchers.Default) {
+                keys.open(cid, sequence, read()).also(replies::decode)
+            }
             if (envelope.optString("kind") == "event") {
                 changed((envelope.opt("projectId") as? String)?.takeIf { it.isNotBlank() },
                     (envelope.opt("sessionId") as? String)?.takeIf { it.isNotBlank() },
@@ -284,10 +292,19 @@ internal class DesktopLink {
         val reply = CompletableDeferred<Any>()
         pending[request] = reply
         try {
-            val seq = ++sent
-            write(keys.seal(cid, seq, obj("version" to 1, "connectionId" to cid, "sequence" to seq,
-                "sentAt" to System.currentTimeMillis(), "kind" to "command", "requestId" to request,
-                "projectId" to project, "sessionId" to session, "payload" to obj("command" to name, "data" to data))))
+            // 编码大附件不能堵住主线程。保持线序，只有成功入队的帧才占用序号。
+            outgoing.withLock {
+                val seq = sent + 1
+                val frame = withContext(Dispatchers.Default) {
+                    keys.seal(cid, seq, obj("version" to 1, "connectionId" to cid, "sequence" to seq,
+                        "sentAt" to System.currentTimeMillis(), "kind" to "command", "requestId" to request,
+                        "projectId" to project, "sessionId" to session,
+                        "payload" to obj("command" to name, "data" to data))).toString()
+                }
+                currentCoroutineContext().ensureActive()
+                writeString(frame)
+                sent = seq
+            }
             return withTimeout(60000) { reply.await() }
         } finally { pending.remove(request) }
     }

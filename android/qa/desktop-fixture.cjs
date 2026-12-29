@@ -142,6 +142,20 @@ async function main() {
         chosenLevel = payload.data.level
         fs.writeFileSync(path.join(tmp,'qa-thinking-level'),chosenLevel)
         return {ok:true}
+      case 'session.answerAsk':
+        if (projectId !== 'pc-project' || sessionId !== 'pc-task' || !flag('qa-task-waiting') ||
+            payload.data.requestId !== 'bf403313-f63a-4160-a164-e82da041a10e' ||
+            JSON.stringify(payload.data.answers) !== JSON.stringify([{questionId:'q',values:['continue']}]))
+          throw Error('Incorrect task answer')
+        fs.unlinkSync(path.join(tmp,'qa-task-waiting'))
+        fs.writeFileSync(path.join(tmp,'qa-task-complete'),'1')
+        fs.appendFileSync(path.join(tmp,'qa-task-answered'),'1\n')
+        return {ok:true}
+      case 'session.abort':
+        if (projectId !== 'pc-project' || sessionId !== 'pc-task') throw Error('Unexpected abort')
+        fs.appendFileSync(path.join(tmp,'qa-stopped'),'1\n')
+        fs.writeFileSync(path.join(tmp,'qa-task-complete'),'1')
+        return {ok:true}
       case 'session.send': {
         if (projectId !== 'pc-project') throw Error('Sent to incorrect project')
         const data = payload.data ?? {}
@@ -163,6 +177,16 @@ async function main() {
         if (++sendCount !== 1) throw Error('Unexpected duplicate send')
         sending = true
         fs.writeFileSync(path.join(tmp,'qa-send-count'),String(sendCount))
+        setTimeout(() => {
+          const parts = ['这里是分段传输的长回复，手机应完整显示正文，不显示隐藏工具输出。','第二段。','第三段。']
+          let text = ''
+          for (const [i, part] of parts.entries()) {
+            text += part
+            service.forwardAppEvent({channel:'agent:stream',sequence:30+i,emittedAt:Date.now(),
+              data:{type:'message',partial:true,chatId:'qa-live',timestamp:123,runId:'one',sessionId:'pc-session',
+                projectId:'pc-project',blocks:[{type:'tool',text:'隐藏内容不应出现'.repeat(20)},{type:'text',text}]}})
+          }
+        },1250)
         messages.push({type:'user',message:{content:data.text}}, {type:'assistant',message:{content:'电脑端已收到消息'}})
         return {sessionId:'pc-session'}
       }

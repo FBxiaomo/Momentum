@@ -100,12 +100,40 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     var projects by mutableStateOf(emptyList<PcItem>())
     var project by mutableStateOf<PcItem?>(null)
     var session by mutableStateOf<PcItem?>(null)
+    internal var question by mutableStateOf<TaskQuestions?>(null)
+        private set
     var chatViewGeneration by mutableIntStateOf(0)
         private set
     var lines by mutableStateOf(emptyList<PcLine>())
     var liveText by mutableStateOf("")
         private set
     private var streamSequence = -1L
+    private val recentConversations = RecentConversations()
+    private var pendingReply: String? = null
+    private var paint: Job? = null
+    private fun resetReply() {
+        paint?.cancel()
+        paint = null
+        pendingReply = null
+        liveText = ""
+    }
+    private fun displayReply(text: String, partial: Boolean) {
+        if (!partial || liveText.isEmpty()) {
+            paint?.cancel()
+            paint = null
+            pendingReply = null
+            liveText = text
+            return
+        }
+        pendingReply = text
+        if (paint?.isActive == true) return
+        paint = viewModelScope.launch {
+            // 首个片段和结束帧立即展示，其余合并同一短时间片内的累积文本。
+            delay(32)
+            pendingReply?.let { liveText = it }
+            pendingReply = null
+        }
+    }
     var options by mutableStateOf(ChatOptions())
     var modelCatalog by mutableStateOf(PhoneModelCatalog())
         private set
@@ -132,6 +160,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private fun resetHistoryWindow() {
         historyLimit = 48; historyAnchor = null
         hasEarlierMessages = false; loadingEarlierMessages = false; olderPageError = null
+        question = null
     }
     fun loadEarlierMessages() {
         if (!foreground || !online || busy || unavailable || !hasEarlierMessages || loadingEarlierMessages) return
@@ -332,6 +361,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         taskPoll = null
         notifications.interrupted()
         assistant.attach(null)
+        recentConversations.clear()
+        paint?.cancel()
+        pendingReply = null
         updates?.cancel()
         updates = null
         listPoll?.cancel()
@@ -485,6 +517,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         projects = latest
         val visibleIds = projects.mapTo(mutableSetOf()) { it.id }
         notifications.keepProjects(visibleIds)
+        recentConversations.keepProjects(visibleIds)
         expandedProjects = expandedProjects.intersect(visibleIds)
         folderSessions.keys.filterNot { it in visibleIds }.forEach { folderSessions.remove(it) }
         folderErrors.keys.filterNot { it in visibleIds }.forEach { folderErrors.remove(it) }
@@ -563,6 +596,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private fun updateFolder(id: String, rows: List<PcItem>) {
         val wasIdle = notifications.watchedProjects.isEmpty()
         notifications.refresh(id, rows)
+        recentConversations.sync(id, rows)
         if (wasIdle && notifications.watchedProjects.isNotEmpty()) taskWake.trySend(Unit)
         folderSessions[id] = rows
         if (project?.id == id) {
@@ -626,6 +660,11 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 // Transport loss is handled once by the connection loop; don't stack modal errors.
                 if (isActive && online && e !is LinkInterrupted) {
                     if (target != null && key == target) {
+                        if (e is LinkError && e.unavailable) {
+                            recentConversations.remove(WorkRef(target.first, target.second))
+                            lines = emptyList()
+                            resetReply()
+                        }
                         unavailableReason = (e as? LinkError)?.detail ?: "会话加载失败，请重试"
                     } else if (target == null && session != null && e is LinkError && e.unavailable) {
                         unavailableReason = e.detail
@@ -661,7 +700,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         resetHistoryWindow()
         project = null
         session = null
-        liveText = ""
+        resetReply()
         streamSequence = -1L
         lines = emptyList()
     }
@@ -691,9 +730,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         expandedProjects = expandedProjects + target.id
         sessionThinking = null
         options = ChatOptions(modelCatalog.currentModel ?: "默认模型", providerId = modelCatalog.providerId)
-        liveText = ""
+        resetReply()
         streamSequence = -1L
-        lines = emptyList()
+        lines = recentConversations.read(target.id, item).orEmpty()
         chatViewGeneration++
         session = item
         load(target.id to item.id) { link ->
@@ -725,6 +764,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         currentCoroutineContext().ensureActive()
         if (key != current) return
         val item = session ?: return
+        question = pendingQuestion(data, item.id)
         if (data.has("status")) {
             val updated = item.copy(running = data.optString("status") == "running",
                 awaitingInput = (data.optJSONArray("pendingAsks")?.length() ?: 0) > 0)
@@ -750,7 +790,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         val cursor = data.optLong("eventSequence", -1)
         if (cursor >= streamSequence) {
             streamSequence = cursor
-            liveText = ""
+            resetReply()
             if (session?.running == true) {
                 // A running reply may not be on disk yet. Only the latest cumulative frame matters.
                 val last = data.optJSONArray("bufferedEvents")?.rows()?.lastOrNull {
@@ -764,6 +804,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         }
         if (parsed != null) {
             lines = parsed
+            val owner = project?.id
+            if (owner != null) recentConversations.store(owner, session ?: item, parsed)
             olderPageError = null
             hasEarlierMessages = data.optJSONObject("history")?.optBoolean("hasEarlier") == true
             if (historyLimit > 48) historyAnchor = parsed.firstOrNull()?.stableKey ?: historyAnchor
@@ -813,10 +855,11 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 streamSequence = maxOf(streamSequence, seq)
                 when (frame.optString("type")) {
                     "message" -> {
-                        val text = frame.replyText()
-                        if (text.isNotBlank()) liveText = text
-                        // v1 sends cumulative text. Avoid downloading the entire history per token.
-                        if (frame.optBoolean("partial")) return
+                        val text = frame.opt("mobileReply") as? String
+                        if (text == null) { scheduleRefresh(); return }
+                        val partial = frame.optBoolean("partial")
+                        if (text.isNotBlank()) displayReply(text, partial)
+                        if (partial) return
                     }
                     "turn_start", "turn_end", "user_message", "error", "waiting_user" -> Unit
                     else -> return
@@ -861,6 +904,33 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+    internal fun answer(ask: TaskQuestions, choices: Map<String, List<String>>?) {
+        val projectId = project?.id ?: return
+        if (busy || !online || unavailable || question?.request != ask.request || ask.session != session?.id) return
+        val answers = if (choices == null) JSONObject.NULL else {
+            val selected = ask.answers(choices) ?: return
+            JSONArray(selected.map { (id, values) -> obj("questionId" to id, "values" to JSONArray(values)) })
+        }
+        load { link ->
+            try {
+                link.command("session.answerAsk", projectId, ask.session,
+                    obj("requestId" to ask.request, "answers" to answers))
+                question = null
+            } catch (e: LinkError) {
+                if (e.code != "ASK_CLOSED") throw e
+                question = null
+            } finally { scheduleRefresh() }
+        }
+    }
+    fun stopReply() {
+        val p = project?.id ?: return
+        val item = session ?: return
+        if (busy || !online || unavailable || !item.running || item.id.isBlank()) return
+        load { link ->
+            try { link.command("session.abort", p, item.id) }
+            finally { scheduleRefresh() }
+        }
+    }
     fun send() {
         val outgoing = attachments
         if (busy || !online || unavailable || (draft.isBlank() && outgoing.isEmpty()) || sendUnconfirmed) return
@@ -887,6 +957,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         running = true, updatedAt = System.currentTimeMillis())
                     else session?.copy(running = true, updatedAt = System.currentTimeMillis())
                 draft = extra
+                recentConversations.remove(WorkRef(p, newId))
                 trackCurrent()
                 lines = lines + PcLine(true, shown)
                 if (sid == null) {

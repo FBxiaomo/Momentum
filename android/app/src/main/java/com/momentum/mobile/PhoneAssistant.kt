@@ -58,6 +58,7 @@ internal class PhoneAssistant(private val scope: CoroutineScope) {
         notice = null
     }
     fun inForeground(value: Boolean) {
+        if (value == foreground) return
         foreground = value
         if (!value) {
             clearDocs()

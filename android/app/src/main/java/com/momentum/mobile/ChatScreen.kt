@@ -359,7 +359,7 @@ fun ChatScreen(
         if (pc != null && (!pc.online || pc.unavailable)) picker = null
     }
     Column(Modifier.fillMaxSize()) {
-        PageHeader(title, onBack, onProjects)
+        PageHeader(title, onBack, onProjects, pc)
         if (pc != null && (!pc.online || pc.unavailable)) ConnectionNotice(pc)
         if (pc?.sendUnconfirmed == true) {
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),
@@ -369,13 +369,14 @@ fun ChatScreen(
                 TextButton(onClick = pc::acknowledgeUnconfirmed, enabled = pc.online && !pc.busy) { Text("已检查") }
             }
         }
-        if (pc?.busy == true && !pc.loadingConversation) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (pc?.busy == true && (!pc.loadingConversation || pc.lines.isNotEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
             if (pc?.loadingConversation == true && pc.lines.isEmpty()) {
                 Column(Modifier.align(Alignment.Center).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    WorkArtwork(WorkKind.Recent, 48.dp)
+                    RunningDots()
                     Text("正在加载会话…", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -384,6 +385,19 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 if (pc != null) {
                     val history = pc.lines
+                    if (!pc.loadingConversation && !pc.unavailable && history.isEmpty() && !hasLiveReply && pc.question == null) {
+                        item("empty") {
+                            Column(Modifier.fillParentMaxWidth().padding(horizontal = 20.dp, vertical = 44.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                                WorkArtwork(if (pc.session?.running == true) WorkKind.Running else WorkKind.Create, 68.dp)
+                                Text(if (pc.session?.running == true) "正在执行任务" else "想在这个项目里做什么？",
+                                    style = MaterialTheme.typography.titleMedium)
+                                Text("你可以输入消息，或添加图片和文档。", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
                     if (pc.hasEarlierMessages) item("earlier") {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             TextButton(enabled = pc.online && !pc.busy && !pc.loadingEarlierMessages && !pc.unavailable, onClick = {
@@ -422,7 +436,12 @@ fun ChatScreen(
                 Box(contentAlignment = Alignment.Center) { MomentumIcon(MomentumGlyph.Latest, "回到最新消息") }
             }
         }
-        Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        val pending = pc?.question
+        if (pending != null && pc.online && !pc.unavailable) {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                QuestionCard(pc, pending, Modifier.heightIn(max = minOf(340.dp, maxHeight * .72f)))
+            }
+        } else Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Composer(draft, onDraft, "输入消息", "发送", onAction = {
                 selection = TextRange.Zero
                 if (pc == null && attachments.isNotEmpty()) {
