@@ -195,17 +195,26 @@ async function runParent() {
     body, assets: [asset(exe, bytes.length), ...(lite ? [asset("Momentum-windows-x64.exe", bytes.length)] : [])] };
   let phase;
   let apiCount = 0;
+  let mirrorCount = 0;
   let downloads = 0;
   let unexpectedRequests = 0;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     if (url.pathname === "/repos/FBxiaomo/Momentum/releases") {
       apiCount++;
+      if (phase === "later") {
+        res.writeHead(403, { "x-ratelimit-remaining": "0" }).end();
+        return;
+      }
       if (phase === "manual-status" && apiCount > 1) {
         res.writeHead(503).end();
         return;
       }
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(phase === "manual-status" ? [] : [notes]));
+    } else if (url.pathname === "/Momentum/releases.json") {
+      mirrorCount++;
+      if (phase === "later") res.writeHead(200).end(JSON.stringify([notes]));
+      else res.writeHead(503).end();
     } else if (url.pathname === `${releasePath}/${exe}`) {
       downloads++;
       if (phase === "redirect") {
@@ -232,6 +241,7 @@ async function runParent() {
     const mockUrl = `http://127.0.0.1:${server.address().port}`;
     for (phase of ["later", "skip", "download", "cancel", "redirect", "corrupt", "manual-status", "disabled"]) {
       apiCount = 0;
+      mirrorCount = 0;
       downloads = 0;
       if (phase === "cancel") fs.rmSync(path.join(root, "electron", "update-mock-skips.json"), { force: true });
       await new Promise((resolve, reject) => {
@@ -266,6 +276,7 @@ async function runParent() {
         assert.deepEqual(fs.readdirSync(filesDir), []);
       }
       if (phase === "manual-status") assert.equal(apiCount, 2);
+      assert.equal(mirrorCount, phase === "later" || phase === "manual-status" ? 1 : 0);
       if (phase === "disabled") assert.equal(apiCount, 0);
     }
     console.log("Passed: eight isolated Electron launches, including install-ready UI, download cancellation, streamed checksum-verified mock download and blocked redirect.");

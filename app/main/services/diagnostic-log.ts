@@ -13,7 +13,7 @@ const kinds = [
   "stream.frame", "stream.failed", "tool_progress", "tool_done", "waiting_user", "retry_state",
   "compacting", "compacted", "turn_end", "turn.failed", "turn.cancelled", "entry_appended",
   "agent:chat-queue", "agent:model-changed", "agent:exit", "agent:sandbox-preparation",
-  "check.rc", "check.stable", "update.found", "update.current", "check.failed",
+  "check.rc", "check.stable", "check.mirror", "update.found", "update.current", "check.failed",
   "download.github", "download.proxy", "download.verified", "transport.failed", "download.failed",
   "request.connectMs", "request.headersMs", "request.queueMs", "request.inputTokens", "request.firstTokenMs", "request.outputTokens", "request.start", "request.response", "request.failed", "request.retry", "mcp.connect", "mcp.failed",
   "project.open", "git.status", "permission.allow", "permission.deny", "history.load", "history.failed",

@@ -9,8 +9,8 @@ import { valid } from "semver";
 import { IS_LITE, PRODUCT_NAME } from "../../shared/edition";
 import type { UpdateAction, UpdateProgress, UpdatePreferences } from "../../shared/app-update";
 import {
-  fetchGitHubRelease, isReleaseAssetCdn,
-  releaseAsset, RELEASES_API, selectDownload,
+  createReleaseLookup, isReleaseAssetCdn,
+  releaseAsset, RELEASES_API, RELEASES_MIRROR, selectDownload,
   type GitHubRelease, type UpdateFetch,
 } from "./github-releases";
 import { currentSystemProxy } from "./system-proxy";
@@ -182,6 +182,8 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
   const currentVersion = app.getVersion();
   const apiUrl = mockOrigin ? `${mockOrigin}${new URL(RELEASES_API).pathname}${new URL(RELEASES_API).search}` : RELEASES_API;
   const fetch: UpdateFetch = (url, options) => updateSession.fetch(url, options);
+  const mirrorUrl = mockOrigin ? mockOrigin + new URL(RELEASES_MIRROR).pathname : RELEASES_MIRROR;
+  const lookup = createReleaseLookup(fetch, apiUrl, mirrorUrl, status => record("check.mirror", undefined, status));
   let allowedAsset: string | undefined;
   let remainingAssetRequests = 0;
   let downloadedFile: string | undefined;
@@ -208,7 +210,8 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
   updateSession.webRequest.onBeforeRequest((request, callback) => {
     const isAsset = allowedAsset === request.url
       || (!mockOrigin && !!allowedAsset && isReleaseAssetCdn(request.url));
-    const allowed = request.method === "GET" && (request.url === apiUrl || (isAsset && remainingAssetRequests > 0));
+    const allowed = request.method === "GET" &&
+      (request.url === apiUrl || request.url === mirrorUrl || (isAsset && remainingAssetRequests > 0));
     if (allowed && isAsset) remainingAssetRequests--;
     callback({ cancel: !allowed });
   });
@@ -220,7 +223,7 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
       if (!mockOrigin) await configureUpdateProxy(updateSession);
       record(preferences.channel === "rc" ? "check.rc" : "check.stable");
       try {
-        const release = await fetchGitHubRelease(fetch, apiUrl, currentVersion, preferences.channel === "rc" ? "rc" : false);
+        const release = await lookup(currentVersion, preferences.channel === "rc" ? "rc" : false);
         record(release ? "update.found" : "update.current");
         return release;
       } catch (error) { record("check.failed"); throw error; }

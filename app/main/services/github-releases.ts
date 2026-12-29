@@ -4,6 +4,7 @@ import type { UpdateRelease } from "../../shared/app-update";
 const REPOSITORY = "FBxiaomo/Momentum";
 const REPO_URL = `https://github.com/${REPOSITORY}/releases`;
 export const RELEASES_API = `https://api.github.com/repos/${REPOSITORY}/releases?per_page=100`;
+export const RELEASES_MIRROR = "https://fbxiaomo.github.io/Momentum/releases.json";
 const REQUEST_TIMEOUT_MS = 9_000;
 const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -65,19 +66,35 @@ export function parseReleaseList(data: unknown, installed: string, allowPrerelea
 
 export type UpdateFetch = (url: string, init: RequestInit) => Promise<Response>;
 
+class MetadataHttpError extends Error {
+  constructor(readonly status: number, readonly retryAt: number) {
+    super(`Update metadata HTTP ${status}`);
+  }
+}
+
 export async function fetchUpdateText(fetch: UpdateFetch, url: string, options: {
   maxBytes: number;
   timeoutMs?: number;
   api?: boolean;
+  mirror?: boolean;
 }): Promise<string> {
   const signal = AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS);
   const response = await fetch(url, {
     signal,
     credentials: "omit",
-    redirect: options.api ? "error" : "follow",
+    redirect: options.api || options.mirror ? "error" : "follow",
     headers: options.api ? { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } : {},
   });
-  if (!response.ok || !response.body) throw new Error(`Update metadata HTTP ${response.status}`);
+  if (!response.ok || !response.body) {
+    void response.body?.cancel().catch(() => {});
+    const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+    const wait = Number(response.headers.get("retry-after")) * 1000;
+    const limited = response.status === 429 || (response.status === 403 &&
+      (response.headers.get("x-ratelimit-remaining") === "0" || wait > 0));
+    const now = Date.now();
+    const retryAt = wait > 0 ? now + wait : reset > now ? reset : now + 60_000;
+    throw new MetadataHttpError(response.status, limited ? Math.min(retryAt, now + 3600_000) : 0);
+  }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -95,9 +112,30 @@ export async function fetchUpdateText(fetch: UpdateFetch, url: string, options: 
   return Buffer.concat(chunks).toString("utf8");
 }
 
-export async function fetchGitHubRelease(fetch: UpdateFetch, url: string, installed: string, allowPrerelease: boolean | "rc"): Promise<GitHubRelease | null> {
-  const body = await fetchUpdateText(fetch, url, { api: true, maxBytes: 8 * 1024 * 1024 });
-  return parseReleaseList(JSON.parse(body), installed, allowPrerelease);
+export function createReleaseLookup(fetch: UpdateFetch, apiUrl: string, mirrorUrl: string,
+  onFallback: (status: number) => void) {
+  let retryAt = 0;
+  let lastStatus = 0;
+  const maxBytes = 8 * 1024 * 1024;
+  return async (installed: string, channel: false | "rc"): Promise<GitHubRelease | null> => {
+    if (Date.now() >= retryAt) {
+      try {
+        const body = await fetchUpdateText(fetch, apiUrl, { api: true, maxBytes });
+        return parseReleaseList(JSON.parse(body), installed, channel);
+      } catch (error) {
+        retryAt = error instanceof MetadataHttpError ? error.retryAt : 0;
+        lastStatus = error instanceof MetadataHttpError ? error.status : 0;
+      }
+    }
+    onFallback(lastStatus);
+    const body = await fetchUpdateText(fetch, mirrorUrl, { mirror: true, maxBytes });
+    const releases = JSON.parse(body);
+    if (!Array.isArray(releases) || !releases.some(r => r?.draft === false && valid(r.tag_name)
+      && typeof r.prerelease === "boolean" && Array.isArray(r.assets))) {
+      throw new Error("Invalid release mirror");
+    }
+    return parseReleaseList(releases, installed, channel);
+  };
 }
 
 export function selectDownload(
