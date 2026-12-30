@@ -7,7 +7,6 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/provid
 import { expect, it, vi } from "vitest";
 import type { AgentService } from "./agent-service";
 import type { ProjectService } from "./project-service";
-import type { Store } from "./store";
 import type { RemoteCommandEnvelope } from "../../shared/remote-protocol";
 
 let dir: string;
@@ -31,8 +30,8 @@ it("reads the actual persisted conversation via the remote router without requir
   vi.stubEnv("MOMENTUM_HOME", path.join(root, "home"));
   try {
     vi.resetModules();
-    const [{ SessionCoordinator }, { RemoteCommandRouter }] = await Promise.all([
-      import("./session-coordinator"), import("./remote-command-router"),
+    const [{ SessionCoordinator }, { RemoteCommandRouter }, { Store }] = await Promise.all([
+      import("./session-coordinator"), import("./remote-command-router"), import("./store"),
     ]);
     const manager = SessionManager.create(cwd, dir);
     const marker = "authorized session text";
@@ -49,7 +48,9 @@ it("reads the actual persisted conversation via the remote router without requir
     const project = { id: "project-1", name: "Fixture", status: "setup", path: cwd, exists: true };
     const projects = { getListed: (id: string) => id === project.id ? project : undefined, list: () => [project] } as unknown as ProjectService;
     const coordinator = new SessionCoordinator(projects, agent);
-    const router = new RemoteCommandRouter(coordinator, agent, {} as Store);
+    const store = new Store(path.join(root, "home"));
+    store.saveSettings({ ...store.getSettings(), chatPermissionMode: "readonly" });
+    const router = new RemoteCommandRouter(coordinator, agent, store);
     const request = (view?: string): RemoteCommandEnvelope => ({
       version: 1, connectionId: "connection-1", sequence: 1, sentAt: Date.now(), kind: "command",
       requestId: "req-1", projectId: "project-1", sessionId: sid,
@@ -62,6 +63,8 @@ it("reads the actual persisted conversation via the remote router without requir
     const compact = await router.handle("device", request("android")) as typeof full;
     const compactMs = performance.now() - compactBegin;
     const raw = JSON.stringify(full), lean = JSON.stringify(compact);
+    expect(full).toMatchObject({ cache: { permissionMode: "readonly" } });
+    expect(compact).toMatchObject({ cache: { permissionMode: "readonly" } });
     expect(full.messages.some(m => m.type === "toolResult")).toBe(true);
     expect(compact.messages.every(m => ["user", "assistant"].includes(m.type))).toBe(true);
     expect(lean).toContain(marker);
