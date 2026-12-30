@@ -304,7 +304,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
                         options = workspace.options(active), onOptions = { workspace.configure(active, it) },
                         draft = workspace.draft(active), onDraft = { workspace.edit(active, it) },
                         onSend = { workspace.send(active) },
-                        onHome = goHome, onProjects = openDrawer, drawerGesture = drawerGesture
+                        onHome = goHome, onProjects = openDrawer, modifier = drawerGesture
                     )
                 }
                 return@Column

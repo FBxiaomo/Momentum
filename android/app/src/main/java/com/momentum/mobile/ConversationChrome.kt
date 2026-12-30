@@ -34,7 +34,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 @Composable
-private fun ChromeButton(description: String, action: () -> Unit, enabled: Boolean = true, content: @Composable () -> Unit) {
+internal fun ChromeButton(description: String, action: () -> Unit, enabled: Boolean = true, content: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(onClick = action, enabled = enabled, modifier = Modifier.size(48.dp)
         .semantics { contentDescription = description }, shape = CircleShape,

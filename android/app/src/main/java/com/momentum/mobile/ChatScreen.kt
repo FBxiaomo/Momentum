@@ -284,8 +284,8 @@ private fun ExampleReply() {
 fun ChatScreen(
     title: String, messages: List<String>, draft: String, onDraft: (String) -> Unit,
     options: ChatOptions, onOptions: (ChatOptions) -> Unit,
-    onSend: () -> Unit, onHome: () -> Unit, onProjects: () -> Unit, pc: DesktopState? = null,
-    drawerGesture: Modifier = Modifier
+    onSend: () -> Unit, onHome: () -> Unit, onProjects: () -> Unit,
+    modifier: Modifier = Modifier, pc: DesktopState? = null
 ) {
     val state = rememberLazyListState()
     val fileViewer = rememberSessionFileViewer(pc)
@@ -410,7 +410,7 @@ fun ChatScreen(
 
     // 列表占满整个安全区。额外留白属于可滚动的内容，顶栏与编辑器仅在各自的轮廓内绘制。
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().then(drawerGesture)) {
+        Box(Modifier.fillMaxSize().then(modifier)) {
             if (pc?.loadingConversation == true && pc.lines.isEmpty()) {
                 ConversationLoader()
             } else LazyColumn(Modifier.fillMaxSize(), state = state,

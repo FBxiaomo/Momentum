@@ -5,16 +5,20 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.widget.Toast
+import androidx.core.graphics.scale
+import androidx.core.graphics.createBitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.StrokeCap
@@ -32,8 +36,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -82,7 +92,7 @@ internal class SessionFileViewer {
         if (ref.preview != null || !ref.mime.startsWith("image/")) return
         val thumb = withContext(Dispatchers.Default) {
             val ratio = (320f / maxOf(image.width, image.height)).coerceAtMost(1f)
-            Bitmap.createScaledBitmap(image.asAndroidBitmap(), (image.width * ratio).toInt().coerceAtLeast(1),
+            image.asAndroidBitmap().scale((image.width * ratio).toInt().coerceAtLeast(1),
                 (image.height * ratio).toInt().coerceAtLeast(1), true).asImageBitmap()
         }
         val next = LinkedHashMap(thumbnails)
@@ -157,6 +167,29 @@ internal fun SessionFileItem(file: SessionFileRef, viewer: SessionFileViewer, se
     }
 }
 
+/** 全屏 Dialog 使用自己的 Window，不能依赖 Activity 的图标深浅设置。 */
+@Composable
+private fun PreviewSystemBars() {
+    val view = LocalView.current
+    val light = !isSystemInDarkTheme()
+    val window = (view.parent as? DialogWindowProvider)?.window ?: return
+    DisposableEffect(window, light) {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        fun applyAppearance() {
+            bars.isAppearanceLightStatusBars = light
+            if (Build.VERSION.SDK_INT >= 26) bars.isAppearanceLightNavigationBars = light
+        }
+        val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+            if (focused) applyAppearance()
+        }
+        applyAppearance()
+        view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+        onDispose {
+            if (view.viewTreeObserver.isAlive) view.viewTreeObserver.removeOnWindowFocusChangeListener(listener)
+        }
+    }
+}
+
 @Composable
 private fun FilePreview(request: SessionFileRequest, project: String, session: String, link: DesktopLink?, viewer: SessionFileViewer) {
     val close = viewer::close
@@ -226,15 +259,21 @@ private fun FilePreview(request: SessionFileRequest, project: String, session: S
     }
     Dialog(onDismissRequest = { if (!saving) close() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        PreviewSystemBars()
         Surface(Modifier.fillMaxSize(), color = colors.background) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 62.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = close, enabled = !saving) {
-                        MomentumIcon(MomentumGlyph.Back, "关闭预览", Modifier.size(22.dp))
+                    ChromeButton("关闭预览", close, enabled = !saving) {
+                        MomentumIcon(MomentumGlyph.Back, null, Modifier.size(22.dp))
                     }
-                    Text(ref.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(ref.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
+                        val bytes = file?.length()
+                        if (bytes != null) Text(fileSummary(ref.name, bytes), color = colors.onSurfaceVariant,
+                            fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1)
+                    }
                     if (ref.target != null) TextButton(onClick = { copySessionPath(context, ref.target) }) {
                         Text("复制路径")
                     }
@@ -344,6 +383,16 @@ private fun PreviewContent(file: File, ref: SessionFileRef, viewer: SessionFileV
 private data class Preview(val image: ImageBitmap? = null, val pages: Int = 1,
                            val text: String? = null, val truncated: Boolean = false)
 
+internal fun fileSummary(name: String, bytes: Long): String {
+    val unit = when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024 -> "%.1f KiB".format(bytes / 1024.0)
+        else -> "%.1f MiB".format(bytes / (1024.0 * 1024))
+    }
+    val type = name.substringAfterLast('.', "").take(10).uppercase()
+    return if (type.isEmpty()) unit else "$type · $unit"
+}
+
 private fun textPreview(file: File): Preview {
     val chars = CharArray(32_769)
     var count = 0
@@ -390,7 +439,7 @@ private fun decodePage(file: File, index: Int): Preview {
         PdfRenderer(fd).use { renderer ->
             renderer.openPage(index).use { page ->
                 val ratio = 1800f / maxOf(page.width, page.height).coerceAtLeast(1)
-                val bitmap = Bitmap.createBitmap((page.width * ratio).toInt().coerceAtLeast(1),
+                val bitmap = createBitmap((page.width * ratio).toInt().coerceAtLeast(1),
                     (page.height * ratio).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                 bitmap.eraseColor(android.graphics.Color.WHITE)
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -436,13 +485,21 @@ private fun ZoomableImage(image: ImageBitmap, title: String) {
         .transformable(transform).pointerInput(image) {
             detectTapGestures(onDoubleTap = { anchor -> toggleZoom(anchor) })
         }) {
+        val colors = MaterialTheme.colorScheme
+        val matte = if (image.hasAlpha && isSystemInDarkTheme()) lerp(colors.surfaceVariant, Color.White, .64f) else null
         Image(image, "图片预览 $title", Modifier.fillMaxSize().graphicsLayer {
             scaleX = scale
             scaleY = scale
             translationX = offset.x
             translationY = offset.y
+        }.drawBehind {
+            // 透明图保留画布边界，深色下也能看清黑色标识。
+            if (matte != null) {
+                val factor = minOf(this.size.width / image.width, this.size.height / image.height)
+                val pixels = androidx.compose.ui.geometry.Size(image.width * factor, image.height * factor)
+                drawRect(matte, Offset((this.size.width - pixels.width) / 2, (this.size.height - pixels.height) / 2), pixels)
+            }
         }, contentScale = ContentScale.Fit)
-        val colors = MaterialTheme.colorScheme
         Surface(onClick = { toggleZoom(Offset(size.width * .5f, size.height * .5f)) },
             modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp)
                 .semantics { contentDescription = if (enlarged) "还原图片" else "放大图片" },

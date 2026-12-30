@@ -177,6 +177,20 @@ def capture(name):
         assert actual == expected_size, (name, actual, expected_size, shell("wm", "size"))
 
 
+def verify_preview_bars(light):
+    # 状态栏时间与同一行背景对比。全屏预览是独立窗口，要在文件选择器返回后再次验证。
+    raw = adb("exec-out", "screencap")
+    width, height, fmt = struct.unpack("<III", raw[:12])
+    offset = len(raw) - width * height * 4
+    assert (width, height) == expected_size and fmt in (1,2) and offset in (12,16)
+    def luma(x,y):
+        i = offset + (width*y + x)*4
+        return sum(raw[i:i+3]) / 3
+    contrast = max((luma(width//2,y) - luma(x,y)) * (1 if light else -1)
+                   for x in range(width//32, width//6) for y in range(4, width//21))
+    assert contrast >= 70, ("Preview status icons are unreadable", light, contrast)
+
+
 def runner_region():
     project = find("桌面联调项目")
     entries = [find("跨端连接检查"), find("执行中任务"),
@@ -1023,6 +1037,7 @@ try:
         find("会话文档已打开")
         find("保存到手机")
         find("其他应用打开")
+        verify_preview_bars(True)
         capture("transfer-02-preview")
         tap("保存到手机")
         deadline = time.monotonic()+30
@@ -1038,10 +1053,12 @@ try:
         expected = "# 会话文档已打开\n\n只在点击后传输。\n".encode()
         saved_bytes = adb("exec-out","cat","/sdcard/Download/qa-notes.md")
         assert saved_bytes == expected, ("Unexpected saved bytes",len(saved_bytes),len(expected))
+        verify_preview_bars(True)
         capture("transfer-03-saved")
         tap("关闭预览")
         tap("查看图片 qa-view.png")
         find("图片预览 qa-view.png")
+        verify_preview_bars(True)
         capture("transfer-04-photo")
         find("放大图片")
         # 连续点按用同一个 ADB 会话，避免主机两次启动 shell 之间的额外延迟。
@@ -1070,6 +1087,14 @@ try:
         reads = (tmp / "qa-file-read").read_text().splitlines()
         assert reads.count("qa-link/0") == 1 and len([x for x in reads if x.startswith("qa-png/")]) > 1, reads
         assert not (tmp / "qa-reconnected").exists()
+        start(720, 320, "yes")
+        tap("浏览项目")
+        tap("桌面联调项目")
+        tap("跨端连接检查")
+        tap("查看图片 qa-view.png")
+        find("图片预览 qa-view.png")
+        verify_preview_bars(False)
+        capture("transfer-07-dark-photo")
         (OUT / "transfer.txt").write_text("PASS no proactive fetch, document opened and saved with all original bytes, chunked image, zoom gesture, missing file and no reconnection.")
         sys.exit(0)
 

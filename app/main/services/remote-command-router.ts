@@ -103,6 +103,16 @@ export class RemoteCommandRouter {
     private readonly store: Store,
   ) {}
 
+  private async activeSession(projectId: string, sessionId: string, access: Access) {
+    // 不依赖手机之前拿到的列表。会话可能在菜单打开期间被电脑端归档。
+    const result = await this.coordinator.requireSession(projectId, sessionId, false);
+    access.check();
+    if (access.app && result.session?.archivedAt) {
+      throw Object.assign(new Error("此会话已归档，请先恢复"), { code: "SESSION_ARCHIVED" });
+    }
+    return result;
+  }
+
   private resolveChoice(model: string, requested: unknown, access: Access): string {
     access.check();
     const providers = this.store.getSettings().apiProviders;
@@ -138,7 +148,7 @@ export class RemoteCommandRouter {
     }
     if (name === "session.view") {
       const { viewerId } = z.object({ viewerId: z.string().min(1).max(80).regex(/^[a-zA-Z0-9-]+$/) }).parse(command.payload.data);
-      if (command.sessionId) await this.coordinator.requireSession(requireProjectId(command), command.sessionId);
+      if (command.sessionId) await this.activeSession(requireProjectId(command), command.sessionId, access);
       setMobileView(deviceId, viewerId, command.sessionId ?? null, command.connectionId, command.sequence);
       return { ok: true };
     }
@@ -187,8 +197,7 @@ export class RemoteCommandRouter {
       }
       // 第一片绑定项目和已有会话。后续片逐次核对绑定，在真正发送前再检查一次会话。
       if (sessionId && data.files !== undefined) {
-        const result = await this.coordinator.requireSession(projectId, sessionId, false);
-        if (result.session.archivedAt) throw Object.assign(new Error("此会话已归档，请先恢复"), { code: "SESSION_ARCHIVED" });
+        const result = await this.activeSession(projectId, sessionId, access);
         if (result.project.path !== root) throw Object.assign(new Error("项目已变更，请重新选择"), { code: "PROJECT_NOT_FOUND" });
       }
       access.check();
@@ -198,8 +207,7 @@ export class RemoteCommandRouter {
       if (!access.app) throw Object.assign(new Error("请使用已授权的 App 查看文件"), { code: "UNSUPPORTED_COMMAND" });
       const projectId = requireProjectId(command);
       const sessionId = requireSessionId(command);
-      const { project, session } = await this.coordinator.requireSession(projectId, sessionId, false);
-      if (session.archivedAt) throw Object.assign(new Error("此会话已归档，请先恢复"), { code: "SESSION_ARCHIVED" });
+      const { project } = await this.activeSession(projectId, sessionId, access);
       const owner = { projectId, sessionId, root: project.path };
       const chunk = await this.files.read(owner, deviceId, command.connectionId, command.payload.data, access.check, download);
       access.check();
@@ -222,7 +230,7 @@ export class RemoteCommandRouter {
       };
     }
     if (name === "session.send") return this.send(command, deviceId, access);
-    if (name === "session.steer") return this.steer(command, deviceId);
+    if (name === "session.steer") return this.steer(command, deviceId, access);
     if (name === "session.abort") return this.abort(command);
     if (name === "session.setModel") return this.setModel(command, access);
     if (name === "session.setThinking") return this.setThinking(command, access);
@@ -244,16 +252,14 @@ export class RemoteCommandRouter {
     const text = textSchema.parse(data.text);
     const staged = data.attachmentUploadId !== undefined;
     if (staged && (!access.app || !access.uploads || data.attachments !== undefined)) unsupportedUpload();
-    const resumed = command.sessionId ? await this.coordinator.requireSession(projectId, command.sessionId, false) : undefined;
+    const resumed = command.sessionId ? await this.activeSession(projectId, command.sessionId, access) : undefined;
     const project = resumed?.project ?? this.coordinator.requireProject(projectId);
     access.check();
-    if (staged && resumed?.session.archivedAt) {
-      throw Object.assign(new Error("此会话已归档，请先恢复"), { code: "SESSION_ARCHIVED" });
-    }
     // 旧手机不认识自动审查，续聊只能继承会话权限。修改权限统一走显式命令。
     const bound = command.sessionId ? readCache(command.sessionId) : undefined;
     const modes = access.app ? remoteAppPermissionModeSchema : remotePermissionModeSchema;
-    const permission = bound?.permissionMode ?? modes.optional().parse(data.permissionMode) ?? "standard";
+    const permission = command.sessionId && access.app ? normalizePermissionMode(bound?.permissionMode)
+      : bound?.permissionMode ?? modes.optional().parse(data.permissionMode) ?? "standard";
     let model: { model: string; provider: string } | undefined;
     if (!command.sessionId && (data.model !== undefined || data.provider !== undefined)) {
       if (typeof data.model !== "string") unsupportedModel();
@@ -294,10 +300,10 @@ export class RemoteCommandRouter {
     return result;
   }
 
-  private async steer(command: RemoteCommandEnvelope, deviceId: string): Promise<{ ok: true }> {
+  private async steer(command: RemoteCommandEnvelope, deviceId: string, access: Access): Promise<{ ok: true }> {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    await this.coordinator.requireSession(projectId, sessionId);
+    await this.activeSession(projectId, sessionId, access);
     const data = dataObject(command);
     const text = textSchema.parse(data.text);
     const attached = saveRemoteAttachments(data.attachments);
@@ -327,7 +333,7 @@ export class RemoteCommandRouter {
   private async setModel(command: RemoteCommandEnvelope, access: Access) {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    const { project } = await this.coordinator.requireSession(projectId, sessionId);
+    const { project } = await this.activeSession(projectId, sessionId, access);
     const data = dataObject(command);
     const model = z.string().min(1).max(200).parse(data.model);
     const provider = this.resolveChoice(model, data.provider, access);
@@ -355,7 +361,7 @@ export class RemoteCommandRouter {
   private async setThinking(command: RemoteCommandEnvelope, access: Access) {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    const { project } = await this.coordinator.requireSession(projectId, sessionId);
+    const { project } = await this.activeSession(projectId, sessionId, access);
     const level = z.string().min(1).max(32).parse(dataObject(command).level);
     access.check();
     const active = await this.agentService.activateSession(sessionId, project.path).catch(modelUnavailable);
@@ -381,7 +387,7 @@ export class RemoteCommandRouter {
   private async setPermission(command: RemoteCommandEnvelope, access: Access) {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    await this.coordinator.requireSession(projectId, sessionId);
+    await this.activeSession(projectId, sessionId, access);
     const guard = () => {
       access.check();
       if (this.agentService.getChatStatus(sessionId) === "running") throw Error("请等任务结束后再调整权限");

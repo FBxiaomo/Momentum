@@ -80,7 +80,7 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     const activateSession = vi.fn(async (): Promise<string | null> => "chat-1");
     const setModel = vi.fn(async () => {});
     const sendMessage = vi.fn(async () => ({ sessionId: "session-1", chatId: "chat" }));
-    const requireSession = vi.fn(async () => ({ project: { path: "/tmp/project" } }));
+    const requireSession = vi.fn(async () => ({ project: { path: "/tmp/project" }, session: { archivedAt: 0 } }));
     const router = new RemoteCommandRouter(
       { requireProject: () => ({ path: "/tmp/project" }), requireSession } as unknown as SessionCoordinator,
       { getModelThinkingSupport, activateSession, setModel, sendMessage, getChatStatus } as unknown as AgentService,
@@ -127,7 +127,7 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     const before = JSON.stringify(settings);
     const choice = { model: "shared", provider: "hidden" };
     await expect(router.handle("phone", envelope("session.setModel", choice), () => true)).resolves.toEqual({ ok: true, ...choice });
-    expect(requireSession).toHaveBeenCalledWith("project-1", "session-1");
+    expect(requireSession).toHaveBeenCalledWith("project-1", "session-1", false);
     expect(setModel).toHaveBeenCalledWith("session-1", "shared", "hidden", expect.any(Function));
     expect(JSON.stringify(settings)).toBe(before);
   });
@@ -158,6 +158,18 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     activateSession.mockImplementationOnce(async () => { settings.apiProviders.configs.hidden.models = []; return "chat-1"; });
     await expect(router.handle("phone", switchToOther(), live)).rejects.toMatchObject({ code: "UNSUPPORTED_MODEL" });
     expect(setModel).not.toHaveBeenCalled();
+  });
+  it("requires explicit restoration before a paired phone can mutate an archived conversation", async () => {
+    const { router, requireSession, sendMessage, setModel, activateSession } = setup();
+    requireSession.mockResolvedValue({ project: { path: "/tmp/project" }, session: { archivedAt: 100 } });
+    for (const request of [switchToOther(), envelope("session.send", { text: "hello" }),
+      envelope("session.steer", { text: "hello" }), envelope("session.setPermission", { mode: "full" }),
+      envelope("session.setThinking", { level: "high" }), envelope("session.file.read", { id: "file", offset: 0 })]) {
+      await expect(asPaired(router, request)).rejects.toMatchObject({ code: "SESSION_ARCHIVED" });
+    }
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(setModel).not.toHaveBeenCalled();
+    expect(activateSession).not.toHaveBeenCalled();
   });
   it("never acknowledges a missing session or sends a provider SDK exception to the phone", async () => {
     const { router, activateSession, setModel } = setup();
@@ -321,7 +333,7 @@ describe("RemoteCommandRouter · 独立浏览项目", () => {
   });
 
   it("keeps mobile presence independent from message subscriptions and supports leaving", async () => {
-    const router = routerWith({ requireSession: vi.fn() as never });
+    const router = routerWith({ requireSession: vi.fn(async () => ({ session: { sessionId: "view-session" } })) as never });
     const command = envelope("session.view", { viewerId: "viewer-1" });
     command.sessionId = "view-session";
     await expect(asPaired(router, command)).resolves.toEqual({ ok: true });

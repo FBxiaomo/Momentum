@@ -23,6 +23,13 @@ class SessionFilesTest {
         }
     }
 
+    @Test fun previewShowsFormatAndReadableSizesWithoutAPath() {
+        assertEquals("MD · 45 B", fileSummary("说明.md", 45))
+        assertEquals("0 B", fileSummary("README", 0))
+        assertTrue(fileSummary("photo.png", 4096).endsWith(" KiB"))
+        assertTrue(fileSummary("report.pdf", 15L * 1024 * 1024).endsWith(" MiB"))
+    }
+
     @Test fun filenameNeverSelectsAParentDirectoryOrAnExecutableExtension() {
         assertEquals("说明.md", sessionFileName("..\\elsewhere/说明.md", ref.mime))
         assertEquals("程序.apk.txt", sessionFileName("程序.apk", "text/plain"))

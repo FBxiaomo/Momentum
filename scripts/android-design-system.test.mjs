@@ -59,7 +59,7 @@ test('gesture tracking is unsmoothed during drag, click targets remain available
  assert.match(shell,/enableChatSwipe = chatVisible && pageInteractive/)
  assert.match(shell,/canSlide = pageInteractive && !WindowInsets\.isImeVisible/)
  assert.match(drawer,/if \(shouldOpen\)[\s\S]*keyboard\?\.hide\(\)[\s\S]*latestOpen\(\)/)
- assert.match(src('ChatScreen'),/fillMaxSize\(\)\.then\(drawerGesture\)/)
+ assert.match(src('ChatScreen'),/fillMaxSize\(\)\.then\(modifier\)/)
  assert.match(shell,/DesktopPage\(desktop, openDrawer, goHome, drawerGesture\)/)
  assert.match(shell,/MainTabs\(pager, canSlide && !viewingDocuments/)
  assert.match(shell,/desktop\.rememberDrawerProject\(\)\s*goHome\(\)\s*choosing = true/)
