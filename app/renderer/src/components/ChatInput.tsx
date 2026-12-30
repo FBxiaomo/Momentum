@@ -2,7 +2,7 @@ import { RoundedIcon } from "./ui/RoundedIcon";
 import { useComposerHeight, ComposerSendButton, PermissionModePicker, type PermissionMode } from "./ComposerControls";
 export type { PermissionMode } from "./ComposerControls";
 import { VoiceInputButton } from "./VoiceInputButton";
-import { appendVoiceTranscript } from "../lib/voice-capture";
+import { useVoiceTranscript } from "../lib/use-voice-transcript";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { memo, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, useId, useImperativeHandle, type Ref } from "react";
 
@@ -314,6 +314,8 @@ export const ChatInput = memo(function ChatInput({
   const hasDraft = input.length > 0;
   useIsomorphicLayoutEffect(() => { onDraftPresenceChange?.(hasDraft); }, [hasDraft, onDraftPresenceChange]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const voiceField = useRef<HTMLDivElement>(null);
+  const voiceGap = useRef<HTMLSpanElement>(null);
   useImperativeHandle(restoreQueuedDraft, () => (draft: ChatQueueDraft) => {
     setInput(current => [current, draft.text].filter(Boolean).join("\n\n"));
     setAttaches(current => [...current, ...draft.attaches.filter(file => !current.some(item => item.path === file.path))]);
@@ -353,6 +355,7 @@ export const ChatInput = memo(function ChatInput({
   };
   const hasInlineAttaches = !busy && attaches.length > 0;
   useComposerHeight(textareaRef, input, hasInlineAttaches);
+  const prepareTranscript = useVoiceTranscript(textareaRef, input, draftKey, active);
   // 上下文窗口是模型静态属性(无需会话/网络):打开页面或切模型时主动查一次并填上,
   // 这样即使没有会话、也没有 usage 广播,圆环 hover 也能显示窗口
   useEffect(() => {
@@ -385,9 +388,12 @@ export const ChatInput = memo(function ChatInput({
   const compacting = useStatusStore((s) => s.bySession[sessionId]?.compacting ?? false);
 
   const [composing, setComposing] = useState(false);
-  const { text: suggestion, dismiss } = useComposerPrediction(predictionId, sessionId,
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const { text: prediction, dismiss } = useComposerPrediction(predictionId, sessionId,
     JSON.stringify([draftKey, providerId, chatModel]), !active || phase !== "idle" || waiting || compacting
       || hasDraft || attaches.length > 0 || attachMenuOpen || optimizing || composing);
+  // 录音及转写期间隐藏预测及其 Tab 入口，取消后仍可继续使用。
+  const suggestion = voiceBusy ? "" : prediction;
   const acceptSuggestion = useCallback(() => {
     if (!suggestion || textareaRef.current?.value !== "") return;
     logPredictionUi(sessionId, "accepted");
@@ -450,7 +456,7 @@ export const ChatInput = memo(function ChatInput({
   }, [captureForSend, attaches.length, onSend, inputHistory]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (composing || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    if (composing || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || (e.ctrlKey && e.altKey)) return;
     if (suggestion && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
       && (e.key === "Tab" || e.key === "Escape")) {
       e.preventDefault();
@@ -495,7 +501,7 @@ export const ChatInput = memo(function ChatInput({
             <AttachPreview attaches={attaches} setAttaches={setAttaches} onPreview={onPreviewImage} />
           </div>
         )}
-        <div className="chat-input-field">
+        <div className="chat-input-field" ref={voiceField}>
           <textarea
             ref={textareaRef}
             value={input}
@@ -571,7 +577,6 @@ export const ChatInput = memo(function ChatInput({
         </div>
         {/* 用户待办：想法与计划清单（.momentum/todos.json）——与 Mint 执行追踪(session-todos)是两套 */}
         {showUserTodo && <TodoButton projectPath={projectPath} active={active} />}
-        <VoiceInputButton active={active} owner={draftKey} onText={text => setInput(current => appendVoiceTranscript(current, text))} />
         {active && <Tooltip tip={uiText(optimizing ? "prompt.optimizing" : "prompt.optimize")} className="shrink-0">
           <button type="button" data-composer-action="optimize" className="inp-icon-btn"
             disabled={!input.trim() || optimizing}
@@ -592,7 +597,7 @@ export const ChatInput = memo(function ChatInput({
         <div className="composer-background-tasks flex items-center gap-3 shrink-0 ml-[7px]">
           {indicatorOrder.map((k) => (k === "agent" ? active && <AgentBar key="agent" sessionId={sessionId} /> : <ShellBar key="shell" sessionId={sessionId} />))}
         </div>
-        <span className="inp-gap" />
+        <span className="inp-gap" ref={voiceGap} />
         <PlanUsageButton />
         {/* 模型与思考强度整合选择器：收束为一个紧凑胶囊按钮与单弹层 */}
         <div className="composer-send-group">
@@ -618,6 +623,10 @@ export const ChatInput = memo(function ChatInput({
               onClick={onStatsClick}
             />
           </Tooltip>
+          <VoiceInputButton active={active} owner={draftKey} waveformTarget={hasDraft ? voiceGap : voiceField} onBusyChange={setVoiceBusy} onText={text => {
+            historyPosRef.current = -1;
+            setInput(prepareTranscript(text));
+          }} />
           <ComposerSendButton resume={showContinue} stop={showStopState} waiting={!running}
             label={showContinue ? uiText("environment.continue") : showStopState ? uiText("ui.AgentBar.stop") : busy ? uiText("ui.ChatInput.queueSend") : uiText("ui.AskUserCard.send")}
             disabled={!showContinue && !showStopState && !input.trim() && attaches.length === 0}

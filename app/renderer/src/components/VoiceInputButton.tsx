@@ -1,73 +1,56 @@
 import { RoundedIcon } from "./ui/RoundedIcon";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { voiceMaxSeconds } from "@shared/voice-input";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { startVoiceCapture, type VoiceCapture } from "../lib/voice-capture";
-import { ComposerPopover } from "./ui/ComposerPopover";
 import { hasOpenModal } from "./ui/Modal";
-import { toast } from "./ui/Toast";
-import { useVoiceInputConfigured, VoiceInputSettingsDialog } from "./settings/VoiceInputSettings";
+import { Tooltip } from "./ui/Tooltip";
+import { toastError } from "./ui/Toast";
+import { useVoiceInputConfigured } from "./settings/VoiceInputSettings";
+import { VoiceWaveform } from "./VoiceWaveform";
 
 type VoicePhase = "idle" | "permission" | "recording" | "transcribing";
-const waveWidth = 68;
-const waveHeight = 24;
-const waveCenter = waveHeight / 2;
-const flatEndWidth = 8;
-const waveSpan = waveWidth - flatEndWidth * 2;
-const peakSpacing = 5;
-const sampleIntervalMs = 70;
-const sampleCount = Math.ceil(waveSpan / peakSpacing) + 1;
-const flatWave = `M0 ${waveCenter}H${waveWidth}`;
-
-function wavePath(samples: readonly number[], offset: number): string {
-  let path = `M0 ${waveCenter}H${flatEndWidth}`;
-  let previousX = flatEndWidth, previousY = waveCenter;
-  function curveTo(x: number, y: number) {
-    // Longer horizontal tangents steepen the middle of each transition while rounding its ends.
-    const tangent = (x - previousX) * 0.8;
-    const startControl = (previousX + tangent).toFixed(2);
-    const endControl = (x - tangent).toFixed(2);
-    path += `C${startControl} ${previousY.toFixed(2)} ${endControl} ${y.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)}`;
-    previousX = x;
-    previousY = y;
-  }
-  for (const [index, sample] of samples.entries()) {
-    const x = index * peakSpacing - offset;
-    if (x <= 0 || x >= waveSpan) continue;
-    // The amplitude follows the samples; the taper stays fixed to the viewport.
-    const taper = Math.sin(Math.PI * x / waveSpan) ** 2;
-    curveTo(flatEndWidth + x, waveCenter + sample * taper * (waveCenter - 2));
-  }
-  curveTo(waveWidth - flatEndWidth, waveCenter);
-  return `${path}H${waveWidth}`;
-}
+// 为 Ctrl+Alt+其他键留出时间，不在短按修饰键时打开麦克风。
+const holdDelayMs = 180;
 
 interface Recording {
   id: string;
-  owner: string;
+  source: "hold" | "button";
   controller: AbortController;
   capture?: VoiceCapture;
-  stopping?: boolean;
+  startedAt?: number;
+  stoppingAt?: number;
   transcribing?: boolean;
 }
 
-export function VoiceInputButton({ active, owner, onText }: { active: boolean; owner: string; onText: (text: string) => void }): JSX.Element | null {
+function shortcutBlocked() {
+  return document.hidden || hasOpenModal() || !!document.querySelector(".settings-overlay-v3.open, .composer-popover");
+}
+
+function inComposer(trigger: HTMLButtonElement, target: EventTarget | null) {
+  if (trigger.closest('[inert], [hidden], [aria-hidden="true"]')) return false;
+  if (!(target instanceof Element) || target === document.body) return true;
+  return trigger.contains(target) ||
+    (target.matches("textarea.chat-input:not(:disabled):not([readonly])") && trigger.closest(".input-card")?.contains(target));
+}
+
+interface VoiceInputProps {
+  active: boolean;
+  owner: string;
+  waveformTarget?: RefObject<HTMLElement | null>;
+  onBusyChange?: (busy: boolean) => void;
+  onText: (text: string) => void;
+}
+
+export function VoiceInputButton({ active, owner, waveformTarget, onBusyChange, onText }: VoiceInputProps): JSX.Element | null {
   useUiLocale();
   const api = window.electronAPI?.voiceInput;
-  const mac = window.electronAPI?.platform === "darwin";
-  const shortcut = mac ? "⌘⇧M" : "Ctrl+Shift+M";
   const configured = useVoiceInputConfigured();
   const [phase, setPhase] = useState<VoicePhase>("idle");
-  const [popover, setPopover] = useState(false);
-  const [settings, setSettings] = useState(false);
+  const [error, setError] = useState<string>();
   const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const wave = useRef<SVGPathElement>(null);
-  const popupId = useId();
-  const hideTimer = useRef<number | undefined>(undefined);
+  const statusId = useId();
   const pending = useRef<Recording | undefined>(undefined);
-  const target = useRef({ active, owner });
-  target.current = { active, owner };
 
   const abort = useCallback(() => {
     const recording = pending.current;
@@ -78,161 +61,182 @@ export function VoiceInputButton({ active, owner, onText }: { active: boolean; o
   }, [api]);
   const cancel = useCallback(() => { abort(); setPhase("idle"); }, [abort]);
 
-  useEffect(() => { cancel(); }, [owner, cancel]);
+  useLayoutEffect(() => { onBusyChange?.(phase !== "idle"); }, [onBusyChange, phase]);
+  useLayoutEffect(() => {
+    setPhase("idle");
+    setError(undefined);
+    return abort;
+  }, [active, owner, abort]);
+  useLayoutEffect(() => { if (!configured) cancel(); }, [configured, cancel]);
   useEffect(() => {
-    if (!active || !configured) { cancel(); setPopover(false); }
-    if (!active) setSettings(false);
-  }, [active, configured, cancel]);
-  useEffect(() => () => { abort(); window.clearTimeout(hideTimer.current); }, [abort]);
-
-  function current(recording: Recording) {
-    return pending.current === recording && target.current.active && target.current.owner === recording.owner;
-  }
+    if (!error) return;
+    toastError(uiText(error));
+    const timer = window.setTimeout(() => setError(undefined), 6000);
+    return () => window.clearTimeout(timer);
+  }, [error]);
 
   async function finish(recording: Recording) {
-    if (!api || !current(recording) || !recording.capture || recording.stopping) return;
-    recording.stopping = true;
+    if (!api || pending.current !== recording || !recording.capture || recording.stoppingAt !== undefined) return;
+    recording.stoppingAt = performance.now();
     setPhase("transcribing");
     try {
       const wav = await recording.capture.stop();
-      if (!current(recording)) return;
-      if (!wav) { toast(uiText("voiceInput.empty")); return; }
+      if (pending.current !== recording) return;
+      if (!wav) { setError("voiceInput.empty"); return; }
       recording.transcribing = true;
       const result = await api.transcribe(recording.id, wav);
-      if (!current(recording)) return;
-      if (result.ok && result.text) onText(result.text);
-      else if (result.ok) toast(uiText("voiceInput.empty"));
-      else if (result.reason !== "cancelled") toast(uiText(`voiceInput.error.${result.reason}`));
+      if (pending.current !== recording) return;
+      if (result.ok && result.text) actions.current.onText(result.text);
+      else if (result.ok) setError("voiceInput.empty");
+      else if (result.reason !== "cancelled") setError(`voiceInput.error.${result.reason}`);
     } catch {
-      if (current(recording)) toast(uiText("voiceInput.error.unavailable"));
+      if (pending.current === recording) setError("voiceInput.error.unavailable");
     } finally {
-      if (current(recording)) { pending.current = undefined; setPhase("idle"); }
+      if (pending.current === recording) { pending.current = undefined; setPhase("idle"); }
     }
   }
 
-  function prepareRecording(): boolean {
-    if (!api || !active) return false;
-    setPopover(false);
-    if (configured) return true;
-    setSettings(true);
-    return false;
-  }
-
-  async function startRecording() {
-    if (!navigator.mediaDevices?.getUserMedia) { toast(uiText("voiceInput.error.noDevice")); return; }
-    const recording: Recording = { id: crypto.randomUUID(), owner, controller: new AbortController() };
+  async function startRecording(source: Recording["source"]) {
+    if (!api || !active || pending.current) return;
+    if (!configured) { setError("voiceInput.error.unconfigured"); return; }
+    if (!navigator.mediaDevices?.getUserMedia) { setError("voiceInput.error.noDevice"); return; }
+    setError(undefined);
+    const recording: Recording = { id: crypto.randomUUID(), source, controller: new AbortController() };
     pending.current = recording;
     setPhase("permission");
     try {
       const capture = await startVoiceCapture(recording.controller.signal, () => void finish(recording), () => {
-        if (current(recording)) { cancel(); toast(uiText("voiceInput.error.noDevice")); }
+        if (pending.current === recording) { cancel(); setError("voiceInput.error.noDevice"); }
       });
-      if (!current(recording)) { recording.controller.abort(); return; }
+      if (pending.current !== recording) return;
       recording.capture = capture;
+      recording.startedAt = performance.now();
       setPhase("recording");
     } catch (error) {
-      if (!current(recording)) return;
+      if (pending.current !== recording) return;
       cancel();
       const name = error instanceof Error ? error.name : "";
-      toast(uiText(name === "NotAllowedError" || name === "SecurityError" ? "voiceInput.error.permission"
-        : name === "NotFoundError" || name === "NotReadableError" ? "voiceInput.error.noDevice" : "voiceInput.error.capture"));
+      setError(name === "NotAllowedError" || name === "SecurityError" ? "voiceInput.error.permission"
+        : name === "NotFoundError" || name === "NotReadableError" ? "voiceInput.error.noDevice" : "voiceInput.error.capture");
     }
   }
 
-  async function toggle() {
-    if (!prepareRecording()) return;
+  function toggle() {
     const existing = pending.current;
-    if (!existing) await startRecording();
-    else if (existing.capture && !existing.stopping) await finish(existing);
+    if (!existing) void startRecording("button");
+    else if (existing.capture && existing.stoppingAt === undefined) void finish(existing);
     else cancel();
   }
 
-  const actions = useRef({ toggle, finish });
-  actions.current = { toggle, finish };
-  useEffect(() => {
-    if (!api || !active) return;
+  const actions = useRef({ startRecording, finish, onText });
+  useLayoutEffect(() => { actions.current = { startRecording, finish, onText }; });
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    if (!api || !active || !button) return;
+    let timer: number | undefined;
+    const disarm = () => {
+      if (timer === undefined) return;
+      window.clearTimeout(timer);
+      timer = undefined;
+    };
+    const interrupt = () => {
+      disarm();
+      const recording = pending.current;
+      if (recording?.source === "hold" && recording.stoppingAt === undefined) cancel();
+    };
     const keyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || hasOpenModal() || document.querySelector(".settings-overlay-v3.open")) return;
-      const shortcutModifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      if (pending.current && event.key === "Escape") {
+      const modifier = event.key === "Control" || event.key === "Alt";
+      if (!modifier && timer === undefined && !pending.current) return;
+      const composing = event.isComposing || event.keyCode === 229;
+      if (event.key === "Escape" && (timer !== undefined || pending.current) && !composing && !event.defaultPrevented && !shortcutBlocked()) {
         event.preventDefault();
         event.stopPropagation();
+        disarm();
         cancel();
-      } else if (shortcutModifier && event.code === "KeyM" && event.shiftKey && !event.altKey) {
-        event.preventDefault();
-        void actions.current.toggle();
+        return;
       }
+      // 第三个按键属于其他快捷键，不吞掉该按键，也不上传已经录到的片段。
+      if (!modifier || composing || event.metaKey || event.shiftKey || event.getModifierState("AltGraph")) {
+        interrupt();
+        return;
+      }
+      if (event.repeat || event.defaultPrevented || !event.ctrlKey || !event.altKey || timer !== undefined || pending.current) return;
+      if (shortcutBlocked() || !inComposer(button, event.target) || !inComposer(button, document.activeElement)) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        if (event.defaultPrevented || shortcutBlocked() || !inComposer(button, document.activeElement)) return;
+        void actions.current.startRecording("hold");
+      }, holdDelayMs);
+    };
+    const keyUp = (event: KeyboardEvent) => {
+      if (event.key !== "Control" && event.key !== "Alt") return;
+      disarm();
+      const recording = pending.current;
+      if (recording?.source !== "hold" || recording.stoppingAt !== undefined) return;
+      // 授权界面还没返回时松键必须作废本次请求，不能在松开后开始采集。
+      if (!recording.capture || shortcutBlocked() || !inComposer(button, document.activeElement)) cancel();
+      else void actions.current.finish(recording);
+    };
+    const blur = () => { disarm(); cancel(); };
+    const visibility = () => { if (document.hidden) blur(); };
+    const focusChanged = (event: FocusEvent) => {
+      if (timer === undefined && pending.current?.source !== "hold") return;
+      const next = event.type === "focusin" ? event.target : event.relatedTarget;
+      if (!next || !inComposer(button, next)) interrupt();
     };
     window.addEventListener("keydown", keyDown, true);
-    return () => window.removeEventListener("keydown", keyDown, true);
-  }, [active, api, cancel, mac]);
-  useEffect(() => {
-    const recording = pending.current, path = wave.current;
-    if (phase !== "recording" || !recording?.capture || !path) return;
-    const capture = recording.capture;
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const samples = Array<number>(sampleCount).fill(0);
-    let amplitude = 0;
-    let offset = 0;
-    let direction = 1;
-    let previousTime = 0;
-    let previousPath = flatWave;
-    let frame = 0;
-    const draw = (now: number) => {
-      const level = capture.level();
-      const elapsed = previousTime ? Math.min(50, now - previousTime) : 16;
-      previousTime = now;
-      amplitude += ((level > 0.04 ? level : 0) - amplitude) * (1 - Math.exp(-elapsed / 65));
-      const sample = amplitude > 0.02 ? amplitude : 0;
-      if (reducedMotion) {
-        for (let index = 0; index < samples.length; index++) samples[index] = index % 2 ? -sample : sample;
-      } else {
-        offset += elapsed * peakSpacing / sampleIntervalMs;
-        if (offset >= peakSpacing) {
-          offset -= peakSpacing;
-          samples.shift();
-          samples.push(direction * sample);
-          direction = -direction;
-        }
-      }
-      const nextPath = samples.some(Boolean) ? wavePath(samples, offset) : flatWave;
-      if (nextPath !== previousPath) path.setAttribute("d", nextPath);
-      previousPath = nextPath;
-      frame = window.requestAnimationFrame(draw);
+    window.addEventListener("keyup", keyUp, true);
+    window.addEventListener("blur", blur);
+    document.addEventListener("visibilitychange", visibility);
+    document.addEventListener("focusin", focusChanged);
+    document.addEventListener("focusout", focusChanged);
+    document.addEventListener("compositionstart", interrupt, true);
+    return () => {
+      disarm();
+      window.removeEventListener("keydown", keyDown, true);
+      window.removeEventListener("keyup", keyUp, true);
+      window.removeEventListener("blur", blur);
+      document.removeEventListener("visibilitychange", visibility);
+      document.removeEventListener("focusin", focusChanged);
+      document.removeEventListener("focusout", focusChanged);
+      document.removeEventListener("compositionstart", interrupt, true);
     };
-    frame = window.requestAnimationFrame(draw);
+  }, [active, api, cancel, owner]);
+
+  useEffect(() => {
+    const recording = pending.current;
+    if (phase !== "recording" || !recording?.capture) return;
     const timer = window.setTimeout(() => void actions.current.finish(recording), voiceMaxSeconds * 1000);
-    return () => { window.cancelAnimationFrame(frame); window.clearTimeout(timer); };
+    return () => window.clearTimeout(timer);
   }, [phase]);
 
+  const status = phase === "idle" ? "" : `${uiText(`voiceInput.${phase}`)} · Esc ${uiText("common.cancel")}`;
   if (!api) return null;
-  const showPopover = () => { window.clearTimeout(hideTimer.current); if (active && phase === "idle" && !settings) setPopover(true); };
-  const hidePopover = () => { window.clearTimeout(hideTimer.current); hideTimer.current = window.setTimeout(() => setPopover(false), 240); };
   const label = phase === "idle" ? uiText("voiceInput.title") : phase === "recording" ? uiText("voiceInput.stop") : uiText("common.cancel");
+  const busy = phase === "permission" || phase === "transcribing";
+  const recording = phase === "recording" || phase === "transcribing" ? pending.current : undefined;
   return (
-    <div className="flex shrink-0 items-center gap-1" onMouseEnter={showPopover} onMouseLeave={hidePopover}
-      onBlur={(event) => { if (!event.relatedTarget || !event.currentTarget.contains(event.relatedTarget) && !panel.current?.contains(event.relatedTarget)) hidePopover(); }}>
-      {(phase === "permission" || phase === "recording") && <svg className="voice-input-wave" width={waveWidth} height={waveHeight} viewBox={`0 0 ${waveWidth} ${waveHeight}`} aria-hidden="true">
-        <path ref={wave} d={flatWave} />
-      </svg>}
+    <Tooltip className="shrink-0" tip={error ? uiText(error) : phase === "idle" ? uiText("voiceInput.holdToRecord") : busy ? `Esc ${label}` : label}>
       <button ref={trigger} type="button" className="inp-icon-btn voice-input-trigger" disabled={!active}
-        data-unconfigured={!configured} data-recording={phase === "recording"} aria-label={label}
-        aria-description={phase === "transcribing" ? uiText("voiceInput.transcribing") : undefined}
-        aria-busy={phase === "permission" || phase === "transcribing"}
-        aria-expanded={popover} aria-controls={popover ? popupId : undefined} aria-keyshortcuts={mac ? "Meta+Shift+M" : "Control+Shift+M"}
-        onFocus={showPopover} onClick={() => void toggle()}>
-        <RoundedIcon name={phase === "idle" ? "microphone" : phase === "recording" ? "stop" : "cancel"} size={17} />
+        data-phase={phase} data-error={!!error} aria-label={label} aria-busy={busy}
+        aria-describedby={status ? statusId : undefined} aria-keyshortcuts="Control+Alt"
+        onKeyDown={event => {
+          if ((event.key === "Enter" || event.key === " ") && (event.repeat || (event.ctrlKey && event.altKey))) event.preventDefault();
+        }} onClick={toggle}>
+        {recording?.capture && recording.startedAt !== undefined &&
+          <VoiceWaveform target={waveformTarget} level={recording.capture.level} startedAt={recording.startedAt} stoppingAt={recording.stoppingAt} />}
+        <span className="voice-symbol" aria-hidden="true" data-icon={phase === "idle" ? "microphone" : phase === "recording" ? "stop" : "cancel"}>
+          <RoundedIcon name="microphone" size={17} />
+          <RoundedIcon name="stop" size={17} />
+          {phase === "permission" ? <svg data-icon="cancel" className="voice-input-progress" width="18" height="18" viewBox="0 0 18 18"
+            fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+            <circle cx="9" cy="9" r="7.25" opacity=".2" />
+            <circle className="origin-center motion-safe:animate-spin" cx="9" cy="9" r="7.25" strokeDasharray="16 30" />
+            <path d="m7 7 4 4m0-4-4 4" />
+          </svg> : <RoundedIcon name="cancel" size={18} />}
+        </span>
       </button>
-      {popover && <ComposerPopover anchor={trigger} panel={panel} align="start" id={popupId} onDismiss={() => setPopover(false)} aria-label={uiText("voiceInput.title")}>
-        <div className="voice-input-popover" onMouseEnter={showPopover} onMouseLeave={hidePopover}>
-          <span className="voice-input-shortcuts">
-            <kbd>{shortcut}</kbd>
-            <span>{uiText("voiceInput.toggleRecording")}</span>
-          </span>
-          <button type="button" className="settings-action settings-action--compact" onClick={() => { setPopover(false); setSettings(true); }}>{uiText("voiceInput.settings")}</button>
-        </div>
-      </ComposerPopover>}
-      {settings && <VoiceInputSettingsDialog configured={configured} onClose={() => setSettings(false)} />}
-    </div>
+      {status && <span className="sr-only" role="status" id={statusId}>{status}</span>}
+    </Tooltip>
   );
 }

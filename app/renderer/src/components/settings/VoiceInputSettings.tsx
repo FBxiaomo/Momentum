@@ -23,7 +23,7 @@ export function useVoiceInputConfigured(): boolean {
   return configured;
 }
 
-export function VoiceInputSettingsDialog({ configured, onClose }: { configured: boolean; onClose: () => void }): JSX.Element {
+function VoiceInputSettingsDialog({ configured, onClose }: { configured: boolean; onClose: () => void }): JSX.Element {
   useUiLocale();
   const id = useId();
   const [key, setKey] = useState("");
@@ -54,14 +54,16 @@ export function VoiceInputSettingsDialog({ configured, onClose }: { configured: 
   }
   function submit(event: FormEvent) {
     event.preventDefault();
+    event.stopPropagation();
     if (key.trim()) void save(key.trim());
   }
   return (
     <Modal tier="modal" overlayClassName="bg-black/40" onClose={close}>
       <form role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} onSubmit={submit}
+        onKeyDown={event => { if (event.key === "Enter") event.stopPropagation(); }}
         className="modal-card flex flex-col rounded-[var(--radius-lg)] bg-[var(--modal-fill)] shadow-2xl" style={{ width: 400, maxWidth: "calc(100% - 32px)" }}>
         <div className="flex items-center justify-between px-5 pt-3">
-          <h2 id={`${id}-title`} className="text-sm font-medium text-text-secondary">{uiText("voiceInput.title")}</h2>
+          <h2 id={`${id}-title`} className="text-sm font-medium text-text-secondary">{uiText("voiceInput.settingsTitle")}</h2>
           <DialogCloseButton disabled={saving} onClick={close} />
         </div>
         <div className="settings-body px-5 py-4 space-y-2">
@@ -94,7 +96,8 @@ export function VoiceInputSettingsSection(): JSX.Element | null {
     <h3 className="text-sm font-medium text-text-secondary mb-2">{uiText("voiceInput.title")}</h3>
     <div className="bg-surface-alt rounded-[var(--radius-lg)] px-4 py-3 flex items-center justify-between gap-3">
       <span className="text-xs text-text-secondary">DeepSeek API Key · {uiText(configured ? "voiceInput.configured" : "voiceInput.unconfigured")}</span>
-      <button type="button" className="settings-action shrink-0" onClick={() => setOpen(true)}>{uiText("voiceInput.settings")}</button>
+      <button type="button" className="settings-action shrink-0" aria-label={uiText("voiceInput.settingsTitle")}
+        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>{uiText("voiceInput.settings")}</button>
     </div>
     {open && <VoiceInputSettingsDialog configured={configured} onClose={() => setOpen(false)} />}
   </section>;

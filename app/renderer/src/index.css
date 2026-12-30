@@ -3051,11 +3051,11 @@ select.input {
 }
 
 /* Momentum「B · 切隙」品牌色思考动效（柔雾红紫 + 顺势停靠 54% + 无感退火回纯色） */
-.momentum-mark, .send-btn {
+.momentum-mark, .send-btn, .voice-waveform, .voice-handoff {
   --mom-brand-violet: #7e5bef;
   --mom-brand-rose: #df5a74;
 }
-[data-theme="dark"] :is(.momentum-mark, .send-btn) {
+[data-theme="dark"] :is(.momentum-mark, .send-btn, .voice-waveform, .voice-handoff) {
   --mom-brand-violet: #a78bfa;
   --mom-brand-rose: #f472b6;
 }
@@ -3715,12 +3715,72 @@ body:has(:is([class*="z-dialog"], [class*="z-modal"]):not([class*="pointer-event
 }
 
 /* Composer voice input */
-.voice-input-wave { flex-shrink: 0; color: var(--color-text-secondary); }
-.voice-input-wave > path { fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; }
-.voice-input-popover { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem; white-space: nowrap; }
-.voice-input-shortcuts { display: flex; align-items: center; gap: 0.4rem; color: var(--color-text-secondary); }
-.voice-input-shortcuts kbd { padding: 1px 4px; border-radius: var(--radius-sm); background: var(--color-surface-hover); }
-.voice-input-trigger[data-recording="true"] { color: var(--color-danger); }
+.voice-input-trigger { position: relative; border-radius: 50%; }
+.voice-input-trigger[data-phase="recording"] { background: var(--color-danger-soft); }
+.voice-symbol { display: grid; place-items: center; width: 18px; height: 18px; pointer-events: none; }
+.voice-symbol > svg { grid-area: 1 / 1; opacity: 0; transform: scale(.65); }
+.voice-symbol[data-icon="microphone"] > [data-icon="microphone"],
+.voice-symbol[data-icon="stop"] > [data-icon="stop"],
+.voice-symbol[data-icon="cancel"] > [data-icon="cancel"] { opacity: 1; transform: none; }
+.voice-symbol > [data-icon="stop"], .voice-input-trigger[data-error="true"] .voice-symbol { color: var(--color-danger); }
+.voice-symbol > [data-icon="cancel"]:not(.voice-input-progress) { color: var(--color-accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .voice-symbol, .voice-symbol > svg, .voice-input-trigger > .voice-waveform {
+    transition: opacity var(--md-spring-effects-default-dur) var(--md-spring-effects-default),
+      transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+  }
+}
+.voice-waveform, .voice-handoff {
+  position: absolute; display: flex; align-items: center; gap: var(--s3); height: 24px;
+  pointer-events: none; color: var(--color-text-secondary);
+  & .voice-live-wave { flex: 1; min-width: 0; }
+  & .voice-live-wave, & .voice-transcription { overflow: visible; }
+  & .voice-transcription { position: absolute; inset: 0; }
+  &[data-phase="transcribing"] time { opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voice-waveform time { transition: opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast); }
+  .voice-waveform[data-phase="recording"] .voice-live-wave {
+    transition: opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+      transform var(--md-spring-effects-default-dur) var(--md-spring-effects-default);
+    @starting-style { opacity: 0; transform: scaleY(.28); }
+  }
+}
+:is(.voice-waveform, .voice-handoff) time {
+  font-size: var(--text-xs); line-height: 1; font-weight: 500; font-variant-numeric: tabular-nums;
+  min-width: 3.5ch; text-align: end;
+}
+.chat-input-field > .voice-waveform { inset-inline: var(--s4); top: calc(50% - 10px); }
+.voice-handoff {
+  mask-image: linear-gradient(90deg, transparent 42%, black 58%);
+  mask-size: 240% 100%; mask-repeat: no-repeat;
+}
+.chat-input-field > .voice-handoff { inset-inline: var(--s4); bottom: var(--s2); }
+.input-top:has(.input-top-attaches) .voice-waveform { top: calc(50% - 12px); }
+.chat-input-field:has(> .voice-waveform) {
+  & .chat-input-placeholder { opacity: 0; }
+  & .chat-input { caret-color: transparent; }
+}
+.inp-gap:has(> :is(.voice-waveform, .voice-handoff)) { position: relative; }
+.inp-gap > :is(.voice-waveform, .voice-handoff) { inset-inline: 5%; top: calc(50% - 12px); }
+.inp-gap :is(.voice-waveform, .voice-handoff) time { display: none; }
+.chat-input-field:has(> .voice-reveal) {
+  overflow: clip;
+  & > .chat-input { opacity: 0; }
+}
+.voice-reveal {
+  position: absolute; inset: 0; overflow: hidden; box-sizing: border-box;
+  pointer-events: none; user-select: none;
+}
+.voice-reveal > span {
+  mask-image: linear-gradient(90deg, black 38%, transparent 62%);
+  mask-size: 300% 100%; mask-repeat: no-repeat;
+}
+.voice-input-trigger > .voice-waveform { width: 18px; color: var(--color-danger); }
+.voice-input-trigger:has(> .voice-waveform):not(:hover, :focus-visible) > .voice-symbol,
+.voice-input-trigger:is(:hover, :focus-visible) > .voice-waveform { opacity: 0; }
+.voice-input-progress path { opacity: 0; }
+.voice-input-trigger:is(:hover, :focus-visible) .voice-input-progress path { opacity: 1; }
 
 /* ── 性能档位自适应降级（与 data-perf-tier 联动，严格零字面量时长）── */
 :root[data-perf-tier="lite"] {
