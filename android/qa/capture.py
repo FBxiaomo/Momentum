@@ -858,6 +858,34 @@ try:
     find("项目与会话")
     find("桌面联调项目")
     assert not has_label("跨端连接检查"), "Initially collapsed folder leaked its children"
+    if os.environ.get("QA_SEARCH_ONLY") == "true":
+        # 使用一次性项目，展开多个文件夹后录制搜索过渡，关闭键盘不参与判定。
+        tap("桌面联调项目")
+        find("跨端连接检查")
+        tap("辅助项目")
+        find("辅助项目会话")
+        capture("expanded")
+        for scale in ("1", "4"):
+            shell("settings", "put", "global", "animator_duration_scale", scale)
+            x, y = center("搜索项目")
+            with record_synthetic(OUT, "search-toggle-" + scale, adb):
+                for _ in range(2):
+                    shell("input", "tap", x, y)
+                    time.sleep(.83)
+                    shell("input", "tap", x, y)
+                    time.sleep(.84)
+            find("辅助项目会话")
+            find("搜索项目")
+            tap("搜索项目")
+            find("android.widget.EditText")
+            x, y = center("结束搜索")
+            with record_synthetic(OUT, "search-filter-" + scale, adb):
+                shell("input", "text", "42")
+                time.sleep(1.65)
+                shell("input", "tap", x, y)
+            find("辅助项目会话")
+        capture("restored")
+        sys.exit(0)
     capture("13-paired-folders-collapsed")
     tap("搜索项目")
     tap("android.widget.EditText")
