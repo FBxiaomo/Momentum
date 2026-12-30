@@ -345,7 +345,9 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
     val preview by remember(pager) { derivedStateOf {
         finger?.let { Tab.entries[it.roundToInt().coerceIn(0, 2)] } ?: drop ?: pageTab(pager.currentPage)
     } }
-    val lift = animateFloatAsState(if (holding) 1f else 0f, MomMotion.press(), label = "底栏玻璃抬起")
+    val allowLift = holding && (Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled())
+    val lift = animateFloatAsState(if (allowLift) 1f else 0f, MomMotion.press(), label = "底栏玻璃抬起")
+    val position = { finger ?: if (drop != null) settled.value else dockPagePosition(pager.currentPage, pager.currentPageOffsetFraction) }
     // 位置直接跟手；形变只影响绘制，不让每个 MOVE 重新组合整条导航栏。
     val stretch = remember { Animatable(0f) }
     LaunchedEffect(stretch) {
@@ -418,7 +420,7 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
         }
         .dockLens(isSystemInDarkTheme(), colors.surface, colors.primaryContainer, colors.outline, colors.primary,
             holding = holding, ready = lensReady,
-            position = { finger ?: if (drop != null) settled.value else dockPagePosition(pager.currentPage, pager.currentPageOffsetFraction) },
+            position = position,
             lift = { lift.value }, stretch = { stretch.value })
         .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -428,7 +430,7 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
                 .selectable(selected = item == tab, interactionSource = interaction,
                     indication = null, role = Role.Tab, onClick = { if (item != tab || pager.isScrollInProgress) { drop = null; onSelect(item) } }),
                 contentAlignment = Alignment.Center) {
-                DockLabel(item, item == preview, holding)
+                DockLabel(item, item == preview, position, lift)
             }
         }
     }
@@ -436,14 +438,18 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
 
 // 颜色动画和图标缩放局限在单个页签，避免刷新父级手势与镜头材质。
 @Composable
-private fun DockLabel(item: Tab, active: Boolean, holding: Boolean) {
+private fun DockLabel(item: Tab, active: Boolean, position: () -> Float, lift: State<Float>) {
     val colors = MaterialTheme.colorScheme
     val tint = animateColorAsState(if (active) colors.primary else colors.onSurfaceVariant, MomMotion.effects(quick = true),
         label = "底栏图标颜色")
-    val focusScale = animateFloatAsState(if (!active) 1f else if (holding) 1.09f else 1.02f,
-        MomMotion.press(), label = "底栏图标抬起")
-    Column(Modifier.graphicsLayer { scaleX = focusScale.value; scaleY = focusScale.value },
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val focusScale = animateFloatAsState(if (active) 1.02f else 1f, MomMotion.press(), label = "底栏图标抬起")
+    Column(Modifier.graphicsLayer {
+        val power = lift.value.coerceIn(0f, 1f)
+        val proximity = if (power > .001f) power * dockMagnification(item.ordinal, position()) else 0f
+        scaleX = focusScale.value + .125f * proximity
+        scaleY = focusScale.value + .115f * proximity
+        translationY = -1.dp.toPx() * proximity
+    }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val icon = Modifier.size(21.dp)
         when (item) {
             Tab.Mlin -> Icon(painterResource(R.drawable.ic_mai), null, icon, tint.value)

@@ -1,6 +1,5 @@
 package com.momentum.mobile
 
-import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.ContextWrapper
@@ -12,7 +11,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
@@ -22,6 +21,12 @@ import kotlin.math.*
 
 internal fun dockPosition(x: Float, width: Float, edge: Float): Float =
     ((x - edge) * 3f / (width - 2f * edge).coerceAtLeast(1f) - .5f).coerceIn(0f, 2f)
+
+// 直接放大透镜中心附近的整个图标和文字。越过两个页签的中线时，两边连续交接。
+internal fun dockMagnification(index: Int, center: Float): Float {
+    val near = (1f - abs(index - center) / .82f).coerceIn(0f, 1f)
+    return near * near * (3f - 2f * near)
+}
 
 // 使用相同时间内跨过的页签数。高采样率与合并触摸事件下，同速滑动的形变量一致。
 internal fun dockStretch(delta: Float, elapsedMs: Long): Float =
@@ -170,7 +175,7 @@ internal fun Modifier.dockLens(
         Brush.linearGradient(listOf(lerp(surface, Color.White, if (dark) .045f else .38f),
             surface, lerp(surface, selected, .12f)))
     }
-    // 高光相对于透镜局部位置绘制。移动同尺寸透镜时复用画刷与裁剪路径。
+    // 高光相对于透镜局部位置绘制。移动同尺寸透镜时复用画刷。
     val highlight = remember(accent) {
         Brush.linearGradient(listOf(Color.White.copy(.98f), Color.White.copy(.15f),
             accent.copy(.34f), Color.White.copy(.14f), Color.White.copy(.94f)))
@@ -179,9 +184,8 @@ internal fun Modifier.dockLens(
         Brush.verticalGradient(listOf(Color.White.copy(if (dark) .19f else .35f),
             Color.Transparent, Color.Transparent, accent.copy(.1f)))
     }
-    val clip = remember { Path() }
     val lensLayer = if (glass == null) Modifier else Modifier.graphicsLayer {
-        val power = if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) 0f else lift().coerceIn(0f, 1f)
+        val power = lift().coerceIn(0f, 1f)
         if (power <= .001f || size.width <= 20.dp.toPx() || size.height <= 24.dp.toPx()) {
             renderEffect = null
         } else {
@@ -194,13 +198,10 @@ internal fun Modifier.dockLens(
             renderEffect = glass.effect(center, radius, half, power)
         }
     }
-    return then(lensLayer).drawWithContent {
-        if (size.width <= 20.dp.toPx() || size.height <= 24.dp.toPx()) {
-            drawContent()
-            return@drawWithContent
-        }
-        val power = if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) 0f
-            else lift().coerceIn(0f, 1f)
+    // 所有材质都在图标下方绘制，轻量模式无需裁剪或重新绘制整排内容。
+    return then(lensLayer).drawBehind {
+        if (size.width <= 20.dp.toPx() || size.height <= 24.dp.toPx()) return@drawBehind
+        val power = lift().coerceIn(0f, 1f)
         val x = position().coerceIn(0f, 2f)
         val cell = (size.width - 20.dp.toPx()) / 3f
         val center = Offset(10.dp.toPx() + cell * (x + .5f), size.height / 2f)
@@ -216,20 +217,14 @@ internal fun Modifier.dockLens(
         drawRoundRect(Color.Black.copy(if (dark) .22f else .055f), bar + Offset(0f, 2.dp.toPx()), barSize, pill)
         drawRoundRect(plate, bar, barSize, pill)
         drawRoundRect(frameLight, bar, barSize, pill, style = Stroke(1.dp.toPx()))
-        drawRoundRect(selected.copy(alpha = 1f - .65f * power), lens, bounds, rounding)
+        val fill = when {
+            power <= .001f -> selected
+            glass == null -> lerp(selected, surface, .35f * power)
+            else -> selected.copy(alpha = 1f - .65f * power)
+        }
+        drawRoundRect(fill, lens, bounds, rounding)
         if (power > .001f) {
             drawRoundRect(accent.copy(alpha = power * if (dark) .14f else .075f), lens, bounds, rounding)
-        }
-        drawContent()
-        if (power > .001f && glass == null) {
-            clip.reset()
-            clip.addRoundRect(RoundRect(Rect(lens, bounds), rounding))
-            clipPath(clip) {
-                drawRoundRect(lerp(selected, surface, .35f * power), lens, bounds, rounding)
-                scale(1f + .12f * power, 1f + .1f * power, center) { this@drawWithContent.drawContent() }
-            }
-        }
-        if (power > .001f) {
             inset(lens.x, lens.y, size.width - lens.x - bounds.width, size.height - lens.y - bounds.height) {
                 drawRoundRect(highlight, cornerRadius = rounding, alpha = power, style = Stroke(1.55.dp.toPx()))
                 drawRoundRect(sheen, cornerRadius = rounding, alpha = power)

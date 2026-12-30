@@ -75,6 +75,18 @@ class DockLensTest {
         assertEquals(0f, drawer.progress(), .001f)
     }
 
+    @Test fun labelsHandOverContinuouslyWithoutClippingAtTheLensEdge() {
+        assertEquals(1f, dockMagnification(1, 1f), .001f)
+        assertEquals(0f, dockMagnification(1, 0f), .001f)
+        assertEquals(dockMagnification(0, .5f), dockMagnification(1, .5f), .001f)
+        assertTrue(dockMagnification(1, .5f) > 0f)
+        for (index in 0..2) {
+            val scale = (0..100).map { dockMagnification(index, index + it / 100f) }
+            assertTrue(scale.all { it in 0f..1f })
+            assertTrue(scale.zipWithNext().all { (a,b) -> a >= b && a - b < .02f })
+        }
+    }
+
     @Test fun lensTracksTheTouchAndClampsBothEdges() {
         assertEquals(0f,dockPosition(60f,320f,10f),.001f)
         assertEquals(1f,dockPosition(160f,320f,10f),.001f)
