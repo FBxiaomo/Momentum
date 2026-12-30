@@ -45,6 +45,16 @@ async function main() {
   })
   const {RemoteTerminalService} = require(path.join(tmp, 'desktop.cjs'))
   const messages = [{type:'assistant', message:{content:'已读取电脑端会话'}}]
+  if (process.env.QA_CONVERSATION_ONLY === 'true') {
+    messages[0].message.content = [
+      '## 项目检查结果', '',
+      '- **已验证**：在页面上检查了长列表切换、抽屉搜索和会话加载，以下是 [详细报告](https://example.org/report_(mobile))。',
+      '- **下一步**：核对 `apps/server` 和 **`apps/desktop` 的编译结果**。',
+      '', '[本地文件](D:/demo/mobile/README.md#L42)', '',
+      '> 以上检查不会改动电脑端的默认供应商。',
+      '', '```kotlin', 'val x = "[原始示例](url)"', '```'
+    ].join('\n')
+  }
   const flag = name => fs.existsSync(path.join(tmp,name))
   let chosenModel = "QA", chosenLevel = "medium", chosenProvider = "qa-provider", chosenPermission = "readonly"
   let mlinGranted = false

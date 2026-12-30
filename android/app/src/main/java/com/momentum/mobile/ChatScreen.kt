@@ -455,7 +455,7 @@ fun ChatScreen(
                         else AssistantReply(line.text)
                     }
                     if (hasLiveReply) item("live-reply") {
-                        SelectionContainer { Text(pc.liveText, lineHeight = 25.sp) }
+                        AssistantReply(pc.liveText, streaming = true)
                     }
                 } else {
                 item { SentMessage("帮我梳理一下手机聊天页的改进方案。") }

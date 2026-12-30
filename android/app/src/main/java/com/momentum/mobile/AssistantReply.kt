@@ -14,6 +14,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.em
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.collect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -21,37 +24,65 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-internal data class ReplyPart(val content: String, val language: String? = null, val heading: Boolean = false)
-private val headingMarker = Regex("^#{1,6}\\s+(.+)$")
-private val inlineMarker = Regex("\\*\\*([^*\\n]+)\\*\\*|`([^`\\n]+)`")
+internal data class ReplyPart(val content: String, val language: String? = null, val heading: Boolean = false,
+                              val indent: Float = 0f, val quote: Boolean = false)
+private val headingMarker = Regex("""^#{1,6}\s+(.+)$""")
+private val listMarker = Regex("""^(\s*)([-+*]|\d{1,6}[.)])\s+(.+)$""")
+private val reference = Regex("""^\s{0,3}\[([^\]\n]{1,160})]:\s*(.+)$""")
 
-// 仅在结束后排版。保留未知标记和原始网址，不装载网页资源。
-internal fun replyParts(markdown: String): List<ReplyPart> {
+internal fun replyParts(markdown: String, refs: MutableMap<String, String> = mutableMapOf()): List<ReplyPart> {
     if (markdown.length > 140_000) return listOf(ReplyPart(markdown))
     val parts = mutableListOf<ReplyPart>()
     var language: String? = null
+    var fence: String? = null
     val block = StringBuilder()
     fun flush() {
-        if (block.isNotEmpty()) {
-            val body = block.toString().removeSuffix("\n")
-            if (body.isNotBlank() || language != null) parts.add(ReplyPart(body, language))
-            block.clear()
-        }
+        if (block.isEmpty()) return
+        val body = block.toString().removeSuffix("\n")
+        if (body.isNotBlank() || language != null) parts.add(ReplyPart(body, language))
+        block.clear()
     }
     for (line in markdown.lineSequence()) {
-        if (parts.size >= 120) return listOf(ReplyPart(markdown))
+        if (parts.size >= 160) return listOf(ReplyPart(markdown))
+        val clean = line.trimStart()
+        if (fence != null) {
+            if (clean.startsWith(fence) && clean.trimEnd().all { it == fence.first() }) {
+                flush()
+                language = null
+                fence = null
+            } else block.appendLine(line)
+            continue
+        }
+        val entry = listMarker.matchEntire(line)
+        val ref = if (clean.startsWith("[")) reference.matchEntire(line) else null
         when {
-            line.trimStart().startsWith("```") -> {
+            clean.startsWith("```") || clean.startsWith("~~~") -> {
                 flush()
-                language = if (language == null) line.trimStart().drop(3).trim().take(45) else null
+                val marker = clean.takeWhile { it == clean.first() }
+                fence = marker
+                language = clean.drop(marker.length).trim().take(45)
             }
-            language != null -> block.appendLine(line)
             line.isBlank() -> flush()
-            headingMarker.matches(line) -> {
+            ref != null -> {
                 flush()
-                parts.add(ReplyPart(line.substringAfter(' ').trim(), heading = true))
+                refs.putIfAbsent(ref.groupValues[1].trim().lowercase(), linkDestination(ref.groupValues[2]))
             }
-            line.startsWith("- ") || line.startsWith("* ") -> block.appendLine("•  " + line.drop(2))
+            headingMarker.matches(clean) -> {
+                flush()
+                parts.add(ReplyPart(clean.trimStart('#').trim(), heading = true))
+            }
+            entry != null -> {
+                flush()
+                val token = entry.groupValues[2]
+                val prefix = if (token.first().isDigit()) "$token  " else "•  "
+                val depth = entry.groupValues[1].length.coerceAtMost(6)
+                parts.add(ReplyPart(" ".repeat(depth) + prefix + entry.groupValues[3],
+                    indent = depth * .28f + if (token.first().isDigit()) token.length * .55f + .55f else 1.05f))
+            }
+            clean.startsWith("> ") -> {
+                flush()
+                parts.add(ReplyPart(clean.drop(2), quote = true))
+            }
             else -> block.appendLine(line)
         }
     }
@@ -59,43 +90,66 @@ internal fun replyParts(markdown: String): List<ReplyPart> {
     return parts.ifEmpty { listOf(ReplyPart(markdown)) }
 }
 
-private fun inlineText(text: String, accent: Color, code: Color): AnnotatedString {
-    if (text.length > 48_000 || ('*' !in text && '`' !in text)) return AnnotatedString(text)
-    return buildAnnotatedString {
-        var offset = 0
-        for (match in inlineMarker.findAll(text)) {
-            append(text.substring(offset, match.range.first))
-            val strong = match.groups[1]?.value
-            if (strong != null) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(strong) }
-            else withStyle(SpanStyle(color = accent, background = code, fontFamily = FontFamily.Monospace, fontSize = 14.sp)) {
-                append(match.groupValues[2])
-            }
-            offset = match.range.last + 1
-        }
-        append(text.substring(offset))
-    }
+private data class ReplyParagraph(val part: ReplyPart, val inline: AnnotatedString?)
+private data class FormattedReply(val source: String, val rows: List<ReplyParagraph>)
+
+private fun formatReply(text: String, accent: Color, code: Color, listener: LinkInteractionListener): FormattedReply {
+    val refs = mutableMapOf<String, String>()
+    val parts = replyParts(text, refs)
+    return FormattedReply(text, parts.map { part ->
+        ReplyParagraph(part, if (part.language == null) inlineText(part.content, accent, code, refs, listener) else null)
+    })
 }
 
 @Composable
-internal fun AssistantReply(text: String) {
+internal fun AssistantReply(text: String, streaming: Boolean = false) {
     val colors = MaterialTheme.colorScheme
-    val short = text.length < 4096
-    val immediate = remember(text) { if (short) replyParts(text) else listOf(ReplyPart(text)) }
-    val parts by key(text) {
-        produceState(immediate, text) {
-            if (!short && text.length <= 140_000) value = withContext(Dispatchers.Default) { replyParts(text) }
+    val context = LocalContext.current
+    val handler = androidx.compose.ui.platform.LocalUriHandler.current
+    val listener = remember(handler, context) { LinkInteractionListener { link ->
+        when (link) {
+            is LinkAnnotation.Url -> runCatching { handler.openUri(link.url) }.onFailure {
+                android.widget.Toast.makeText(context, "无法打开链接，请检查浏览器", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            is LinkAnnotation.Clickable -> {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("电脑路径", link.tag))
+                if (android.os.Build.VERSION.SDK_INT < 33)
+                    android.widget.Toast.makeText(context, "已复制电脑路径", android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
+    } }
+    val accent = colors.primary
+    val code = colors.primaryContainer.copy(.52f)
+    // 短回复同步排版，长文和流式追加在后台合并处理。首次显示不会先闪出一屏 Markdown 源码。
+    val formatted = if (!streaming && text.length <= 4096) {
+        remember(text, accent, code, listener) { formatReply(text, accent, code, listener) }
+    } else {
+        val latest by rememberUpdatedState(text)
+        val result by produceState<FormattedReply?>(null, accent, code, listener) {
+            snapshotFlow { latest }.conflate().collect { valueToRender ->
+                value = withContext(Dispatchers.Default) { formatReply(valueToRender, accent, code, listener) }
+            }
+        }
+        result?.takeIf { it.source == text || streaming && text.startsWith(it.source) }
+    }
+    if (formatted == null) {
+        RunningDots("正在排版回复")
+        return
     }
     SelectionContainer {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-            parts.forEach { part ->
-                if (part.language != null) CodePanel(part)
-                else {
-                    val value = remember(part, colors) { inlineText(part.content, colors.primary, colors.primaryContainer.copy(.52f)) }
-                    Text(value, fontSize = if (part.heading) 18.sp else 16.sp,
-                        lineHeight = if (part.heading) 27.sp else 25.sp,
-                        fontWeight = if (part.heading) FontWeight.SemiBold else FontWeight.Normal)
-                }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            formatted.rows.forEach { row ->
+                val part = row.part
+                if (row.inline == null) CodePanel(part)
+                else Text(row.inline,
+                    modifier = if (part.quote) Modifier.fillMaxWidth().background(colors.surfaceVariant.copy(.55f), MomShape.item)
+                        .padding(12.dp) else Modifier,
+                    color = if (part.quote) colors.onSurfaceVariant else colors.onSurface,
+                    fontSize = if (part.heading) 18.sp else 16.sp, lineHeight = if (part.heading) 27.sp else 25.sp,
+                    style = LocalTextStyle.current.copy(textIndent = if (part.indent == 0f) null
+                        else androidx.compose.ui.text.style.TextIndent(restLine = part.indent.em)),
+                    fontWeight = if (part.heading) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
     }
