@@ -1,7 +1,8 @@
 import type { WorkspaceChoice } from "../../../shared/workspace-choice";
 import { useHistoryHighlight } from "./use-history-highlight";
 import { SubagentIcon } from "./ui/SubagentIcon";
-import { logPredictionUi } from "../lib/use-composer-prediction";
+import { predictionModelKey } from "@shared/composer-prediction";
+import { logPredictionUi, type PredictionCache } from "../lib/use-composer-prediction";
 import { subscribeChatStream } from "../lib/chat-stream";
 import { measureChatMarkdown, monitorChatRendering, recordChatCommit, sampleChatPaint } from "../lib/render-metrics";
 import { ProjectWorktreeAction, useInterruptedTask } from "./TaskRecovery";
@@ -93,6 +94,7 @@ import { LiveStatusText } from "./LiveStatusText";
 
 interface ChatPanelProps {
   onIdleEvict?: () => void;
+  predictionCache?: PredictionCache;
   restoringHistory?: boolean;
   historyAction?: React.ReactNode;
   welcomeRevision?: number;
@@ -270,13 +272,14 @@ function ModelSwitchNoticeView({ notice }: { notice: ModelSwitchNotice }) {
   );
 }
 
-/** 后台历史标签只保留唤醒入口。运行中、首次激活和新建会话都同步挂载面板。 */
+/** 后台历史标签仅保留唤醒入口和本轮建议。运行中、首次激活和新建会话都同步挂载面板。 */
 export function WorkspaceChatPanel(props: ChatPanelProps): JSX.Element | null {
   const { sessionId, active = true } = props;
   const running = useTabStore(s => !!sessionId && s.runningSessions.has(sessionId));
   const required = active || running || !sessionId;
   const [retained, setRetained] = useState(required);
   const mounted = required || retained;
+  const predictionCache: PredictionCache = useRef(undefined);
   const evictedHistory = useRef<string | undefined>(undefined);
   const pendingEviction = useRef<string | undefined>(undefined);
   const evict = useCallback(() => {
@@ -294,15 +297,26 @@ export function WorkspaceChatPanel(props: ChatPanelProps): JSX.Element | null {
       store.evictSession(sessionId);
     }
     // 手机和其他窗口也可发起回合。复用已有流订阅，唤醒后由面板拉取最新快照。
-    return subscribeChatStream(event => {
+    const unsubscribe = subscribeChatStream(event => {
       if (event.sessionId === sessionId && event.source !== "worker" &&
-        ["turn_start", "user_message", "compacting", "waiting_user"].includes(event.type)) setRetained(true);
+        ["turn_start", "user_message", "compacting", "waiting_user"].includes(event.type)) {
+        predictionCache.current = undefined;
+        setRetained(true);
+      }
     });
-  }, [required, mounted, sessionId]);
-  return mounted ? <ChatPanel {...props} onIdleEvict={evict} restoringHistory={!!sessionId && evictedHistory.current === sessionId} /> : null;
+    if (!predictionCache.current) return unsubscribe;
+    const unregister = props.tabId ? registerTabRetention(props.tabId, () => !!predictionCache.current) : undefined;
+    const unsubscribeSettings = useSettingsStore.subscribe((state, previous) => {
+      if (!state.composerPredictions || predictionModelKey(state.composerPredictionModel) !== predictionModelKey(previous.composerPredictionModel)) {
+        predictionCache.current = undefined;
+      }
+    });
+    return () => { unsubscribe(); unsubscribeSettings(); unregister?.(); };
+  }, [required, mounted, sessionId, props.tabId]);
+  return mounted ? <ChatPanel {...props} predictionCache={predictionCache} onIdleEvict={evict} restoringHistory={!!sessionId && evictedHistory.current === sessionId} /> : null;
 }
 
-export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcomeRevision, onNewProject, projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onOpenInlineFile, onDropDirectory, onManageWorkspaces }: ChatPanelProps): JSX.Element {
+export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, historyAction, welcomeRevision, onNewProject, projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onOpenInlineFile, onDropDirectory, onManageWorkspaces }: ChatPanelProps): JSX.Element {
   const activeRef = useRef(active);
   activeRef.current = active;
   useEffect(() => {
@@ -431,7 +445,11 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcom
     return m;
   }, [sessionErrors]);
 
-  const [prediction, setPrediction] = useState<{ sid: string; id: string }>();
+  const [prediction, setPrediction] = useState<{ sid: string; id: string } | undefined>(() => {
+    const saved = predictionCache?.current;
+    return saved?.text && saved.sid === existingSid ? { sid: saved.sid, id: saved.id } : undefined;
+  });
+  const [restoringPrediction, setRestoringPrediction] = useState(!!prediction);
   const [_currentRunId, setCurrentRunId] = useState<string | null>(null);
   const currentChatRef = useRef<string | null>(null);
   // sendMessage IPC 尚未返回 chatId 时，停止动作先记在这次发送上；拿到 id 后立即补发 abort。
@@ -2054,13 +2072,10 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcom
       if (event.type === "turn_end" && event.outcome) settleTurn(event.outcome, event.timestamp);
       if (event.type === "turn_start" || event.type === "turn_end" || event.type === "error") {
         const id = event.details?.predictionId;
-        if (typeof id === "string" && activeRef.current && !useSettingsStore.getState().composerPredictions) {
-          logPredictionUi(sidRef.current, "disabled");
-        } else if (typeof id === "string" && !activeRef.current && useSettingsStore.getState().composerPredictions) {
-          logPredictionUi(sidRef.current, "background");
-        }
+        const enabled = useSettingsStore.getState().composerPredictions;
+        if (typeof id === "string" && !enabled) logPredictionUi(sidRef.current, "disabled");
         setPrediction(event.type === "turn_end" && event.outcome === "completed" && typeof id === "string"
-          && activeRef.current && !stoppedRef.current && useSettingsStore.getState().composerPredictions
+          && !stoppedRef.current && enabled
           ? { sid: sidRef.current, id } : undefined);
       }
       // 打断后:只丢弃被打断回合的残留帧;通知(新注入)正常渲染,新回合(turn_start)开始 → 恢复渲染。
@@ -2667,7 +2682,11 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcom
           applyLevel(cache.thinkingLevel);
         }
       }
-    }).catch(() => {}).finally(() => { permissionHydratedRef.current = true; });
+    }).catch(() => {}).finally(() => {
+      permissionHydratedRef.current = true;
+      // 恢复建议需核对会话模型，聊天记录无需等待它。
+      if (sidRef.current === existingSid) setRestoringPrediction(false);
+    });
     sessionHydrationRef.current = hydration;
     // 打开会话即同步「该模型支持的思考等级 + 当前生效等级」——广播只在切模型/发消息时触发,
     // 只靠广播的话刚打开会话、还没发消息前下拉仍是完整 7 档
@@ -3184,28 +3203,32 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcom
   const hasUnfinishedInput = !!(editingMsg || pendingAsk || attaches.length || uploading || hasDraft
     || pendingQueue.length || imageRecovery || squadReference.selected || replyQuote || sentAttachment);
   const predictionsEnabled = useSettingsStore(s => s.composerPredictions);
-  const predictionAllowed = predictionsEnabled && active && !isMlinChat && !hasUnfinishedInput
-    && !sessionLoading && !historyFailed && !preparingWorkspace && phase !== "interrupted";
+  const predictionAllowed = predictionsEnabled && !isMlinChat && !hasUnfinishedInput
+    && !historyFailed && !preparingWorkspace && phase !== "interrupted";
+  const predictionReady = !busy && !sessionLoading && !restoringPrediction;
   const offeredPrediction = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
+    if (predictionCache && (!predictionAllowed || prediction?.sid !== sid || predictionCache.current?.id !== prediction.id)) {
+      predictionCache.current = undefined;
+    }
     if (!prediction) return;
     if (predictionAllowed && prediction.sid === sid) {
-      if (!busy) offeredPrediction.current = prediction.id;
+      if (predictionReady) offeredPrediction.current = prediction.id;
       return;
     }
     // 只记录最初未交给输入框的原因。接受建议产生的草稿不算跳过。
     if (offeredPrediction.current !== prediction.id) {
-      logPredictionUi(prediction.sid, prediction.sid !== sid ? "changed" : !active ? "background"
+      logPredictionUi(prediction.sid, prediction.sid !== sid ? "changed"
         : hasDraft || editingMsg ? "draft" : pendingQueue.length ? "queued" : pendingAsk ? "waiting"
         : attaches.length || uploading ? "attachment" : "blocked");
     }
     setPrediction(undefined);
-  }, [prediction, predictionAllowed, sid, busy, active, hasDraft, editingMsg, pendingQueue.length, pendingAsk, attaches.length, uploading]);
+  }, [prediction, predictionAllowed, predictionCache, sid, predictionReady, hasDraft, editingMsg, pendingQueue.length, pendingAsk, attaches.length, uploading]);
   const hasPreview = useCallback(() => !!contentRef.current?.querySelector("iframe, webview, video, audio"), []);
   useLayoutEffect(() => {
     if (!tabId || !onIdleEvict) return;
-    return registerTabRetention(tabId, () => hasUnfinishedInput || hasPreview());
-  }, [tabId, onIdleEvict, hasUnfinishedInput, hasPreview]);
+    return registerTabRetention(tabId, () => hasUnfinishedInput || !!predictionCache?.current || hasPreview());
+  }, [tabId, onIdleEvict, hasUnfinishedInput, hasPreview, predictionCache]);
   const canSleep = !active && !busy && !sessionLoading && !backgroundWork && !compacting
     && !hasUnfinishedInput && !sessionErrors.length && !showNewMsg;
   useLayoutEffect(() => {
@@ -3581,7 +3604,8 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcom
       <TodoStrip key={sid} sessionId={sid} running={busy} />
       {active && !isMlinChat && projectId && <ProjectWorktreeAction root={projectPath} projectId={projectId} sessionId={sid.startsWith("__new_")?undefined:sid} choice={workspaceChoice} busy={busy||preparingWorkspace} onManage={onManageWorkspaces} onChoose={choice=>{if(!workspacePreparing.current){preparedWorkspace.current=undefined;workspaceRequest.current=undefined;setWorkspaceDraft({scope:workspaceDraftScope,choice})}}} />}
       <ChatInput
-        predictionId={predictionAllowed && prediction?.sid === sid && !busy ? prediction.id : undefined}
+        predictionId={predictionAllowed && predictionReady && prediction?.sid === sid ? prediction.id : undefined}
+        predictionCache={predictionCache}
         active={active}
         waiting={!!pendingAsk}
         showUserTodo={!isMlinChat}

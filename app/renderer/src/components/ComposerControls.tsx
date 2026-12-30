@@ -8,28 +8,34 @@ import "./composer-send.css";
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
-export function useComposerHeight(textareaRef: RefObject<HTMLTextAreaElement | null>, input: string, hasInlineAttaches = false) {
+export function useComposerHeight(textareaRef: RefObject<HTMLTextAreaElement | null>, input: string, hasInlineAttaches = false, showingPrediction = false) {
   const uiFontScale = useSettingsStore((s) => s.uiFontScale);
 
   // 输入框自适应行高（默认 1 行紧凑起步，随内容/折行/缩放平滑增高至上限后再内部滚动）
   const syncTextareaHeight = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
-    const maxHeight = 240;
+    // 预测文字和 Tab 按钮共同撑开网格，空输入框跟随它的实际高度。
     el.style.height = "auto";
+    if (showingPrediction) {
+      el.style.overflowY = "hidden";
+      return;
+    }
+    const maxHeight = 240;
     const measured = el.scrollHeight;
     const nextHeight = Math.min(measured, maxHeight);
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = measured > maxHeight ? "auto" : "hidden";
-  }, [textareaRef]);
+  }, [textareaRef, showingPrediction]);
 
   useIsomorphicLayoutEffect(() => {
     syncTextareaHeight();
   }, [input, uiFontScale, hasInlineAttaches, syncTextareaHeight]);
 
-  useEffect(() => {
+  // 切为预测时，在下一帧前同步撤掉草稿的测高任务，避免回写旧高度。
+  useIsomorphicLayoutEffect(() => {
     const el = textareaRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    if (showingPrediction || !el || typeof ResizeObserver === "undefined") return;
     let lastWidth = el.clientWidth;
     let resizeFrame = 0;
     const ro = new ResizeObserver(() => {
@@ -43,7 +49,7 @@ export function useComposerHeight(textareaRef: RefObject<HTMLTextAreaElement | n
     });
     ro.observe(el);
     return () => { ro.disconnect(); cancelAnimationFrame(resizeFrame); };
-  }, [syncTextareaHeight, textareaRef]);
+  }, [syncTextareaHeight, textareaRef, showingPrediction]);
 }
 
 /** 权限四档（主进程 PermissionMode 在渲染层的副本；档位定义见 permission/execution-context.ts） */

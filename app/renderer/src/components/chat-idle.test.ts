@@ -68,6 +68,7 @@ afterEach(async () => {
   useAskStore.getState().clearForSession(sessionId);
   useTabStore.setState({ tabs: [], activeTabId: null, runningSessions: new Set() });
   useChatStore.getState().evictSession(sessionId);
+  useSettingsStore.setState({ composerPredictions: false });
   useSettingsStore.getState().setPerformanceMode("auto");
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -96,6 +97,133 @@ it("空回复只显示一次，点击继续沿用会话，不重发用户原文"
   expect(sendMessage).toHaveBeenCalledWith("/fixture", "", expect.objectContaining({ sessionId,
     systemPayload: expect.objectContaining({ customType: "momentum_continuation" }) }));
   expect(history()!.filter(m => m.role === "user")).toHaveLength(1);
+});
+
+async function completeInBackground() {
+  useSettingsStore.setState({ composerPredictions: true });
+  const predictNext = vi.fn(async () => "那测试结果怎么样？");
+  const predictionUi = vi.fn(async () => {});
+  Object.assign(window.electronAPI, { predictNext, predictionUi, cancelPrediction: vi.fn(async () => {}) });
+  useTabStore.getState().openTab({ id: "chat", type: "chat", projectId: "project", title: "原会话", sessionId });
+  await render(true);
+  const runId = "run-prediction";
+  const emit = (event: Partial<StreamEvent>) => stream({ sessionId, chatId: runId, ...event } as StreamEvent);
+  await act(async () => emit({ type: "turn_start" }));
+  await render(false);
+  await act(async () => {
+    emit({ type: "message_start" });
+    emit({ type: "message", blocks: [{ type: "text", text: "修好了，还没测。" }], partial: false, stopReason: "stop" });
+    emit({ type: "turn_end", outcome: "completed", details: { predictionId: "turn" } });
+    exit({ runId, code: 0 });
+  });
+  expect(predictNext).toHaveBeenCalledWith(expect.objectContaining({ sessionId, predictionId: "turn" }));
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  expect(predictionUi).not.toHaveBeenCalledWith(sessionId, "shown");
+  return { predictNext, predictionUi };
+}
+
+it("A 等预测期间在 B 输入，仅 B 的草稿发生变化，A 返回后仍可接受原建议", async () => {
+  const other = "other-session";
+  const exits = new Set<typeof exit>();
+  Object.assign(window.electronAPI.agent, {
+    onExit: (callback: typeof exit) => { exits.add(callback); return () => exits.delete(callback); },
+  });
+  let finish!: (text: string) => void;
+  const predictNext = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+  const cancelPrediction = vi.fn(async () => {});
+  Object.assign(window.electronAPI, { predictNext, cancelPrediction });
+  const save = vi.spyOn(window.electronAPI.composerDrafts!, "save");
+  useSettingsStore.setState({ composerPredictions: true });
+  const switchTo = (selected: string) => act(async () => {
+    useTabStore.getState().setActiveTab(selected);
+    root.render([sessionId, other].map(id => createElement("div", { key: id, id },
+      createElement(WorkspaceChatPanel, { tabId: id, sessionId: id, projectPath: "/fixture", active: selected === id }))));
+  });
+  const runId = "active-run";
+  const emit = (event: Partial<StreamEvent>) => stream({ sessionId, chatId: runId, ...event } as StreamEvent);
+  try {
+    await switchTo(sessionId);
+    await act(async () => {
+      emit({ type: "turn_start" });
+      emit({ type: "turn_end", outcome: "completed", details: { predictionId: "turn-a" } });
+      for (const callback of exits) callback({ runId, code: 0 });
+    });
+    expect(predictNext).toHaveBeenCalledOnce();
+    await switchTo(other);
+    await type("#other-session textarea.chat-input", "B 的草稿");
+    await act(async () => finish("A 的建议"));
+    expect(host.querySelector(".chat-prediction")).toBeNull();
+    expect(save).toHaveBeenCalledWith("session:other-session", "B 的草稿");
+    await switchTo(sessionId);
+    expect(host.querySelector("#idle-session .chat-prediction")?.textContent).toContain("A 的建议");
+    expect(host.querySelector<HTMLTextAreaElement>("#other-session textarea.chat-input")?.value).toBe("B 的草稿");
+    expect(save).toHaveBeenCalledOnce();
+    expect(cancelPrediction).not.toHaveBeenCalled();
+    expect(predictNext).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => useChatStore.getState().evictSession(other));
+  }
+});
+
+it("在别的会话时完成预测，面板回收后切回仍显示同一条建议，不重复请求或写草稿", async () => {
+  const { predictNext, predictionUi } = await completeInBackground();
+  await act(async () => useTabStore.getState().switchProjectTabs("other"));
+  expect(useTabStore.getState().tabs.map(tab => tab.id)).toEqual(["chat"]);
+  await advance(30_000);
+  expect(panel()).toBeNull();
+  await act(async () => useTabStore.getState().switchProjectTabs("third"));
+  expect(useTabStore.getState().tabs.map(tab => tab.id)).toEqual(["chat"]);
+  await render(true);
+  expect(host.querySelector(".chat-prediction")?.textContent).toContain("那测试结果怎么样？");
+  expect(host.querySelector<HTMLTextAreaElement>("textarea.chat-input")?.value).toBe("");
+  await render(false);
+  await render(true);
+  expect(host.querySelector(".chat-prediction")).toBeTruthy();
+  expect(predictNext).toHaveBeenCalledOnce();
+  expect(predictionUi.mock.calls).toEqual([[sessionId, "shown"]]);
+});
+
+it("切回会话先显示历史，慢速恢复的模型和草稿决定能否再展示建议", async () => {
+  const { predictNext, predictionUi } = await completeInBackground();
+  await advance(30_000);
+  let restoreModel!: (value: null) => void;
+  let restoreDraft!: (value: string) => void;
+  vi.spyOn(window.electronAPI.sessionCache, "read").mockImplementationOnce(() => new Promise(resolve => { restoreModel = resolve; }));
+  vi.spyOn(window.electronAPI.composerDrafts!, "read").mockImplementationOnce(() => new Promise<string>(resolve => { restoreDraft = resolve; }));
+  await render(true);
+  expect(host.textContent).toContain("原始问题");
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  await act(async () => restoreModel(null));
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  await act(async () => restoreDraft("另一边写好的草稿"));
+  expect(host.querySelector<HTMLTextAreaElement>("textarea.chat-input")?.value).toBe("另一边写好的草稿");
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  expect(predictionUi).not.toHaveBeenCalledWith(sessionId, "shown");
+  expect(predictNext).toHaveBeenCalledOnce();
+});
+
+it("回收后会话模型已更换，旧建议不会展示或重发", async () => {
+  const { predictNext } = await completeInBackground();
+  await advance(30_000);
+  vi.spyOn(window.electronAPI.sessionCache, "read").mockResolvedValueOnce({
+    model: "changed", provider: "other", permissionMode: "standard", updatedAt: Date.now(), contextUsage: null,
+  });
+  await render(true);
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  expect(predictNext).toHaveBeenCalledOnce();
+});
+
+it("面板回收时关闭再开启预测，不恢复旧建议", async () => {
+  const { predictNext } = await completeInBackground();
+  await advance(30_000);
+  expect(panel()).toBeNull();
+  await act(async () => {
+    useSettingsStore.setState({ composerPredictions: false });
+    useSettingsStore.setState({ composerPredictions: true });
+  });
+  await render(true);
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  expect(predictNext).toHaveBeenCalledOnce();
 });
 
 it("后台冷恢复不请求历史，首次打开、回收、切回和跨端唤醒都读回记录", async () => {

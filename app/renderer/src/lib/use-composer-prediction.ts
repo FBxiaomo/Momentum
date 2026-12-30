@@ -1,55 +1,95 @@
 import { predictionModelKey } from "@shared/composer-prediction";
 import { useSettingsStore } from "../stores/settings-store";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
 export function logPredictionUi(sessionId: string, state: import("@shared/composer-prediction").PredictionUiEvent) {
   void window.electronAPI?.predictionUi?.(sessionId, state).catch(() => undefined);
 }
 
-export function useComposerPrediction(id: string | undefined, sessionId: string, chatRoute: string, blocked: boolean) {
+interface Prediction {
+  sid: string;
+  id: string;
+  route: string;
+  text: string;
+  shown: boolean;
+}
+
+// 仅随打开的标签保留一条候选。面板可照常回收，建议不写入草稿或会话。
+export type PredictionCache = RefObject<Prediction | undefined>;
+
+function subscribeVisibility(notify: () => void) {
+  document.addEventListener("visibilitychange", notify);
+  return () => document.removeEventListener("visibilitychange", notify);
+}
+
+const isVisible = () => !document.hidden;
+const noSubscription = () => () => {};
+
+export function useComposerPrediction(id: string | undefined, sessionId: string, chatRoute: string,
+  blocked: boolean, active: boolean, draftReady: boolean, cache?: PredictionCache) {
   const modelKey = useSettingsStore(state => predictionModelKey(state.composerPredictionModel));
   const route = JSON.stringify([chatRoute, modelKey]);
-  const origin = useRef<{ id: string; route: string; sessionId: string } | undefined>(undefined);
+  const origin = useRef<{ id: string; route: string; sid: string } | undefined>(cache?.current);
   const [ignored, setIgnored] = useState<string>();
-  const [result, setResult] = useState<{ id: string; route: string; sessionId: string; text: string }>();
-  const dismiss = useCallback(() => { if (id) setIgnored(id); }, [id]);
+  const [result, setResult] = useState(() => cache?.current?.text ? cache.current : undefined);
+  const shown = useRef(result?.shown ? result.id : undefined);
+  const dismiss = useCallback(() => {
+    if (!id) return;
+    if (cache?.current?.id === id) cache.current = undefined;
+    setIgnored(id);
+  }, [cache, id]);
+
   useLayoutEffect(() => {
     if (!id || ignored === id) return;
-    if (origin.current?.id !== id) origin.current = { id, route, sessionId };
-    if (!modelKey || blocked || document.hidden || origin.current.route !== route || origin.current.sessionId !== sessionId) {
-      logPredictionUi(sessionId, document.hidden ? "hidden" : blocked || !modelKey ? "blocked" : "changed");
+    if (origin.current?.id !== id) origin.current = { id, route, sid: sessionId };
+    if (!modelKey || blocked || origin.current.route !== route || origin.current.sid !== sessionId) {
+      logPredictionUi(sessionId, blocked || !modelKey ? "blocked" : "changed");
       dismiss();
       return;
     }
-    let active = true;
+    if (!draftReady || result?.id === id) return;
+    let live = true;
     let pending = false;
     const api = window.electronAPI;
     const requestId = crypto.randomUUID();
-    const timer = window.setTimeout(() => {
+    // 防抖交给主进程，避免窗口最小化时渲染进程的计时器被限速。
+    void Promise.resolve().then(async () => {
+      if (!live) return;
       pending = true;
-      void api.predictNext({ requestId, sessionId, predictionId: id, modelKey }).then(text => {
-        if (!active) return;
-        if (text) setResult({ id, route, sessionId, text });
-        else dismiss();
-      }, () => { if (active) { logPredictionUi(sessionId, "ipcFailed"); dismiss(); } }).finally(() => { pending = false; });
-    }, 300);
-    const blur = () => { logPredictionUi(sessionId, "background"); dismiss(); };
-    const hide = () => { if (document.hidden) blur(); };
-    document.addEventListener("visibilitychange", hide);
-    window.addEventListener("blur", blur);
+      const turn = { id, route, sid: sessionId, text: "", shown: false };
+      if (cache) cache.current = turn;
+      try {
+        const text = await api.predictNext({ requestId, sessionId, predictionId: id, modelKey });
+        if (!live) return;
+        if (!text) { dismiss(); return; }
+        const candidate = { ...turn, text };
+        if (cache) cache.current = candidate;
+        setResult(candidate);
+      } catch {
+        if (live) { logPredictionUi(sessionId, "ipcFailed"); dismiss(); }
+      } finally {
+        pending = false;
+      }
+    });
     return () => {
-      active = false;
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", hide);
-      window.removeEventListener("blur", blur);
-      // 即使窗口退出导致取消 IPC 失败，旧结果也已失效，主进程另有超时。
-      if (pending) void api.cancelPrediction(requestId).catch(() => undefined);
+      live = false;
+      if (pending) {
+        if (cache?.current?.id === id) cache.current = undefined;
+        void api.cancelPrediction(requestId).catch(() => undefined);
+      }
     };
-  }, [id, ignored, sessionId, route, modelKey, blocked, dismiss]);
-  const text = !blocked && id && id !== ignored && result?.id === id && result.route === route
-    && result.sessionId === sessionId ? result.text : "";
+  }, [id, ignored, sessionId, route, modelKey, blocked, dismiss, draftReady, cache, result]);
+
+  // 切换标签和窗口只影响展示，不会重发、取消请求或消耗本轮候选。
+  const eligible = active && !blocked && draftReady && id && id !== ignored && result?.id === id
+    && result.route === route && result.sid === sessionId;
+  const visible = useSyncExternalStore(eligible ? subscribeVisibility : noSubscription, isVisible, () => false);
+  const text = eligible && visible ? result.text : "";
   useLayoutEffect(() => {
-    if (text) logPredictionUi(sessionId, "shown");
-  }, [text, id, sessionId]);
+    if (!text || !result || shown.current === result.id) return;
+    shown.current = result.id;
+    if (cache) cache.current = { ...result, shown: true };
+    logPredictionUi(sessionId, "shown");
+  }, [text, result, sessionId, cache]);
   return { text, dismiss };
 }

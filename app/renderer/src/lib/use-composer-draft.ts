@@ -4,6 +4,7 @@ import { uiText } from "./i18n";
 
 export function useComposerDraft(key: string, newConversationKey: string) {
   const [draft, setDraft] = useState({ key, content: { text: "" } });
+  const [loadedKey, setLoadedKey] = useState<string>();
   const current = useRef(draft);
   const mounted = useRef(false);
   const saveFailed = useRef(false);
@@ -27,11 +28,14 @@ export function useComposerDraft(key: string, newConversationKey: string) {
     }
 
     const storage = window.electronAPI?.composerDrafts;
-    if (!storage) return;
+    if (!storage) { setLoadedKey(key); return; }
+    setLoadedKey(undefined);
     let active = true;
     const load = moveFrom ? storage.move(moveFrom, key) : storage.read(key);
     void load.then(text => {
-      if (!active || current.current !== initial || text === initial.content.text) return;
+      if (!active) return;
+      setLoadedKey(key);
+      if (current.current !== initial || text === initial.content.text) return;
       const restored = { key, content: { text } };
       current.current = restored;
       setDraft(restored);
@@ -45,6 +49,7 @@ export function useComposerDraft(key: string, newConversationKey: string) {
     if (current.current.content.text === text) return;
     const next = { key: owner, content: { text } };
     current.current = next;
+    setLoadedKey(owner);
     setDraft(next);
     void window.electronAPI?.composerDrafts?.save(owner, text).then(() => {
       saveFailed.current = false;
@@ -71,5 +76,5 @@ export function useComposerDraft(key: string, newConversationKey: string) {
     };
   }, [key, write]);
 
-  return [draft.key === key ? draft.content.text : "", setText, captureForSend] as const;
+  return [draft.key === key ? draft.content.text : "", setText, captureForSend, loadedKey === key] as const;
 }

@@ -1198,7 +1198,7 @@
   "ui.ChatInput.contextWindowUsed": "上下文窗口 {{v0}} · 已用 {{v1}}%",
   "ui.ChatInput.instructionPlaceholder": "说说你想做什么…",
   "settings.composerPredictions": "下一句预测",
-  "settings.composerPredictionsHint": "回复结束后预测下一句话，可能产生额外模型费用。按 Tab 填入草稿，按 Esc 忽略。",
+  "settings.composerPredictionsHint": "回复结束且输入框为空时，自动预测下一句话。切换会话或应用后仍会继续，可能产生额外模型费用。按 Tab 填入草稿，按 Esc 忽略。",
   "settings.predictionTest": "测试预测",
   "settings.predictionTestButton": "开始测试",
   "settings.predictionTesting": "测试中…",
