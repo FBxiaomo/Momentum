@@ -259,7 +259,10 @@ export class ModelController {
 
   setThinkingLevel(sessionId: string, level: string): void {
     const chat = this.host.findActiveChat(sessionId);
-    chat?.session?.setThinkingLevel(level as any);
+    if (!chat?.session) return;
+    chat.session.setThinkingLevel(level as any);
+    // 切模型会按 chat.thinkingLevel 恢复档位，必须同步刚由 SDK 实际确认的会话值。
+    chat.thinkingLevel = chat.session.thinkingLevel ?? level;
   }
 
   async cycleModel(sessionId: string, direction: "forward" | "backward" = "forward"): Promise<void> {

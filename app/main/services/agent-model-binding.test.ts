@@ -26,6 +26,23 @@ describe("selected model identity binding", () => {
     expect(mocks.broadcast).toHaveBeenCalledWith("agent:model-changed", { sessionId: "session", provider: "new-provider", model: "new-model" });
   });
 
+  it("keeps the latest acknowledged thinking level when another model supports it", async () => {
+    const store = { getSettings: () => ({ apiProviders: { current: "old-provider", configs: { "new-provider": {} } } }) } as unknown as Store;
+    const service = new AgentService(store);
+    const session = {
+      model: { provider: "old-provider", id: "old-model", contextWindow: 4000 }, thinkingLevel: "low",
+      setThinkingLevel: (level: string) => { session.thinkingLevel = level; },
+      getAvailableThinkingLevels: () => ["low", "high"],
+      setModel: async (model: typeof mocks.model) => { session.model = model; session.thinkingLevel = "low"; },
+    };
+    const chat = { chatId: "test", sessionId: "session", provider: "old-provider", currentModel: "old-model", thinkingLevel: "low", session };
+    (service as unknown as { activeChats: Map<string, typeof chat> }).activeChats.set(chat.chatId, chat);
+    service.setThinkingLevel(chat.sessionId, "high");
+    expect(service.getThinkingInfo(chat.sessionId)?.level).toBe("high");
+    await service.setModel(chat.sessionId, "new-model", "new-provider", () => {});
+    expect(service.getThinkingInfo(chat.sessionId)?.level).toBe("high");
+  });
+
   it.each(["cache failure", "authorization lost"])("restores the prior runtime model and leaves the advertised binding alone on %s", async reason => {
     mocks.broadcast.mockClear();
     const store = { getSettings: () => ({ apiProviders: { current: "new-provider", configs: { "new-provider": { id: "new-provider" } } } }) } as unknown as Store;

@@ -49,3 +49,12 @@ it("preserves the full-to-standard revocation and rebuild sequence", async () =>
   expect(service.stopSandboxPrewarm).not.toHaveBeenCalled(); expect(mocks.write).toHaveBeenCalledOnce();
   expect(service.revokeElevatedExecution).toHaveBeenCalledWith("session"); expect(service.schedulePermissionToolRebuild).toHaveBeenCalledWith("session", true);
 });
+
+it("rechecks pairing before committing a permission change after asynchronous cleanup", async () => {
+  let active = true;
+  service.stopSandboxPrewarm.mockImplementationOnce(async () => { active = false; });
+  await expect(applySessionPermissionTransition("revoked", { permissionMode: "auto-review" }, service,
+    () => { if (!active) throw Error("设备授权已失效"); })).rejects.toThrow("设备授权已失效");
+  expect(mocks.write).not.toHaveBeenCalled();
+  expect(service.schedulePermissionToolRebuild).not.toHaveBeenCalled();
+});
