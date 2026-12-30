@@ -337,7 +337,8 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
     var drop by remember { mutableStateOf<Tab?>(null) }
     val swiping by pager.interactionSource.collectIsDraggedAsState()
     var drift by remember { mutableFloatStateOf(0f) }
-    var lensReady by remember { mutableStateOf(false) }
+    val frames = rememberDockFrameHistory()
+    var lensReady by remember(frames) { mutableStateOf(false) }
     val holding by remember { derivedStateOf { finger != null } }
     val selected by rememberUpdatedState(tab)
     val action by rememberUpdatedState(onSelect)
@@ -363,7 +364,7 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
     // 读取逐帧位置只发生在底栏绘制阶段，页面只在用户松手时切换一次。
     val labelRoom = with(LocalDensity.current) { (14.sp.toDp() - 14.dp).coerceAtLeast(0.dp) }
     Row(Modifier.padding(horizontal = 14.dp).widthIn(max = 376.dp).fillMaxWidth().height(72.dp + labelRoom)
-        .selectableGroup().pointerInput(inset) {
+        .selectableGroup().pointerInput(inset, frames) {
             val velocity = VelocityTracker()
             var lastTime = 0L
             fun move(px: Float, time: Long) {
@@ -391,21 +392,8 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
             }
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                // 取样与原生长按计时并行，普通点击或取消立即停止。拖动时不再等待采样。
-                val frames = DockPressFrames()
-                val sampling = if (Build.VERSION.SDK_INT >= 33 && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        var last = withFrameNanos { it }
-                        repeat(DockPressFrames.SAMPLES) {
-                            val next = withFrameNanos { it }
-                            frames.record(next - last)
-                            last = next
-                        }
-                    }
-                } else null
-                val held = try { awaitLongPressOrCancellation(down.id) }
-                    finally { sampling?.cancel() }
-                if (held == null) return@awaitEachGesture
+                val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                // 每次长按只判定一次，不在移动过程中来回切换材质。
                 lensReady = frames.ready
                 if (BuildConfig.QA_FIXTURES) android.util.Log.i("MomentumDock", frames.diagnostic())
                 velocity.resetTracking()

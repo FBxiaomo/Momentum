@@ -1,7 +1,13 @@
 package com.momentum.mobile
 
 import android.animation.ValueAnimator
+import android.app.Activity
 import android.app.ActivityManager
+import android.content.ContextWrapper
+import android.os.Handler
+import android.os.Looper
+import android.view.FrameMetrics
+import android.view.Window
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.*
@@ -24,23 +30,54 @@ internal fun dockStretch(delta: Float, elapsedMs: Long): Float =
 internal fun dockDestination(position: Float, velocityInTabs: Float): Int =
     (position + (velocityInTabs * .055f).coerceIn(-.32f, .32f)).roundToInt().coerceIn(0, 2)
 
-// 利用按下到识别长按之间的帧间隔选取本次渲染方式。允许一次偶发迟帧，
-// 设备来不及给出足够样本时先用 Canvas，下一次长按会重新评估。
-internal class DockPressFrames {
+// 只读取窗口已经完成的帧。帧回调之间的时间可能很短，此时渲染队列仍有积压。
+internal class DockFrameHistory {
+    private val durations = LongArray(6)
     private var count = 0
-    private var missed = 0
+    private var index = 0
     private var total = 0L
-    fun diagnostic() = "samples=$count late=$missed elapsedUs=${total / 1000} ready=$ready"
-    val ready get() = count == SAMPLES && missed <= 1 && total <= SAMPLES * 28_000_000L
+    private var missed = 0
+    val ready get() = count == durations.size && missed <= 1 && total <= durations.size * 28_000_000L
 
     fun record(nanos: Long) {
-        if (nanos <= 0 || count == SAMPLES) return
-        count++
-        total += nanos.coerceAtMost(200_000_000L)
-        if (nanos > 34_000_000L) missed++
+        if (nanos <= 0) return
+        val previous = durations[index]
+        val sample = nanos.coerceAtMost(200_000_000L)
+        if (previous > 34_000_000L) missed--
+        if (sample > 34_000_000L) missed++
+        total += sample - previous
+        durations[index] = sample
+        index = (index + 1) % durations.size
+        if (count < durations.size) count++
     }
 
-    companion object { const val SAMPLES = 6 }
+    fun diagnostic() = "samples=$count late=$missed elapsedUs=${total / 1000} ready=$ready"
+}
+
+@Composable
+internal fun rememberDockFrameHistory(): DockFrameHistory {
+    val view = LocalView.current
+    val history = remember(view) { DockFrameHistory() }
+    DisposableEffect(view) {
+        // 在主线程只更新六个数的滚动窗口，不请求绘制，不写 Compose 状态。
+        val window = if (Build.VERSION.SDK_INT >= 33 && view.isHardwareAccelerated &&
+            view.context.getSystemService(ActivityManager::class.java)?.isLowRamDevice != true)
+            generateSequence(view.context) { (it as? ContextWrapper)?.baseContext }
+                .filterIsInstance<Activity>().firstOrNull()?.window else null
+        if (window == null) return@DisposableEffect onDispose { }
+        val listener = Window.OnFrameMetricsAvailableListener { _, frame, _ ->
+            if (frame.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 0L)
+                history.record(frame.getMetric(FrameMetrics.TOTAL_DURATION))
+        }
+        try {
+            window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
+        } catch (_: IllegalStateException) {
+            // 窗口销毁或硬件渲染器暂不可用时保留轻量绘制。
+            return@DisposableEffect onDispose { }
+        }
+        onDispose { window.removeOnFrameMetricsAvailableListener(listener) }
+    }
+    return history
 }
 
 // 一次轻微的冷启动延迟不影响后续手势。极慢帧或连续三次低于约 30 fps 才回退。

@@ -7,7 +7,7 @@ import org.junit.Test
 
 class DockLensTest {
     @Test fun frameHistorySelectsTheLensBeforeTheFirstDragWithoutDelayingTouch() {
-        fun measured(vararg millis: Long) = DockPressFrames().apply { millis.forEach { record(it * 1_000_000L) } }.ready
+        fun measured(vararg millis: Long) = DockFrameHistory().apply { millis.forEach { record(it * 1_000_000L) } }.ready
         assertTrue(measured(16, 16, 17, 17, 16, 16))
         assertTrue(measured(16, 16, 49, 16, 17, 17))
         assertFalse(measured(16, 16, 17))
@@ -15,6 +15,9 @@ class DockLensTest {
         assertFalse(measured(16, 16, 17, 121, 17, 16))
         assertFalse(measured(33, 33, 33, 33, 33, 33))
         assertFalse(measured(0, 16, 16, 16, 16, 16))
+        assertTrue(measured(110, 112, 100, 16, 17, 16, 17, 16, 17))
+        assertFalse(measured(16, 16, 16, 16, 16, 16, 120, 110))
+        assertTrue(measured(16, 16, 16, 16, 16, 16, 0, -1))
     }
 
     @Test fun keepNativeLensThroughOneLateFrameAndBackOffUnderSustainedPressure() {

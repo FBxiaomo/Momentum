@@ -38,6 +38,8 @@
 - `connection-events.txt` 仅记录连接阶段、单调时钟、前后台、服务状态与错误分类。统计 `authenticated` 行得到成功连接次数，区分主动重启应用、主动断开中继及意外掉线；不采集连接地址、用户标识、消息或凭证。
 - `motion/summary.md` 另列调度等待（IntendedVsync 至 HandleInputStart）、应用处理（HandleInputStart 至 SyncQueued）、绘制（DrawStart 至 SyncQueued）、同步等待（SyncQueued 至 SyncStart）和提交至 GPU 完成（IssueDrawCommandsStart 至 GpuCompleted）。阶段有重叠，不能把百分位相加。缺失或不在当前帧内的时间戳不计入该阶段。
 
+- 底栏在 Android 13 及以上、开启硬件加速且非低内存的设备上观察最近六个已完成帧。`renderer.txt` 会记录样本数、慢帧数、累计时长和本次长按的渲染方式。慢帧较多或取样不足时先用 Canvas，保留透镜放大和高光。在按住期间持续出现慢帧也会回退。
+
 ### 真机确认（不自动执行）
 
 同一台设备同一系统与刷新率、同一 release-like 构建参数，用隔离测试账号对比基线与候选各至少三轮，首次打开、缓存命中分别记录。用相同脚本做卡片展开和弹窗切换；先不录像取帧数据，再重复同一动作单独录屏。快速切换、重连后草稿与附件各测一次。提交机型、Android/API、刷新率、动画倍率、构建 SHA、样本数；异步首屏最好用应用侧 trace 的点击/导航提交/首帧/首条内容标记分段，不以网络 RTT 或动画时长替代。未实测的设备和弱网场景明示“未测”。
