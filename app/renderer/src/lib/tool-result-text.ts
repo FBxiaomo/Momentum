@@ -14,6 +14,7 @@ export function toolResultText(content: string, presentation?: ToolPresentation,
   const block = presentation ?? toolPresentation(content, undefined, isError);
   if (block?.kind !== "permission_denied") return content;
   const mode = block.mode === "readonly" ? uiText("ui.ChatInput.readOnly")
+    : block.mode === "auto-review" || block.mode === "auto_review" ? uiText("ui.ChatInput.autoReview")
     : block.mode === "full" ? uiText("ui.ChatInput.fullAccess")
     : block.mode === "standard" ? uiText("ui.ChatInput.standard") : appText(block.mode) || "—";
   const detail = appText(block.detail);

@@ -36,6 +36,13 @@ const custom = {
 afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe("pi-native configuration", () => {
+  it.each(["readonly", "restricted", "sandbox"])("preserves a %s chat default through an unrelated settings save", mode => {
+    const { dir, store } = fixture({ permissions: { chatMode: mode } });
+    expect(store.getSettings().chatPermissionMode).toBe("readonly");
+    store.saveSettings({ ...store.getSettings(), chatThinkingLevel: "low" });
+    expect(new Store(dir).getSettings().chatPermissionMode).toBe("readonly");
+  });
+
   it("retains the default auto-review mode after reopening settings", () => {
     const { dir, store } = fixture();
     store.saveSettings({ ...store.getSettings(), chatPermissionMode: "auto-review" });

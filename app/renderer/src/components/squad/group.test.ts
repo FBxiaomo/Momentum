@@ -65,7 +65,7 @@ async function key(key: string, options?: KeyboardEventInit) {
 const send = ".send-btn";
 const manage = '.qh-actions > [aria-haspopup="dialog"]';
 const permission = ".permission-mode-trigger";
-const mode = (index: number) => ".permission-mode-menu button:nth-child(" + index + ")";
+const mode = (value: string) => `.permission-mode-menu [data-permission-mode="${value}"]`;
 const menu = ".group-recipients";
 
 beforeEach(async () => {
@@ -267,7 +267,7 @@ it("changes the generated nickname with the model but keeps a member's chosen ni
 it("does not revive earlier full access after switching the first recipient away and back", async () => {
   await act(async () => roster([lead, second]));
   await click(permission);
-  await click(mode(4));
+  await click(mode("full"));
   const confirm = Array.from(document.querySelectorAll("button")).find(item =>
     item.textContent === uiText("ui.permission-confirmation.confirmFullAccess"));
   await act(async () => confirm!.click());
@@ -287,8 +287,8 @@ it("does not revive earlier full access after switching the first recipient away
 
 it("requires confirmation for full access, resets it on project change and sends the selected folder and permission", async () => {
   await click(permission);
-  expect(document.querySelectorAll(".permission-mode-option")).toHaveLength(4);
-  await click(mode(4));
+  expect(document.querySelectorAll(".permission-mode-option")).toHaveLength(3);
+  await click(mode("full"));
   expect(get(permission).textContent).toContain(uiText("ui.ChatInput.standard"));
   const confirm = Array.from(document.querySelectorAll("button")).find(item =>
     item.textContent === uiText("ui.permission-confirmation.confirmFullAccess"));
@@ -298,10 +298,25 @@ it("requires confirmation for full access, resets it on project change and sends
   await click('.group-workspaces [role="menuitemradio"]:nth-of-type(2)');
   expect(get(permission).textContent).toContain(uiText("ui.ChatInput.standard"));
   await click(permission);
-  await click(mode(1));
+  await click(mode("auto-review"));
   await type("查看项目");
   await click(send);
-  expect(api.commit).toHaveBeenCalledWith(expect.objectContaining({ execution: { mode: "readonly", workspace: folders[1]!.key } }));
+  expect(api.commit).toHaveBeenCalledWith(expect.objectContaining({ execution: { mode: "auto-review", workspace: folders[1]!.key } }));
+});
+
+it("keeps a late read-only default until this group explicitly chooses a new mode", async () => {
+  await act(async () => useSettingsStore.setState({ chatPermissionMode: "readonly" }));
+  expect(get(permission).textContent).toBe("只读（旧配置）");
+  await act(async () => useSettingsStore.setState({ chatPermissionMode: "standard" }));
+  await click(permission);
+  expect(document.querySelector(mode("readonly"))).toBeNull();
+  await click(permission);
+  await type("查看项目");
+  await click(send);
+  expect(api.commit).toHaveBeenCalledWith(expect.objectContaining({ execution: { mode: "readonly", workspace: folders[0]!.key } }));
+  await click(permission);
+  await click(mode("standard"));
+  expect(get(permission).textContent).toBe("标准");
 });
 
 it("renders history with Markdown, quotes, folded activity, current provider names and no raw IDs or amounts", async () => {

@@ -98,7 +98,8 @@ describe("localization regression", () => {
   it("localizes permission chrome while preserving paths and unrelated tool output", async () => {
     await uiI18n.changeLanguage("en");
     const text = toolResultText("original", { kind: "permission_denied", rule: "standard.write_scope", mode: "standard", operation: "write", target: "/用户/代码.ts", detail: "写入工作区外文件" });
-    expect(text).toContain("Mode: Default access");
+    expect(text).toContain("Mode: Standard");
+    expect(toolResultText("original", { kind: "permission_denied", rule: "standard.write_scope", mode: "auto-review", operation: "write", target: "/tmp/a", detail: "写入工作区外文件" })).toContain("Mode: Auto");
     expect(text).toContain("Writing outside the workspace");
     expect(text).toContain("/用户/代码.ts");
     expect(text).not.toContain("MOMENTUM_PERMISSION");

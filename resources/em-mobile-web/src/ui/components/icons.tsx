@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import type { PermissionMode } from '../../protocol/types';
 
 /** 单色线性图标集：与手机 App components/icons.tsx 的图形语义一致，全部走 currentColor。 */
 const PATHS: Record<string, string> = {
@@ -262,7 +263,7 @@ export function ModelGlyph({ size = 15, animated = false }: { size?: number; ani
 
 /** 输入卡工具栏图标：模型 / 权限 / 思考等级（颜色由 .composer-tool / .is-danger 控制）。 */
 export function ComposerIcon({ kind, permission }: {
-  kind: 'model' | 'permission' | 'thinking'; permission?: 'readonly' | 'standard' | 'full';
+  kind: 'model' | 'permission' | 'thinking'; permission?: PermissionMode;
 }): React.ReactElement {
   if (kind === 'model') return <ModelGlyph size={15} />;
   if (kind === 'thinking') return <Icon name="think" size={15} />;
@@ -272,6 +273,7 @@ export function ComposerIcon({ kind, permission }: {
       <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
       {permission === 'full' && <><path d="M12 8v4" /><path d="M12 16h.01" /></>}
       {permission === 'readonly' && <><rect x="9" y="11" width="6" height="5" rx="1" /><path d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11" /></>}
+      {permission === 'auto-review' && <><circle cx="11.3" cy="10.9" r="2.65" /><path d="m13.2 12.8 2.65 2.65" /></>}
       {(permission === 'standard' || !permission) && <path d="m9 12 2 2 4-4" />}
     </svg>
   );

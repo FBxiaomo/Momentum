@@ -2,7 +2,8 @@ import { z } from "zod";
 
 export const REMOTE_PROTOCOL_VERSION = 1 as const;
 
-export const remotePermissionModeSchema = z.enum(["readonly", "standard", "full"]);
+// readonly 继续用于已保存的会话与旧客户端。
+export const remotePermissionModeSchema = z.enum(["readonly", "standard", "auto-review", "full"]);
 
 export const remoteCommandNameSchema = z.enum([
   "project.listOpen",

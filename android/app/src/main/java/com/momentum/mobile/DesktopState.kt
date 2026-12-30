@@ -31,11 +31,6 @@ private fun JSONObject.catalog(): PhoneModelCatalog {
             PhoneModel(id, row.optString("name").ifBlank { id }, row.optJSONArray("thinkingLevels")?.strings())
         })
 }
-private fun Permission.wire() = when (this) {
-    Permission.ReadOnly -> "readonly"
-    Permission.Full -> "full"
-    Permission.Standard -> "standard"
-}
 // Older desktop versions omit status; archivedAt is already present in protocol v1.
 private fun JSONArray.activeSessions() = rows().filter { it.optLong("archivedAt", 0L) == 0L }.map {
     PcItem(it.getString("sessionId"), it.optString("title").ifBlank { "未命名会话" },
@@ -812,7 +807,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             val cache = data.optJSONObject("cache") ?: data
             val model = cache.optString("model").ifEmpty { catalog.currentModel.orEmpty() }
             options = ChatOptions(model.ifEmpty { "默认模型" },
-                Permission.entries.find { it.wire() == cache.optString("permissionMode") } ?: Permission.Standard,
+                Permission.fromWire(cache.textOrNull("permissionMode")),
                 cache.textOrNull("thinkingLevel"), cache.textOrNull("provider") ?: catalog.providerId)
             if (item.id.isNotEmpty()) applySnapshot(data)
             currentCoroutineContext().ensureActive()
@@ -848,7 +843,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         sessionThinking = thinking?.optJSONArray("available")?.strings()
         data.optJSONObject("cache")?.let { cache ->
             options = options.copy(model = cache.optString("model").ifBlank { options.model },
-                permission = Permission.entries.find { it.wire() == cache.optString("permissionMode") } ?: options.permission,
+                permission = Permission.fromWire(cache.textOrNull("permissionMode"), options.permission),
                 providerId = cache.textOrNull("provider") ?: options.providerId,
                 thinkingLevel = cache.textOrNull("thinkingLevel") ?: thinking?.textOrNull("level") ?: options.thinkingLevel)
         }
@@ -1011,7 +1006,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             try {
                 val response = link.command("session.send", p, sid, obj("text" to text,
                     "attachments" to outgoing.takeIf { it.isNotEmpty() }?.let(::attachmentPayload),
-                    "permissionMode" to options.permission.wire(), "model" to options.model.takeUnless { it == "默认模型" },
+                    "permissionMode" to options.permission.wire, "model" to options.model.takeUnless { it == "默认模型" },
                     "thinkingLevel" to options.thinkingLevel,
                     "provider" to options.providerId?.takeIf { sid == null && modelCatalog.models.any { model -> model.id == options.model } })) as JSONObject
                 val newId = response.getString("sessionId")
@@ -1094,7 +1089,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                     options = next
                 }
                 else -> {
-                    link.command("session.setPermission", p, sid, obj("mode" to next.permission.wire()))
+                    link.command("session.setPermission", p, sid, obj("mode" to next.permission.wire))
                     options = next
                 }
             }
