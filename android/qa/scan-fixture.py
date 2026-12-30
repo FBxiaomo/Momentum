@@ -122,16 +122,20 @@ def dark_menu():
     header = find("联调供应商")
     thinking = find("思考强度")
     x = (header[0] + header[2]) // 2
-    for _ in range(4):
+    # 顶部供应商和底部思考强度是固定行。触点须落在二者之间的真实滚动区内。
+    band = thinking[1] - header[3]
+    assert band > 140, (header, thinking)
+    near_top, near_bottom = header[3] + band//5, thinking[1] - band//5
+    for _ in range(5):
         if has_label("QA 6"):
             break
-        shell("input", "swipe", x, thinking[1] - 35, x, header[3] + 22, 400)
+        shell("input", "swipe", x, near_bottom, x, near_top, 400)
     find("QA 6")
     capture("19a-dark-model-scroll")
     for _ in range(4):
         if has_label("QA Beta"):
             break
-        shell("input", "swipe", x, header[3] + 22, x, thinking[1] - 35, 400)
+        shell("input", "swipe", x, near_top, x, near_bottom, 400)
     tap("QA Beta")
     find("QA Beta")
     find("选择模型")
