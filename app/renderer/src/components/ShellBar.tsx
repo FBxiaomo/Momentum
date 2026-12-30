@@ -55,7 +55,7 @@ export function ShellBar({ sessionId }: { sessionId?: string }): JSX.Element | n
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
-        className="agent-breath flex items-center gap-1 rounded-[var(--radius-lg)] bg-success-soft px-2 py-0.5 text-[length:var(--text-11)] font-bold text-success cursor-pointer hover:bg-success-high"
+        className="agent-breath flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-[length:var(--text-11)] font-bold text-success cursor-pointer hover:bg-success-high"
        
       >
         <span className="shell-pill-icon"><ToolIcon name="bash" /></span>
@@ -94,7 +94,7 @@ export function ShellBar({ sessionId }: { sessionId?: string }): JSX.Element | n
                   <button
                     type="button"
                     onClick={() => stopShell(task.id)}
-                    className="shrink-0 px-2 py-0.5 rounded-[var(--radius-lg)] border border-danger-border text-danger hover:bg-danger-soft transition-colors"
+                    className="shrink-0 px-2 py-0.5 rounded-full border border-danger-border text-danger hover:bg-danger-soft transition-colors"
                    
                   >
                     {uiText("ui.AgentBar.stop")}</button>

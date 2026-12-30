@@ -1,14 +1,15 @@
-import { createCPUComposer, createMotionStage, fields, type Scene } from './engine.js';
+import { createCPUComposer, createMotionStage, type Scene } from './engine.js';
+import { greetingLuminance, type TextBounds } from './ink';
 
 // The UI requests one frame at a time. Geometry and fallback rasterization stay off the UI thread.
-const surface = new OffscreenCanvas(2, 2);
+const surface = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(2, 2) : undefined;
 let gpu: ReturnType<typeof createMotionStage> | undefined;
-try { gpu = createMotionStage(surface); } catch { /* Software rendering below. */ }
+try { if (surface) gpu = createMotionStage(surface); } catch { /* Software rendering below. */ }
 const compose = createCPUComposer();
 let lastKey = '';
 
 function frame(scene: Scene, phase: number) {
-  if (gpu) {
+  if (gpu && surface) {
     try {
       const key = JSON.stringify(scene);
       if (key !== lastKey) {
@@ -29,16 +30,9 @@ function frame(scene: Scene, phase: number) {
 }
 
 self.onmessage = ({ data: { scene, phase, bounds } }: MessageEvent<{
-  scene: Scene; phase: number; bounds: number[];
+  scene: Scene; phase: number; bounds: TextBounds;
 }>) => {
   const image = frame(scene, phase);
-  const linear = (v = 0) => v <= 10.314 ? v / 3294.6 : ((v / 255 + .055) / 1.055) ** 2.4;
-  let sum = 0;
-  const [left = 0, top = 0, width = 0, height = 0] = bounds;
-  for (let i = 1; i <= 9; i++) for (let j = 1; j <= 3; j++) {
-    const [r,g,b] = fields.sample(scene.id, left + width*i/10, top + height*j/4,
-      scene.width / scene.height, scene.theme, phase);
-    sum += .2126*linear(r) + .7152*linear(g) + .0722*linear(b);
-  }
-  self.postMessage({ image, luminance: sum / 27 }, { transfer: [image instanceof ImageData ? image.data.buffer : image] });
+  const luminance = greetingLuminance(scene, phase, bounds);
+  self.postMessage({ image, luminance }, { transfer: [image instanceof ImageData ? image.data.buffer : image] });
 };

@@ -7,7 +7,7 @@ import { DialogCloseButton } from "./ui/DialogCloseButton";
 import { Modal } from "./ui/Modal";
 import { toast } from "./ui/Toast";
 
-const actionClass = "px-3 py-2 text-xs rounded-[var(--radius-lg)] transition-colors";
+const actionClass = "px-3 py-2 text-xs rounded-full transition-colors";
 const secondaryClass = `${actionClass} text-text-secondary hover:bg-surface-hover hover:text-text-primary`;
 
 export function AppUpdateDialog(): JSX.Element | null {

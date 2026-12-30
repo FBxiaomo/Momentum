@@ -337,7 +337,7 @@ export function EditorPanel({ filePath, fileName, dock, revealLine }: EditorPane
                 key={o.id}
                 type="button"
                 aria-pressed={view === o.id} onClick={() => switchView(o.id)}
-                className={`px-2.5 h-6 rounded-[var(--radius-lg)] text-xs motion-effects-fast ${
+                className={`px-2.5 h-6 rounded-full text-xs motion-effects-fast ${
                   view === o.id
                     ? "bg-[var(--preset-active)] text-text-primary"
                     : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"

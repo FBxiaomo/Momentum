@@ -44,13 +44,13 @@ export function ToolboxPanel({ open, onClose, onOpenMigrationPanel, onOpenMobile
   return (
     <div
       ref={ref}
-      className="absolute bottom-[54px] right-3 w-56 em-glass rounded-[var(--radius-lg)] shadow-lg overflow-hidden z-float"
+      className="absolute bottom-[54px] right-3 w-56 em-glass rounded-[var(--labs-radius-overlay)] shadow-lg overflow-hidden z-float"
     >
       <div className="px-4 py-2.5 text-xs font-medium text-text-primary border-b border-border">{uiText("ui.ToolboxPanel.toolbox")}</div>
       <div className="p-1.5">
         <button
           type="button"
-          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[var(--radius-lg)] hover:bg-surface-hover transition-colors text-left"
+          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[var(--labs-radius-panel)] hover:bg-surface-hover transition-colors text-left"
           onClick={() => window.electronAPI.editor.open()}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="text-text-secondary shrink-0">
@@ -67,7 +67,7 @@ export function ToolboxPanel({ open, onClose, onOpenMigrationPanel, onOpenMobile
         </button>
         <button
           type="button"
-          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[var(--radius-lg)] hover:bg-surface-hover transition-colors text-left"
+          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[var(--labs-radius-panel)] hover:bg-surface-hover transition-colors text-left"
           onClick={() => { onClose(); onOpenMigrationPanel(); }}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-text-secondary shrink-0">
@@ -85,7 +85,7 @@ export function ToolboxPanel({ open, onClose, onOpenMigrationPanel, onOpenMobile
         </button>
         <button
           type="button"
-          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[var(--radius-lg)] hover:bg-surface-hover transition-colors text-left"
+          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[var(--labs-radius-panel)] hover:bg-surface-hover transition-colors text-left"
           onClick={() => { onClose(); onOpenMobilePanel(); }}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="text-text-secondary shrink-0">

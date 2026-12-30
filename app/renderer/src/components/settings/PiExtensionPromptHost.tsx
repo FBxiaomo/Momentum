@@ -37,12 +37,12 @@ export function PiExtensionPromptHost(): JSX.Element | null {
         {request.kind === "select" && (
           <div className="space-y-1 max-h-56 overflow-y-auto">
             {(request.options ?? []).map((option) => (
-              <button type="button" key={option} className="block w-full text-left px-3 py-2 text-xs text-text-primary rounded-[var(--radius-lg)] hover:bg-surface-hover" onClick={() => answer(option)}>{option}</button>
+              <button type="button" key={option} className="block w-full text-left px-3 py-2 text-xs text-text-primary rounded-[var(--radius-choice)] hover:bg-surface-hover" onClick={() => answer(option)}>{option}</button>
             ))}
           </div>
         )}
         <div className="flex justify-end gap-2">
-          <button type="button" className="px-4 py-2 text-xs text-text-secondary hover:bg-surface-hover rounded-[var(--radius-lg)]" onClick={() => answer()}>{uiText("common.cancel")}</button>
+          <button type="button" className="px-4 py-2 text-xs text-text-secondary hover:bg-surface-hover rounded-full" onClick={() => answer()}>{uiText("common.cancel")}</button>
           {request.kind !== "select" && <button type="button" className="btn-accent px-4 py-2 text-xs" onClick={() => answer(request.kind === "confirm" ? true : value)}>{uiText("ui.PiExtensionPromptHost.ok")}</button>}
         </div>
       </div>

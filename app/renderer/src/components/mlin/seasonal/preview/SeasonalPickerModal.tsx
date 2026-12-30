@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Modal } from "../../../ui/Modal";
 import { uiText, useUiLocale } from "../../../../lib/i18n";
 import { SEASONAL_CATALOG } from "../catalog";
 import { SeasonalThumb } from "../scenes/SeasonalThumb";
@@ -15,6 +15,7 @@ interface SeasonalPickerModalProps {
   /** 自动模式当前命中的场景 ID（用于展示“自动跟随日期”副标题） */
   autoSceneId: string;
   onClose: () => void;
+  returnFocusTo?: HTMLElement | null;
   onSelectAuto: () => void;
   onSelectScene: (sceneId: string) => void;
 }
@@ -37,12 +38,11 @@ export function SeasonalPickerModal({
   pinnedSceneId,
   autoSceneId,
   onClose,
+  returnFocusTo,
   onSelectAuto,
   onSelectScene,
 }: SeasonalPickerModalProps): JSX.Element | null {
   useUiLocale();
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
   const [group, setGroup] = useState<"all" | SceneGroup>("all");
   const [query, setQuery] = useState("");
 
@@ -50,20 +50,7 @@ export function SeasonalPickerModal({
     if (!open) return;
     setGroup("all");
     setQuery("");
-    window.requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -82,16 +69,9 @@ export function SeasonalPickerModal({
 
   const currentYear = new Date().getFullYear();
 
-  return createPortal(
-    <div
-      className="sm-preview-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
+  return (
+    <Modal tier="modal" returnFocusTo={returnFocusTo} overlayClassName="sm-preview-backdrop" overlayClose="mousedown" onClose={onClose}>
       <div
-        ref={dialogRef}
         className="sm-picker-dialog"
         role="dialog"
         aria-modal="true"
@@ -130,7 +110,7 @@ export function SeasonalPickerModal({
           </button>
 
           <input
-            ref={searchRef}
+            autoFocus
             type="search"
             className="sm-preview-search"
             value={query}
@@ -158,7 +138,14 @@ export function SeasonalPickerModal({
           {filtered.length === 0 ? (
             <p className="py-8 text-center text-xs text-text-secondary">{uiText("seasonal.picker.empty")}</p>
           ) : (
-            <div className="sm-picker-grid" role="listbox" aria-label={uiText("seasonal.preview.sceneList")}>
+            <div className="sm-picker-grid" role="listbox" aria-label={uiText("seasonal.preview.sceneList")}
+              onKeyDown={(event) => {
+                // Modal leaves Escape to listboxes. This list is always open inside its dialog.
+                if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                event.stopPropagation();
+                onClose();
+              }}>
               {filtered.map((item) => {
                 const selected = mode === "pinned" && pinnedSceneId === item.id;
                 return (
@@ -190,7 +177,6 @@ export function SeasonalPickerModal({
           )}
         </div>
       </div>
-    </div>,
-    document.body,
+    </Modal>
   );
 }

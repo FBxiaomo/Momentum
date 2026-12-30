@@ -33,6 +33,20 @@ afterEach(async () => {
 });
 
 describe("TypewriterGreeting", () => {
+  it("切换系统减动立即完成当前句，恢复动效不重新打字", () => {
+    const events = new EventTarget();
+    const media = Object.assign(events, { matches: false });
+    vi.stubGlobal("matchMedia", () => media);
+    act(() => root.render(createElement(TypewriterGreeting, { text: "让想法有一个起点" })));
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(container.textContent).toBe("让");
+    act(() => { media.matches = true; media.dispatchEvent(new Event("change")); });
+    expect(container.textContent).toBe("让想法有一个起点");
+    expect(container.querySelector(".chat-empty-caret")).toBeNull();
+    act(() => { media.matches = false; media.dispatchEvent(new Event("change")); });
+    expect(container.textContent).toBe("让想法有一个起点");
+  });
+
   it("前几个字较慢、后续提速流式打印，完成后光标淡出", async () => {
     act(() => root.render(createElement(TypewriterGreeting, { text: "从这里，开始推进" })));
     const textSpan = () => container.querySelector(".chat-empty-greeting > span")?.textContent ?? "";

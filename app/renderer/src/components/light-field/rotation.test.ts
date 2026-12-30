@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fields, createCPUComposer } from './engine.js';
+import { greetingLuminance } from './ink';
 import { fieldForSession } from './rotation';
 
 describe('Momentum inspiration fields', () => {
@@ -19,5 +20,15 @@ describe('Momentum inspiration fields', () => {
       expect(image.length).toBe(96*64*4);
       expect(image.some((v,i) => v !== composeAtQuarter[i])).toBe(true);
     }
+  });
+  it('samples the home description separately when a light band crosses only the title', () => {
+    const scene = { id: 'dawn', theme: 'dark' as const, width: 1000, height: 800 };
+    const title = [.39, .38, .22, .0375];
+    const home = greetingLuminance(scene, 0, { title, description: [.32, .455, .36, .0275] });
+    expect(home.title).toBeGreaterThan(.178);
+    expect(home.description).toBeLessThan(.178);
+    const project = greetingLuminance(scene, 0, { title });
+    expect(project.title).toBe(home.title);
+    expect(project.description).toBeUndefined();
   });
 });

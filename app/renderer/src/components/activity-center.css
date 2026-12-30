@@ -37,7 +37,7 @@
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: calc(var(--radius-lg) + 4px);
+  border-radius: var(--labs-radius-overlay);
   box-shadow: var(--shadow-lg);
   color: var(--color-text-primary);
 }
@@ -63,8 +63,13 @@
   margin: 0 10px 6px;
   padding: 3px;
   gap: 2px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-full);
+  overflow: clip;
   background: var(--md-hover);
+}
+.activity-center-tabs .selection-indicator {
+  border-radius: var(--radius-full);
+  background: var(--md-selected);
 }
 .activity-center-tabs button {
   flex: 1;
@@ -80,7 +85,7 @@
   color: var(--color-text-secondary);
   transition: var(--md-control-feedback);
 }
-.activity-center-tabs button.active { font-weight: 600; }
+.activity-center-tabs button.active { font-weight: 600; color: var(--md-on-selected); }
 .activity-center-count { font-size: var(--text-11); font-variant-numeric: tabular-nums; }
 .activity-center-body { flex: 1; min-height: 0; }
 @media (max-width: 365px) {

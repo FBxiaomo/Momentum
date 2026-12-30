@@ -152,7 +152,7 @@ function TitleRow({ task }: { task: DelegationTaskUi }): JSX.Element {
   return (
     <div className="group rounded-[var(--radius-lg)] transition-colors">
       <button type="button" aria-expanded={expanded}
-        className="subagent-disclosure flex w-full items-center gap-2 px-3 py-1.5 rounded-[var(--radius-lg)] cursor-pointer text-left"
+        className="subagent-disclosure flex w-full items-center gap-2 px-3 py-1.5 rounded-[var(--radius-choice)] cursor-pointer text-left"
         onClick={() => setExpanded(!expanded)}
       >
         <StatusIcon status={task.status === "running" && task.waitingFor ? "pending" : task.status} />

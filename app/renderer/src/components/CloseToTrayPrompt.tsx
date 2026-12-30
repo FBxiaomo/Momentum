@@ -37,9 +37,9 @@ export function CloseToTrayPrompt():JSX.Element|null {
       </div>
       {error && <p role="alert" className="text-sm text-danger break-words mt-2">{error}</p>}
       <div className="flex gap-2 justify-between mt-5">
-        <button type="button" disabled={busy} className="px-5 py-2 text-sm rounded-[var(--radius-lg)] bg-surface-alt text-text-secondary hover:text-text-primary disabled:opacity-50" onClick={()=>respond(false)}>{uiText("common.cancel")}</button>
+        <button type="button" disabled={busy} className="px-5 py-2 text-sm rounded-full bg-surface-alt text-text-secondary hover:text-text-primary disabled:opacity-50" onClick={()=>respond(false)}>{uiText("common.cancel")}</button>
         <div className="flex gap-2">
-          <button type="button" disabled={busy} className="px-5 py-2 text-sm rounded-[var(--radius-lg)] bg-surface-alt text-text-secondary hover:text-text-primary disabled:opacity-50" onClick={()=>respond(false,true)}>{uiText("tray.exit")}</button>
+          <button type="button" disabled={busy} className="px-5 py-2 text-sm rounded-full bg-surface-alt text-text-secondary hover:text-text-primary disabled:opacity-50" onClick={()=>respond(false,true)}>{uiText("tray.exit")}</button>
           <button type="button" disabled={busy} className="btn-accent px-5 py-2 text-sm rounded-[var(--radius-lg)] disabled:opacity-50" onClick={()=>respond(true)}>{uiText(isMac ? "tray.hideMac" : "tray.hide")}</button>
         </div>
       </div>

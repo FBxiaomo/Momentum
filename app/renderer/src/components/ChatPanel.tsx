@@ -36,6 +36,7 @@ import { confirmFullAccess } from "./permission-confirmation";
 import { resolveThinkingLevel } from "@shared/thinking-levels";
 import { sessionOverrides } from "@shared/session-resume-policy";
 import { useSettingsStore } from "../stores/settings-store";
+import { usePrefersReducedMotion } from "../lib/use-prefers-reduced-motion";
 import { registerTabRetention, useTabStore } from "../stores/tab-store";
 import { sessionListActions } from "../stores/session-list-actions";
 import { useChatStore, type FlowErrorCard } from "../stores/chat-store";
@@ -93,6 +94,8 @@ interface ChatPanelProps {
   onIdleEvict?: () => void;
   restoringHistory?: boolean;
   historyAction?: React.ReactNode;
+  welcomeRevision?: number;
+  onNewProject?: () => void;
   projectPath: string;
   projectId?: string;
   draftScope?: string;
@@ -219,12 +222,12 @@ function FlowErrorCardView({ card, onRetry, onRecoverImages, onDismiss }: {
         <button
           type="button"
           onClick={() => onRetry(card)}
-          className="shrink-0 rounded-[var(--radius-lg)] bg-surface px-2 py-0.5 font-medium text-text-primary hover:bg-surface-hover transition-colors cursor-pointer"
+          className="shrink-0 rounded-full bg-surface px-2 py-0.5 font-medium text-text-primary hover:bg-surface-hover transition-colors cursor-pointer"
           style={{ fontSize: "var(--text-detail)" }}
         >{uiText("ui.ChatPanel.retry")}</button>
       )}
       {card.errorKind === "request_too_large" && card.sourceMsgId != null && (
-        <button type="button" onClick={() => onRecoverImages(card)} className="shrink-0 rounded-[var(--radius-lg)] bg-surface px-2 py-0.5 font-medium text-text-primary hover:bg-surface-hover transition-colors cursor-pointer" style={{ fontSize: "var(--text-detail)" }}>{uiText("ui.ChatPanel.cleanUpImages")}</button>
+        <button type="button" onClick={() => onRecoverImages(card)} className="shrink-0 rounded-full bg-surface px-2 py-0.5 font-medium text-text-primary hover:bg-surface-hover transition-colors cursor-pointer" style={{ fontSize: "var(--text-detail)" }}>{uiText("ui.ChatPanel.cleanUpImages")}</button>
       )}
       <button
         type="button"
@@ -298,7 +301,7 @@ export function WorkspaceChatPanel(props: ChatPanelProps): JSX.Element | null {
   return mounted ? <ChatPanel {...props} onIdleEvict={evict} restoringHistory={!!sessionId && evictedHistory.current === sessionId} /> : null;
 }
 
-export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onOpenInlineFile, onDropDirectory, onManageWorkspaces }: ChatPanelProps): JSX.Element {
+export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcomeRevision, onNewProject, projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onOpenInlineFile, onDropDirectory, onManageWorkspaces }: ChatPanelProps): JSX.Element {
   const activeRef = useRef(active);
   activeRef.current = active;
   useEffect(() => {
@@ -496,6 +499,8 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
   const bubbleRef = useRef<HTMLButtonElement | null>(null);
   // 气泡是否挂载:离开底部时弹入,回底后播完 180ms 缩回再卸载(不再硬切消失)
   const [bubblePresent, setBubblePresent] = useState(false);
+  const reducedMotion = usePrefersReducedMotion();
+  const liteMotion = useSettingsStore(state => state.performanceProfile.tier === "lite");
   // 引力波的上下微浮(±2px):只在运动中且未悬停时循环;离开运动态或悬停时从当前偏移缓出回中,
   // 所以不能用 CSS animation 硬撤——由 WAAPI 接管。先读当前偏移再取消旧动画。
   useEffect(() => {
@@ -508,7 +513,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       if (bubbleHovered) setBubbleHovered(false);
       return;
     }
-    if (!el || !motionAllowed(el)) { prev?.cancel(); return; }
+    if (!el || !active || reducedMotion || liteMotion || !motionAllowed(el)) { prev?.cancel(); return; }
     const m = motionTiming(el);
     const matrix = getComputedStyle(el).transform;
     const y = matrix && matrix !== "none" ? new DOMMatrixReadOnly(matrix).m42 : 0;
@@ -544,7 +549,11 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
     } else {
       loop();
     }
-  }, [awayFromBottom, bubbleState, bubbleHovered]);
+  }, [active, awayFromBottom, bubblePresent, bubbleState, bubbleHovered, reducedMotion, liteMotion]);
+  useEffect(() => () => {
+    bubbleFloatRef.current?.cancel();
+    bubbleFloatRef.current = null;
+  }, []);
 
   // 出现 / 收起:离开底部 → 从输入卡片后面弹出;回底 → 180ms 缩回卡片再卸载。
   // 位移用独立的 translate / scale 属性,不碰按钮的 transform(translateX(-50%) 居中与 :active 按压)。
@@ -3683,7 +3692,10 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
       >
         {!isMlinChat && <WelcomeStage
           visible={!hasMessages && !sessionLoading && !historyFailed && !pendingAsk && !liveProcess && !busy}
-          sent={messages[0]?.role === "user"} active={active} session={sid} text={emptyGreeting} inset={CHAT_DOCK_FADE_PX}
+          sent={messages[0]?.role === "user"} active={active} inset={CHAT_DOCK_FADE_PX}
+          session={welcomeRevision && sid.startsWith("__new_") ? `${sid}:${welcomeRevision}` : sid}
+          text={onNewProject ? uiText("creation.welcome.title") : emptyGreeting}
+          onNewProject={onNewProject}
         />}
         {!hasMessages ? (
           // 空态:无消息时居中展示品牌炫光标志（类似参考图，对话框沉在底部）
@@ -3737,7 +3749,9 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, projec
                     ref={virtualizer.measureElement}
                     style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vi.start}px)` }}
                     // Identity owns animation lifetime independently of this virtual row.
-                    className={!hidden || header || modelSwitchesByAnchor.has(msg.id) || vi.index === 0 && modelSwitchesByAnchor.has(undefined) ? "chat-flow-row" : undefined}
+                    // 行间距跟随折叠判定：折叠行若仍挂着交付卡片等补充内容（不在 hiddenRows 里），
+                    // 必须保留 chat-flow-row，否则卡片会和下一条消息贴在一起。
+                    className={!hiddenRows.has(rowKeys.at(vi.index)) ? "chat-flow-row" : undefined}
                   >
                     {vi.index === 0 && modelSwitchesByAnchor.get(undefined) && <ModelSwitchNoticeView notice={modelSwitchesByAnchor.get(undefined)!} />}
                     {msg.role === "ai" && (header || vi.index === activeTurnFirst || !turn && !hidden && !!msg.entries?.length && startsMessageIdentity(messages, vi.index)) && (
@@ -4341,7 +4355,7 @@ function UserBubble({ active, msg, editing, draft, editDisabledReason, onStartEd
             <HistoryImage key={a.path + i} active={active} file={a} open={onViewImage} preview={onPreviewAttachment} />
           )
         ) : (
-          <button type="button" title={a.name} onClick={() => onPreviewAttachment(a)} key={`udoc-${i}`} className={`flex items-center gap-1.5 px-2 py-1 rounded-[var(--radius-lg)] max-w-[200px] focus-visible:outline ${attachmentSurface}`}>
+          <button type="button" title={a.name} onClick={() => onPreviewAttachment(a)} key={`udoc-${i}`} className={`flex items-center gap-1.5 px-2 py-1 rounded-full max-w-[200px] focus-visible:outline ${attachmentSurface}`}>
             <DocIcon name={a.name} />
             <span className="text-[length:var(--text-11)] truncate">{a.name}</span>
           </button>

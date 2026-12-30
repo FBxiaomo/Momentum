@@ -13,7 +13,8 @@ html:root[data-theme="dark"] {
 }
 
 /* 圆角层级：控件 8/10px，大输入面板 14px，浮层 16px */
-html:root .input-card,
+html:root .input-card { border-radius: var(--radius-composer); }
+
 html:root .creation-spotlight-card {
   border-radius: var(--labs-radius-panel);
 }
@@ -24,18 +25,31 @@ html:root .creation-dialog,
 html:root .creation-dialog.creation-wizard,
 html:root .creation-preview-dialog,
 html:root .modal-card,
-html:root .output-window {
+html:root .output-window,
+html:root .frost-dialog-surface,
+html:root .provider-dialog,
+html:root .sm-picker-dialog,
+html:root .sm-preview-dialog,
+html:root .sq-dialog,
+html:root .gc-dialog,
+html:root .gh-dialog {
   border-radius: var(--labs-radius-overlay);
 }
 
-/* 主操作（实心品牌色按钮）统一改为胶囊形；次级/工具按钮保持原圆角 */
-html:root .btn-accent,
-html:root .btn-raised,
-html:root .settings-action.btn-accent:active:not(:disabled),
-html:root .onboarding-page .settings-action.btn-accent,
-html:root .creation-welcome .creation-welcome-action {
-  border-radius: var(--radius-full);
-}
+/* 长条按钮沿用磨砂外观中的半圆端头。列表、复选框、编辑区各自保留原有形状。 */
+html:root :is(
+  .btn-accent, .btn-raised, .settings-action, .em-select-trigger, .inp-sel, .ws-trigger,
+  .model-thinking-trigger, .permission-mode-trigger, .composer-mode-trigger,
+  .pt-project-row, .sb-action, .sb-project-switch, .sb-tab, .mlin-launcher,
+  .gh-scope-toggle, .gh-scope-panel button, .gm-button, .gm-quiet, .gm-primary,
+  .gc-actions button, .gc-ai, .gc-more, .gc-alert button, .turn-file-changes-action,
+  .creation-target-options button, .md-select-options .md-menu-item,
+  .settings-page-select, .settings-body select:not([multiple],[size]),
+  .em-flat-fields select:not([multiple],[size]), .sq-switch > button, .sq-switch .selection-indicator,
+  .creation-device-switch > button, .creation-device-switch .selection-indicator
+) { border-radius: var(--radius-full); }
+
+html:root :is(.creation-device-switch, .sq-switch) { border-radius: var(--radius-track); }
 
 /* 附件缩略图内侧 0.5px 描边：浅色底图在白卡片上仍有清晰边界 */
 html:root .composer-attachment::after {

@@ -1,6 +1,7 @@
 import type { SessionListItem } from '../../protocol/types';
 import { formatSessionTime } from '../../core/session-time';
 import { Glass } from '../components/Glass';
+import { SheetClose, SheetDialog } from '../components/SheetDialog';
 
 /** 归档会话弹层：抓手 + 「已归档 / N 个会话」+ 行内「恢复」按钮。 */
 export function ArchiveSheet({ visible, sessions, onClose, onRestore }: {
@@ -11,13 +12,14 @@ export function ArchiveSheet({ visible, sessions, onClose, onRestore }: {
 }): React.ReactElement | null {
   if (!visible) return null;
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
+    <SheetDialog title="已归档" onDismiss={onClose}>
       <Glass variant="frosted" radius={24} blur className="archive-sheet">
-        <div className="archive-sheet-inner" onClick={(event) => event.stopPropagation()}>
+        <div className="archive-sheet-inner">
           <div className="sheet-grip" />
           <div className="archive-head">
             <span className="archive-title">已归档</span>
             <span className="archive-count">{sessions.length} 个会话</span>
+            <SheetClose onClick={onClose} />
           </div>
           <div className="archive-list">
             {sessions.length === 0 && <div className="archive-empty">没有已归档的会话</div>}
@@ -34,6 +36,6 @@ export function ArchiveSheet({ visible, sessions, onClose, onRestore }: {
           </div>
         </div>
       </Glass>
-    </div>
+    </SheetDialog>
   );
 }

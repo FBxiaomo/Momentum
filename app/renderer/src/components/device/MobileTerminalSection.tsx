@@ -519,7 +519,7 @@ export function MobileTerminalSection(): JSX.Element {
               </div>
               <button
                 type="button"
-                className="w-full px-2 py-1 text-[length:var(--text-2xs)] rounded-[var(--radius-lg)] bg-surface-hover text-text-secondary transition-colors disabled:opacity-50"
+                className="w-full px-2 py-1 text-[length:var(--text-2xs)] rounded-[var(--radius-choice)] bg-surface-hover text-text-secondary transition-colors disabled:opacity-50"
                 disabled={creating}
                 onClick={refreshNow}
               >
@@ -703,7 +703,7 @@ export function MobileTerminalSection(): JSX.Element {
                     </div>
                     <button
                       type="button"
-                      className="text-[length:var(--text-2xs)] px-2 py-1 rounded-[var(--radius-lg)] bg-surface-hover text-text-secondary shrink-0 transition-colors"
+                      className="text-[length:var(--text-2xs)] px-2 py-1 rounded-full bg-surface-hover text-text-secondary shrink-0 transition-colors"
                       onClick={() => void copyLink()}
                     >
                       {copied ? uiText("ui.MobileWebTab.copied") : uiText("ui.MobileWebTab.copyLink")}

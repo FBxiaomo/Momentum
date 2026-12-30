@@ -106,7 +106,7 @@ export function DiagnosticSettings(): JSX.Element | null {
     <section className="about-bento-card" aria-label={t("about.diagnostics")}>
       <div className="about-bento-head">
         <div className="about-bento-title-wrap">
-          <span className="about-bento-icon is-sky" aria-hidden="true">
+          <span className="about-bento-icon" aria-hidden="true">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
               <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
             </svg>

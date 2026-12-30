@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Modal } from "../../../ui/Modal";
 import type { SeasonalRichness } from "@shared/seasonal-moments";
 import { uiText, useUiLocale } from "../../../../lib/i18n";
 import { useCatId } from "../../../../stores/mlin-launcher-layout";
@@ -20,6 +20,7 @@ interface SeasonalPreviewModalProps {
   richness: SeasonalRichness;
   reducedMotion: "system" | "reduce";
   onClose: () => void;
+  returnFocusTo?: HTMLElement | null;
   /** 仅当用户显式点击「应用此场景」时触发 */
   onApplyScene: (sceneId: string) => void;
 }
@@ -56,12 +57,12 @@ export function SeasonalPreviewModal({
   richness,
   reducedMotion,
   onClose,
+  returnFocusTo,
   onApplyScene,
 }: SeasonalPreviewModalProps): JSX.Element | null {
   useUiLocale();
   const activePet = useCatId();
   const bots = useBots();
-  const dialogRef = useRef<HTMLDivElement>(null);
   const [group, setGroup] = useState<"all" | SceneGroup>("all");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>(initialSceneId ?? SEASONAL_CATALOG[0]!.id);
@@ -80,20 +81,7 @@ export function SeasonalPreviewModal({
     setPet(activePet);
     setTheme(readDocumentTheme());
     setSimDate("");
-    dialogRef.current?.focus({ preventScroll: true });
   }, [open, initialSceneId, activePet]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -156,16 +144,9 @@ export function SeasonalPreviewModal({
     }, 1100);
   };
 
-  return createPortal(
-    <div
-      className="sm-preview-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
+  return (
+    <Modal tier="modal" returnFocusTo={returnFocusTo} overlayClassName="sm-preview-backdrop" overlayClose="mousedown" onClose={onClose}>
       <div
-        ref={dialogRef}
         className="sm-preview-dialog"
         role="dialog"
         aria-modal="true"
@@ -212,7 +193,14 @@ export function SeasonalPreviewModal({
                 </button>
               ))}
             </div>
-            <div className="sm-preview-list" role="listbox" aria-label={uiText("seasonal.preview.sceneList")}>
+            <div className="sm-preview-list" role="listbox" aria-label={uiText("seasonal.preview.sceneList")}
+              onKeyDown={(event) => {
+                // Modal leaves Escape to listboxes. This list is always open inside its dialog.
+                if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                event.stopPropagation();
+                onClose();
+              }}>
               {filtered.map((item) => (
                 <button
                   key={item.id}
@@ -390,7 +378,6 @@ export function SeasonalPreviewModal({
           </button>
         </div>
       </div>
-    </div>,
-    document.body,
+    </Modal>
   );
 }

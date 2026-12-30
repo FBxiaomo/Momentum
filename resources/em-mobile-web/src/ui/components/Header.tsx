@@ -19,7 +19,7 @@ export function Header({ title, onBack, right }: {
         )}
       </div>
       <div className="header-title">
-        {typeof title === 'string' ? <span className="header-title-text">{title}</span> : title}
+        {typeof title === 'string' ? <span key={title} className="header-title-text">{title}</span> : title}
       </div>
       <div className="header-side header-right">{right}</div>
     </header>

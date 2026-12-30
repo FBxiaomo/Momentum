@@ -31,31 +31,21 @@ html:root[data-labs-fluid-frost="true"] {
   /* 沿用公共组件变量。菜单留白 6px，外框与选项同心。 */
   --radius-lg: 14px;
   --labs-radius-panel: 24px;
+  --radius-composer: 24px;
+  --radius-choice: 20px;
   --labs-radius-overlay: var(--labs-radius-panel);
   --frost-radius-card: 20px;
   --md-radius-menu: var(--labs-radius-overlay);
   --md-radius-item: 18px;
   --md-radius-tip: 12px;
 
-  /* 单行选择、搜索和导航使用完整的半圆端头。 */
+  /* 仅补充磨砂模式独有的端头；通用按钮见 labs-new-ui.css。 */
   & :is(
-    .em-select-trigger, .inp-sel, button[aria-haspopup="listbox"], [role="combobox"], select:not([multiple],[size]),
-    .model-thinking-trigger, .permission-mode-trigger, .composer-mode-trigger, .ws-trigger,
+    button[aria-haspopup="listbox"], [role="combobox"], select:not([multiple],[size]),
     input.input, input.em-input, input[type="search"], .sb-search-input, .sq-search, .ws-search, .provider-search,
-    .dock-search, .gh-scope-input, .qh-rail-search, .sm-preview-search,
-    .pt-project-row, .pt-session-item, .sb-action, .sb-project-switch, .sb-tab, .mlin-launcher,
-    .settings-nav-button, .settings-nav-indicator, .settings-action, .frost-dialog-surface button, .gh-scope-toggle,
-    .gh-scope-panel button, .gm-button, .gm-quiet, .gm-primary, .gc-actions button, .gc-ai, .gc-more, .gc-alert button, .turn-file-changes-action,
-    .creation-target-options button, .md-select-options .md-menu-item
+    .dock-search, .gh-scope-input, .qh-rail-search, .sm-preview-search, .pt-session-item,
+    .frost-dialog-surface button, .chat-view-switch, .selection-indicator, .chat-view-option > span
   ) { border-radius: var(--radius-full); }
-
-  /* 可换行的分段控件在两行时仍保留矩形轮廓。 */
-  & .settings-segments { border-radius: var(--md-radius-item); }
-  & :is(.chat-view-switch, .creation-device-switch, .sq-switch, .activity-center-tabs),
-  & :is(.settings-segments, .creation-device-switch, .sq-switch, .activity-center-tabs) > button,
-  & :is(.settings-segment-indicator, .selection-indicator, .chat-view-option > span) {
-    border-radius: var(--radius-full);
-  }
 
   /* 大面板和浮层与输入框同弧度。内层卡片略小，避免压到内容。 */
   & .workspace-surface { border-top-left-radius: var(--labs-radius-panel); }
@@ -77,38 +67,6 @@ html:root[data-labs-fluid-frost="true"] {
   ) { border-radius: var(--frost-radius-card); }
   & :is(.msg-bubble-user, .sq-message > .sq-text) { border-radius: var(--frost-radius-card) var(--frost-radius-card) 8px var(--frost-radius-card); }
 
-  /* 新对话光场，底部露出原有的输入区底色。 */
-  & .chat-empty-brand-stage:has(.inspiration-field) {
-    isolation: isolate;
-    overflow: clip;
-    gap: clamp(29px, 6.6vh, 56px);
-    & .inspiration-field {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      z-index: -1;
-      mask-image: linear-gradient(to bottom, black 75%, transparent);
-    }
-    & .inspiration-field:not([data-field]) { visibility: hidden; }
-    & .field-logo { flex: none; }
-    & .chat-empty-greeting {
-      font-size: clamp(19px, 1.68vw, 22px);
-      font-weight: 500;
-      letter-spacing: .03em;
-      opacity: 1;
-      @media (forced-colors: none) {
-        color: var(--field-ink, var(--color-text-primary));
-        text-shadow: 0 1px 4px var(--field-shadow, transparent);
-        & > span:first-child {
-          background: linear-gradient(currentColor, color-mix(in srgb, currentColor 83%, transparent) 45%, currentColor);
-          background-clip: text;
-          -webkit-text-fill-color: transparent;
-          box-decoration-break: clone;
-        }
-      }
-    }
-  }
   /* 反光仅覆盖输入卡片底板，保留工具栏原有布局。 */
   & .input-card {
     isolation: isolate;
@@ -187,7 +145,66 @@ html:root[data-labs-fluid-frost="true"] {
     & .input-card[data-frost-lit]:active::before { --frost-light: calc(var(--frost-tint) * 1.8); }
   }
 }
-html:root[data-labs-fluid-frost="true"] {
+html:root {
+  /* 普通新对话默认开启光场，独立于实验室的磨砂控件。 */
+  & .chat-empty-brand-stage:has(.inspiration-field) {
+    isolation: isolate;
+    overflow: clip;
+    gap: clamp(29px, 6.6vh, 56px);
+    &:has(.creation-welcome) {
+      gap: clamp(12px, 3.5vh, 30px);
+      & .creation-welcome { gap: clamp(12px, 2.4vh, 20px); }
+      & .creation-welcome p {
+        color: var(--field-description-ink, var(--field-ink, var(--color-text-primary)));
+        text-shadow: 0 1px 3px var(--field-description-shadow, transparent), 0 0 7px var(--field-description-shadow, transparent);
+      }
+      & .creation-welcome[inert] { visibility: hidden; }
+    }
+    & .inspiration-field {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: -1;
+      mask-image: linear-gradient(to bottom, black 75%, transparent);
+    }
+    & .inspiration-field:not([data-field], [data-preview]) { visibility: hidden; }
+    & .field-logo { flex: none; }
+    /* Keep the mark visible on first paint, including machines without a canvas context. */
+    & .inspiration-field:not([data-field]) + .field-logo {
+      position: relative;
+    }
+    & .inspiration-field:not([data-field]) + .field-logo::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: var(--color-accent);
+      mask: url("../../../assets/icon.svg?inline") center / contain no-repeat;
+    }
+    /* Align the 64-unit SVG with the worker's 41-unit glass mark. Transform
+       only the pseudo-element so the measured slot stays the same size. */
+    & .inspiration-field[data-preview] + .field-logo::before {
+      background: linear-gradient(150deg, #ffffff45, #ffffffd9);
+      transform: translateY(-47%) scale(1.81);
+      @media (max-height: 540px) { transform: translateY(-33%) scale(1.27); }
+    }
+    & .chat-empty-greeting {
+      font-size: clamp(19px, 1.68vw, 22px);
+      font-weight: 500;
+      letter-spacing: .03em;
+      opacity: 1;
+      @media (forced-colors: none) {
+        color: var(--field-ink, var(--color-text-primary));
+        text-shadow: 0 1px 4px var(--field-shadow, transparent);
+        & > span:first-child {
+          background: linear-gradient(currentColor, color-mix(in srgb, currentColor 96%, transparent) 45%, currentColor);
+          background-clip: text;
+          -webkit-text-fill-color: transparent;
+          box-decoration-break: clone;
+        }
+      }
+    }
+  }
   @media (forced-colors: none) {
     &[data-theme="light"] .inspiration-field[data-field="marble"] {
       mask-image: linear-gradient(black 60%, transparent 100%);
@@ -214,13 +231,12 @@ html:root[data-labs-fluid-frost="true"] {
   }
 }
 @media (max-height: 540px) {
-  html:root[data-labs-fluid-frost="true"] .chat-empty-brand-stage:has(.inspiration-field) { gap: 6px; }
+  html:root .chat-empty-brand-stage:has(.inspiration-field) { gap: 6px; }
 }
 /* The shell receives the same frame as the welcome stage, fading outward from its edge. */
 .field-spill { display: none; }
 @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) and (width > 780px) {
-  html:root[data-labs-fluid-frost="true"]
-    .shell-v3:has(> .field-spill):has(> .sidebar:not(.sidebar-collapsed)) {
+  html:root .shell-v3:has(> .field-spill):has(> .sidebar:not(.sidebar-collapsed)) {
     isolation: isolate;
     & > :is(.sidebar, .main-area) { background: transparent; }
     & > .field-spill {

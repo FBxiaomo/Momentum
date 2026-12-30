@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { uiText } from '../../lib/i18n';
 import { motionAllowed } from '../../lib/material-motion';
 import { useSettingsStore } from '../../stores/settings-store';
-import { MomentumBrandGlow } from '../MomentumBrandGlow';
+import { LightField } from './LightField';
 import { TypewriterGreeting } from '../ui/TypewriterGreeting';
 
 interface Props {
@@ -11,16 +12,18 @@ interface Props {
   session: string;
   text: string;
   inset: number;
+  onNewProject?: () => void;
 }
 
 /** Keep only the outgoing welcome surface mounted. The conversation renders immediately. */
-export function WelcomeStage({ visible, sent, active, session, text, inset }: Props) {
+export function WelcomeStage({ visible, sent, active, session, text, inset, onNewProject }: Props) {
   const stage = useRef<HTMLDivElement>(null);
-  const enabled = useSettingsStore(s => s.labsNewUi && s.performanceProfile.tier !== 'lite');
-  const [held, setHeld] = useState<{ session: string; text: string } | null>(null);
+  const enabled = useSettingsStore(s => s.performanceProfile.tier !== 'lite');
+  const [held, setHeld] = useState<{ session: string; text: string; withAction: boolean } | null>(null);
   const tide = useRef<typeof import('./tide') | null>(null);
   const eligible = enabled && active;
   const exiting = !visible && sent && eligible && !!held;
+  const withAction = !!onNewProject;
 
   useEffect(() => {
     if (!visible || !eligible || !stage.current || !motionAllowed(stage.current)) return;
@@ -32,9 +35,9 @@ export function WelcomeStage({ visible, sent, active, session, text, inset }: Pr
   }, [visible, eligible]);
 
   useLayoutEffect(() => {
-    if (visible && eligible) setHeld({ session, text });
+    if (visible && eligible) setHeld({ session, text, withAction });
     else if (!exiting) setHeld(null);
-  }, [visible, eligible, session, text, exiting]);
+  }, [visible, eligible, session, text, withAction, exiting]);
 
   useLayoutEffect(() => {
     if (!exiting) return;
@@ -48,7 +51,16 @@ export function WelcomeStage({ visible, sent, active, session, text, inset }: Pr
   if (!visible && !exiting) return null;
   return <div ref={stage} className="chat-empty-brand-stage" style={{ paddingBottom: inset }}
     aria-hidden={exiting || undefined} data-field-exit={exiting || undefined}>
-    <MomentumBrandGlow session={exiting ? held.session : session} active={active} />
+    <LightField size={88} session={exiting ? held.session : session} active={active} />
     <TypewriterGreeting text={exiting ? held.text : text} />
+    {(exiting ? held.withAction : withAction) && (
+      <div className="creation-welcome" inert={exiting}>
+        <p>{uiText("creation.welcome.description")}</p>
+        <button type="button" className="creation-welcome-action btn-accent" onClick={onNewProject}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M3 8h10M8 3v10" /></svg>
+          {uiText("creation.welcome.action")}
+        </button>
+      </div>
+    )}
   </div>;
 }

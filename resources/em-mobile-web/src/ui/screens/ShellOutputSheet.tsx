@@ -76,7 +76,9 @@ export function ShellOutputSheet({ visible, shell, loadLog, subscribeChunks, onS
     followTail.current = true;
     setAwayFromBottom(false);
     const el = scrollRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    if (!el) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) el.scrollTop = el.scrollHeight;
+    else el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   };
 
   if (!visible || !shell) return null;

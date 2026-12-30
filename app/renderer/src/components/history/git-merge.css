@@ -274,12 +274,12 @@
 
 .gm-primary {
   border-color: transparent;
-  background: var(--gh-violet);
-  color: var(--color-text-inverse, #ffffff);
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
 }
 
 .gm-panel .gm-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
+  background: var(--color-accent-hover);
 }
 
 .gm-quiet {

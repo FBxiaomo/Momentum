@@ -679,7 +679,7 @@ function ThinkingBlockView({ block, active, initiallyExpanded = false }: { block
           </span>
         )}
         {/* 折叠箭头在文字右侧:展开时常显 ▼(向下),折叠态 hover 才出现 >(提示可展开) */}
-        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary motion-surface ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary motion-surface ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"}`}>
           <path d="M3.5 2l3 3-3 3"/>
         </svg>
       </button>
@@ -746,7 +746,7 @@ function ToolGroupView({ block, streaming, initiallyExpanded = false }: { block:
           </svg>
         )}
         {/* 折叠箭头在文字右侧(对齐思考块):展开常显 ▼(旋转朝下),折叠态 hover 才出现 > */}
-        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary motion-surface ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary motion-surface ${open ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"}`}>
           <path d="M3.5 2l3 3-3 3"/>
         </svg>
       </div>
@@ -1143,16 +1143,14 @@ function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: 
     // 融入气泡式(非独立卡片):无外框——标题行中性灰,展开区左竖线 + 深一档底(对齐思考块)
     <div className="mt-1.5 mb-1">
       {/* 标题行:点击区收窄到内容(w-fit,对齐思考块——不整行可点);文件名链接为独立按钮(点击开文件,不触发展开) */}
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={fold.toggle}
-        aria-expanded={hasExpandable ? showInput : undefined}
-        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fold.toggle(); } }}
-        className="flex w-fit items-center gap-1.5 cursor-pointer select-none group py-0.5"
-      >
-        {/* 动作词(编辑/查看/编写/命令)——前加对应 Lucide 图标(bash=终端/edit=方笔/read=眼/write=笔) */}
-        <span className="shrink-0 flex items-center gap-1.5 min-w-0 text-[var(--color-tool-title)] group-hover:text-text-primary transition-colors">
+      <div className="relative flex max-w-full w-fit items-center gap-1.5 select-none group py-0.5">
+        {/* Extend the toggle across metadata while keeping the file a separate keyboard target. */}
+        <button
+          type="button"
+          onClick={fold.toggle}
+          aria-expanded={hasExpandable ? showInput : undefined}
+          className="shrink-0 flex items-center gap-1.5 min-w-0 cursor-pointer text-[var(--color-tool-title)] group-hover:text-text-primary transition-colors after:absolute after:inset-0"
+        >
           <ToolIcon name={item.name} />
           <span className="whitespace-nowrap" style={{ fontSize: "var(--text-caption)" }}>{label}</span>
           {bashTitle && (
@@ -1180,14 +1178,14 @@ function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: 
           ) : !item.pending && item.result !== undefined && !contentErr ? (
             <svg className="shrink-0 state-ok" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
           ) : null}
-        </span>
+        </button>
         {/* 文件名链接:独立按钮,点击在 tab 打开文件;不触发展开 toggle */}
         {filePath && (
           <button
             type="button"
             onClick={openFile}
             title={filePath}
-            className="shrink-0 max-w-[260px] truncate font-mono text-[var(--color-link)] hover:underline transition-colors cursor-pointer"
+            className="relative min-w-0 max-w-[260px] truncate font-mono text-[var(--color-link)] hover:underline transition-colors cursor-pointer"
             style={{ fontSize: "var(--text-detail)" }}
           >{baseName(filePath)}</button>
         )}
@@ -1202,7 +1200,7 @@ function SingleToolCard({ item, streaming, initiallyExpanded = false }: { item: 
         )}
         {item.durationMs !== undefined && <span className="text-text-muted tabular-nums" title={uiText("pi.toolDuration")} style={{ fontSize: "var(--text-caption)" }}>{(item.durationMs / 1000).toFixed(1)}s</span>}
         {/* 折叠箭头在文字右侧(对齐思考块):展开常显 ▼(旋转朝下),折叠态 hover 才出现 > */}
-        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary motion-surface ${showInput ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100"}`}>
+        <svg viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={`w-2.5 h-2.5 shrink-0 text-[var(--color-tool-title)] group-hover:text-text-primary motion-surface ${showInput ? "rotate-90 opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"}`}>
           <path d="M3.5 2l3 3-3 3"/>
         </svg>
       </div>

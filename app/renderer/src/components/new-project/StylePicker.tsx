@@ -1,4 +1,5 @@
 import { SelectionIndicator } from "../ui/SelectionIndicator";
+import { Select } from "../Select";
 import { DialogCloseButton } from "../ui/DialogCloseButton";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { uiText, useUiLocale } from "../../lib/i18n";
@@ -52,14 +53,19 @@ export function StylePicker({layout,targets,value,onChange,appearance,onAppearan
   const content=(large:boolean)=> <ShowcasePreview spec={visual} device={device} active={active&&(large||!expanded)} scrollMemory={scrollMemory.current}/>;
   const preview=(large:boolean)=>device==="mobile"?<div className={large?"creation-scene-large-mobile":"creation-inline-layout-viewport"}><PreviewViewport device={device} width={390} height={780}>{content(large)}</PreviewViewport></div>:content(large);
   return <div className="creation-style-picker">
+    <div className="creation-compact-presets">
+      <Select block value={value} onChange={onChange}
+        placeholder={uiText("ui.ProjectFormTypes.custom")}
+        options={STYLE_PRESETS.map(item => ({ value: item.id, label: item.label }))} />
+    </div>
     <div className="creation-style-layout"><div ref={optionsRef} className="creation-style-options" role="group" aria-label={uiText("ui.ProjectFormTypes.uiStyle")}>
       {STYLE_PRESETS.map(item=><button key={item.id} type="button" className={`creation-style-option ${value===item.id?"is-selected":""}`} aria-pressed={value===item.id} aria-label={item.label} onClick={()=>onChange(item.id)}><StyleMotif preset={item}/><span><strong>{item.label}</strong><small>{item.summary}</small></span><span className="creation-option-check" aria-hidden="true">{value===item.id?"✓":""}</span></button>)}
     </div><section className="creation-preview-panel creation-scene-panel" aria-label={uiText("creation.preview.main")}>
       <div className="creation-preview-tools creation-scene-toolbar">{tools()}<button type="button" className="creation-expand-button" onClick={()=>setExpanded(true)} aria-label={uiText("creation.style.previewNamed",{name:base.label})}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg>{uiText("creation.style.preview")}</button></div>
       {preview(false)}
     </section></div>
-    <div className="creation-style-bottom"><button type="button" className="creation-text-button" onClick={()=>onChange("custom")}>{uiText("ui.StepComponents.describeACustomStyle")}</button></div>
-    {custom&&<textarea className="em-input px-3 py-2 min-h-[80px] resize-y" aria-label={uiText("ui.StepComponents.describeACustomStyle")} value={value==="custom"?"":value} onChange={event=>onChange(event.target.value||"custom")} placeholder={uiText("ui.StepComponents.eGAMixOfCyberpunkAnd")}/>}
+    {!custom && <div className="creation-style-bottom"><button type="button" className="creation-text-button" onClick={()=>onChange("custom")}>{uiText("ui.StepComponents.describeACustomStyle")}</button></div>}
+    {custom&&<textarea autoFocus className="em-input px-3 py-2 min-h-[80px] resize-y" aria-label={uiText("ui.StepComponents.describeACustomStyle")} value={value==="custom"?"":value} onChange={event=>onChange(event.target.value||"custom")} placeholder={uiText("ui.StepComponents.eGAMixOfCyberpunkAnd")}/>}
     {expanded&&<Modal onClose={()=>setExpanded(false)} overlayClassName="creation-preview-overlay"><div className="creation-preview-dialog creation-preview-dialog-rich" role="dialog" aria-modal="true" aria-labelledby="style-preview-title"><div className="creation-preview-workspace creation-scene-workspace"><div className="creation-preview-header creation-scene-dialog-header"><PreviewStyleSelect titleId="style-preview-title" preset={base} onChange={onChange}/><DialogCloseButton onClick={()=>setExpanded(false)} /></div><div className="creation-preview-tools creation-scene-toolbar">{tools()}</div>{preview(true)}</div></div></Modal>}
   </div>;
 }

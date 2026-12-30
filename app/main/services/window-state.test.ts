@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeWindowState, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH } from "./window-state";
+import { initialWindowBounds, normalizeWindowState, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH } from "./window-state";
 
 const mainDisplay = { x: 0, y: 0, width: 1920, height: 1080 };
 
@@ -23,6 +23,25 @@ describe("normalizeWindowState 窗口状态校验", () => {
   it("尺寸小于窗口下限时夹到下限", () => {
     const state = normalizeWindowState({ x: 40, y: 40, width: 300, height: 200, maximized: false }, [mainDisplay]);
     expect(state).toMatchObject({ width: WINDOW_MIN_WIDTH, height: WINDOW_MIN_HEIGHT });
+  });
+
+  it("工作台、独立对话与编辑器各有适合内容的下限", () => {
+    expect(initialWindowBounds("workspace", mainDisplay)).toEqual({ width: 1400, height: 900, minWidth: 640, minHeight: 600 });
+    expect(initialWindowBounds("mlin", mainDisplay)).toMatchObject({ minWidth: 480, minHeight: 600 });
+    expect(initialWindowBounds("editor", mainDisplay)).toMatchObject({ minWidth: 800, minHeight: 600 });
+  });
+
+  it("恢复旧版小窗时保留原先的屏幕，扩大的窗口不会被屏幕右下角裁切", () => {
+    const screen = { x: -1280, y: 0, width: 1280, height: 720 };
+    expect(normalizeWindowState({ x: -360, y: 240, width: 360, height: 480 }, [mainDisplay, screen]))
+      .toEqual({ x: -640, y: 120, width: 640, height: 600, maximized: false });
+  });
+
+  it("工作区小于最小尺寸时，首次打开和恢复都适配可用区域", () => {
+    const compact = { x: 20, y: 10, width: 600, height: 520 };
+    expect(initialWindowBounds("workspace", compact)).toEqual({ width: 600, height: 520, minWidth: 600, minHeight: 520 });
+    expect(normalizeWindowState({ x: 20, y: 10, width: 1200, height: 850 }, [compact]))
+      .toEqual({ ...compact, maximized: false });
   });
 
   it("坐标落在所有屏幕之外 → 视为无记录（拔掉外接屏后不把窗口丢在屏幕外）", () => {

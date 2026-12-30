@@ -147,19 +147,21 @@ function inferPlatform(cmd: string, declared: string): string {
 /** 标题滚动显示：文本溢出时 hover 滚动到末尾完整显示（滚动距离 JS 计算，注入 CSS 变量） */
 function TitleMarquee({ text, onClick }: { text: string; onClick: () => void }): JSX.Element {
   const ref = useRef<HTMLButtonElement>(null);
-  const [overflow, setOverflow] = useState(false);
   const [dist, setDist] = useState(0);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ov = el.scrollWidth > el.clientWidth + 1;
-    setOverflow(ov);
-    if (ov) setDist(el.scrollWidth - el.clientWidth);
+    const measure = () => setDist(Math.max(0, el.scrollWidth - el.clientWidth));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [text]);
   return (
-    <button type="button" ref={ref} className="flex-1 min-w-0 overflow-hidden whitespace-nowrap cursor-pointer rounded-[var(--radius-lg)] px-1 -mx-1 text-left text-xs text-text-primary font-medium hover:text-accent transition-colors"
+    <button type="button" ref={ref} title={text} className="flex-1 min-w-0 overflow-hidden whitespace-nowrap motion-reduce:whitespace-normal motion-reduce:[overflow-wrap:anywhere] cursor-pointer rounded-[var(--radius-lg)] px-1 -mx-1 text-left text-xs text-text-primary font-medium hover:text-accent transition-colors"
       onClick={onClick}>
-      <span className={`inline-block ${overflow ? "run-title-scroll" : ""}`} style={{ "--scroll-dist": `${dist}px` } as CSSProperties}>{text}</span>
+      <span className={`inline-block motion-reduce:max-w-full ${dist > 1 ? "run-title-scroll" : ""}`} style={{ "--scroll-dist": `${dist}px` } as CSSProperties}>{text}</span>
     </button>
   );
 }
@@ -396,7 +398,7 @@ export function RunPanel({ projectPath, onOpenScript }: RunPanelProps): JSX.Elem
                     {st.running ? (
                       <>
                         <button
-                          className="flex-1 px-2 py-1 rounded-[var(--radius-lg)] bg-danger-soft text-danger text-[length:var(--text-2xs)] font-medium hover:bg-danger-bg transition-colors"
+                          className="flex-1 px-2 py-1 rounded-full bg-danger-soft text-danger text-[length:var(--text-2xs)] font-medium hover:bg-danger-bg transition-colors"
                           onClick={() => stop(r.id)}
                         >{uiText("ui.AgentBar.stop")}</button>
                         <button
@@ -427,7 +429,7 @@ export function RunPanel({ projectPath, onOpenScript }: RunPanelProps): JSX.Elem
                       <div className="flex-1 flex items-center gap-1">
                         <span className="flex-1 text-center text-[length:var(--text-2xs)] text-danger">{uiText("ui.RunPanel.deleteScript")}</span>
                         <button
-                          className="shrink-0 px-2 py-1 rounded-[var(--radius-lg)] bg-danger-soft text-danger text-[length:var(--text-2xs)] font-medium hover:bg-danger-bg transition-colors"
+                          className="shrink-0 px-2 py-1 rounded-full bg-danger-soft text-danger text-[length:var(--text-2xs)] font-medium hover:bg-danger-bg transition-colors"
                           onClick={() => { void handleDelete(r); }}
                           disabled={saving}
                         >{uiText("ui.AgentTemplateSettings.delete")}</button>
@@ -440,7 +442,7 @@ export function RunPanel({ projectPath, onOpenScript }: RunPanelProps): JSX.Elem
                     ) : (
                       <>
                         <button
-                          className={`flex-1 px-2 py-1 rounded-[var(--radius-lg)] text-[length:var(--text-2xs)] font-medium transition-colors ${canStart ? "bg-accent-soft text-accent hover:bg-accent-bg" : "bg-surface-hover text-text-muted cursor-not-allowed"}`}
+                          className={`flex-1 px-2 py-1 rounded-full text-[length:var(--text-2xs)] font-medium transition-colors ${canStart ? "bg-accent-soft text-accent hover:bg-accent-bg" : "bg-surface-hover text-text-muted cursor-not-allowed"}`}
                           onClick={() => {
                             const cp = customPorts[r.id];
                             const p = cp ? parseInt(cp) : undefined;

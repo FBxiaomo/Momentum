@@ -15,7 +15,7 @@ export function MlinTaskPage() {
     return ()=>{live=false;};
   },[projectId,todoId,createdAt]);
   return <main className="h-screen flex flex-col bg-surface min-h-0"><div className="tabbar-v3"><WindowControls/></div>
-    <header className="flex gap-3 items-center shrink-0 border-b border-divider px-3 py-2"><button type="button" className="sb-tab" onClick={()=>nav(-1)}>{uiText("mlin.work.back")}</button><div className="min-w-0"><strong className="block truncate">{task?.name} {task?.title}</strong><small>{uiText("mlin.work.sendHint")}</small></div></header>
+    <header className="flex gap-3 items-center shrink-0 border-b border-divider px-3 py-2"><button type="button" className="settings-action shrink-0" onClick={()=>nav(-1)}>{uiText("mlin.work.back")}</button><div className="min-w-0"><strong className="block truncate">{task?.name} {task?.title}</strong><small>{uiText("mlin.work.sendHint")}</small></div></header>
     {error && <p role="alert" className="p-4 text-danger">{error}</p>}
     {task && <div className="relative flex-1 min-h-0"><ChatPanel key={task.scope} active projectId={projectId} projectPath={task.path} draftScope={task.scope} sessionId={task.sid} tabId={task.scope} onFirstSendReceipt={sid=>{
       try{localStorage.setItem(task.scope+":session",sid);}catch{setError(uiText("mlin.work.linkFailed"));}

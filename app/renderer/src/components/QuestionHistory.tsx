@@ -304,7 +304,7 @@ export function QuestionHistory({ action, sessionId, messages, scrollContainer, 
       {open && createPortal(
         <div
           ref={drawerRef}
-          className="em-glass no-drag fixed right-0 top-0 bottom-0 w-[300px] z-dialog flex flex-col rounded-l-[var(--radius-lg)] shadow-2xl motion-drawer-in"
+          className="em-glass no-drag fixed right-0 top-0 bottom-0 w-[300px] z-dialog flex flex-col rounded-l-[var(--labs-radius-overlay)] shadow-2xl motion-drawer-in"
         >
           <div className="shrink-0 px-3 pt-[20px] pb-2">
             <div className="relative h-10 rounded-[var(--radius-lg)] border border-border/60 bg-surface/70 overflow-hidden" onMouseDown={() => inputRef.current?.focus()}>
@@ -348,7 +348,7 @@ export function QuestionHistory({ action, sessionId, messages, scrollContainer, 
                   key={msg.id}
                   type="button"
                   onClick={() => handleJump(msg.id)}
-                  className="w-full text-left px-3 py-2 rounded-[var(--radius-lg)] hover:bg-surface-hover transition-colors"
+                  className="w-full text-left px-3 py-2 rounded-[var(--radius-choice)] hover:bg-surface-hover transition-colors"
                 >
                   <div className="text-[length:var(--text-2xs)] text-text-secondary mb-0.5 tabular-nums">{formatTime(msg.timestamp)}</div>
                   <div className="text-xs text-text-primary leading-snug line-clamp-2 break-words">{msg.text}</div>

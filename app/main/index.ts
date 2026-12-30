@@ -6,7 +6,7 @@ import { translateAppText } from "../shared/i18n/app-messages";
 import { projectWindowRoute } from "../shared/project-window";
 import { applyUiLanguage, mainUiI18n, t } from "./services/ui-language";
 import fs from "fs";
-import { app, BrowserWindow, shell, ipcMain, Menu, nativeTheme, dialog, protocol, autoUpdater as electronAutoUpdater } from "electron";
+import { app, BrowserWindow, shell, ipcMain, Menu, nativeTheme, dialog, protocol, screen, autoUpdater as electronAutoUpdater } from "electron";
 import path from "path";
 import { pathToFileURL } from "node:url";
 import { loadUserEnv } from "./utils/user-path";
@@ -17,7 +17,7 @@ import { closeAssetPreviews } from "./services/asset-preview-service";
 import { CHAT_PREVIEW_SCHEME, ownsChatHtmlPreview, releaseChatHtmlPreview, serveChatHtmlPreview } from "./services/chat-html-preview";
 import { EditorFileAccess } from "./services/editor-file-access";
 import { registerUpdateWindow, startAutoUpdater } from "./services/auto-updater";
-import { readWindowState, trackWindowState, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH } from "./services/window-state";
+import { initialWindowBounds, readWindowState, syncWindowLimits, trackWindowState } from "./services/window-state";
 
 // 统一配置目录：所有 Pi SDK 和 EM 数据都在 ~/.momentum/ 下
 // agentDir 用 ~/.momentum/agent（严格对应 Pi 默认的 ~/.pi/agent 层级，不再有 pi/pi-agent 子目录）
@@ -246,13 +246,13 @@ export async function createWindow(hash?: string, isMain = false, background = f
   // 主窗口恢复上次的几何状态；其它窗口（Cmd+N / 打开项目到新窗口）不恢复——同一份记录被多窗口
   // 共用会互相覆盖，且新窗口叠在主窗口上不如默认尺寸顺手。
   const saved = isMain ? readWindowState() : null;
+  const mlinWindow = hash === "/mlin" || hash === "/mlin?activity=1";
+  const layout = mlinWindow ? "mlin" : "workspace";
+  const display = saved ? screen.getDisplayMatching(saved) : screen.getPrimaryDisplay();
   const window = new BrowserWindow({
     show: !background,
-    width: saved?.width ?? 1400,
-    height: saved?.height ?? 900,
+    ...initialWindowBounds(layout, display.workArea, saved),
     ...(saved ? { x: saved.x, y: saved.y } : {}),
-    minWidth: WINDOW_MIN_WIDTH,
-    minHeight: WINDOW_MIN_HEIGHT,
     titleBarStyle: "hiddenInset",
     // Windows：隐藏系统标题栏（保留窗口框架/Snap/缩放），窗口按钮由 renderer 自绘（WindowControls）
     ...(process.platform === "win32" ? { titleBarStyle: "hidden" as const } : {}),
@@ -275,7 +275,8 @@ export async function createWindow(hash?: string, isMain = false, background = f
       ],
     },
   });
-  trustMlinHost(window.webContents, hash === "/mlin" || hash === "/mlin?activity=1");
+  syncWindowLimits(window, layout);
+  trustMlinHost(window.webContents, mlinWindow);
   watchProjectWindow(window);
   if (isMain) trackWindowState(window);
 
@@ -977,10 +978,7 @@ ipcMain.handle("editor:open", async (_e, filePath?: string) => {
     const content = filePath ? fs.readFileSync(filePath, "utf-8") : undefined;
     const editorPath = path.join(getResourcesDir(), "em-html-editor", "index.html");
     const editorWin = new BrowserWindow({
-      width: 1400,
-      height: 900,
-      minWidth: 420,
-      minHeight: 420,
+      ...initialWindowBounds("editor", screen.getPrimaryDisplay().workArea),
       title: "EM HTML Editor",
       webPreferences: {
         sandbox: true,
@@ -989,6 +987,7 @@ ipcMain.handle("editor:open", async (_e, filePath?: string) => {
         preload: path.join(path.dirname(editorPath), "preload.cjs"),
       },
     });
+    syncWindowLimits(editorWin, "editor");
     const editorContents = editorWin.webContents;
     editorFileAccess.register(editorContents, filePath);
     editorContents.once("destroyed", () => editorFileAccess.remove(editorContents));

@@ -48,7 +48,7 @@ export function PairGuideScreen({ pairCode, error, onCancel, onRetry, retrying, 
         </h1>
 
         {pairing ? (
-          <Glass className="pair-code-card">
+          <Glass radius={24} className="pair-code-card">
             <div className="pair-code-value">{pairCode}</div>
             <div className="pair-code-hint">{t('app.pairWaiting')}</div>
             <div className="pair-code-hint">{t('app.pairCodeHint')}</div>

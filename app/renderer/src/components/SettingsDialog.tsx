@@ -32,23 +32,23 @@ const GROUPS = [
 
 export type SettingsTab = (typeof GROUPS)[number]["pages"][number];
 
-const NAV_ICONS: Record<SettingsTab, { name: RoundedIconName; tint: string }> = {
-  general: { name: "settings", tint: "violet" },
-  appearance: { name: "palette", tint: "pink" },
-  notifications: { name: "bell", tint: "amber" },
-  labs: { name: "flask", tint: "teal" },
-  project: { name: "folder", tint: "sky" },
-  gitWorkspaces: { name: "branch", tint: "blue" },
-  runs: { name: "gauge", tint: "green" },
-  files: { name: "archive", tint: "orange" },
-  providers: { name: "cpu", tint: "violet" },
-  conversation: { name: "shield", tint: "green" },
-  memory: { name: "brain", tint: "pink" },
-  capabilities: { name: "image", tint: "sky" },
-  plugins: { name: "toolbox", tint: "teal" },
-  maintenance: { name: "terminal", tint: "amber" },
-  data: { name: "database", tint: "blue" },
-  about: { name: "info", tint: "blue" },
+const NAV_ICONS: Record<SettingsTab, RoundedIconName> = {
+  general: "settings",
+  appearance: "palette",
+  notifications: "bell",
+  labs: "flask",
+  project: "folder",
+  gitWorkspaces: "branch",
+  runs: "gauge",
+  files: "archive",
+  providers: "cpu",
+  conversation: "shield",
+  memory: "brain",
+  capabilities: "image",
+  plugins: "toolbox",
+  maintenance: "terminal",
+  data: "database",
+  about: "info",
 };
 
 interface SettingsDialogProps {
@@ -167,7 +167,7 @@ function SettingsPanel({
           </select>
           <DialogCloseButton disabled={saving} onClick={() => void requestClose()} />
         </header>
-        <nav ref={navigation} className="settings-navigation" data-tint={NAV_ICONS[activeTab].tint} aria-label={t("environment.settings")}>
+        <nav ref={navigation} className="settings-navigation" aria-label={t("environment.settings")}>
           <SelectionIndicator value={activeTab} selector='button[aria-current="page"]' className="settings-nav-indicator" />
           {GROUPS.map(group => {
             const labelId = `${titleId}-${group.pages[0]}`;
@@ -177,8 +177,8 @@ function SettingsPanel({
                 {group.pages.map(page => (
                   <button key={page} type="button" className="settings-nav-button" aria-current={page === activeTab ? "page" : undefined}
                     disabled={saving} onClick={() => void selectPage(page)}>
-                    <span className="settings-nav-icon" data-tint={NAV_ICONS[page].tint}>
-                      <RoundedIcon name={NAV_ICONS[page].name} size={15} />
+                    <span className="settings-nav-icon">
+                      <RoundedIcon name={NAV_ICONS[page]} size={15} />
                     </span>
                     <span className="settings-nav-text">{pageLabel(page)}</span>
                     {page === "about" && aboutDot && <span className="tab-update-dot" role="img" aria-label={t("settings.navigation.updateAvailable")} />}
@@ -189,7 +189,9 @@ function SettingsPanel({
           })}
         </nav>
         <section className="settings-content" aria-labelledby={pageId}>
-          <h2 className="settings-page-heading" id={pageId}>{pageLabel(activeTab)}</h2>
+          <h2 className="settings-page-heading" id={pageId}>
+            <span key={activeTab} className={hasNavigated ? "title-change" : undefined}>{pageLabel(activeTab)}</span>
+          </h2>
           <div className={`settings-body settings-page-body${activeTab === "about" ? " settings-page-body--about" : ""}${hasNavigated ? " settings-page-enter" : ""}`} key={activeTab}>
             {pages[activeTab]()}
           </div>

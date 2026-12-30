@@ -262,7 +262,7 @@ export function MlinSettingsModal({
                     type="button"
                     disabled={apiUnavailable}
                     onClick={onResetPrimarySession}
-                    className="px-2 py-1 rounded-[var(--radius-lg)] border border-border bg-surface hover:bg-surface-hover text-[length:var(--text-2xs)] text-text-primary shrink-0 disabled:opacity-50 transition-colors"
+                    className="px-2 py-1 rounded-full border border-border bg-surface hover:bg-surface-hover text-[length:var(--text-2xs)] text-text-primary shrink-0 disabled:opacity-50 transition-colors"
                   >
                     {uiText("ui.Mlin.newPrimary")}
                   </button>
@@ -281,7 +281,7 @@ export function MlinSettingsModal({
                   type="button"
                   disabled={apiUnavailable}
                   onClick={() => setShowAddForm((v) => !v)}
-                  className="px-2.5 py-1 rounded-[var(--radius-lg)] bg-accent text-text-inverse text-[length:var(--text-2xs)] font-medium shrink-0 disabled:opacity-50 transition-colors"
+                  className="px-2.5 py-1 rounded-full btn-accent text-[length:var(--text-2xs)] font-medium shrink-0 disabled:opacity-50 transition-colors"
                 >
                   {showAddForm ? uiText("common.cancel") : uiText("ui.Mlin.addSchedule")}
                 </button>
@@ -368,7 +368,7 @@ export function MlinSettingsModal({
                       type="button"
                       disabled={busy || !schedTitle.trim() || !schedPrompt.trim() || (schedKind === "once" && !schedRunAt) || (!!targetProject && !targetSession)}
                       onClick={() => void handleAddSchedule()}
-                      className="px-3 py-1.5 rounded-[var(--radius-lg)] bg-accent text-text-inverse text-xs font-medium disabled:opacity-50 transition-colors"
+                      className="px-3 py-1.5 rounded-full btn-accent text-xs font-medium disabled:opacity-50 transition-colors"
                     >
                       {uiText("ui.Mlin.saveSchedule")}
                     </button>
@@ -494,7 +494,7 @@ export function MlinSettingsModal({
                   type="button"
                   disabled={busy || apiUnavailable}
                   onClick={() => void handleSavePersona()}
-                  className="px-3.5 py-1.5 rounded-[var(--radius-lg)] bg-accent text-text-inverse text-xs font-medium disabled:opacity-50 transition-colors"
+                  className="px-3.5 py-1.5 rounded-full btn-accent text-xs font-medium disabled:opacity-50 transition-colors"
                 >
                   {uiText("ui.Mlin.saveConfig")}
                 </button>

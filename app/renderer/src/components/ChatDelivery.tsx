@@ -65,7 +65,7 @@ export function ChatDelivery({ root, sessionId,row, onPreview, onContinue }: { r
     {row.receipt && <div className="flex flex-wrap items-center gap-2">
       <p role="status" className="text-sm text-text-secondary">{uiText("chatDelivery." + row.receipt)}</p>
       {row.receipt === "emptyReply" && onContinue && <button type="button" onClick={onContinue}
-        className="rounded-[var(--radius-lg)] bg-surface-alt px-2 py-1 text-xs text-text-primary hover:bg-surface-hover">
+        className="rounded-full bg-surface-alt px-2 py-1 text-xs text-text-primary hover:bg-surface-hover">
         {uiText("chatDelivery.continue")}
       </button>}
     </div>}

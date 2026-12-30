@@ -19,7 +19,7 @@ export function AppearanceSlider({ value, onChange }: {
   return (
     <div className="appearance-slider" role="radiogroup" aria-label={t('app.appearance')}>
       <Glass variant="frosted" blur radius={27} className="appearance-track">
-        <div className="segment-thumb" style={{ transform: `translateX(${index * 100}%)` }}>
+        <div className="segment-thumb" style={{ '--tab-index': index } as React.CSSProperties}>
           <Glass variant="frosted" blur radius={23} className="segment-thumb-fill" />
         </div>
         {OPTIONS.map((option) => (

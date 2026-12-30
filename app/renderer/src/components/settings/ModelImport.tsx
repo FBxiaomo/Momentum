@@ -31,7 +31,8 @@ export function ModelImport({ models, onAdd, onCancel }: {
     <div className="catalog-line">
       <Checkbox checked={count ? count === filtered.length || null : false} disabled={!filtered.length}
         ariaLabel={uiText("ui.catalog.all")} onChange={value => toggle(filtered, value)} />
-      <span>{uiText("ui.catalog.all")} · {filtered.length}</span>
+      <button type="button" disabled={!filtered.length} className="flex-1 py-1 text-left"
+        onClick={() => toggle(filtered, count !== filtered.length)}>{uiText("ui.catalog.all")} · {filtered.length}</button>
     </div>
     <div className="catalog-list">
       {filtered.map(item => {

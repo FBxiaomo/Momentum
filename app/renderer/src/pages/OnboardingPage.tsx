@@ -24,7 +24,7 @@ const STEPS = [
  *  - 环境检测页 60px（同日：「…只显示标题和动画，然后整体上移60px」）
  *  实现用内层的 `padding-bottom: 2 × 偏移`——内层是 `justify-center`，底部多留 2 倍才会把内容中心抬高 1 倍。
  *  **不用 translate**：位移不参与布局，会把内容顶出滚动区（顶部从此再也滚不到）。 */
-const STEP_LIFT_PX: Record<number, number> = { 0: 80, 1: 60 };
+const STEP_LIFT_PX: Record<number, number> = { 0: 42, 1: 60 };
 
 export function OnboardingPage(): JSX.Element {
   const { t } = useTranslation();
@@ -193,22 +193,13 @@ export function OnboardingPage(): JSX.Element {
                   图标跟随主题取亮/暗版（与关于页、Dock 同一套素材） */}
               <img src={isDark ? "appicon-dark.png" : "appicon-light.png"} alt="Momentum" className="w-24 h-24 mb-6" />
 
-              {/* 欢迎主文案（用户 2026-09-15 给的新文案，替换原来的标题 + 两段说明）。
-                  **一排展示、不换行**（用户要求）：无头实测这行在 24px/600、PingFang SC 下宽 **681.0px**，
-                  而引导页内容可用宽约 **960px**（窗口最小宽 1024 − 两侧 px-8 共 64），留有余量 ——
-                  故去掉原先的 `max-w-[480px]` 约束并加 `whitespace-nowrap`。
-                  （字号历程：用户先要"大一些"→ 按规范补 30px 档，实测 873.5px 几乎占满；随后用户
-                  「字体再小一号」→ 回到 `--text-2xl`(24px)，那个 3xl 档因 0 引用已删。
-                  末尾句号按用户要求去掉，实测宽度随之由 698.5px 降到 681.0px。）
-                  字体保持系统默认栈：曾试过圆体，但三平台没有共同的预装圆体（Windows 的「幼圆」属
-                  Office 附带而非系统自带），要三平台一致只能打包字体文件，用户 2026-09-15 决定作罢。
-                  若将来文案变长，会退化成内容区横向滚动（不裁字）。行高保持 tight，万一折行也不显散。
-                  下方原有三张能力卡已按用户要求（2026-09-15）删除。 */}
-              <h1 className="text-[length:var(--text-2xl)] leading-tight font-semibold text-text-primary whitespace-nowrap">
-                {t("onboarding.intro")}
-              </h1>
-              <div className="mt-6 w-64 text-left">
+              {/* 欢迎语优先单行；极大字号时允许换行，避免挤出小屏。 */}
+              <h1 className="onboarding-intro title-change">{t("onboarding.intro")}</h1>
+              <div className="onboarding-actions">
                 <LanguageSelector />
+                <button type="button" className="settings-action btn-accent" onClick={goNext}>
+                  {t("onboarding.start")}
+                </button>
               </div>
             </div>
           ) : currentStep === 1 ? (
@@ -270,48 +261,33 @@ export function OnboardingPage(): JSX.Element {
         </div>
       </div>
 
-      {/* Footer：竖向内边距 11px（原 p-4=16px），整条比原先矮 10px（16×2 → 11×2）。
-          横向仍是 px-4——只压高度，右侧按钮的水平位置不动。 */}
-      <footer className="py-[11px] px-4 flex justify-between bg-surface-alt shrink-0">
-        {currentStep === 0 ? (
-          <button
-            type="button"
-            className="settings-action btn-accent ml-auto px-6"
-            onClick={goNext}
-          >
-            {t("onboarding.start")}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="settings-action px-6"
-            data-tone="quiet"
-            onClick={goPrev}
-          >
+      {currentStep !== 0 && (
+        <footer className="py-[11px] px-4 flex justify-between bg-surface-alt shrink-0">
+          <button type="button" className="settings-action px-6" data-tone="quiet" onClick={goPrev}>
             {t("common.back")}
           </button>
-        )}
-        {currentStep === 1 && (
-          <button
-            type="button"
-            className="settings-action btn-accent px-6"
-            disabled={Boolean(environment.operation)}
-            onClick={goNext}
-          >
-            {t(skipEnvironment ? "environment.setupLater" : "common.next")}
-          </button>
-        )}
-        {currentStep === 2 && (
-          <button
-            type="button"
-            className="settings-action btn-accent px-6"
-            disabled={!savedCfg}
-            onClick={handleComplete}
-          >
-            {t("onboarding.openWorkbench")}
-          </button>
-        )}
-      </footer>
+          {currentStep === 1 && (
+            <button
+              type="button"
+              className="settings-action btn-accent px-6"
+              disabled={Boolean(environment.operation)}
+              onClick={goNext}
+            >
+              {t(skipEnvironment ? "environment.setupLater" : "common.next")}
+            </button>
+          )}
+          {currentStep === 2 && (
+            <button
+              type="button"
+              className="settings-action btn-accent px-6"
+              disabled={!savedCfg}
+              onClick={handleComplete}
+            >
+              {t("onboarding.openWorkbench")}
+            </button>
+          )}
+        </footer>
+      )}
     </div>
   );
 }

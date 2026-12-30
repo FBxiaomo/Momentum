@@ -1,5 +1,6 @@
 import type { SessionListItem } from '../../protocol/types';
 import { Glass } from '../components/Glass';
+import { SheetClose, SheetDialog } from '../components/SheetDialog';
 
 /** 长按会话行弹出的会话操作弹层（重命名 / 置顶 / 归档）。标题固定「会话操作」。 */
 export function SessionMenuModal({ visible, session, renameTitle, onRenameTitleChange, onDismiss,
@@ -17,14 +18,14 @@ export function SessionMenuModal({ visible, session, renameTitle, onRenameTitleC
   if (!visible || !session) return null;
   const saveDisabled = !renameTitle.trim() || renameTitle.trim() === session.title;
   return (
-    <div className="sheet-backdrop" onClick={onDismiss}>
-      <Glass variant="frosted" radius={20} blur className="session-menu">
-        <div className="session-menu-inner" onClick={(event) => event.stopPropagation()}>
-          <div className="session-menu-title">会话操作</div>
+    <SheetDialog title="会话操作" onDismiss={onDismiss}>
+      <Glass variant="frosted" radius={24} blur className="session-menu">
+        <div className="session-menu-inner">
+          <div className="session-menu-title">会话操作<SheetClose onClick={onRequestClose} /></div>
           <div className="session-menu-body">
             <input className="session-menu-input" value={renameTitle} placeholder="会话标题"
               onChange={(event) => onRenameTitleChange(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Enter' && !saveDisabled) onRename(); }} />
+              onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !saveDisabled) onRename(); }} />
             <button type="button" className="menu-button is-secondary" disabled={saveDisabled} onClick={onRename}>保存标题</button>
             <button type="button" className="menu-button is-secondary" onClick={onTogglePin}>
               {session.pinnedAt ? '取消置顶' : '置顶会话'}
@@ -37,6 +38,6 @@ export function SessionMenuModal({ visible, session, renameTitle, onRenameTitleC
           </div>
         </div>
       </Glass>
-    </div>
+    </SheetDialog>
   );
 }

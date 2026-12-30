@@ -10,7 +10,7 @@ const { CapabilitiesTab, ConversationTab, ProvidersTab } = await import("./setti
 const { PluginsTab } = await import("./settings/PluginsTab");
 const { AppearanceTab } = await import("./settings/AppearanceTab");
 const { GlowGroupManager } = await import("./settings/GlowGroupManager");
-const { Step1Form, Step4Form } = await import("./new-project/StepComponents");
+const { ProjectBasics, DeliveryForm } = await import("./new-project/StepComponents");
 const { DEFAULT_DATA } = await import("./new-project/ProjectFormTypes");
 const { useSettingsStore } = await import("../stores/settings-store");
 const original = useSettingsStore.getState();
@@ -58,10 +58,10 @@ describe("English interface coverage", () => {
     const data = { ...DEFAULT_DATA, name: "用户项目" };
     const onChange = vi.fn();
     await uiI18n.changeLanguage("en");
-    const basic = renderToStaticMarkup(createElement(Step1Form, { data, onChange }));
+    const basic = renderToStaticMarkup(createElement(ProjectBasics, { data, onChange }));
     expect(basic).toContain("Project name");
     expect(basic).toContain('value="用户项目"');
-    const delivery = renderToStaticMarkup(createElement(Step4Form, { data, onChange }));
+    const delivery = renderToStaticMarkup(createElement(DeliveryForm, { data, onChange }));
     expect(delivery).toContain("Local");
     expect(delivery).toContain("Cloud");
     expect(delivery).toContain("Development and operations budget");

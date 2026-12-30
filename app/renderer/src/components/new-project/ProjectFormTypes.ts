@@ -87,12 +87,6 @@ export const BUDGET_OPTIONS = [
   { value: "免费", get label() { return uiText("ui.ProjectFormTypes.free"); }, get desc() { return uiText("ui.ProjectFormTypes.useOnlyFreeAndOpenSourceOptions"); } },
 ] as const;
 
-export const ALL_STEPS = [
-  { number: 1, get title() { return uiText("ui.ProjectFormTypes.basicInformation"); }, get desc() { return uiText("ui.ProjectFormTypes.nameDescriptionUseCaseAndUsers"); } },
-  { number: 2, get title() { return uiText("ui.ProjectFormTypes.features"); }, get desc() { return uiText("ui.ProjectFormTypes.coreFeaturesMintCanSuggestThem"); } },
-  { number: 3, get title() { return uiText("ui.ProjectFormTypes.appearanceAndDelivery"); }, get desc() { return uiText("ui.ProjectFormTypes.appearanceAndDeliveryHint"); } },
-];
-
 export const DEFAULT_DATA: ProjectFormData = {
   name: "",
   description: "",

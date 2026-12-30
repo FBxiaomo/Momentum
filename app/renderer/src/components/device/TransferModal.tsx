@@ -202,7 +202,7 @@ export function TransferModal({ open, deviceId, deviceName, onClose, onSent: _on
                 placeholder={uiText("ui.TransferModal.orEnterOrSelectAProjectDirectory")}
                 className="em-input flex-1 px-2.5 py-1.5 text-xs text-text-primary"
               />
-              <button type="button" className="px-3 py-1.5 rounded-[var(--radius-lg)] border border-border text-xs text-text-secondary hover:bg-surface-hover transition-colors shrink-0" onClick={() => void browseProject()}>
+              <button type="button" className="px-3 py-1.5 rounded-full border border-border text-xs text-text-secondary hover:bg-surface-hover transition-colors shrink-0" onClick={() => void browseProject()}>
                 {uiText("ui.AgentTemplateSettings.browse")}</button>
             </div>
           </div>
@@ -295,7 +295,7 @@ export function TransferModal({ open, deviceId, deviceName, onClose, onSent: _on
         </div>
 
         <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-border shrink-0">
-          <button className="px-4 py-1.5 rounded-[var(--radius-lg)] text-text-secondary hover:bg-surface-hover transition-colors text-sm" onClick={onClose} disabled={transferring}>
+          <button className="px-4 py-1.5 rounded-full text-text-secondary hover:bg-surface-hover transition-colors text-sm" onClick={onClose} disabled={transferring}>
             {uiText("common.cancel")}</button>
           <button
             className="px-5 py-1.5 rounded-[var(--radius-lg)] btn-accent text-sm font-medium"

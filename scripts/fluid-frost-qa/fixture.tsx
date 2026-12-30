@@ -31,9 +31,11 @@ saveLauncherPosition({x:.91,y:.76});
 applyPerformanceTier("full");
 void useSettingsStore.getState().loadFromElectron();
 function Fixture() {
+ const [welcomeSession,setWelcomeSession]=useState("fixture");
+ const [isHome,setHome]=useState(false);
  const [isSettings,setSettings]=useState(false),[textMode,setTextMode]=useState(false);
  const [showSidebar,setSidebar]=useState(false),[activeProject,setProject]=useState("momentum"),[activeSession,setSession]=useState("design"),[mlinActive,setMlinActive]=useState(false);
- Object.assign(window,{frostFixture:{setSettings,setTextMode,setSidebar,setMlinActive}});
+ Object.assign(window,{frostFixture:{setSettings,setTextMode,setSidebar,setMlinActive,setWelcomeSession,setHome}});
  const img=useRef<HTMLInputElement>(null),doc=useRef<HTMLInputElement>(null);
  return <main className="relative h-screen overflow-hidden" style={{background:"var(--color-surface-alt)",color:"var(--color-text-primary)"}}>
  {showSidebar&&<aside className="sidebar" style={{position:"absolute",inset:"0 auto 0 0",width:240,padding:12}}>
@@ -45,7 +47,7 @@ function Fixture() {
  </aside>}
  <div className="chat-workspace absolute inset-0 flex flex-col" style={{left:showSidebar?240:0}} data-chat-view="code" data-chat-presentation="code">
   <div className="chat-messages relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-   <WelcomeStage visible={!textMode} sent={textMode} active session="fixture" text="今天有什么想完成的？" inset={54}/>
+   <WelcomeStage visible={!textMode} sent={textMode} active session={welcomeSession} text="今天有什么想完成的？" inset={54} onNewProject={isHome?()=>{}:undefined}/>
    {textMode&&<div className="chat-message-content" style={{padding:36}}><article className="prose"><h2>界面验收：文本与代码保持清晰</h2><p>这里使用隔离测试文本，验证实验视觉不会把正文或代码模糊化，也不影响阅读与选择。</p><pre><code>{["const status = 'ready';","const next = { mode: 'local', branch: 'main' };","console.log(status, next);"].join("\n")}</code></pre></article></div>}
   </div>
   <div className="chat-composer-dock"><ChatInput projectPath="" draftKey="frost-qa" newConversationDraftKey="frost-empty" phase="idle" attaches={[]} setAttaches={()=>{}} onSend={()=>{}} onStop={()=>{}} onPaste={()=>{}} imgInputRef={img} docInputRef={doc} onImgChange={()=>{}} onDocChange={()=>{}} permissionMode="standard" onPermissionModeChange={()=>{}} chatModel="Momentum QA" onModelChange={()=>{}} thinkingLevel="medium" onThinkingLevelChange={()=>{}} /></div>

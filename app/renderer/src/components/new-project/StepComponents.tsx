@@ -1,245 +1,301 @@
+import { lazy, Suspense, useId, useRef, useState } from "react";
 import { isMobileTarget } from "@shared/project-targets";
+import { motionAllowed } from "../../lib/material-motion";
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { Select } from "../Select";
+import { DialogCloseButton } from "../ui/DialogCloseButton";
+import { Modal } from "../ui/Modal";
+import { RoundedIcon } from "../ui/RoundedIcon";
 import {
   TARGET_OPTIONS, SCENE_OPTIONS, COMPLETENESS_OPTIONS, BUDGET_OPTIONS,
-  type ProjectFormData, type FeatureItem, type BudgetChoice, type SceneChoice,
+  type ProjectFormData, type SceneChoice,
 } from "./ProjectFormTypes";
-import type { AIIntegration } from "../../../../shared/prompts";
 import { deploymentChoices } from "./creation-rules";
-import { StylePicker } from "./StylePicker";
+import { STYLE_PRESETS } from "./style-presets";
 
 export type { ProjectFormData };
+type Fields = { data: ProjectFormData; onChange: (patch: Partial<ProjectFormData>) => void };
+const StylePicker = lazy(() => import("./StylePicker").then(module => ({ default: module.StylePicker })));
 
-function StepNavigation({ current, steps, onSelect, disabled, canAdvance }: {
-  current: number; steps: { number: number; title: string; desc: string }[];
-  onSelect: (index: number) => void; disabled: boolean; canAdvance: boolean;
-}): JSX.Element {
-  return <nav className="creation-wizard-nav" aria-label={uiText("creation.progress")}>
-    <span className="creation-wizard-selection" aria-hidden="true" style={{ transform: `translateY(calc(${current} * (var(--creation-step-size) + 8px)))` }} />
-    {steps.map((step, index) => <button type="button" key={step.number}
-      className={`creation-wizard-nav-step${index < current ? " is-complete" : ""}`}
-      aria-current={index === current ? "step" : undefined}
-      disabled={disabled || (index > current && !canAdvance)} onClick={() => onSelect(index)}>
-      <span className="creation-wizard-number" aria-hidden="true">{index < current ? "✓" : index + 1}</span>
-      <span><strong>{step.title}</strong></span>
-    </button>)}
-  </nav>;
+function Chevron({ open }: { open: boolean }) {
+  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+    strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+    className={open ? "motion-spatial-fast rotate-180" : "motion-spatial-fast"}>
+    <path d="m4 6 4 4 4-4" />
+  </svg>;
 }
 
-// ---- Step 1: 基本信息 ----
+export function platformLabels(targets: string[]) {
+  return targets.map(value => TARGET_OPTIONS.find(option => option.value === value)?.label ?? value);
+}
 
-function Step1Form({ data, onChange, previewDirName, dirConflict }: { data: ProjectFormData; onChange: (p: Partial<ProjectFormData>) => void; previewDirName?: string | null; dirConflict?: boolean }): JSX.Element {
-  useUiLocale();
-  const directoryPath = previewDirName
-    ? `${data.dir.replace(/[\\/]+$/, "")}${data.dir.includes("\\") ? "\\" : "/"}${previewDirName}`
-    : data.dir;
-  const targetGroups = [
+/** Reveal optional controls without moving focus or scrolling the chat behind the dialog. */
+function revealSection(button: HTMLButtonElement, selector: string) {
+  const section = button.closest<HTMLElement>(selector);
+  requestAnimationFrame(() => {
+    if (!section?.isConnected || section.closest("[inert],[hidden]")) return;
+    section.scrollIntoView?.({ block: "nearest", behavior: motionAllowed(section) ? "smooth" : "instant" });
+  });
+}
+
+function Platforms({ data, onChange }: Fields) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const selected = platformLabels(data.targets);
+  const groups = [
     { label: uiText("creation.platform.webTools"), values: ["web", "wechat-miniprogram", "cli"] },
     { label: uiText("creation.platform.desktop"), values: ["windows-desktop", "macos-desktop", "linux-desktop"] },
     { label: uiText("creation.platform.mobile"), values: ["ios-mobile", "android-mobile", "harmony-mobile"] },
   ];
-  const toggleTarget = (value: string) => {
-    const selected = data.targets.includes(value);
-    if (selected && data.targets.length === 1) return;
-    onChange({ targets: selected ? data.targets.filter(target => target !== value) : [...data.targets, value] });
-  };
 
-  return (
-    <div className="space-y-4">
+  return <>
+    <div className="creation-choice-field">
+      <label htmlFor={id}>{uiText("creation.wizard.platforms")}</label>
+      <button type="button" id={id} aria-expanded={open} aria-controls={id + "-options"}
+        className="creation-platform-trigger" title={selected.join(" · ")} onClick={event => {
+          if (!open) revealSection(event.currentTarget, ".creation-choices");
+          setOpen(!open);
+        }}>
+        <span className="truncate">{selected[0]}</span>
+        {selected.length > 1 && <span className="creation-count">+{selected.length - 1}</span>}
+        <Chevron open={open} />
+      </button>
+    </div>
+    <div className="creation-choice-field">
+      <label htmlFor={id + "-purpose"}>{uiText("ui.StepComponents.howWillYouUseThisProject")}</label>
+      <Select id={id + "-purpose"} value={data.scene} block options={SCENE_OPTIONS}
+        onChange={value => onChange({ scene: value as SceneChoice })} />
+    </div>
+    <div id={id + "-options"} className="creation-target-field creation-optional-section" hidden={!open}>
       <div>
-        <label className="block text-sm font-medium text-text-primary mb-2">{uiText("ui.StepComponents.projectName")}<span className="text-danger">*</span></label>
-        <input className="em-input px-3 py-2" aria-label={uiText("ui.StepComponents.projectName")} value={data.name} onChange={(e) => onChange({ name: e.target.value })} placeholder={uiText("creation.namePlaceholder")} />
-      </div>
-      <div>
-        <label className="block text-sm font-medium text-text-primary mb-2">{uiText("ui.StepComponents.projectDirectory")}<span className="text-danger">*</span></label>
-        <button
-          className="em-select-trigger em-hover-control w-full px-3 py-2 rounded-[var(--radius-lg)] bg-surface text-left text-sm motion-effects-fast"
-          aria-label={uiText("ui.StepComponents.projectDirectory")}
-          aria-describedby="project-location-value"
-          title={directoryPath}
-          onClick={async () => { const selected = await window.electronAPI.dialog.openDirectory(); if (selected) onChange({ dir: selected }); }}
-        >
-          <span id="project-location-value" className="text-text-secondary break-all">{directoryPath || uiText("ui.StepComponents.chooseADirectory")}</span>
-        </button>
-        {dirConflict && <p role="alert" className="mt-1 text-xs text-danger">{uiText("ui.StepComponents.thisDirectoryExistsAndIsNonemptyOr")}</p>}
-      </div>
-      <div>
-        <label className="block text-sm font-medium text-text-primary mb-2">{uiText("ui.StepComponents.projectDescription")}</label>
-        <textarea className="em-input px-3 py-2 min-h-[60px] resize-y" value={data.description} onChange={(e) => onChange({ description: e.target.value })} placeholder={uiText("ui.StepComponents.eGAPersonalAppForTracking")} />
-      </div>
-
-      <div>
-        <label className="block text-sm font-medium text-text-primary mb-2">{uiText("ui.StepComponents.howWillYouUseThisProject")}</label>
-        <Select value={data.scene} onChange={(v) => onChange({ scene: v as SceneChoice })} options={SCENE_OPTIONS} block placeholder={uiText("ui.ProjectFormTypes.notSureLetAiDecide")} />
-      </div>
-
-      <div className="creation-target-field">
-        <label className="block text-sm font-medium text-text-primary mb-2">{uiText("ui.StepComponents.projectType")}</label>
-        {targetGroups.map(group => <div key={group.label} className="creation-target-group" role="group" aria-label={group.label}>
-          <span className="creation-target-group-label">{group.label}</span>
-          <div className="creation-target-options">{group.values.map(value => {
-            const option = TARGET_OPTIONS.find(item => item.value === value)!;
-            return <button type="button" key={value} aria-pressed={data.targets.includes(value)} title={option.desc}
-              onClick={() => toggleTarget(value)}>{option.label}</button>;
-          })}</div>
-        </div>)}
+        <div className="creation-target-body">
+          <p>{uiText("creation.wizard.multiHint")}</p>
+          {groups.map(group => <div key={group.label} className="creation-target-group" role="group" aria-label={group.label}>
+            <span className="creation-target-group-label">{group.label}</span>
+            <div className="creation-target-options">{group.values.map(value => {
+              const option = TARGET_OPTIONS.find(item => item.value === value)!;
+              const checked = data.targets.includes(value);
+              const last = checked && data.targets.length === 1;
+              return <button key={value} type="button" aria-pressed={checked} aria-disabled={last} title={option.desc}
+                onClick={() => {
+                  if (!last) onChange({ targets: checked ? data.targets.filter(item => item !== value) : [...data.targets, value] });
+                }}>
+                {checked && <RoundedIcon name="check" size={14} />}{option.label}
+              </button>;
+            })}</div>
+          </div>)}
+        </div>
       </div>
     </div>
-  );
+  </>;
 }
 
-// ---- Step 2: 功能清单 ----
-
-function Step2Form({
-  data, onChange, onRecommendFeatures, loadingRec, recommendationFailed,
-}: {
-  data: ProjectFormData;
-  onChange: (p: Partial<ProjectFormData>) => void;
-  onRecommendFeatures: () => void;
-  loadingRec: string | null;
-  recommendationFailed?: boolean;
-}): JSX.Element {
+export function ProjectBasics({ data, onChange, previewDirName, dirConflict }: Fields & {
+  previewDirName?: string; dirConflict?: boolean;
+}) {
   useUiLocale();
-  const addFeature = () => {
+  const id = useId();
+  const directoryPath = previewDirName
+    ? data.dir.replace(/[\\/]+$/, "") + (data.dir.includes("\\") ? "\\" : "/") + previewDirName
+    : data.dir;
+  return <div className="creation-basics">
+    <div className="creation-name">
+      <label htmlFor={id + "-name"}>{uiText("ui.StepComponents.projectName")}</label>
+      <input autoFocus required id={id + "-name"} className="em-input"
+        value={data.name} onChange={event => onChange({ name: event.target.value })}
+        aria-invalid={dirConflict || undefined} aria-describedby={dirConflict ? id + "-error" : undefined}
+        placeholder={uiText("creation.namePlaceholder")} />
+      <button type="button" className="creation-location" aria-label={uiText("ui.StepComponents.projectDirectory")}
+        aria-describedby={id + "-location"} title={directoryPath}
+        onClick={async () => { const dir = await window.electronAPI.dialog.openDirectory(); if (dir) onChange({ dir }); }}>
+        <RoundedIcon name="folder" size={15} />
+        <span id={id + "-location"}>{directoryPath || uiText("ui.StepComponents.chooseADirectory")}</span>
+        <strong>{uiText("creation.wizard.change")}</strong>
+      </button>
+      {dirConflict && <p id={id + "-error"} role="alert" className="text-xs text-danger">
+        {uiText("ui.StepComponents.thisDirectoryExistsAndIsNonemptyOr")}
+      </p>}
+    </div>
+    <div>
+      <label htmlFor={id + "-idea"}>{uiText("ui.StepComponents.projectDescription")}
+        <span className="creation-optional">{uiText("creation.wizard.optional")}</span>
+      </label>
+      <textarea id={id + "-idea"} rows={3} className="em-input" value={data.description}
+        onChange={event => onChange({ description: event.target.value })}
+        placeholder={uiText("ui.StepComponents.eGAPersonalAppForTracking")} />
+    </div>
+    <div className="creation-choices"><Platforms data={data} onChange={onChange} /></div>
+  </div>;
+}
+
+export function FeatureList({ data, onChange, open, onOpenChange, onRecommendFeatures, loading, failed }: Fields & {
+  open: boolean; onOpenChange: (open: boolean) => void; onRecommendFeatures: () => void;
+  loading: boolean; failed: boolean;
+}) {
+  const id = useId();
+  const list = useRef<HTMLDivElement>(null);
+  const count = data.features.filter(feature => feature.name.trim()).length;
+  const focusItem = (index: number) => {
+    requestAnimationFrame(() => {
+      const root = list.current;
+      if (!root || root.closest("[inert],[hidden]")) return;
+      (root.querySelectorAll("input")[index] ?? root.querySelector<HTMLButtonElement>(".settings-action"))?.focus();
+    });
+  };
+  const add = () => {
     onChange({ features: [...data.features, { name: "" }] });
+    focusItem(data.features.length);
   };
-
-  const updateFeature = (idx: number, f: Partial<FeatureItem>) => {
-    const next = [...data.features];
-    next[idx] = { ...next[idx]!, ...f };
-    onChange({ features: next });
-  };
-
-  const removeFeature = (idx: number) => {
-    onChange({ features: data.features.filter((_, i) => i !== idx) });
-  };
-
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between mb-2">
-        <label className="block text-sm font-medium text-text-primary">{uiText("ui.ProjectFormTypes.features")}</label>
-        <div className="flex gap-2">
-          <button className="px-3 py-1.5 rounded-[var(--radius-lg)] btn-accent text-sm font-medium" onClick={onRecommendFeatures} disabled={loadingRec === "features"}>
-            {loadingRec === "features" ? uiText("ui.StepComponents.mintIsThinking") : uiText("ui.StepComponents.mintSuggests")}
-          </button>
-          <button className="px-3 py-1.5 rounded-[var(--radius-lg)] bg-accent-soft text-accent text-xs hover:bg-accent-bg transition-colors" onClick={addFeature}>{uiText("ui.StepComponents.addFeature")}</button>
+  return <div className="creation-features">
+    <div className="creation-feature-actions">
+      <button type="button" className="creation-features-toggle" aria-expanded={open} aria-controls={id}
+        onClick={event => {
+          if (!open) revealSection(event.currentTarget, ".creation-features");
+          onOpenChange(!open);
+        }}>
+        {uiText("ui.ProjectFormTypes.features")}
+        {count ? <span className="creation-count">{count}</span>
+          : <span className="creation-optional">{uiText("creation.wizard.optional")}</span>}
+        <Chevron open={open} />
+      </button>
+      <button type="button" className="settings-action settings-action--compact" disabled={loading || !data.name.trim()}
+        onClick={event => {
+          if (!open) revealSection(event.currentTarget, ".creation-features");
+          onOpenChange(true);
+          onRecommendFeatures();
+        }}>
+        <RoundedIcon name="wand" size={14} />
+        {uiText(loading ? "ui.StepComponents.mintIsThinking" : "ui.StepComponents.mintSuggests")}
+      </button>
+    </div>
+    <div className="creation-optional-section" id={id} hidden={!open}>
+      <div>
+        <div className="creation-feature-rows" ref={list}>
+          {failed && <p role="alert" className="text-xs text-danger">{uiText("creation.featuresRetry")}</p>}
+          {data.features.map((feature, index) => {
+            const label = uiText("ui.StepComponents.feature", { v0: index + 1 });
+            return <div key={index} className="creation-feature-row">
+              <input className="em-input" aria-label={label} value={feature.name} placeholder={label}
+                onKeyDown={event => {
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                  event.preventDefault();
+                  if (index + 1 < data.features.length) focusItem(index + 1);
+                  else if (feature.name.trim()) add();
+                }}
+                onChange={event => onChange({ features: data.features.map((row, i) =>
+                  i === index ? { name: event.target.value } : row) })} />
+              <button type="button" className="dialog-close-button" aria-label={uiText("common.remove") + " " + label}
+                onClick={() => {
+                  onChange({ features: data.features.filter((_, i) => index !== i) });
+                  focusItem(Math.min(index, data.features.length - 2));
+                }}>×</button>
+            </div>;
+          })}
+          <button type="button" className="settings-action" onClick={add}>{uiText("ui.StepComponents.addFeature")}</button>
         </div>
       </div>
-
-      {loadingRec === "features" && (
-        <p className="text-xs text-text-secondary py-3 text-center animate-pulse">{uiText("ui.StepComponents.mintIsSuggestingFeatures")}</p>
-      )}
-      {recommendationFailed && <p role="alert" className="text-xs text-danger py-2">{uiText("creation.featuresRetry")}</p>}
-      {data.features.map((f, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <input
-            className="flex-1 em-input px-3 py-2"
-            value={f.name}
-            onChange={(e) => updateFeature(i, { name: e.target.value })}
-            placeholder={uiText("ui.StepComponents.feature", { v0: i + 1 })}
-          />
-          <button className="w-6 h-6 flex items-center justify-center rounded-[var(--radius-lg)] text-text-secondary hover:text-danger transition-colors text-xs shrink-0" onClick={() => removeFeature(i)}>✕</button>
-        </div>
-      ))}
     </div>
-  );
+  </div>;
 }
 
-// ---- Step 3: UI 风格 ----
-
-function Step3Form({ data, onChange, active = true }: { data: ProjectFormData; onChange: (p: Partial<ProjectFormData>) => void; active?: boolean }): JSX.Element {
-  return <StylePicker active={active} layout={data.uiLayout} targets={data.targets} projectName={data.name} projectDescription={data.description} appearance={{ palette: "default", effect: data.uiEffect }} onAppearanceChange={(value) => onChange({ uiPalette: "default", uiEffect: value.effect, uiBrand: "" })} value={data.uiStyle} onChange={(uiStyle) => onChange({ uiStyle, ...(uiStyle === "liquid-glass" && data.uiStyle !== uiStyle ? { uiEffect: "subtle" } : {}) })} defaultDevice={!data.targets.includes("web") && data.targets.some((target) => isMobileTarget(target) || target === "wechat-miniprogram") ? "mobile" : "web"} />;
+function StyleDialog({ data, onChange, onClose }: Fields & { onClose: () => void }) {
+  const id = useId();
+  const [style, setStyle] = useState(data.uiStyle);
+  const [effect, setEffect] = useState(data.uiEffect);
+  const mobile = !data.targets.includes("web") && data.targets.some(target =>
+    isMobileTarget(target) || target === "wechat-miniprogram");
+  return <Modal onClose={onClose} overlayClassName="creation-preview-overlay" overlayClose={false}>
+    <section className="creation-style-dialog modal-card" role="dialog" aria-modal="true" aria-labelledby={id}>
+      <header className="creation-wizard-header">
+        <h2 id={id}>{uiText("ui.ProjectFormTypes.uiStyle")}</h2>
+        <DialogCloseButton onClick={onClose} />
+      </header>
+      <div className="creation-style-content">
+        <Suspense fallback={<p role="status">{uiText("ui.EditorPanel.loading")}</p>}>
+          <StylePicker layout={data.uiLayout} targets={data.targets} projectName={data.name}
+            projectDescription={data.description} defaultDevice={mobile ? "mobile" : "web"}
+            appearance={{ palette: "default", effect }} onAppearanceChange={next => setEffect(next.effect)}
+            value={style} onChange={next => {
+              if (next === "liquid-glass" && style !== next) setEffect("subtle");
+              setStyle(next);
+            }} />
+        </Suspense>
+      </div>
+      <footer className="creation-wizard-footer">
+        <button type="button" className="settings-action" onClick={onClose}>{uiText("common.cancel")}</button>
+        <button type="button" className="btn-accent" onClick={() => {
+          onChange({ uiStyle: style, uiEffect: effect, uiPalette: "default", uiBrand: "" });
+          onClose();
+        }}>{uiText("creation.style.use")}</button>
+      </footer>
+    </section>
+  </Modal>;
 }
 
-// ---- Step 4: 交付方式 ----
+function StyleChoice({ data, onChange }: Fields) {
+  const [open, setOpen] = useState(false);
+  const preset = STYLE_PRESETS.find(item => item.id === data.uiStyle);
+  return <div className="creation-review-row creation-style-choice">
+    <div>
+      <strong>{uiText("ui.ProjectFormTypes.uiStyle")}</strong>
+      <p>{preset?.label ?? (data.uiStyle === "custom" ? uiText("ui.ProjectFormTypes.custom") : data.uiStyle)}</p>
+    </div>
+    <button type="button" className="settings-action" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <RoundedIcon name="palette" size={16} />{uiText("creation.wizard.browseStyle")}
+    </button>
+    {open && <StyleDialog data={data} onChange={onChange} onClose={() => setOpen(false)} />}
+  </div>;
+}
 
-function Step4Form({ data, onChange }: { data: ProjectFormData; onChange: (p: Partial<ProjectFormData>) => void }): JSX.Element {
+interface Choice<T extends string> { value: T; label: string; desc: string }
+function DeliveryChoice<T extends string>({ title, options, value, onChange }: {
+  title: string; options: readonly Choice<T>[]; value: T; onChange: (choice: T) => void;
+}) {
+  const id = useId();
+  const selected = options.find(item => item.value === value);
+  return <div className="creation-review-row">
+    <div>
+      <label htmlFor={id}>{title}</label>
+      <p id={id + "-hint"}>{selected?.desc}</p>
+    </div>
+    <select id={id} className="em-input" value={value} aria-describedby={id + "-hint"}
+      onChange={event => onChange(event.target.value as T)}>
+      {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+  </div>;
+}
+
+export function DeliveryForm({ data, onChange }: Fields) {
   useUiLocale();
-  return (
-    <div className="space-y-5">
+  const mini = data.targets.includes("wechat-miniprogram");
+  const deployments = deploymentChoices(data.targets).map(value => {
+    const keys = { auto: "auto", "client-only": "clientOnly", "cloud-dev": "cloudDev", 本地: "local", 云端: "cloud", 混合: "hybrid" };
+    const key = keys[value];
+    const hint = mini && key === "clientOnly" ? "creation.deploy.clientOnlyMiniHint"
+      : mini && key === "cloud" ? "creation.deploy.customBackendHint" : "creation.deploy." + key + "Hint";
+    return { value, label: uiText("creation.deploy." + key), desc: uiText(hint) };
+  });
+  const ai: Choice<ProjectFormData["aiIntegration"]>[] = [
+    { value: "none", label: uiText("ui.StepComponents.notNeeded"), desc: uiText("creation.wizard.noAiHint") },
+    { value: "assistant", label: uiText("ui.NewProjectDialog.aiAssistance"), desc: uiText("ui.StepComponents.enhanceFeaturesWithAnLlmApi") },
+    { value: "agent", label: "Agent", desc: uiText("ui.StepComponents.autonomousDecisionsAndToolUse") },
+  ];
+  if (data.aiIntegration === "multi-agent") {
+    ai.push({ value: "multi-agent", label: uiText("ui.NewProjectDialog.multiAgentCollaboration"), desc: uiText("ui.StepComponents.aiAssistanceAndAgentsRequireAnLlm") });
+  }
 
-      {/* 完成度 */}
-      <div>
-        <label className="block text-sm font-medium text-text-primary mb-2">{uiText("ui.StepComponents.whatShouldTheFirstVersionInclude")}</label>
-        <div className="flex gap-2">
-          {COMPLETENESS_OPTIONS.map((opt) => {
-            const active = data.completeness === opt.value;
-            return (
-              <button
-                key={opt.value}
-                aria-pressed={active}
-                className={`flex-1 p-3 rounded-[var(--radius-lg)] motion-surface text-left ${active
-                  ? "bg-[var(--preset-active)] text-text-primary"
-                  : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"}`}
-                onClick={() => onChange({ completeness: opt.value })}
-              >
-                <div className="text-sm font-medium">{opt.label}</div>
-                <div className="text-xs text-text-muted mt-0.5">{opt.desc}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* AI 集成 */}
-      <div>
-        <label className="block text-sm font-medium text-text-primary mb-2">{uiText("ui.StepComponents.aiIntegration")}</label>
-        <p className="text-[length:var(--text-11)] text-text-secondary mb-2">{uiText("ui.StepComponents.aiAssistanceAndAgentsRequireAnLlm")}</p>
-        <div className="flex gap-2">
-          {[
-            { value: "none", label: uiText("ui.StepComponents.notNeeded"), desc: uiText("ui.StepComponents.noAi") },
-            { value: "assistant", label: uiText("ui.NewProjectDialog.aiAssistance"), desc: uiText("ui.StepComponents.enhanceFeaturesWithAnLlmApi") },
-            { value: "agent", label: "Agent", desc: uiText("ui.StepComponents.autonomousDecisionsAndToolUse") },
-          ].map((opt) => {
-            const active = data.aiIntegration === opt.value;
-            return (
-              <button key={opt.value} aria-pressed={active} className={`flex-1 p-2 rounded-[var(--radius-lg)] motion-surface text-left ${active ? "bg-[var(--preset-active)] text-text-primary" : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"}`} onClick={() => onChange({ aiIntegration: opt.value as AIIntegration })}>
-                <div className="text-sm font-medium">{opt.label}</div>
-                <div className="text-[length:var(--text-2xs)] text-text-muted mt-0.5">{opt.desc}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Deployment options keep the original row layout and follow the selected platform. */}
-      <div>
-        <label className="block text-sm font-medium text-text-primary mb-2">{uiText("ui.StepComponents.deployment")}</label>
-        <div className="flex gap-2">
-          {deploymentChoices(data.targets).map(value => {
-            const keys = { auto: "auto", "client-only": "clientOnly", "cloud-dev": "cloudDev", 本地: "local", 云端: "cloud", 混合: "hybrid" };
-            const key = keys[value];
-            const mini = data.targets.includes("wechat-miniprogram");
-            const hint = mini && key === "clientOnly" ? "creation.deploy.clientOnlyMiniHint" : mini && key === "cloud" ? "creation.deploy.customBackendHint" : `creation.deploy.${key}Hint`;
-            return <button key={value} aria-pressed={data.deployPlatform === value}
-              className={`flex-1 min-w-0 p-2 rounded-[var(--radius-lg)] motion-surface text-left ${data.deployPlatform === value ? "bg-[var(--preset-active)] text-text-primary" : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"}`}
-              onClick={() => onChange({ deployPlatform: value })}>
-              <div className="text-sm font-medium">{uiText(`creation.deploy.${key}`)}</div>
-              <div className="text-[length:var(--text-2xs)] text-text-muted mt-0.5">{uiText(hint)}</div>
-            </button>;
-          })}
-        </div>
-        {data.deployPlatform === "client-only" && data.aiIntegration !== "none" && <p role="status" className="mt-2 text-xs text-accent">{uiText("creation.aiWithoutBackendHint")}</p>}
-      </div>
-
-      {/* 预算 */}
-      <div>
-        <label className="block text-sm font-medium text-text-primary mb-2">{uiText("ui.StepComponents.developmentAndOperationsBudget")}</label>
-        <div className="flex gap-2">
-          {BUDGET_OPTIONS.map((opt) => {
-            const active = data.techBudget === opt.value;
-            return (
-              <button key={opt.value} aria-pressed={active} className={`flex-1 p-3 rounded-[var(--radius-lg)] motion-surface text-left ${active ? "bg-[var(--preset-active)] text-text-primary" : "bg-[var(--preset-idle)] hover:shadow-[inset_0_0_0_999px_var(--preset-hover)] text-text-secondary"}`} onClick={() => onChange({ techBudget: opt.value as BudgetChoice })}>
-                <div className="text-sm font-medium">{opt.label}</div>
-                <div className="text-xs text-text-muted mt-0.5">{opt.desc}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
+  return <div className="creation-review">
+    {data.targets.some(target => target !== "cli") && <StyleChoice data={data} onChange={onChange} />}
+    <DeliveryChoice title={uiText("ui.StepComponents.whatShouldTheFirstVersionInclude")} options={COMPLETENESS_OPTIONS}
+      value={data.completeness} onChange={completeness => onChange({ completeness })} />
+    <DeliveryChoice title={uiText("ui.StepComponents.aiIntegration")} options={ai}
+      value={data.aiIntegration} onChange={aiIntegration => onChange({ aiIntegration })} />
+    {data.aiIntegration !== "none" && <p className="creation-review-note">{uiText("ui.StepComponents.aiAssistanceAndAgentsRequireAnLlm")}</p>}
+    <DeliveryChoice title={uiText("ui.StepComponents.deployment")} options={deployments}
+      value={data.deployPlatform} onChange={deployPlatform => onChange({ deployPlatform })} />
+    {data.deployPlatform === "client-only" && data.aiIntegration !== "none" &&
+      <p role="status" className="creation-review-note">{uiText("creation.aiWithoutBackendHint")}</p>}
+    <DeliveryChoice title={uiText("ui.StepComponents.developmentAndOperationsBudget")} options={BUDGET_OPTIONS}
+      value={data.techBudget} onChange={techBudget => onChange({ techBudget })} />
+  </div>;
 }
-
-export { StepNavigation, Step1Form, Step2Form, Step3Form, Step4Form };

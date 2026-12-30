@@ -322,14 +322,12 @@ function SkillsTab({ projectPath }: { projectPath?: string }): JSX.Element {
     <div className="skills-pane px-6 pt-4">
       {loadError && <p className="text-danger text-xs">{appText(loadError)}</p>}
 
-      <div className="inline-flex self-start rounded-[var(--radius-lg)] overflow-hidden" role="group" aria-label="Skills">
+      <div className="settings-segments settings-segments--compact" role="group" aria-label="Skills">
+        <SelectionIndicator value={tab} className="settings-segment-indicator" />
         {(["builtin", "global", "managed"] as const).map(t => (
           <button
             key={t}
             type="button"
-            className={`px-4 py-1.5 text-xs font-medium transition-colors ${
-              tab === t ? "bg-[color-mix(in_oklab,var(--color-accent)_15%,transparent)] text-accent" : "text-text-secondary hover:bg-surface-hover"
-            }`}
             aria-pressed={tab === t}
             onClick={() => setTab(t)}
           >
@@ -641,15 +639,14 @@ function McpServerForm({
             onChange={(e) => setName(e.target.value)}
           />
         </label>
-        <div className="flex rounded-[var(--radius-lg)] overflow-hidden shrink-0">
+        <div className="settings-segments settings-segments--compact shrink-0 self-end">
+          <SelectionIndicator value={type} className="settings-segment-indicator" />
           {(["stdio", "http"] as const).map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => setType(t)}
-              className={`px-2 py-1 text-[length:var(--text-11)] transition-colors ${
-                type === t ? "bg-accent text-text-inverse" : "text-text-secondary hover:bg-surface-hover"
-              }`}
+              aria-pressed={type === t}
             >
               {t === "stdio" ? uiText("ui.PluginsTab.localProcess") : t.toUpperCase()}
             </button>

@@ -41,14 +41,13 @@ export function captureContainerOrigin(element: HTMLElement, label?: string, foc
 }
 
 function frame(surface: Surface, viewport: DOMRect): Keyframe {
-  const { rect, radius, fill } = surface;
+  const { rect, radius } = surface;
   return {
     left: `${rect.left - viewport.left}px`,
     top: `${rect.top - viewport.top}px`,
     width: `${rect.width}px`,
     height: `${rect.height}px`,
     borderRadius: radius,
-    backgroundColor: fill,
   };
 }
 
@@ -118,6 +117,7 @@ export function useContainerTransform(
       const geometry = { ...motion.spatialDefault, fill: "both" as const };
       animations.current = [
         plate.animate([frame(origin.surface, viewport), frame(bounds, viewport)], geometry),
+        plate.animate([{ backgroundColor: origin.surface.fill }, { backgroundColor: bounds.fill }], { ...motion.effectsDefault, fill: "both" }),
         plate.animate([{ opacity: 1 }, { opacity: 0 }], { ...motion.exit, fill: "both" }),
         panel.animate([{ clipPath: clipTo(origin.surface, bounds.rect) }, { clipPath: clipTo(bounds, bounds.rect) }], geometry),
         panel.animate([{ opacity: 0 }, { opacity: 1 }], { ...motion.effectsDefault, fill: "both" }),
@@ -156,8 +156,10 @@ export function useContainerTransform(
       const plate = createPlate(root, origin);
       plateRef.current = plate;
       const viewport = root.getBoundingClientRect();
+      const from = surfaceOf(panel), to = surfaceOf(origin.element);
       animations.current.push(
-        plate.animate([frame(surfaceOf(panel), viewport), frame(surfaceOf(origin.element), viewport)], { ...motion.exit, fill: "both" }),
+        plate.animate([frame(from, viewport), frame(to, viewport)], { ...motion.exit, fill: "both" }),
+        plate.animate([{ backgroundColor: from.fill }, { backgroundColor: to.fill }], { ...motion.exit, fill: "both" }),
         plate.animate([{ opacity: 0 }, { opacity: 1 }], { ...motion.enter, duration: motion.exit.duration, fill: "both" }),
         panel.animate([{ opacity: 1 }, { opacity: 0 }], { ...motion.exit, fill: "both" }),
       );

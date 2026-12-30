@@ -385,6 +385,8 @@ export function ProjectPage(): JSX.Element {
 
   const toolsAvailable = !!projectId && projectId === loadedProject && projectExists && !!projectPath;
   const showTools = toolsAvailable && !mlinTabActive && !squadActive;
+  const showCreation = !mlinTabActive && !squadActive && !projectId
+    && !tabs.some(tab => tab.sessionId || tab.type === "file");
 
   const handleHtml = useCallback((html: string) => dock.current?.preview(html), []);
   const handleFileClick = useCallback((path: string, name: string) => {
@@ -434,6 +436,8 @@ export function ProjectPage(): JSX.Element {
     [projectId, projectPath, activeSessionId]
   );
 
+  // 再次点击当前空白会话的“新聊天”只更新欢迎图，保留编辑中的草稿和附件。
+  const [welcomeRefresh, setWelcomeRefresh] = useState({ tabId: "", revision: 0 });
   const handleNewSession = useCallback(() => {
     clickSeqRef.current++;
     setDockOpen(false);
@@ -441,7 +445,11 @@ export function ProjectPage(): JSX.Element {
     // 已有本项目的空会话 tab(无 sessionId)→ 激活它,不重复新建
     const emptyTab = ts.tabs.find((t) => t.type === "chat" && !t.sessionId && !t.isMlin && (!t.projectId || t.projectId === projectId));
     if (emptyTab) {
-      ts.setActiveTab(emptyTab.id);
+      if (emptyTab.id === ts.activeTabId) {
+        setWelcomeRefresh(previous => ({ tabId: emptyTab.id, revision: previous.revision + 1 }));
+      } else {
+        ts.setActiveTab(emptyTab.id);
+      }
       return;
     }
     const tabId = `new-${Date.now()}`;
@@ -604,20 +612,6 @@ export function ProjectPage(): JSX.Element {
     });
   }, [renameNewName, projectName, projectPath]);
 
-  /* 引导 CTA 的跟手柔光：指针位置直接写进 CSS 变量（原生 DOM 写，不走 state——
-     pointermove 频率高，走 state 会让整个 ProjectPage 重渲染）。视觉全在样式里：
-     .creation-welcome-action::before 用 --mx/--my 定位光斑，--glow-o 控制亮灭。 */
-  const trackCtaGlow = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const el = e.currentTarget;
-    const rect = el.getBoundingClientRect();
-    el.style.setProperty("--mx", `${Math.round(e.clientX - rect.left)}px`);
-    el.style.setProperty("--my", `${Math.round(e.clientY - rect.top)}px`);
-    el.style.setProperty("--glow-o", "1");
-  };
-  const fadeCtaGlow = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.currentTarget.style.setProperty("--glow-o", "0");
-  };
-
   /** 在当前页面主对话区直接打开/激活 Mlin 助理会话标签页（保持现有项目页面与标签页不动）。 */
   const handleOpenMlin = useCallback(async () => {
     const mlinApi = window.electronAPI?.mlin;
@@ -749,6 +743,8 @@ export function ProjectPage(): JSX.Element {
                 {tab.isMlin && isActive && <><MlinApprovalNotice /><SquadNotice /></>}
                 <div className="relative flex-1 min-h-0"><WorkspaceChatPanel
                   historyAction={isActive ? projectActions : undefined}
+                  welcomeRevision={tab.id === welcomeRefresh.tabId ? welcomeRefresh.revision : 0}
+                  onNewProject={showCreation && isActive ? () => setShowNewProject(true) : undefined}
                   active={isActive} isMlinChat={!!tab.isMlin} mlinPopout={!!tab.isMlin} mlinName={mlinStatus?.config.name}
                   projectPath={tab.projectPath ?? projectPath}
                   projectId={tab.isMlin ? undefined : (tab.projectId ?? projectId)}
@@ -865,28 +861,6 @@ export function ProjectPage(): JSX.Element {
         {/* 标签身份保持稳定，由聊天面板和文件编辑器分别管理空闲回收。 */}
         <div className="workspace-surface md-shared-axis-viewport flex-1 min-h-0" ref={tabViewport}>
           {renderTabContent()}
-          {/* 空项目引导：三行文案分三级（见 index.css .creation-welcome），按钮独立成第四行。
-              不放进 ChatPanel 的居中空态组：那组的居中位移是围绕「角色选择 + 输入卡片」调的，
-              多一段内容会连带把输入卡片顶上去，位置就不对了 */}
-          {!mlinTabActive && !squadActive && !projectId && !tabs.some((tab) => tab.sessionId || tab.type === "file") && (
-            <div className="creation-welcome">
-              <div className="creation-welcome-copy">
-                <span className="creation-eyebrow">{uiText("creation.welcome.eyebrow")}</span>
-                <h2>{uiText("creation.welcome.title")}</h2>
-                <p>{uiText("creation.welcome.description")}</p>
-              </div>
-              <button
-                type="button"
-                className="creation-welcome-action btn-accent"
-                onClick={() => setShowNewProject(true)}
-                onPointerEnter={trackCtaGlow}
-                onPointerMove={trackCtaGlow}
-                onPointerLeave={fadeCtaGlow}
-              >
-                {uiText("creation.welcome.action")}
-              </button>
-            </div>
-          )}
         </div>
         </div>
         <ProjectDock ref={dock} project={toolsAvailable ? projectPath : ""} visible={showTools && dockOpen}
@@ -998,12 +972,12 @@ export function ProjectPage(): JSX.Element {
                 </div>
                 <div className="flex items-center justify-end gap-2 px-5 pb-4">
                   <button
-                    className="px-4 py-2 text-sm text-text-secondary hover:bg-surface-hover rounded-[var(--radius-lg)] transition-colors"
+                    className="px-4 py-2 text-sm text-text-secondary hover:bg-surface-hover rounded-full transition-colors"
                     onClick={() => setShowRenameDialog(false)}
                   >
                     {uiText("common.cancel")}</button>
                   <button
-                    className="px-4 py-2 text-sm bg-accent text-text-inverse rounded-[var(--radius-lg)] hover:bg-accent-hover transition-colors disabled:opacity-40"
+                    className="px-4 py-2 text-sm btn-accent rounded-full hover:bg-accent-hover transition-colors disabled:opacity-40"
                     disabled={!renameNewName.trim() || renameNewName.trim() === projectName}
                     onClick={handleRenameConfirm}
                   >
@@ -1047,7 +1021,7 @@ export function ProjectPage(): JSX.Element {
                 <div className="text-center py-8">
                   <p className="text-xs text-text-secondary mb-3">{uiText("ui.ProjectPage.noProjects")}</p>
                   <button
-                    className="px-4 py-2 text-sm bg-accent text-text-inverse rounded-[var(--radius-lg)] hover:bg-accent-hover transition-colors"
+                    className="px-4 py-2 text-sm btn-accent rounded-full hover:bg-accent-hover transition-colors"
                     onClick={() => { setShowOpenProject(false); setShowNewProject(true); }}
                   >
                     {uiText("ui.ProjectPage.createProject")}</button>
@@ -1071,7 +1045,7 @@ export function ProjectPage(): JSX.Element {
                       </div>
                     ) : (
                       <button type="button" disabled={relocatingId !== null}
-                        className={`w-full text-left px-3 py-2.5 pr-9 rounded-[var(--radius-lg)] transition-colors ${p.id === projectId ? "bg-accent-bg" : "hover:bg-surface-hover"}`}
+                        className={`w-full text-left px-3 py-2.5 pr-9 rounded-[var(--radius-choice)] transition-colors ${p.id === projectId ? "bg-accent-bg" : "hover:bg-surface-hover"}`}
                         onClick={() => openRegisteredProject(p.id)}>
                         <div className={`text-sm font-medium truncate ${p.id === projectId ? "text-accent" : "text-text-primary"}`}>{p.name}</div>
                         <div className="text-[length:var(--text-11)] text-text-secondary truncate" title={p.path}>{p.path}</div>
@@ -1093,7 +1067,7 @@ export function ProjectPage(): JSX.Element {
               {/* 浏览文件夹入口 */}
               <div className="border-t border-border mt-2 pt-2">
                 <button
-                  className="w-full text-left px-3 py-2.5 rounded-[var(--radius-lg)] text-sm text-text-secondary hover:bg-surface-hover transition-colors flex items-center gap-2"
+                  className="w-full text-left px-3 py-2.5 rounded-[var(--radius-choice)] text-sm text-text-secondary hover:bg-surface-hover transition-colors flex items-center gap-2"
                   type="button" disabled={relocatingId !== null}
                   onClick={handleBrowseFolder}
                 >
@@ -1112,7 +1086,7 @@ export function ProjectPage(): JSX.Element {
             <p className="text-sm text-text-primary font-medium">{uiText("ui.ProjectPage.thisWindowAlreadyHasAProjectWhere")}</p>
             <div className="flex gap-3 justify-end">
               <button
-                className="px-5 py-2 rounded-[var(--radius-lg)] text-text-secondary text-sm hover:bg-surface-hover transition-colors"
+                className="px-5 py-2 rounded-full text-text-secondary text-sm hover:bg-surface-hover transition-colors"
                 onClick={async () => {
                   const t = windowChoiceTarget;
                   setWindowChoiceTarget(null);
@@ -1121,7 +1095,7 @@ export function ProjectPage(): JSX.Element {
               >
                 {uiText("ui.ProjectPage.openInNewWindow")}</button>
               <button
-                className="px-5 py-2 rounded-[var(--radius-lg)] bg-accent text-text-inverse text-sm hover:bg-accent-hover transition-colors font-medium"
+                className="px-5 py-2 rounded-full btn-accent text-sm hover:bg-accent-hover transition-colors font-medium"
                 onClick={() => {
                   const t = windowChoiceTarget;
                   setWindowChoiceTarget(null);
@@ -1146,12 +1120,12 @@ export function ProjectPage(): JSX.Element {
             <p className="text-xs text-text-secondary">{uiText("ui.ProjectPage.keepFolder")}</p>
             <div className="flex gap-3 justify-end">
               <button
-                className="px-5 py-2 rounded-[var(--radius-lg)] text-text-secondary text-sm hover:bg-surface-hover transition-colors"
+                className="px-5 py-2 rounded-full text-text-secondary text-sm hover:bg-surface-hover transition-colors"
                 onClick={() => setDeleteTarget(null)}
               >
                 {uiText("common.cancel")}</button>
               <button
-                className="px-5 py-2 rounded-[var(--radius-lg)] bg-danger text-white text-sm hover:opacity-90 transition-opacity font-medium"
+                className="px-5 py-2 rounded-full bg-danger text-white text-sm hover:opacity-90 transition-opacity font-medium"
                 onClick={confirmDeleteProject}
               >
                 {uiText("common.remove")}</button>

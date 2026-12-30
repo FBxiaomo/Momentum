@@ -49,21 +49,21 @@ export function WebProviderSettings({ api }: { api: WebAccessApi }): JSX.Element
     }
   };
 
-  return <div className="space-y-2">
-    {settings && <fieldset className="space-y-2" disabled={busy}>
-      <label className="flex items-center justify-between gap-2">
+  return <div className="web-provider-settings space-y-2">
+    {settings && <fieldset className="min-w-0 space-y-2" disabled={busy}>
+      <label>
         {uiText("web.searchProvider")}
         <select className="em-input px-2 py-1" value={settings.provider} onChange={event => void save({ action: "select", provider: event.target.value as WebAccessProvider })}>
           {WEB_ACCESS_PROVIDERS.map(id => <option key={id} value={id}>{providerName(id)}</option>)}
         </select>
       </label>
-      <label className="flex items-center justify-between gap-2">
+      <label>
         {uiText("web.fetchProvider")}
         <select className="em-input px-2 py-1" value={settings.fetchProvider} onChange={event => void save({ action: "selectFetch", provider: event.target.value as WebFetchProvider })}>
           {WEB_FETCH_PROVIDERS.map(id => <option key={id} value={id}>{id === "off" ? uiText("web.off") : providerName(id)}</option>)}
         </select>
       </label>
-      <div className="flex gap-2">
+      <div className="web-provider-key">
         <select aria-label="API Key" className="em-input px-2 py-1" value={provider} onChange={event => {
           const id = event.target.value as WebAccessProvider;
           setProvider(id);
@@ -71,8 +71,8 @@ export function WebProviderSettings({ api }: { api: WebAccessApi }): JSX.Element
         }}>
           {WEB_ACCESS_PROVIDERS.map(id => <option key={id} value={id}>{providerName(id)}</option>)}
         </select>
-        <input aria-label={providerName(provider) + " API Key"} type="password" autoComplete="off" placeholder="API Key" className="em-input min-w-0 flex-1 px-2 py-1" value={key} onChange={event => setKey(event.target.value)} />
-        <button type="button" className="sb-tab" disabled={key.trim() === settings.keys[provider]} onClick={() => void save({ action: "saveKey", provider, key })}>{uiText("common.confirm")}</button>
+        <input aria-label={providerName(provider) + " API Key"} type="password" autoComplete="off" placeholder="API Key" className="em-input min-w-0 px-2 py-1" value={key} onChange={event => setKey(event.target.value)} />
+        <button type="button" className="settings-action" disabled={key.trim() === settings.keys[provider]} onClick={() => void save({ action: "saveKey", provider, key })}>{uiText("common.confirm")}</button>
       </div>
       <div className="flex flex-wrap gap-3">
         <a href={keyLinks[provider]} target="_blank" rel="noreferrer" className="text-accent hover:underline">{uiText("web.getKey")}</a>

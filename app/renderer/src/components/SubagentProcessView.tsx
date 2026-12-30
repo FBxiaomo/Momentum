@@ -144,7 +144,7 @@ export function SubagentProcessView({
   return (
     <Modal overlayClassName="bg-black/40" onClose={requestClose} overlayRef={overlayRef} returnFocusTo={transformOrigin?.focusTarget}>
       <div
-        className="relative flex flex-col w-[80vw] h-[80vh] rounded-[var(--radius-lg)] bg-[var(--modal-fill)] shadow-2xl overflow-hidden"
+        className="relative flex flex-col w-[80vw] h-[80vh] rounded-[var(--labs-radius-overlay)] bg-[var(--modal-fill)] shadow-2xl overflow-hidden"
         role="dialog"
         aria-modal="true"
         aria-label={title || uiText("ui.SubagentProcessView.aiAssistant")}

@@ -174,7 +174,7 @@ export function OutputWindow({ command, label, running, logs, content, onStop, l
             <button
               type="button"
               onClick={onStop}
-              className="shrink-0 px-2.5 py-1 rounded-[var(--radius-lg)] bg-danger-soft text-danger text-xs hover:bg-danger-bg transition-colors whitespace-nowrap"
+              className="shrink-0 px-2.5 py-1 rounded-full bg-danger-soft text-danger text-xs hover:bg-danger-bg transition-colors whitespace-nowrap"
             >{uiText("ui.OutputWindow.stopProcess")}</button>
           )}
           <DialogCloseButton onClick={requestClose} />

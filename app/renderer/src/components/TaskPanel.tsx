@@ -1,5 +1,6 @@
 import { uiText, useUiLocale } from "../lib/i18n";
-import { useState, useRef, useEffect, useCallback, useId } from "react";
+import { useState, useRef, useEffect, useId } from "react";
+import { motionAllowed } from "../lib/material-motion";
 import { useDelegationStore } from "../stores/delegation-store";
 
 interface TaskPanelProps {
@@ -80,12 +81,10 @@ export function TaskPanel({ projectPath, tasks, loadError }: TaskPanelProps): JS
   useUiLocale();
   const taskExecutions = useDelegationStore((s) => s.taskExecutions[projectPath]);
   const listRef = useRef<HTMLDivElement>(null);
-  const scrollTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [userScrolled, setUserScrolled] = useState(false);
-
-  useEffect(() => () => {
-    if (scrollTimeout.current) clearTimeout(scrollTimeout.current);
-  }, []);
+  // Do not pull a reader away from a task. Reopening the panel resumes following.
+  const reading = useRef(false);
+  const stopFollowing = () => { reading.current = true; };
+  useEffect(() => { reading.current = false; }, [projectPath]);
 
   const doneCount = tasks.filter((task) => task.status === "done").length;
 
@@ -94,26 +93,15 @@ export function TaskPanel({ projectPath, tasks, loadError }: TaskPanelProps): JS
 
   const runningIdx = reversedTasks.findIndex((t) => t.status === "building" || t.status === "evaluating");
 
-  const centerRunning = useCallback(() => {
-    if (runningIdx < 0 || !listRef.current) return;
+  useEffect(() => {
+    if (reading.current || runningIdx < 0 || !listRef.current) return;
     const el = listRef.current;
     if (runningIdx >= el.children.length) return;
     const row = el.children[runningIdx] as HTMLElement;
-    el.scrollTo({ top: row.offsetTop - el.clientHeight / 2 + row.clientHeight / 2, behavior: "smooth" });
-  }, [runningIdx]);
-
-  useEffect(() => {
-    if (!userScrolled) centerRunning();
-  }, [runningIdx, userScrolled, centerRunning]);
-
-  const handleScroll = useCallback(() => {
-    setUserScrolled(true);
-    if (scrollTimeout.current) clearTimeout(scrollTimeout.current);
-    scrollTimeout.current = setTimeout(() => {
-      setUserScrolled(false);
-      centerRunning();
-    }, 5000);
-  }, [centerRunning]);
+    const top = el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top
+      + (row.clientHeight - el.clientHeight) / 2;
+    el.scrollTo({ top, behavior: motionAllowed(el) ? "smooth" : "instant" });
+  }, [runningIdx, projectPath]);
 
   return (
     <div className="h-full flex flex-col">
@@ -128,7 +116,8 @@ export function TaskPanel({ projectPath, tasks, loadError }: TaskPanelProps): JS
       {/* Task list — mint container always visible, fixed area */}
       <div className="flex-1 min-h-0 flex flex-col px-2.5 pt-[3px] pb-2">
         {loadError && <p role="alert" className="px-2.5 py-2 text-xs text-danger">{uiText("ui.TaskPanel.couldNotReadTasks")}</p>}
-        <div ref={listRef} onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto space-y-1.5">
+        <div ref={listRef} onWheel={stopFollowing} onPointerDown={stopFollowing} onKeyDown={stopFollowing}
+          className="flex-1 min-h-0 overflow-y-auto space-y-1.5">
           {reversedTasks.length > 0 ? (
             reversedTasks.map((task) => (
               <TaskRow key={task.id} task={task} runningExec={taskExecutions?.[task.id]} />

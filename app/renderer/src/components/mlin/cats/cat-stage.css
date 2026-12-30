@@ -28,7 +28,7 @@
 .chat-workspace[data-mlin-chat] .msg-bubble-user { border-radius:19px 19px 6px 19px; }
 .chat-workspace[data-mlin-chat] .qh-trigger-btn { border-radius:50%; }
 .mlin-title-topics { display:flex; align-items:center; min-width:0; gap:2px; margin-inline-start:6px; -webkit-app-region:no-drag; font-size:12px; }
-.mlin-title-topics .em-input { border:0; background:transparent; max-width:clamp(56px,17vw,158px); text-overflow:ellipsis; color:var(--color-text-secondary); }
+.mlin-title-topics .em-input { border:0; background:var(--color-surface-alt); border-radius:var(--radius-full); padding-inline:10px; width:auto; max-width:clamp(96px,22vw,158px); white-space:nowrap; text-overflow:ellipsis; color:var(--color-text-secondary); }
 .mlin-title-topic-new { flex:none; display:grid; place-items:center; width:28px; height:28px; border:0; border-radius:50%; font-size:17px; line-height:1; color:var(--color-text-secondary); background:transparent; }
 .mlin-title-topic-new:hover { background:var(--color-surface-hover); }
 .mlin-title-topic-new:focus-visible { outline:2px solid var(--color-accent); }
@@ -115,11 +115,11 @@
 .mlin-bot-editor [role=alert],.mlin-bot-remove button:last-child { color:var(--color-danger,#c64444); }
 .mlin-bot-preview { display:grid; justify-items:center; padding:10px; background:var(--color-surface-alt); border-radius:15px; gap:6px; }
 .mlin-bot-preview div,.mlin-bot-actions,.mlin-bot-remove { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
-.mlin-bot-preview button,.mlin-bot-actions button,.mlin-bot-remove button { padding:6px 10px; font-size:12px; border-radius:9px; }
+.mlin-bot-preview button,.mlin-bot-actions button,.mlin-bot-remove button { padding:6px 12px; font-size:12px; border-radius:var(--radius-full); }
 .mlin-bot-preview button[aria-pressed=true] { background:var(--color-elevated); color:var(--color-accent); }
 .mlin-bot-actions { justify-content:flex-end; }
 .mlin-bot-actions button { padding:9px 14px; background:var(--color-surface-alt); }
-.mlin-bot-actions button.primary { background:var(--color-accent); color:white; }
+.mlin-bot-actions button.primary { background:var(--color-accent); color:var(--color-text-inverse); }
 .mlin-bot-editor button:disabled { opacity:.45; cursor:default; }
 .mlin-bot-remove { border-top:1px solid var(--color-border); padding-top:8px; justify-content:flex-end; }
 .mlin-bot-remove span,.mlin-bot-actions [role=status] { margin-inline-end:auto; }

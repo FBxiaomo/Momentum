@@ -174,7 +174,7 @@ export function IssuePanel({ projectPath }: IssuePanelProps): JSX.Element {
             <div className="flex items-center justify-end gap-2 px-4 py-1 shrink-0">
               <button
                 type="button"
-                className="h-8 px-4 whitespace-nowrap rounded-[var(--radius-lg)] border border-border text-text-secondary text-xs hover:bg-surface-hover transition-colors shrink-0"
+                className="h-8 px-4 whitespace-nowrap rounded-full border border-border text-text-secondary text-xs hover:bg-surface-hover transition-colors shrink-0"
                 onClick={() => setForm(null)}
               >
                 {uiText("common.cancel")}</button>

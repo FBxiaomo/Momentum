@@ -44,12 +44,10 @@ export function LabsTab(): JSX.Element {
 
   const closePreview = () => {
     setPreviewOpen(false);
-    previewBtnRef.current?.focus({ preventScroll: true });
   };
 
   const closePicker = () => {
     setPickerOpen(false);
-    pickerBtnRef.current?.focus({ preventScroll: true });
   };
 
   const toggleEnabled = (enabled: boolean) => {
@@ -229,6 +227,7 @@ export function LabsTab(): JSX.Element {
 
       <SeasonalPickerModal
         open={pickerOpen}
+        returnFocusTo={pickerBtnRef.current}
         mode={seasonal.mode}
         pinnedSceneId={seasonal.pinnedSceneId}
         autoSceneId={autoResolved.scene.id}
@@ -241,6 +240,7 @@ export function LabsTab(): JSX.Element {
 
       <SeasonalPreviewModal
         open={previewOpen}
+        returnFocusTo={previewBtnRef.current}
         initialSceneId={seasonal.mode === "pinned" && seasonal.pinnedSceneId ? seasonal.pinnedSceneId : resolved.scene.id}
         richness={seasonal.richness}
         reducedMotion={seasonal.reducedMotion}

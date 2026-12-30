@@ -74,7 +74,7 @@ export function ImageRecoveryDialog({ candidates, onCancel, onConfirm, mode = "r
         <div className="text-xs text-text-muted mt-2">{totals.images > 0 ? uiText("ui.ImageRecoveryDialog.historicalImagesSelectedReducingAboutOfImage", { v0: totals.images, v1: sizeLabel(totals.bytes) }) : uiText("ui.ImageRecoveryDialog.noHistoricalImagesSelected")}</div>
         {error && <p className="text-xs text-danger mt-2" role="alert">{appText(error)}</p>}
         <div className="flex gap-2 justify-end mt-4">
-          <button type="button" disabled={working} className="px-4 py-1.5 text-xs rounded-[var(--radius-lg)] bg-surface-alt border border-border text-text-secondary hover:text-text-primary" onClick={onCancel}>{uiText("common.cancel")}</button>
+          <button type="button" disabled={working} className="px-4 py-1.5 text-xs rounded-full bg-surface-alt border border-border text-text-secondary hover:text-text-primary" onClick={onCancel}>{uiText("common.cancel")}</button>
           <button type="button" disabled={working || (selected.size === 0 && !omitCurrentImages)} className="px-4 py-1.5 text-xs rounded-[var(--radius-lg)] btn-accent disabled:opacity-50" onClick={() => { void submit(); }}>
             {working ? uiText("ui.ImageRecoveryDialog.cleaningUp") : mode === "retry" ? selected.size === 0 ? uiText("ui.ImageRecoveryDialog.retryWithPaths") : uiText("ui.ImageRecoveryDialog.cleanUpAndRetry") : uiText("ui.ImageRecoveryDialog.cleanUpSelectedImages")}
           </button>

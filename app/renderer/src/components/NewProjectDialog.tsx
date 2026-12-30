@@ -6,8 +6,8 @@ import { uiText, useUiLocale } from "../lib/i18n";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { buildFeatureRecommendPrompt, buildInitTriggerPrompt, buildInitInstruction, systemMessage } from "../../../shared/prompts";
 import type { SystemMessagePayload } from "../../../shared/prompts";
-import { StepNavigation, Step1Form, Step2Form, Step3Form, Step4Form } from "./new-project/StepComponents";
-import { ALL_STEPS, DEFAULT_DATA, SCENE_OPTIONS, TARGET_OPTIONS, UI_STYLE_OPTIONS, type ProjectFormData, type FeatureItem } from "./new-project/ProjectFormTypes";
+import { ProjectBasics, FeatureList, DeliveryForm, platformLabels } from "./new-project/StepComponents";
+import { DEFAULT_DATA, SCENE_OPTIONS, TARGET_OPTIONS, UI_STYLE_OPTIONS, type ProjectFormData, type FeatureItem } from "./new-project/ProjectFormTypes";
 import { useMintChat } from "./new-project/useMintChat";
 import { useSettingsStore } from "../stores/settings-store";
 import { Modal } from "./ui/Modal";
@@ -26,10 +26,6 @@ function cleanIpcError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e ?? "");
   const m = msg.match(/^Error invoking remote method '[^']+': (?:Error: )?([\s\S]+)$/);
   return (m?.[1]?.trim() || msg).trim() || uiText("ui.NewProjectDialog.couldNotCreateProject");
-}
-
-function actualStepNumber(visibleSteps: typeof ALL_STEPS, currentIndex: number): number {
-  return visibleSteps[currentIndex]?.number ?? 1;
 }
 
 function buildContext(data: ProjectFormData, step?: number): string {
@@ -82,10 +78,13 @@ interface NewProjectDialogProps {
 export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps): JSX.Element {
   useUiLocale();
   const [draft] = useState(() => parseProjectDraft(sessionStorage.getItem(PROJECT_DRAFT_KEY)));
-  const [currentStep, setCurrentStep] = useState(() => Math.min(draft?.step ?? 0, 2));
+  // Preserve existing drafts: 0 was basics, 1 the feature list, 2 or 3 style and delivery.
+  const [reviewing, setReviewing] = useState(() => (draft?.step ?? 0) >= 2);
+  const [featuresOpen, setFeaturesOpen] = useState(() =>
+    draft?.step === 1 || !!draft?.data.features.some(item => item.name.trim()));
+  const draftStep = reviewing ? 2 : featuresOpen ? 1 : 0;
   const [data, setData] = useState<ProjectFormData>(() => draft?.data ?? { ...freshCreationData(), dir: useSettingsStore.getState().defaultProjectDir || DEFAULT_DATA.dir });
   const [initializing, setInitializing] = useState(false);
-  const [stepTransitioning, setStepTransitioning] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const pathRef = useRef<string | null>(null);
   const [pendingCreation, setPendingCreation] = useState<PendingCreation | undefined>(draft?.pendingCreation);
@@ -112,8 +111,8 @@ export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps):
   }, [data]);
 
   useEffect(() => {
-    if (!creationCompleteRef.current) sessionStorage.setItem(PROJECT_DRAFT_KEY, JSON.stringify({ data, step: currentStep, pendingCreation }));
-  }, [data, currentStep, pendingCreation]);
+    if (!creationCompleteRef.current) sessionStorage.setItem(PROJECT_DRAFT_KEY, JSON.stringify({ data, step: draftStep, pendingCreation }));
+  }, [data, draftStep, pendingCreation]);
 
   // A draft supplies only a hint. Never exempt a directory from conflict checks without main-process validation.
   useEffect(() => {
@@ -160,26 +159,11 @@ export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps):
   }, [previewDirName, data.dir, data.name, continuingCreation, pendingCreation]);
 
   const hasUi = data.targets.some((target) => target !== "cli");
-  const visibleSteps = ALL_STEPS;
   const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (createError) bodyRef.current?.querySelector<HTMLElement>(".creation-wizard-pane:not([hidden])")?.scrollTo({ top: 0 }); }, [createError]);
 
-  useEffect(() => {
-    if (currentStep >= visibleSteps.length) setCurrentStep(visibleSteps.length - 1);
-  }, [visibleSteps.length, currentStep]);
-
-  const stepNumber = actualStepNumber(visibleSteps, currentStep);
-  const isLastStep = currentStep === visibleSteps.length - 1;
-
   const canNext = () => {
     return data.name.trim() !== "" && data.dir.trim() !== "" && (!dirConflict || continuingCreation) && !initializing && !checkingRecovery && !recoveryFailed;
-  };
-
-  const goPrev = () => setCurrentStep((s) => Math.max(s - 1, 0));
-
-  // S2：Step1 不再落盘——目录/正式会话在最终「创建项目」时原子创建；下一步仅切步骤
-  const goNext = () => {
-    setCurrentStep((s) => Math.min(s + 1, visibleSteps.length - 1));
   };
 
   const handleRecommendFeatures = async () => {
@@ -241,13 +225,13 @@ export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps):
     setPendingCreation(result.pending);
     setRecoveredProject(result.project);
     // Persist immediately: later profile/session failures must not orphan the created project on reopen.
-    sessionStorage.setItem(PROJECT_DRAFT_KEY, JSON.stringify({ data, step: currentStep, pendingCreation: result.pending }));
+    sessionStorage.setItem(PROJECT_DRAFT_KEY, JSON.stringify({ data, step: draftStep, pendingCreation: result.pending }));
     return result.project;
   };
 
   /** Submit: resolve or recover the project, persist its configuration, start a session, then navigate. */
   const handleCreate = async () => {
-    if (creatingRef.current || stepTransitioning) return;
+    if (creatingRef.current || !canNext()) return;
     if (!data.name.trim()) { setCreateError(uiText("ui.NewProjectDialog.enterAProjectNameFirst")); return; }
     creatingRef.current = true;
     setInitializing(true);
@@ -272,7 +256,7 @@ export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps):
   };
 
   const handleCreateBlank = async () => {
-    if (!canNext() || creatingRef.current || stepTransitioning || continuingCreation) return;
+    if (!canNext() || creatingRef.current || continuingCreation) return;
     creatingRef.current = true;
     setInitializing(true);
     recommendationGenerationRef.current++;
@@ -292,63 +276,72 @@ export function NewProjectDialog({ onClose, onCreated }: NewProjectDialogProps):
     }
   };
 
-  const renderStepContent = (number: number) => {
-    switch (number) {
-      case 1: return <Step1Form data={data} onChange={updateData} previewDirName={previewDirName} dirConflict={dirConflict} />;
-      case 2: return <Step2Form data={data} onChange={updateData} onRecommendFeatures={handleRecommendFeatures} loadingRec={loadingRec} recommendationFailed={recommendationFailed} />;
-      case 3: return <div className="creation-combined-final-step">
-        {hasUi && <Step3Form data={data} onChange={updateData} active={stepNumber === 3} />}
-        <Step4Form data={data} onChange={updateData} />
-      </div>;
-      default: return null;
-    }
-  };
+  const title = reviewing ? uiText(hasUi ? "ui.ProjectFormTypes.appearanceAndDelivery" : "ui.ProjectFormTypes.delivery") : uiText("nav.newProject");
+  const featuresCount = data.features.filter(item => item.name.trim()).length;
+  const summary = [data.name.trim(), ...platformLabels(data.targets),
+    featuresCount ? uiText("creation.wizard.featureCount", { count: featuresCount }) : ""].filter(Boolean).join(" · ");
 
   const notices = <>
     {deploymentNotice && <p role="status" className="creation-wizard-notice">{uiText("creation.deploymentReset")}</p>}
     {checkingRecovery && <p role="status" className="creation-wizard-notice">{uiText("creation.checkingRecovery")}</p>}
     {recoveryFailed && <p role="alert" className="creation-wizard-notice text-danger">{uiText("creation.recoveryFailed")} <button type="button" className="underline" onClick={() => setRecoveryAttempt(value => value + 1)}>{uiText("creation.checkAgain")}</button></p>}
     {!checkingRecovery && !recoveryFailed && recoveredProject && <p role="status" className="creation-wizard-notice">{uiText(continuingCreation ? "creation.resumeHint" : "creation.newIdentityHint")}</p>}
+    {reviewing && dirConflict && <p role="alert" className="creation-wizard-notice text-danger">{uiText("ui.StepComponents.thisDirectoryExistsAndIsNonemptyOr")}</p>}
+    {reviewing && loadingRec && <p role="status" className="creation-wizard-notice">{uiText("ui.StepComponents.mintIsSuggestingFeatures")}</p>}
     {createError && <p role="alert" className="creation-wizard-notice text-danger whitespace-pre-wrap break-all">{appText(createError)}</p>}
   </>;
-  const selectedStep = visibleSteps[currentStep] ?? visibleSteps[0]!;
-  const subtitle = (stepNumber === 1 ? uiText("creation.wizard.basicsHint") : selectedStep.desc).replace(/[。.]+$/, "");
-  const selectStep = (index: number) => {
-    if (initializing || (index > currentStep && !canNext())) return;
-    setCurrentStep(index);
-  };
 
   return (
     <Modal overlayClassName="creation-dialog-overlay modal-overlay" overlayClose={false} onClose={handleCancel}>
-      <div className="creation-dialog creation-wizard modal-card" data-step={stepNumber} role="dialog" aria-modal="true" aria-labelledby="new-project-title">
-        <aside className="creation-wizard-rail">
-          <h2 id="new-project-title" className="creation-wizard-title">{uiText("nav.newProject")}</h2>
-          <StepNavigation current={currentStep} steps={visibleSteps} onSelect={selectStep} disabled={initializing} canAdvance={canNext()} />
-          <div className="creation-wizard-draft"><span aria-hidden="true" />{uiText(initializing ? "ui.NewProjectDialog.creating" : "creation.wizard.draftSaved")}</div>
-        </aside>
-        <div className="creation-wizard-main" ref={bodyRef}>
-          <header className="creation-wizard-header">
-            <div className="creation-wizard-heading" key={stepNumber}>
-              <h3 className="creation-wizard-step-title" tabIndex={-1}>{selectedStep.title}</h3>
-              <p>{subtitle}</p>
-            </div>
-            <DialogCloseButton disabled={initializing} onClick={handleCancel} />
-          </header>
-          <CreationStepViewport step={stepNumber} onTransitionChange={setStepTransitioning} pages={visibleSteps.map(info => ({ id: info.number, content: <>
-            {notices}
-            <fieldset className="creation-step-content" disabled={initializing || stepTransitioning} aria-label={info.title}>
-              {renderStepContent(info.number)}
+      <div ref={bodyRef} className="creation-dialog creation-wizard modal-card" data-step={reviewing ? 2 : 1}
+        role="dialog" aria-modal="true" aria-labelledby="new-project-title">
+        <header className="creation-wizard-header">
+          <h2 id="new-project-title" className="creation-wizard-step-title" tabIndex={-1}>
+            <span key={title} className="title-change">{title}</span>
+          </h2>
+          <span className="creation-progress-count" aria-label={uiText("creation.progress")}>{reviewing ? "2 / 2" : "1 / 2"}</span>
+          <DialogCloseButton disabled={initializing} onClick={handleCancel} />
+        </header>
+        <CreationStepViewport step={reviewing ? 2 : 1} pages={[
+          { id: 1, content: <>
+            {!reviewing && notices}
+            <fieldset disabled={initializing} className="creation-step-content" aria-label={uiText("ui.ProjectFormTypes.basicInformation")}>
+              <ProjectBasics data={data} onChange={updateData} previewDirName={previewDirName} dirConflict={dirConflict} />
+              <FeatureList data={data} onChange={updateData} open={featuresOpen} onOpenChange={setFeaturesOpen}
+                onRecommendFeatures={handleRecommendFeatures} loading={!!loadingRec} failed={recommendationFailed} />
             </fieldset>
-          </> }))} />
-          <footer className="creation-wizard-footer">
-            <button type="button" className="creation-wizard-previous" disabled={currentStep === 0 || initializing} onClick={goPrev}>{uiText("ui.NewProjectDialog.previousStep")}</button>
-            <div>
-              <button type="button" className="creation-wizard-direct" disabled={!canNext() || stepTransitioning || continuingCreation} onClick={handleCreateBlank} title={uiText("creation.directHint")}>{uiText("creation.blankProject")}</button>
-              {!isLastStep ? <button type="button" className="btn-accent creation-wizard-next" disabled={!canNext()} onClick={goNext}>{uiText("common.next")}</button>
-                : <button type="button" className="btn-accent creation-wizard-next" disabled={!canNext() || stepTransitioning} onClick={handleCreate}>{uiText(initializing ? "ui.NewProjectDialog.creating" : "ui.NewProjectDialog.createProject")}</button>}
-            </div>
-          </footer>
-        </div>
+          </> },
+          { id: 2, content: <>
+            {reviewing && notices}
+            <p className="creation-review-summary" title={summary}>{summary}</p>
+            <fieldset disabled={initializing} className="creation-step-content" aria-label={uiText("ui.ProjectFormTypes.delivery")}>
+              <DeliveryForm data={data} onChange={updateData} />
+            </fieldset>
+          </> },
+        ]} />
+        <footer className="creation-wizard-footer">
+          {/* 快速双击切页按钮时，第二次点击不能变成同位置的创建操作。键盘点击的 detail 为 0。 */}
+          {reviewing ? (
+            <button type="button" className="settings-action creation-wizard-previous" disabled={initializing}
+              onClick={() => setReviewing(false)}>{uiText("ui.NewProjectDialog.previousStep")}</button>
+          ) : (
+            <button type="button" className="settings-action creation-wizard-direct" data-tone="quiet"
+              disabled={!canNext() || continuingCreation} title={uiText("creation.directHint")}
+              onClick={event => { if (event.detail <= 1) void handleCreateBlank(); }}>{uiText("creation.blankProject")}</button>
+          )}
+          {data.name.trim() && !initializing && <span className="creation-wizard-draft">{uiText("creation.wizard.draftSaved")}</span>}
+          {reviewing ? (
+            <button type="button" className="btn-accent creation-wizard-next" disabled={!canNext()}
+              onClick={event => { if (event.detail <= 1) void handleCreate(); }}>{uiText(initializing ? "ui.NewProjectDialog.creating" : "ui.NewProjectDialog.createProject")}</button>
+          ) : (
+            <button type="button" className="btn-accent creation-wizard-next" disabled={!canNext()}
+              onClick={() => setReviewing(true)}>{uiText("common.next")}
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M2.5 8h11M9 3.5 13.5 8 9 12.5"/>
+              </svg>
+            </button>
+          )}
+        </footer>
       </div>
     </Modal>
   );

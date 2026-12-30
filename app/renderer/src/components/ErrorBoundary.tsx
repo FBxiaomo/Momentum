@@ -50,7 +50,7 @@ export class ErrorBoundary extends Component<Props, State> {
               </button>
               <button
                 type="button"
-                className="px-4 py-1.5 text-xs rounded-[var(--radius-lg)] border border-border bg-surface-alt hover:bg-surface-hover text-text-primary transition-colors"
+                className="px-4 py-1.5 text-xs rounded-full border border-border bg-surface-alt hover:bg-surface-hover text-text-primary transition-colors"
                 onClick={() => {
                   window.location.hash = "#/";
                   this.setState({ hasError: false, error: null });
@@ -60,7 +60,7 @@ export class ErrorBoundary extends Component<Props, State> {
               </button>
               <button
                 type="button"
-                className="px-4 py-1.5 text-xs rounded-[var(--radius-lg)] border border-border bg-surface-alt hover:bg-surface-hover text-text-secondary hover:text-text-primary transition-colors"
+                className="px-4 py-1.5 text-xs rounded-full border border-border bg-surface-alt hover:bg-surface-hover text-text-secondary hover:text-text-primary transition-colors"
                 onClick={() => window.location.reload()}
               >
                 {uiText("ui.ErrorBoundary.reload")}

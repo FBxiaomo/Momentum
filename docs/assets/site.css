@@ -134,9 +134,10 @@ button:focus-visible,a:focus-visible,summary:focus-visible {
 .themes button { font-size:14px; color:#272728; border:1px solid #cccac7; border-radius:30px; background:transparent; padding:6px 13px }
 .themes [aria-pressed=true] { background:#18181a; color:white; border-color:#18181a }
 .pill { position:relative; isolation:isolate; overflow:hidden; transition:color .35s }
-.pill:before { content:''; position:absolute; inset:5px; background:#ff492e; z-index:-1; border-radius:50px; clip-path:circle(20px at 20px 50%); transition:clip-path .55s var(--ease) }
+.pill:before { content:''; position:absolute; inset:5px; background:#ca341d; z-index:-1; border-radius:50px; clip-path:circle(20px at 20px 50%); transition:clip-path .55s var(--ease) }
 .pill:is(:hover,:focus-visible):before { clip-path:circle(155% at 20px 50%) }
 .pill:is(:hover,:focus-visible) { color:white; transform:none }
+.pill:focus-visible { outline:3px solid currentColor; outline-offset:3px }
 .pill i { background:transparent; flex:none }
 .pill svg { width:66%; height:66%; display:block; overflow:visible; fill:none; stroke:currentColor; stroke-width:2.6; stroke-linejoin:round; stroke-linecap:round }
 .star-core { fill:transparent; transition:fill .24s; transform-origin:16px 16px }

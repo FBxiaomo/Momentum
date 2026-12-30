@@ -331,7 +331,7 @@ export function OAuthLoginDialog({ providerId, providerLabel, onClose }: OAuthLo
               key={o.id}
               type="button"
               onClick={() => submit(o.id, step.promptType)}
-              className="w-full text-left px-3 py-2 rounded-[var(--radius-lg)] bg-surface-alt em-hover-control text-xs text-text-primary transition-colors"
+              className="w-full text-left px-3 py-2 rounded-[var(--radius-choice)] bg-surface-alt em-hover-control text-xs text-text-primary transition-colors"
             >
               <span className="block">{o.label}</span>
               {o.description && <span className="block text-[length:var(--text-2xs)] text-text-secondary mt-0.5">{o.description}</span>}

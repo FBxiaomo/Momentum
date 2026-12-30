@@ -111,12 +111,12 @@ export function ScriptEditDialog({ projectPath, runnable, runnables, onOpenScrip
         <div className="flex items-center gap-2 px-4 py-1 shrink-0">
           {scriptPath && (
             <button onClick={handleEditScript}
-              className="h-8 px-3 whitespace-nowrap rounded-[var(--radius-lg)] border border-accent-border text-accent text-xs hover:bg-accent-subtle transition-colors shrink-0">
+              className="h-8 px-3 whitespace-nowrap rounded-full border border-accent-border text-accent text-xs hover:bg-accent-subtle transition-colors shrink-0">
               {uiText("ui.ScriptEditDialog.editScriptFile")}</button>
           )}
           <div className="flex-1" />
           <button onClick={onClose}
-            className="h-8 px-4 whitespace-nowrap rounded-[var(--radius-lg)] border border-border text-text-secondary text-xs hover:bg-surface-hover transition-colors shrink-0">{uiText("common.cancel")}</button>
+            className="h-8 px-4 whitespace-nowrap rounded-full border border-border text-text-secondary text-xs hover:bg-surface-hover transition-colors shrink-0">{uiText("common.cancel")}</button>
           <button onClick={handleSave} disabled={saving}
             className="h-8 px-4 whitespace-nowrap rounded-[var(--radius-lg)] btn-accent text-xs font-medium shrink-0">
             {saving ? uiText("ui.ScriptEditDialog.saving") : uiText("ui.AgentTemplateSettings.save")}

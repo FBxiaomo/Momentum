@@ -1,16 +1,26 @@
 .project-split { display: flex; flex: 1; position: relative; min-height: 0; overflow: clip; }
 .project-chat-column { isolation: isolate; flex: 1; min-width: 0; display: flex; flex-direction: column; container: workspace / inline-size; }
 .composer-send-group { display: contents; }
-@container workspace (max-width: 580px) {
-  .project-split:has(.project-dock[data-open=true]) .input-bar {
-    column-gap: 4px; padding-inline: 10px;
-    & > .inp-gap, & > div:empty:has(+ .inp-gap) { display: none; }
+/* 独立 Mlin、项目分屏与普通聊天共用实际卡片宽度，模型与发送始终同组。 */
+.input-card[data-turn-phase] { container: composer / inline-size; }
+@container composer (max-width: 590px) {
+  .input-bar {
+    column-gap: 4px;
+    padding-inline: 10px;
+    & > .inp-gap, & > .composer-background-tasks:empty { display: none; }
     & .composer-send-group {
-      display: flex; align-items: center; gap: 6px; margin-inline-start: auto;
+      display: flex;
+      align-items: center;
+      margin-inline-start: auto;
+      gap: 5px;
       max-width: 100%;
     }
-    & .model-thinking-trigger { max-width: clamp(86px, 100cqi - 310px, 210px); }
+    & .model-thinking-trigger { max-width: clamp(90px, 100cqi - 302px, 220px); }
   }
+}
+@container composer (max-width: 385px) {
+  .permission-mode-trigger-label { display: none; }
+  .input-bar .model-thinking-trigger { max-width: clamp(82px, 100cqi - 252px, 135px); }
 }
 .project-dock {
   --dock-bg: var(--color-chat-surface);
@@ -66,7 +76,7 @@
   flex: none; min-height: 28px; min-width: 28px; border-radius: 9px;
   transition: box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
     background-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
-    transform var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+    scale var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
 }
 .project-dock-trigger { color: var(--color-text-secondary); }
 .project-dock-trigger[aria-expanded=true], .dock-header nav button[aria-pressed=true] {
@@ -78,7 +88,6 @@
 :is(.project-dock-trigger, .dock-frame button:not(.monaco-editor *)):is(:focus-visible,:active) {
   box-shadow: inset 0 0 0 100vmax color-mix(in srgb, currentColor 10%, transparent);
 }
-:is(.project-dock-trigger, .dock-frame button:not(.monaco-editor *)):enabled:active { transform: scale(.98); }
 .project-dock-trigger:focus-visible, .dock-frame button:focus-visible, .dock-search:focus-within, .dock-prompt:focus-within {
   outline: 2px solid var(--color-accent); outline-offset: -2px;
 }
@@ -98,7 +107,7 @@
   border-radius: var(--workspace-control-radius);
 }
 .dock-header nav { display: flex; align-items: center; gap: 2px; flex: 1; }
-.dock-header nav button { position: relative; padding: 0 10px; }
+.dock-frame .dock-header nav button { position: relative; padding: 0 10px; border-radius: var(--radius-full); }
 .dock-indicator { display: inline-block; width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--color-accent); }
 .dock-header nav .dock-indicator { position: absolute; top: 3px; right: 3px; }
 @container dock (max-width: 370px) {
@@ -117,7 +126,7 @@
 .dock-page:not([hidden]) { animation: dock-fade var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast); }
 @keyframes dock-fade { from { opacity: .4; } to { opacity: 1; } }
 .dock-tools { padding: 10px 12px; color: var(--color-text-secondary); }
-.dock-search, .dock-prompt { flex: 1; background: var(--dock-rail); border-radius: 11px; padding: 0 10px; height: 34px; gap: 8px; }
+.dock-search, .dock-prompt { flex: 1; background: var(--dock-rail); border-radius: var(--radius-full); padding: 0 10px; height: 34px; gap: 8px; }
 .dock-search input, .dock-prompt input { flex: 1; min-width: 0; outline: 0; background: transparent; color: var(--color-text-primary); }
 .dock-search input::placeholder, .dock-prompt input::placeholder { color: var(--color-text-muted); }
 .dock-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 14px; }
@@ -125,7 +134,7 @@
 .dock-tree button:disabled { opacity: 1; }
 .dock-new .dock-tools { padding-top: 0; }
 .dock-new p { color: var(--color-danger); padding: 0 14px 8px; overflow-wrap: anywhere; }
-.dock-new button, .dock-empty button, .dock-more, .dock-save { padding-inline: 10px; color: var(--color-accent); background: var(--color-accent-soft); }
+.dock-new button, .dock-empty button, .dock-more, .dock-save { padding-inline: 12px; border-radius: var(--radius-full); color: var(--md-on-selected); background: var(--color-accent-soft); }
 .dock-empty, .dock-picture { min-height: 0; flex: 1; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px; text-align: center; padding: 28px 14px; color: var(--color-text-secondary); }
 .dock-empty > svg { color: var(--color-text-muted); }
 .dock-delivery { display: grid; grid-template-columns: minmax(0,1fr); padding: 4px; margin-bottom: 6px; background: var(--dock-rail); border-radius: 14px; }
@@ -154,8 +163,8 @@
   .dock-file-row { order: 1; flex-basis: 100%; }
   .dock-header:has(.dock-file-row) nav { flex: 1; }
 }
-.dock-tab { flex: none; gap: 0; border-radius: 10px; background: var(--dock-rail); color: var(--color-text-secondary); }
-.dock-tab[data-selected=true] { background: var(--color-accent-soft); color: var(--color-accent); }
+.dock-tab { flex: none; gap: 0; border-radius: var(--radius-full); background: var(--dock-rail); color: var(--color-text-secondary); }
+.dock-tab[data-selected=true] { background: var(--md-selected); color: var(--md-on-selected); }
 .dock-tab button:first-child { max-width: 175px; padding: 0 4px 0 10px; }
 .dock-tab button:last-child { min-width: 24px; }
 .dock-language { margin-right: auto; color: var(--color-text-secondary); text-transform: uppercase; font: 11px var(--font-mono); letter-spacing: .05em; }

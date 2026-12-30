@@ -179,7 +179,7 @@ export function WechatChannelSection(): JSX.Element {
               />
               <button
                 type="button"
-                className="px-2 py-1 rounded-[var(--radius-lg)] bg-accent text-surface text-[length:var(--text-2xs)] shrink-0"
+                className="px-2 py-1 rounded-full btn-accent text-[length:var(--text-2xs)] shrink-0"
                 onClick={() => void run(() => window.electronAPI.wechat.submitVerifyCode(verifyCode))}
               >
                 {uiText("ui.WechatChannel.submitVerifyCode")}

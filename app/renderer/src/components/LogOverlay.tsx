@@ -55,7 +55,7 @@ export function LogOverlay({ commandId, projectPath }: LogOverlayProps): JSX.Ele
               type="button"
               onClick={handleAskRepair}
               disabled={asking}
-              className="shrink-0 px-3 py-1.5 rounded-[var(--radius-lg)] bg-accent text-text-inverse text-xs hover:bg-accent-hover transition-colors disabled:opacity-50"
+              className="shrink-0 px-3 py-1.5 rounded-full btn-accent text-xs hover:bg-accent-hover transition-colors disabled:opacity-50"
             >
               {asking ? uiText("ui.LogOverlay.sending") : uiText("ui.LogOverlay.askMintToFix")}
             </button>

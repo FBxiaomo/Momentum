@@ -221,10 +221,10 @@ export function App(): JSX.Element {
                 </div>
               </div>
               <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-border shrink-0">
-                <button className="px-4 py-1.5 rounded-[var(--radius-lg)] text-text-secondary hover:bg-surface-hover transition-colors text-sm" onClick={() => setMigrateDone(null)}>
+                <button className="px-4 py-1.5 rounded-full text-text-secondary hover:bg-surface-hover transition-colors text-sm" onClick={() => setMigrateDone(null)}>
                   {uiText("common.close")}</button>
                 <button
-                  className="px-5 py-1.5 rounded-[var(--radius-lg)] bg-accent text-text-inverse hover:bg-accent-hover transition-colors text-sm font-medium"
+                  className="px-5 py-1.5 rounded-full btn-accent transition-colors text-sm font-medium"
                   onClick={async () => {
                     const text = `【环境变更通知】
 

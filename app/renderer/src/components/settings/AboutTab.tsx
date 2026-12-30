@@ -1,4 +1,4 @@
-import { useEffect, useState, type PointerEvent } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PRODUCT_NAME } from "@shared/edition";
 import type { UpdateCheckResult, UpdatePreferences } from "@shared/app-update";
@@ -108,12 +108,6 @@ export function AboutTab(): JSX.Element {
     }, 1600);
   };
 
-  const handleHeroPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    e.currentTarget.style.setProperty("--about-mx", `${e.clientX - rect.left}px`);
-    e.currentTarget.style.setProperty("--about-my", `${e.clientY - rect.top}px`);
-  };
-
   const handleCancelDownload = async () => {
     if (!offer) return;
     try {
@@ -189,7 +183,7 @@ export function AboutTab(): JSX.Element {
   return (
     <div className="about-page">
       {/* 1. 品牌身份与版本更新 Hero 卡 */}
-      <div className="about-hero" onPointerMove={handleHeroPointerMove}>
+      <div className="about-hero">
         <div className="about-hero-main">
           <div className="about-hero-brand">
             <div className="about-icon-badge" aria-hidden="true">
@@ -302,7 +296,7 @@ export function AboutTab(): JSX.Element {
             <section className="about-bento-card" aria-label={t("about.updatePrefs")}>
               <div className="about-bento-head">
                 <div className="about-bento-title-wrap">
-                  <span className="about-bento-icon is-violet" aria-hidden="true">
+                  <span className="about-bento-icon" aria-hidden="true">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M12 3v12" />
                       <path d="m7 10 5 5 5-5" />

@@ -35,7 +35,7 @@ function PairedRow({ device, onUnpair, onSend, onConnect }: { device: PairedDevi
       {!device.online && (
         <button
           type="button"
-          className="text-[length:var(--text-2xs)] px-2 py-1 rounded-[var(--radius-lg)] bg-accent-soft text-accent hover:bg-accent hover:text-text-inverse transition-colors shrink-0"
+          className="text-[length:var(--text-2xs)] px-2 py-1 rounded-full bg-accent-soft text-accent hover:bg-accent hover:text-text-inverse transition-colors shrink-0"
           onClick={() => onConnect(device.id)}
          
         >
@@ -44,7 +44,7 @@ function PairedRow({ device, onUnpair, onSend, onConnect }: { device: PairedDevi
       {device.online && (
         <button
           type="button"
-          className="text-[length:var(--text-2xs)] px-2 py-1 rounded-[var(--radius-lg)] bg-accent-soft text-accent hover:bg-accent hover:text-text-inverse transition-colors shrink-0"
+          className="text-[length:var(--text-2xs)] px-2 py-1 rounded-full bg-accent-soft text-accent hover:bg-accent hover:text-text-inverse transition-colors shrink-0"
           onClick={() => onSend(device.id)}
          
         >
@@ -52,7 +52,7 @@ function PairedRow({ device, onUnpair, onSend, onConnect }: { device: PairedDevi
       )}
       <button
         type="button"
-        className="text-[length:var(--text-2xs)] px-2 py-1 rounded-[var(--radius-lg)] border border-border text-text-secondary hover:text-danger hover:border-danger-border transition-colors shrink-0"
+        className="text-[length:var(--text-2xs)] px-2 py-1 rounded-full border border-border text-text-secondary hover:text-danger hover:border-danger-border transition-colors shrink-0"
         onClick={() => onUnpair(device.id)}
       >
         {uiText("ui.DevicePanel.unpair")}</button>
@@ -166,7 +166,7 @@ export function DevicePanel({ open, onClose }: DevicePanelProps): JSX.Element | 
     <div className="no-drag fixed inset-0 z-dialog flex items-start justify-end bg-black/40" onMouseDown={onClose}>
       <div
         ref={ref}
-        className="em-glass w-[340px] h-full flex flex-col rounded-l-[var(--radius-lg)] shadow-2xl motion-drawer-in overflow-hidden"
+        className="em-glass w-[340px] h-full flex flex-col rounded-l-[var(--labs-radius-overlay)] shadow-2xl motion-drawer-in overflow-hidden"
         onMouseDown={(e) => e.stopPropagation()}
       >
         {/* Header */}

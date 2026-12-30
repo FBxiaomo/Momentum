@@ -10,6 +10,7 @@ export interface Scene {
 }
 export const fields: {
   presets: { id: string; period: number }[];
+  paint(canvas: HTMLCanvasElement, id: string, theme: Scene['theme'], options: { sizeLimit: number }): void;
   sample(id: string, x: number, y: number, aspect: number, theme: Scene['theme'], phase: number): number[];
 };
 export function createMotionStage(canvas: OffscreenCanvas): {

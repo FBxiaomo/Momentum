@@ -64,7 +64,8 @@ window.EMEditorInstall = function () {
       border: "2px solid #16a34a", borderRadius: "4px",
       boxShadow: "0 0 0 1px rgba(255,255,255,0.85), 0 0 0 3px rgba(22,163,74,0.35)",
       backgroundColor: "rgba(22, 163, 74, 0.05)",
-      transition: "all 0.12s ease", display: "none",
+      // Selection and resize handles follow the same measured rectangle without a delay.
+      display: "none",
     });
     document.body.appendChild(div);
     return div;

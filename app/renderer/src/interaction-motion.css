@@ -1,3 +1,25 @@
+/* Page titles share a short, interruptible change. The content is available immediately. */
+.title-change {
+  display: block;
+  animation:
+    panel-title-move var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    panel-title-in var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+
+@keyframes panel-title-move {
+  from { translate: 0 4px; }
+  to { translate: 0 0; }
+}
+
+@keyframes panel-title-in {
+  from { opacity: .28; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-change { animation: none; }
+}
+
 :is(.sb-tabs, .activity-center-tabs, .creation-device-switch) { position: relative; isolation: isolate; }
 .selection-indicator {
   position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none;

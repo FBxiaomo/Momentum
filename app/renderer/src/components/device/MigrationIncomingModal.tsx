@@ -151,7 +151,7 @@ export function MigrationIncomingModal({ incoming, onClose, onAccept, onReject }
               />
               <button
                 type="button"
-                className="px-3 py-1.5 rounded-[var(--radius-lg)] border border-border text-xs text-text-secondary hover:bg-surface-hover transition-colors shrink-0 disabled:opacity-50"
+                className="px-3 py-1.5 rounded-full border border-border text-xs text-text-secondary hover:bg-surface-hover transition-colors shrink-0 disabled:opacity-50"
                 disabled={browsing}
                 onClick={handleBrowse}
               >
@@ -204,7 +204,7 @@ export function MigrationIncomingModal({ incoming, onClose, onAccept, onReject }
 
         <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-border shrink-0">
           <button
-            className="px-4 py-1.5 rounded-[var(--radius-lg)] text-text-secondary hover:bg-surface-hover transition-colors text-sm"
+            className="px-4 py-1.5 rounded-full text-text-secondary hover:bg-surface-hover transition-colors text-sm"
             onClick={() => void onReject(incoming.transferId)}
           >
             {uiText("ui.MigrationIncomingModal.reject")}</button>

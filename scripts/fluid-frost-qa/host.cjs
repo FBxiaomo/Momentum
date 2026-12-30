@@ -23,13 +23,43 @@ app.whenReady().then(async()=>{
  const read=()=>js("JSON.stringify({gate:document.documentElement.dataset.labsFluidFrost??null,card:getComputedStyle(document.querySelector('.input-card'),'::before').backgroundImage,box:getComputedStyle(document.querySelector('.input-card')).boxShadow,stage:document.querySelector('.inspiration-field')?.dataset.field,greeting:getComputedStyle(document.querySelector('.chat-empty-greeting')).filter,hero:document.querySelectorAll('.inspiration-field').length,title:getComputedStyle(document.querySelector('.chat-empty-greeting > span')).backgroundClip,rect:document.querySelector('.input-card').getBoundingClientRect().toJSON()})");
  await win.loadFile(path.join(dir,"index.html"));
  await wait("window.frostQA && document.querySelector('.input-card') && document.querySelector('.chat-empty-greeting')");
+ await wait("document.querySelector('.inspiration-field')?.dataset.theme==='dark'");
  await sleep(2300); const baseline=JSON.parse(await read()); const brandDark=await readBrand(); const originalSend=await sendShape(); await screenshot("01-dark-off");
+ assert.equal(baseline.gate,null);assert.equal(baseline.hero,1);assert.ok(baseline.stage);
+ // The field belongs to new chats even without the Labs controls. Exercise a
+ // complete shuffle on the rendered canvas and verify stable session identity.
+ const rotation=[baseline.stage];
+ for(let i=1;i<=16;i++){
+   await js("frostFixture.setWelcomeSession('fixture-"+i+"')");
+   await wait("document.querySelector('.inspiration-field')?.dataset.field !== "+JSON.stringify(rotation.at(-1))+" && !!document.querySelector('.inspiration-field[data-field]')");
+   rotation.push(JSON.parse(await read()).stage);
+ }
+ assert.equal(new Set(rotation.slice(0,16)).size,16);
+ assert.notEqual(rotation[15],rotation[16]);
+ await js("frostFixture.setWelcomeSession('fixture')");
+ await wait("document.querySelector('.inspiration-field')?.dataset.field === "+JSON.stringify(baseline.stage));
+ // Check the actual call to action. A neutral override can mask a correct accent token.
+ await js("frostFixture.setHome(true)");
+ await wait("document.querySelector('.creation-welcome-action')");
+ for(const [theme,fill,ink] of [
+   ["light","rgb(126, 91, 239)","rgb(255, 255, 255)"],
+   ["dark","rgb(167, 139, 250)","rgb(27, 27, 27)"],
+ ]){
+   await js("document.documentElement.dataset.theme="+JSON.stringify(theme));
+   await wait("document.querySelector('.inspiration-field')?.dataset.theme==="+JSON.stringify(theme));
+   await wait("getComputedStyle(document.querySelector('.creation-welcome-action')).backgroundColor==="+JSON.stringify(fill));
+   assert.equal(await js("getComputedStyle(document.querySelector('.creation-welcome-action')).color"),ink);
+   assert.equal(await radius('.creation-welcome-action'),'9999px');
+   assert.equal(JSON.parse(await read()).stage,baseline.stage);
+ }
+ await js("frostFixture.setHome(false)");
+ await wait("!document.querySelector('.creation-welcome-action')");
  await js("frostQA.store.getState().setLabsNewUi(true)");
  await wait("document.documentElement.dataset.labsFluidFrost==='true'");
  const current=()=>js("document.querySelector('.inspiration-field')?.dataset.phase");
  await wait("document.querySelector('.inspiration-field')?.dataset.theme==='dark'");
  const phase=await current(); await sleep(550);assert.notEqual(await current(),phase);
- const enabled=JSON.parse(await read()); assert.notEqual(enabled.stage,baseline.stage);assert.notEqual(enabled.card,baseline.card);assert.equal(enabled.greeting,"none");assert.equal(enabled.hero,1);assert.equal(enabled.title,"text");assert.deepEqual(enabled.rect,baseline.rect);
+ const enabled=JSON.parse(await read()); assert.equal(enabled.stage,baseline.stage);assert.notEqual(enabled.card,baseline.card);assert.equal(enabled.greeting,"none");assert.equal(enabled.hero,1);assert.equal(enabled.title,"text");assert.deepEqual(enabled.rect,baseline.rect);
  assert.equal(await js("getComputedStyle(document.querySelector('.composer-send-group')).display"),"contents");
  assert.deepEqual(await sendShape(),originalSend);
  assert.equal(await radius('.input-card'),'24px');
@@ -42,8 +72,21 @@ app.whenReady().then(async()=>{
    await wait("document.querySelector('[data-field-exit]') && document.querySelector('.chat-message-content')");
  };
  const welcome=async()=>{
-   await js("frostFixture.setTextMode(false)");
+   // The first visible canvas and the finished worker frame must be the same scene.
+   await js(`(() => {
+     window.firstField=null;
+     const observer=new MutationObserver(()=>{
+       const art=document.querySelector('.inspiration-field');
+       if(!art)return;
+       window.firstField=art.dataset.preview;
+       observer.disconnect();
+     });
+     observer.observe(document.querySelector('.chat-messages'),{childList:true,subtree:true});
+     frostFixture.setTextMode(false);
+   })()`);
    await wait("document.querySelector('.inspiration-field[data-field]')");
+   assert.equal(await js("window.firstField"),baseline.stage);
+   assert.equal(JSON.parse(await read()).stage,baseline.stage);
    await sleep(180);
  };
  await enterChat();
@@ -173,6 +216,6 @@ app.whenReady().then(async()=>{
  assert.deepEqual(JSON.parse(await readRows()).map(x=>[x.background,x.shadow]),JSON.parse(phaseTwoOff).map(x=>[x.background,x.shadow]));
  await screenshot("13-sidebar-restored");
  fs.writeFileSync(path.join(dir,"phase-two-evidence.json"),JSON.stringify({phaseTwoOff:JSON.parse(phaseTwoOff),phaseTwoOn:JSON.parse(phaseTwoOn),menuDark,balancedBackdropFilter:"none",errors},null,2));
- fs.writeFileSync(path.join(dir,"evidence.json"),JSON.stringify({renderer:"Electron isolated production ChatInput, MomentumBrandGlow, TypewriterGreeting, Select and SettingsDialog; fixture conversation shell and sample text",baseline,enabled,errors},null,2));
+ fs.writeFileSync(path.join(dir,"evidence.json"),JSON.stringify({renderer:"Electron isolated production ChatInput, WelcomeStage, LightField, TypewriterGreeting, Select and SettingsDialog; fixture conversation shell and sample text",baseline,enabled,rotation,errors},null,2));
  console.log("EVIDENCE "+dir);app.exit(errors.length?1:0);
 }).catch(e=>{console.error(e);app.exit(1)});

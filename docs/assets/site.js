@@ -123,7 +123,7 @@
     copy.setAttribute('aria-hidden', 'true')
     track.after(copy)
 
-    // Change the playback rate of the whole loop, keeping its current position.
+    // Stop the logo strip while someone is reading it. Resume from the same position.
     const belt = track.parentElement
     let rate = 1
     let ramp = 0
@@ -141,7 +141,7 @@
       ramp = requestAnimationFrame(tick)
     }
     belt.addEventListener('pointerenter', e => {
-      if (e.pointerType !== 'touch' && !reduced.matches) glide(.2)
+      if (e.pointerType !== 'touch' && !reduced.matches) glide(0)
     })
     belt.addEventListener('pointerleave', () => glide(1))
     reduced.addEventListener('change', () => glide(1))

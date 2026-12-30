@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { usePrefersReducedMotion } from "../../lib/use-prefers-reduced-motion";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export interface TypewriterGreetingProps {
   /** 要流式打出的完整欢迎文案 */
@@ -28,19 +29,20 @@ function charDelayMs(index: number, prevChar: string | undefined, isAscii: boole
  */
 export function TypewriterGreeting({ text, className }: TypewriterGreetingProps): JSX.Element {
   const chars = useMemo(() => Array.from(text), [text]);
-  const reduceMotion = typeof window !== "undefined"
-    && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
+  const completed = useRef<string | null>(null);
+  const reduceMotion = usePrefersReducedMotion();
   const [count, setCount] = useState(() => (reduceMotion ? chars.length : 0));
   const [cursorFaded, setCursorFaded] = useState(() => reduceMotion);
 
   useEffect(() => {
-    if (reduceMotion) {
+    if (reduceMotion || completed.current === text || document.documentElement.dataset.perfTier === "lite") {
+      completed.current = text;
       setCount(chars.length);
       setCursorFaded(true);
       return;
     }
 
+    completed.current = null;
     setCount(0);
     setCursorFaded(false);
 
@@ -50,6 +52,7 @@ export function TypewriterGreeting({ text, className }: TypewriterGreetingProps)
 
     const step = () => {
       if (current >= chars.length) {
+        completed.current = text;
         // 打完后光标轻闪片刻再平滑淡出，保持最终画面极简
         fadeTimer = setTimeout(() => setCursorFaded(true), 1200);
         return;
@@ -70,19 +73,18 @@ export function TypewriterGreeting({ text, className }: TypewriterGreetingProps)
       if (timer !== null) clearTimeout(timer);
       if (fadeTimer !== null) clearTimeout(fadeTimer);
     };
-  }, [chars, reduceMotion]);
+  }, [chars, reduceMotion, text]);
 
   const done = count >= chars.length;
 
   return (
     <div className={className ? `chat-empty-greeting ${className}` : "chat-empty-greeting"} aria-label={text}>
-      <span aria-hidden="true">{chars.slice(0, count).join("")}</span>
-      {!reduceMotion && (
-        <span
-          aria-hidden="true"
-          className={`chat-empty-caret${done ? " is-done" : ""}${cursorFaded ? " is-faded" : ""}`}
-        />
-      )}
+      <span aria-hidden="true">
+        {chars.slice(0, count).join("")}
+        {!reduceMotion && (
+          <span className={`chat-empty-caret${done ? " is-done" : ""}${cursorFaded ? " is-faded" : ""}`} />
+        )}
+      </span>
     </div>
   );
 }

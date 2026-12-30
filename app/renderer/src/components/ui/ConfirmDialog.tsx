@@ -89,14 +89,14 @@ export function ConfirmHost(): JSX.Element | null {
         <div className="flex gap-2 justify-end">
           <button
             type="button"
-            className="px-4 py-1.5 text-xs rounded-[var(--radius-lg)] bg-surface-alt text-text-secondary hover:text-text-primary transition-colors"
+            className="px-4 py-1.5 text-xs rounded-full bg-surface-alt text-text-secondary hover:text-text-primary transition-colors"
             onClick={() => close(false)}
           >
             {pending.cancelText ? appText(pending.cancelText) : t("common.cancel")}
           </button>
           <button
             type="button"
-            className={`px-4 py-1.5 text-xs rounded-[var(--radius-lg)] ${
+            className={`px-4 py-1.5 text-xs rounded-full ${
               pending.permissionConfirm
                 ? // 实心权限色(与输入卡权限图标同色)。填充色 --color-permission-on 在明暗两主题同值
                   // (#ed7482)，故文字固定用深墨 #3f1017（约 5.7:1）而非 --color-text-inverse

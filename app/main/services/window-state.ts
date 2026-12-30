@@ -27,9 +27,31 @@ export interface WindowState extends WindowRect {
   maximized: boolean;
 }
 
-/** 与 BrowserWindow 的 minWidth/minHeight 同源——恢复时按同一组下限夹取，避免磁盘上的旧值小于下限。 */
-export const WINDOW_MIN_WIDTH = 360;
-export const WINDOW_MIN_HEIGHT = 480;
+/** 1280 宽的桌面可并排两个工作台。独立对话窗不需要项目向导和工具栏的宽度。 */
+export const WINDOW_MIN_WIDTH = 640;
+export const WINDOW_MIN_HEIGHT = 600;
+export type WindowLayout = "workspace" | "mlin" | "editor";
+
+const minWidths: Record<WindowLayout, number> = {
+  workspace: WINDOW_MIN_WIDTH,
+  mlin: 480,
+  editor: 800,
+};
+
+/** Electron 的 workArea 使用逻辑像素，包含缩放和任务栏留白。 */
+export function windowLimits(layout: WindowLayout, workArea: WindowRect) {
+  return {
+    minWidth: Math.min(minWidths[layout], workArea.width),
+    minHeight: Math.min(WINDOW_MIN_HEIGHT, workArea.height),
+  };
+}
+
+export function initialWindowBounds(layout: WindowLayout, area: WindowRect, saved?: WindowRect | null) {
+  const limits = windowLimits(layout, area);
+  const width = Math.min(area.width, Math.max(limits.minWidth, saved?.width ?? 1400));
+  const height = Math.min(area.height, Math.max(limits.minHeight, saved?.height ?? 900));
+  return { ...limits, width, height };
+}
 
 /** 恢复后至少要露出这么多像素才算「这块屏还看得见它」：外接屏拔掉后旧坐标会把窗口丢到屏幕外。 */
 const MIN_VISIBLE = 100;
@@ -51,18 +73,61 @@ export function normalizeWindowState(raw: unknown, workAreas: WindowRect[]): Win
   if (!isFiniteNumber(source.x) || !isFiniteNumber(source.y)
     || !isFiniteNumber(source.width) || !isFiniteNumber(source.height)) return null;
 
-  const width = Math.max(Math.round(source.width), WINDOW_MIN_WIDTH);
-  const height = Math.max(Math.round(source.height), WINDOW_MIN_HEIGHT);
+  const width = Math.round(source.width);
+  const height = Math.round(source.height);
   const x = Math.round(source.x);
   const y = Math.round(source.y);
 
-  const visible = workAreas.some((area) => x + width > area.x + MIN_VISIBLE
-    && x < area.x + area.width - MIN_VISIBLE
-    && y + height > area.y + MIN_VISIBLE
-    && y < area.y + area.height - MIN_VISIBLE);
-  if (!visible) return null;
+  // 先按旧尺寸寻找屏幕，避免扩大旧窗口后将它错误地归到相邻屏幕。
+  let display: WindowRect | undefined;
+  let overlap = 0;
+  for (const area of workAreas) {
+    const dx = Math.min(x + width, area.x + area.width) - Math.max(x, area.x);
+    const dy = Math.min(y + height, area.y + area.height) - Math.max(y, area.y);
+    if (dx > MIN_VISIBLE && dy > MIN_VISIBLE && dx * dy > overlap) {
+      display = area;
+      overlap = dx * dy;
+    }
+  }
+  if (!display) return null;
 
-  return { x, y, width, height, maximized: source.maximized === true };
+  const size = initialWindowBounds("workspace", display, { x, y, width, height });
+  // 仅在尺寸修正时挪动贴边窗口。保留用户有意选择的跨屏位置。
+  const resized = width !== size.width || height !== size.height;
+  return {
+    x: resized ? Math.max(display.x, Math.min(x, display.x + display.width - size.width)) : x,
+    y: resized ? Math.max(display.y, Math.min(y, display.y + display.height - size.height)) : y,
+    width: size.width, height: size.height, maximized: source.maximized === true,
+  };
+}
+
+/** 高缩放、小屏幕及跨屏移动时，最小尺寸不得把窗口撑出工作区。 */
+export function syncWindowLimits(window: BrowserWindow, layout: WindowLayout): void {
+  const { screen } = require("electron") as typeof import("electron");
+  const sync = () => {
+    if (window.isDestroyed()) return;
+    const bounds = window.getNormalBounds();
+    const area = screen.getDisplayMatching(bounds).workArea;
+    const { minWidth, minHeight } = windowLimits(layout, area);
+    const [w, h] = window.getMinimumSize();
+    if (w === minWidth && h === minHeight) return;
+    window.setMinimumSize(minWidth, minHeight);
+    if (window.isMaximized() || window.isMinimized() || window.isFullScreen()) return;
+    const size = initialWindowBounds(layout, area, bounds);
+    if (bounds.width === size.width && bounds.height === size.height) return;
+    window.setBounds({
+      x: Math.max(area.x, Math.min(bounds.x, area.x + area.width - size.width)),
+      y: Math.max(area.y, Math.min(bounds.y, area.y + area.height - size.height)),
+      width: size.width, height: size.height,
+    });
+  };
+  window.on("moved", sync);
+  screen.on("display-metrics-changed", sync);
+  screen.on("display-removed", sync);
+  window.once("closed", () => {
+    screen.off("display-metrics-changed", sync);
+    screen.off("display-removed", sync);
+  });
 }
 
 function statePath(): string {

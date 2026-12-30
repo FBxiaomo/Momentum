@@ -173,7 +173,7 @@ export function CodexQuotaSection({ active, onPlan }: { active: boolean; onPlan?
           </span>
         </span>
         <button type="button" disabled={busy || refreshing || !!reason || !quota?.credits.available} onClick={() => void consume()}
-          className="shrink-0 h-7 px-3 rounded-[var(--radius-lg)] bg-surface-alt text-text-primary text-xs em-hover-control transition-colors disabled:opacity-40">
+          className="shrink-0 h-7 px-3 rounded-full bg-surface-alt text-text-primary text-xs em-hover-control transition-colors disabled:opacity-40">
           {busy ? uiText("ui.CodexQuota.resetting") : uiText("ui.CodexQuota.usageButton")}
         </button>
       </div>

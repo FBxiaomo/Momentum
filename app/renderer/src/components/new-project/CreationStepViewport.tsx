@@ -2,9 +2,8 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { animateSharedAxis, motionAllowed } from "../../lib/material-motion";
 
 /** Visited steps retain their forms and preview state. Only the active pane accepts input. */
-export function CreationStepViewport({ step, pages, onTransitionChange }: {
+export function CreationStepViewport({ step, pages }: {
   step: number;
-  onTransitionChange?: (transitioning: boolean) => void;
   pages: Array<{ id: number; content: ReactNode }>;
 }): JSX.Element {
   const visited = useRef(new Set<number>());
@@ -20,34 +19,23 @@ export function CreationStepViewport({ step, pages, onTransitionChange }: {
     if (from === step) return;
     const outgoing = panes.current.get(from), incoming = panes.current.get(step);
     if (!outgoing || !incoming) return;
-    const restoreFocus = outgoing.contains(document.activeElement);
-    const focusHeading = () => {
-      if (restoreFocus) incoming.closest('.creation-wizard-main')?.querySelector<HTMLElement>('.creation-wizard-step-title')?.focus({ preventScroll: true });
-    };
+    // Move focus before animating. A later click in the new form must keep its focus.
+    incoming.closest(".creation-wizard")?.querySelector<HTMLElement>(".creation-wizard-step-title")?.focus({ preventScroll: true });
     if (!motionAllowed(incoming)) {
       outgoing.hidden = true;
-      focusHeading();
       return;
     }
-    onTransitionChange?.(true);
     outgoing.hidden = false;
-    let cancelled = false;
-    const stop = animateSharedAxis({
+    return animateSharedAxis({
       viewport: incoming.parentElement!,
       outgoing,
       incoming,
       direction: step > from ? 1 : -1,
       onSettled: () => {
         outgoing.hidden = Number(outgoing.dataset.step) !== current.current;
-        if (!cancelled) focusHeading();
-        onTransitionChange?.(false);
       },
     });
-    return () => {
-      cancelled = true;
-      stop?.();
-    };
-  }, [step, onTransitionChange]);
+  }, [step]);
 
   return <div className="creation-step-viewport">
     {pages.filter(page => visited.current.has(page.id)).map(page => <div
