@@ -77,7 +77,7 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     const settings = getSettings();
     const getChatStatus = vi.fn(() => "idle");
     const getModelThinkingSupport = vi.fn(async () => ["low", "high"]);
-    const activateSession = vi.fn(async () => {});
+    const activateSession = vi.fn(async (): Promise<string | null> => "chat-1");
     const setModel = vi.fn(async () => {});
     const sendMessage = vi.fn(async () => ({ sessionId: "session-1", chatId: "chat" }));
     const requireSession = vi.fn(async () => ({ project: { path: "/tmp/project" } }));
@@ -150,14 +150,24 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     getModelThinkingSupport.mockImplementationOnce(async () => { allowed = false; return []; });
     await expect(router.handle("phone", configured(), live)).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
     allowed = true;
-    activateSession.mockImplementationOnce(async () => { allowed = false; });
+    activateSession.mockImplementationOnce(async () => { allowed = false; return "chat-1"; });
     await expect(router.handle("phone", switchToOther(), live)).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
     allowed = true;
     getChatStatus.mockReturnValueOnce("running");
     await expect(router.handle("phone", switchToOther(), live)).rejects.toThrow("回复结束");
-    activateSession.mockImplementationOnce(async () => { settings.apiProviders.configs.hidden.models = []; });
+    activateSession.mockImplementationOnce(async () => { settings.apiProviders.configs.hidden.models = []; return "chat-1"; });
     await expect(router.handle("phone", switchToOther(), live)).rejects.toMatchObject({ code: "UNSUPPORTED_MODEL" });
     expect(setModel).not.toHaveBeenCalled();
+  });
+  it("never acknowledges a missing session or sends a provider SDK exception to the phone", async () => {
+    const { router, activateSession, setModel } = setup();
+    activateSession.mockResolvedValueOnce(null);
+    await expect(router.handle("phone", switchToOther(), () => true)).rejects.toMatchObject({ code: "MODEL_UNAVAILABLE" });
+    expect(setModel).not.toHaveBeenCalled();
+    setModel.mockRejectedValueOnce(new Error("synthetic-private-field"));
+    const error = await router.handle("phone", switchToOther(), () => true).catch((e: Error) => e);
+    expect(error).toMatchObject({ code: "MODEL_UNAVAILABLE" });
+    expect(String(error)).not.toContain("synthetic-private-field");
   });
   it("authorizes a pair on a new draft, never switches an existing session via send", async () => {
     const { router, sendMessage } = setup();

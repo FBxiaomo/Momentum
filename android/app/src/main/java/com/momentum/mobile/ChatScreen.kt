@@ -476,26 +476,9 @@ fun ChatScreen(
                 shape = CircleShape, shadowElevation = 4.dp) {
                 Box(contentAlignment = Alignment.Center) { MomentumIcon(MomentumGlyph.Latest, "回到最新消息") }
             }
-        }
-        val feedback = pc?.settingNotice
-        if (feedback != null && picker != Picker.Permission) {
-            LaunchedEffect(feedback) {
-                if (!feedback.failed) {
-                    delay(2600)
-                    if (pc.settingNotice === feedback) pc.dismissSettingNotice()
-                }
-            }
-            val colors = MaterialTheme.colorScheme
-            val tint = if (feedback.failed) colors.error else colors.primary
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp)
-                .background(tint.copy(alpha = .09f), MomShape.item).padding(start = 12.dp, end = 4.dp)
-                .heightIn(min = 40.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MomentumIcon(if (feedback.failed) MomentumGlyph.Activity else MomentumGlyph.Check, null, Modifier.size(17.dp), tint)
-                Text(feedback.text, Modifier.weight(1f).padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
-                if (feedback.failed) IconButton(onClick = pc::dismissSettingNotice) {
-                    MomentumIcon(MomentumGlyph.Close, "关闭提示", Modifier.size(16.dp))
-                }
+            if (pc != null && picker != Picker.Permission) {
+                SettingFeedback(pc, Modifier.align(Alignment.BottomCenter)
+                    .padding(start = 14.dp, end = if (showJump && !followLatest) 70.dp else 14.dp, bottom = 6.dp))
             }
         }
         val pending = pc?.question
@@ -557,6 +540,41 @@ fun ChatScreen(
                             }
                         }
                     })
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingFeedback(pc: DesktopState, modifier: Modifier) {
+    val notice = pc.settingNotice
+    LaunchedEffect(notice) {
+        if (notice != null && !notice.failed) {
+            delay(2600)
+            if (pc.settingNotice === notice) pc.dismissSettingNotice()
+        }
+    }
+    // 反馈叠在消息区底部，出现和自动消失均不会改变列表视口高度与滚动锚点。
+    androidx.compose.animation.AnimatedVisibility(visible = notice != null, modifier = modifier,
+        enter = androidx.compose.animation.fadeIn(MomMotion.effects(quick = true)) +
+            androidx.compose.animation.slideInVertically(MomMotion.track()) { it / 3 },
+        exit = androidx.compose.animation.fadeOut(MomMotion.effects(quick = true))) {
+        var current by remember { mutableStateOf(notice) }
+        if (notice != null) SideEffect { current = notice }
+        val feedback = notice ?: current ?: return@AnimatedVisibility
+        val colors = MaterialTheme.colorScheme
+        val tint = if (feedback.failed) colors.error else colors.primary
+        val tone = androidx.compose.ui.graphics.lerp(colors.surface, tint, .08f)
+        Surface(shape = MomShape.item, color = tone, shadowElevation = 3.dp,
+            modifier = Modifier.widthIn(max = 460.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+            Row(Modifier.padding(start = 12.dp, end = if (feedback.failed) 2.dp else 14.dp).heightIn(min = 42.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MomentumIcon(if (feedback.failed) MomentumGlyph.Activity else MomentumGlyph.Check, null, Modifier.size(17.dp), tint)
+                Text(feedback.text, Modifier.weight(1f, fill = false).padding(vertical = 7.dp),
+                    style = MaterialTheme.typography.bodySmall)
+                if (feedback.failed) IconButton(onClick = pc::dismissSettingNotice) {
+                    MomentumIcon(MomentumGlyph.Close, "关闭提示", Modifier.size(16.dp))
+                }
             }
         }
     }

@@ -10,7 +10,11 @@ enum class Permission(val label: String, val detail: String, val wire: String) {
     Unknown("权限待确认", "请在电脑端确认此会话的权限", "");
 
     companion object {
-        fun fromWire(raw: String?): Permission = entries.find { it.wire == raw } ?: Unknown
+        fun fromWire(raw: String?): Permission = when (raw) {
+            "auto_review" -> AutoReview
+            "bypassPermissions" -> Full
+            else -> entries.find { it.wire == raw } ?: Unknown
+        }
     }
 }
 

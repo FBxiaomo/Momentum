@@ -33,6 +33,15 @@ class HomeDeckTest {
         }
     }
 
+    @Test fun stackedCardTextWaitsForSpaceBeforeAppearing() {
+        assertTrue(deckBodyReveal(0, .56f) > .75f)
+        for (index in 1..3) {
+            assertEquals(0f, deckBodyReveal(index, .58f), .001f)
+            assertEquals(1f, deckBodyReveal(index, 1f), .001f)
+        }
+        assertTrue(deckBodyReveal(2, .74f) < deckBodyReveal(1, .74f))
+    }
+
     @Test fun shortFlickDistanceAndPriorStateChooseDestination() {
         assertFalse(deckTarget(.14f, .2f, false))
         assertTrue(deckTarget(.12f, 3f, false))

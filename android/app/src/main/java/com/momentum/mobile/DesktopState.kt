@@ -199,6 +199,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private var releaseSupported = false
     private var presence: Job? = null
     private val drafts = mutableStateMapOf<Pair<String?,String?>,String>()
+    // 新会话与草稿正文共享生命周期，只在当前配对设备内按项目暂存，首条消息确认后清除。
+    private val draftOptions = mutableMapOf<String, ChatOptions>()
     private val pendingAttachments = mutableStateMapOf<Pair<String?,String?>,List<DraftAttachment>>()
     private val key get() = project?.id to session?.id
     val sendUnconfirmed get() = uncertain[key] == true
@@ -455,7 +457,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         loadingEarlierMessages = false
         catalogLoaded = false
         modelCatalog = PhoneModelCatalog()
+        val interrupted = savingSetting
         resetSettingUi()
+        if (interrupted) settingNotice = SettingNotice("连接中断，更改未确认，恢复后以电脑端为准", failed = true)
         streamSequence = -1L
         releaseSupported = false
         presence?.cancel()
@@ -475,6 +479,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         folderLoading.clear()
         folderErrors.clear()
         drafts.clear()
+        draftOptions.clear()
         pendingAttachments.clear()
         uncertain.clear()
         modelCatalog = PhoneModelCatalog()
@@ -621,6 +626,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 data.recent.filter { it.project.id in visibleIds })
         }
         pendingFolders.retainAll(visibleIds)
+        draftOptions.keys.retainAll(visibleIds)
         if (drawerVisible) queueFolders(visibleFolders)
     }
 
@@ -839,9 +845,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             if (client !== link || key != (target.id to item.id)) return@load
             val cache = data.optJSONObject("cache") ?: data
             val mode = cache.textOrNull("permissionMode")
-            options = modelCatalog.resolveDefaults(ChatOptions(cache.textOrNull("model") ?: "默认模型",
+            val defaults = modelCatalog.resolveDefaults(ChatOptions(cache.textOrNull("model") ?: "默认模型",
                 if (mode == null) Permission.Standard else Permission.fromWire(mode),
                 cache.textOrNull("thinkingLevel"), cache.textOrNull("provider")))
+            options = if (item.id.isEmpty()) draftOptions[target.id] ?: defaults else defaults
             if (item.id.isNotEmpty()) applySnapshot(data)
             currentCoroutineContext().ensureActive()
             if (client !== link || key != (target.id to item.id)) return@load
@@ -1036,11 +1043,12 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         }
         val draftSession = session?.id.isNullOrBlank()
         val choice = options
-        if (draftSession && choice.model != "默认模型" && (choice.providerId == null || modelCatalog.model(choice) == null)) {
+        if (draftSession && catalogLoaded && (choice.providerId == null || modelCatalog.model(choice) == null)) {
             settingNotice = SettingNotice("当前供应商或模型不可用，请重新选择", failed = true)
             refreshModelCatalog()
             return
         }
+        settingNotice = null
         val text = draft
         val previous = key
         load { link ->
@@ -1068,6 +1076,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 trackCurrent()
                 lines = lines + PcLine(true, shown)
                 if (sid == null) {
+                    draftOptions.remove(p)
                     updateCurrentRow()
                     if (catalogLoaded) updatePresence() else refreshModelCatalog()
                 }
@@ -1078,7 +1087,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 // This may have reached the PC before the acknowledgement was lost.
                 // Preserve the draft and require explicit acknowledgement before another send.
-                if (e is LinkError && e.code == "UNSUPPORTED_MODEL") {
+                if (e is LinkError && e.code in setOf("UNSUPPORTED_MODEL", "MODEL_UNAVAILABLE")) {
                     settingNotice = SettingNotice(e.detail, failed = true)
                     refreshModelCatalog()
                     return@load
@@ -1140,6 +1149,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             if (modelChanged) sessionThinking = null
             options = if (modelChanged && next.thinkingLevel !in enabledLevels.orEmpty())
                 next.copy(thinkingLevel = null) else next
+            draftOptions[p] = options
             settingNotice = SettingNotice("新会话将使用 $detail")
             return
         }
@@ -1176,6 +1186,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 if (e.unavailable) unavailableReason = e.detail
                 fail(e.detail)
                 if (modelChanged) refreshModelCatalog()
+                if (!e.unavailable) scheduleRefresh()
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
                 fail("更改未确认，正在重新同步")

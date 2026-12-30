@@ -37,6 +37,13 @@ internal fun deckReveal(progress: Float, start: Float, end: Float): Float {
     return x * x * (3f - 2f * x)
 }
 
+// 后排等上方卡面让出标题区再显示内容，避免文字从另一张卡的底缘穿出。
+internal fun deckBodyReveal(index: Int, progress: Float): Float {
+    if (index == 0) return deckReveal(progress, .23f, .63f)
+    val depth = (index - 1).coerceAtMost(2)
+    return deckReveal(progress, .59f + .04f * depth, .87f + .04f * depth)
+}
+
 internal fun deckOffset(index: Int, progress: Float, lip: Int, strides: IntArray): Float {
     var y = 0f
     for (i in 0 until index) {
@@ -206,13 +213,13 @@ internal fun DeckFace(motion: DeckMotion, index: Int, modifier: Modifier, wash: 
         compactPixels = front.height
         layout(constraints.maxWidth, max(front.height, body.height)) {
             body.placeRelativeWithLayer(0, 0) {
-                val fadeIn = deckReveal(motion.fraction, .26f + .04f * index, .70f + .035f * index)
+                val fadeIn = deckBodyReveal(index, motion.fraction)
                 compositingStrategy = CompositingStrategy.ModulateAlpha
                 alpha = fadeIn
                 translationY = -(1f - fadeIn) * 8.dp.toPx()
             }
             if (index == 0) front.placeRelativeWithLayer(0, 0) {
-                val fadeOut = deckReveal(motion.fraction, .02f, .26f)
+                val fadeOut = deckReveal(motion.fraction, .05f, .30f)
                 compositingStrategy = CompositingStrategy.ModulateAlpha
                 alpha = 1f - fadeOut
                 translationY = fadeOut * 5.dp.toPx()

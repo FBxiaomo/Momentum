@@ -89,7 +89,8 @@ internal fun homeCards(work: HomeOverview?, paired: Boolean, online: Boolean, ha
     if (work == null) {
         // 首轮摘要未完成时不放可误触的新任务卡，仍可通过侧栏新建。
         add(if (partial) HomeCard(WorkKind.Recent, "最近活动", "暂时无法读取项目", "检查电脑连接后再试。", "重新同步")
-            else HomeCard(WorkKind.Recent, "最近活动", "正在同步项目", "正在读取电脑端的会话摘要…", "浏览项目", loading = true))
+            else HomeCard(WorkKind.Recent, "最近活动", "正在同步项目", "正在读取电脑端的会话摘要…",
+                if (hasProjects) "选择项目新建会话" else "浏览项目", loading = true))
         return@buildList
     }
     fun addEntry(kind: WorkKind, label: String, entries: List<HomeSession>, action: String) {
@@ -146,7 +147,10 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             ProjectsButton(projects)
             AnimatedContent(targetState = expanded, modifier = Modifier.weight(1f), label = "工作总览",
-                transitionSpec = { fadeIn(tween(MomMotion.fadeMillis)) togetherWith fadeOut(tween(MomMotion.fadeMillis)) }) { show ->
+                transitionSpec = {
+                    val half = MomMotion.fadeMillis / 2
+                    fadeIn(tween(half, delayMillis = half)) togetherWith fadeOut(tween(half))
+                }) { show ->
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (show) TextButton(onClick = { move(false) }) {
                         Text("工作总览", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
@@ -200,7 +204,7 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
                         when {
                             card.target != null -> open(card.target.project, card.target.session)
                             card.kind == WorkKind.Computer -> devices()
-                            card.kind == WorkKind.Create && pc.projects.isNotEmpty() -> newChat()
+                            (card.kind == WorkKind.Create || card.loading) && pc.projects.isNotEmpty() -> newChat()
                             card.kind == WorkKind.Create || pc.homePartial -> pc.retryHome()
                             else -> projects()
                         }

@@ -35,6 +35,10 @@ interface Access {
   check: () => void;
 }
 
+function modelUnavailable(): never {
+  throw Object.assign(new Error("电脑未能切换模型，请检查供应商配置、登录状态和会话是否空闲"), { code: "MODEL_UNAVAILABLE" });
+}
+
 function unsupportedModel(): never {
   throw Object.assign(new Error("供应商或模型已不可用，请刷新后重新选择"), { code: "UNSUPPORTED_MODEL" });
 }
@@ -153,12 +157,15 @@ export class RemoteCommandRouter {
     if (name === "session.create") {
       this.coordinator.requireProject(requireProjectId(command));
       const settings = this.store.getSettings();
+      const current = settings.apiProviders?.current;
+      const config = current ? settings.apiProviders?.configs[current] : undefined;
+      const model = config?.model && config.models?.includes(config.model) ? config.model : settings.model;
       return {
         draftId: `draft-${randomUUID()}`,
         permissionMode: normalizePermissionMode(settings.chatPermissionMode),
         thinkingLevel: settings.chatThinkingLevel ?? "medium",
-        model: settings.model,
-        provider: settings.apiProviders?.current ?? null,
+        model,
+        provider: current ?? null,
       };
     }
     if (name === "session.send") return this.send(command, deviceId, access);
@@ -263,12 +270,21 @@ export class RemoteCommandRouter {
     const provider = this.resolveChoice(model, data.provider, access);
     const guard = () => {
       if (this.resolveChoice(model, data.provider, access) !== provider) unsupportedModel();
-      if (this.agentService.getChatStatus(sessionId) === "running") throw Error("请等当前回复结束后再切换模型");
+      if (this.agentService.getChatStatus(sessionId) === "running") {
+        throw Object.assign(new Error("请等当前回复结束后再切换模型"), { code: "SESSION_BUSY" });
+      }
     };
     guard();
-    await this.agentService.activateSession(sessionId, project.path);
+    // SDK 的底层错误可能含连接地址等私有配置，只允许返回本层生成的说明。
+    const active = await this.agentService.activateSession(sessionId, project.path).catch(modelUnavailable);
     guard();
-    await this.agentService.setModel(sessionId, model, provider, guard);
+    if (active === null) modelUnavailable();
+    try {
+      await this.agentService.setModel(sessionId, model, provider, guard);
+    } catch {
+      guard();
+      modelUnavailable();
+    }
     broadcast("agent:remote-settings-changed", { sessionId, model, provider, revision: readCache(sessionId)?.updatedAt });
     return { ok: true, model, provider };
   }
@@ -278,15 +294,21 @@ export class RemoteCommandRouter {
     const sessionId = requireSessionId(command);
     const { project } = await this.coordinator.requireSession(projectId, sessionId);
     const level = z.string().min(1).max(32).parse(dataObject(command).level);
-    await this.agentService.activateSession(sessionId, project.path);
     access.check();
+    const active = await this.agentService.activateSession(sessionId, project.path).catch(modelUnavailable);
+    access.check();
+    if (active === null) modelUnavailable();
     if (this.agentService.getChatStatus(sessionId) === "running") throw Error("请等当前回复结束后再调整思考强度");
     const supported = this.agentService.getThinkingInfo(sessionId)?.available;
     if (supported?.length && !supported.includes(level)) {
       throw Object.assign(new Error("当前模型不支持该思考等级"), { code: "UNSUPPORTED_THINKING_LEVEL" });
     }
     this.agentService.setThinkingLevel(sessionId, level);
-    writeCache(sessionId, { thinkingLevel: level });
+    const actual = this.agentService.getThinkingInfo(sessionId)?.level;
+    if (actual !== level) {
+      throw Object.assign(new Error("思考强度未生效，请按当前模型支持的等级重新选择"), { code: "UNSUPPORTED_THINKING_LEVEL" });
+    }
+    writeCache(sessionId, { thinkingLevel: actual });
     // 桌面端订阅该事件以实时刷新输入卡片；远程修改也应走同一条更新路径。
     broadcast("agent:thinking-level-changed", { sessionId, level, available: supported });
     broadcast("agent:remote-settings-changed", { sessionId, thinkingLevel: level, revision: readCache(sessionId)?.updatedAt });

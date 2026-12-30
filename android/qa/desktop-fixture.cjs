@@ -138,6 +138,9 @@ async function main() {
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {draftId:'qa-draft',permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
       case 'session.snapshot':
+        if (sessionId === 'qa-created' && flag('qa-draft-sent')) return {
+          messages:[{type:'assistant', message:{content:'草稿首条消息已确认'}}],
+          status:'idle',cache:{permissionMode:'readonly',provider:'qa-second',model:'QA',thinkingLevel:'high'}}
         if (sessionId === 'long' && projectId === 'pc-project') {
           const {messages, history} = require('./history-page.cjs')(payload.data)
           if (!history.hasEarlier) fs.appendFileSync(path.join(tmp,'qa-long-expanded'),'expanded\n')
@@ -199,6 +202,12 @@ async function main() {
       case 'session.send': {
         if (projectId !== 'pc-project') throw Error('Sent to incorrect project')
         const data = payload.data ?? {}
+        if (!sessionId && process.env.QA_CONVERSATION_ONLY === 'true') {
+          if (data.text !== 'pending' || data.provider !== 'qa-second' || data.model !== 'QA' ||
+            data.permissionMode !== 'readonly' || data.thinkingLevel === 'medium') throw Error('Draft model mismatch')
+          fs.writeFileSync(path.join(tmp,'qa-draft-sent'),data.provider + '/' + data.model)
+          return {sessionId:'qa-created'}
+        }
         if (Array.isArray(data.attachments) && data.attachments.length) {
           const [item] = data.attachments
           if (data.attachments.length !== 1 || data.text !== '' || item.name !== 'qa-image.png' || item.kind !== 'image' ||

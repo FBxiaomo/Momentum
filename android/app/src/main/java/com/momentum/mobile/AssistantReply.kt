@@ -81,7 +81,7 @@ internal fun replyParts(markdown: String, refs: MutableMap<String, String> = mut
                 val prefix = if (token.first().isDigit()) "$token  " else "•  "
                 val depth = entry.groupValues[1].length.coerceAtMost(6)
                 parts.add(ReplyPart(" ".repeat(depth) + prefix + entry.groupValues[3],
-                    indent = depth * .28f + if (token.first().isDigit()) token.length * .55f + .55f else 1.05f))
+                    indent = depth * .28f + if (token.first().isDigit()) token.length * .55f + .55f else 1f))
             }
             clean.startsWith("> ") -> {
                 flush()
@@ -171,7 +171,11 @@ private fun ReplyParagraphText(part: ReplyPart, value: AnnotatedString) {
                 val start = maxOf(span.start, result.getLineStart(line))
                 val end = minOf(span.end, result.getLineEnd(line, visibleEnd = true))
                 if (end <= start) continue
-                rects.add(result.getPathForRange(start, end).getBounds())
+                // 软换行位置的选区路径会延伸到整行边缘，只取这行首尾字形的边界。
+                val first = result.getBoundingBox(start)
+                val last = result.getBoundingBox(end - 1)
+                rects.add(androidx.compose.ui.geometry.Rect(minOf(first.left, last.left), result.getLineTop(line),
+                    maxOf(first.right, last.right), result.getLineBottom(line)))
             }
         }
         onDrawBehind {

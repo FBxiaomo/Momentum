@@ -187,7 +187,10 @@ fun ProjectDrawer(
                     reveal.snapTo(.82f)
                     reveal.animateTo(1f, MomMotion.effects(quick = true))
                 }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = reveal.value }, state = listState) {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().graphicsLayer {
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    alpha = reveal.value
+                }, state = listState) {
                     if (!search) {
                         item("home") { DrawerItem("首页", current == null && !profileSelected, { MomentumIcon(MomentumGlyph.Home, null) }, onHome) }
                         if (!desktop.online && !desktop.connecting) {
