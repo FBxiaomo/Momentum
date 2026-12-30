@@ -33,7 +33,7 @@ private class InlineReader(
     private val refs: Map<String, String>, private val listener: LinkInteractionListener?
 ) {
     private val out = AnnotatedString.Builder()
-    private val codeStyle = SpanStyle(color = accent, background = code,
+    private val codeStyle = SpanStyle(color = code,
         fontFamily = FontFamily.Monospace, fontSize = .91.em)
     private val urlStyle = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)
     // 限制畸形嵌套的向前扫描量；预算用尽只保留剩余正文，不丢字。

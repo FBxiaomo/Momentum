@@ -11,6 +11,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
@@ -120,7 +124,7 @@ internal fun AssistantReply(text: String, streaming: Boolean = false) {
         }
     } }
     val accent = colors.primary
-    val code = colors.primaryContainer.copy(.52f)
+    val code = androidx.compose.ui.graphics.lerp(colors.primary, colors.onPrimaryContainer, .42f)
     // 短回复同步排版，长文和流式追加在后台合并处理。首次显示不会先闪出一屏 Markdown 源码。
     val formatted = if (!streaming && text.length <= 4096) {
         remember(text, accent, code, listener) { formatReply(text, accent, code, listener) }
@@ -142,17 +146,46 @@ internal fun AssistantReply(text: String, streaming: Boolean = false) {
             formatted.rows.forEach { row ->
                 val part = row.part
                 if (row.inline == null) CodePanel(part)
-                else Text(row.inline,
-                    modifier = if (part.quote) Modifier.fillMaxWidth().background(colors.surfaceVariant.copy(.55f), MomShape.item)
-                        .padding(12.dp) else Modifier,
-                    color = if (part.quote) colors.onSurfaceVariant else colors.onSurface,
-                    fontSize = if (part.heading) 18.sp else 16.sp, lineHeight = if (part.heading) 27.sp else 25.sp,
-                    style = LocalTextStyle.current.copy(textIndent = if (part.indent == 0f) null
-                        else androidx.compose.ui.text.style.TextIndent(restLine = part.indent.em)),
-                    fontWeight = if (part.heading) FontWeight.SemiBold else FontWeight.Normal)
+                else ReplyParagraphText(part, row.inline)
             }
         }
     }
+}
+
+@Composable
+private fun ReplyParagraphText(part: ReplyPart, value: AnnotatedString) {
+    val colors = MaterialTheme.colorScheme
+    val spans = remember(value) { value.spanStyles.filter { it.item.fontFamily == FontFamily.Monospace } }
+    var layout by remember(value) { mutableStateOf<TextLayoutResult?>(null) }
+    val modifier = if (part.quote) Modifier.fillMaxWidth().background(colors.surfaceVariant.copy(.55f), MomShape.item)
+        .padding(12.dp) else Modifier
+    val highlight = colors.primaryContainer.copy(alpha = .58f)
+    Text(value, modifier = if (spans.isEmpty()) modifier else modifier.drawWithCache {
+        // 按实际断行分别画圆角底色，避免长路径在两行之间多画整块背景。
+        val result = layout ?: return@drawWithCache onDrawWithContent { drawContent() }
+        val rects = mutableListOf<androidx.compose.ui.geometry.Rect>()
+        val pad = 1.5.dp.toPx()
+        val radius = CornerRadius(4.dp.toPx())
+        for (span in spans) {
+            for (line in result.getLineForOffset(span.start)..result.getLineForOffset(span.end - 1)) {
+                val start = maxOf(span.start, result.getLineStart(line))
+                val end = minOf(span.end, result.getLineEnd(line, visibleEnd = true))
+                if (end <= start) continue
+                rects.add(result.getPathForRange(start, end).getBounds())
+            }
+        }
+        onDrawBehind {
+            for (rect in rects) {
+                drawRoundRect(highlight, Offset(rect.left - pad, rect.top + pad),
+                    Size(rect.width + 2 * pad, (rect.height - 2 * pad).coerceAtLeast(0f)), radius)
+            }
+        }
+    }, onTextLayout = { if (spans.isNotEmpty()) layout = it },
+        color = if (part.quote) colors.onSurfaceVariant else colors.onSurface,
+        fontSize = if (part.heading) 18.sp else 16.sp, lineHeight = if (part.heading) 27.sp else 25.sp,
+        style = LocalTextStyle.current.copy(textIndent = if (part.indent == 0f) null
+            else androidx.compose.ui.text.style.TextIndent(restLine = part.indent.em)),
+        fontWeight = if (part.heading) FontWeight.SemiBold else FontWeight.Normal)
 }
 
 @Composable

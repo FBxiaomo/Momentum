@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -67,6 +68,7 @@ fun Composer(
     var editing by remember { mutableStateOf(TextFieldValue(value, selection)) }
     val fieldValue = if (editing.text == value) editing else TextFieldValue(value, selection)
     var menu by remember { mutableStateOf(false) }
+    var editorFocused by remember { mutableStateOf(false) }
     // Keep the editor and its IME composition mounted while the actions unfold.
     val progress by animateFloatAsState(if (showControls) 1f else 0f,
         MomMotion.spatial(), label = "输入框展开")
@@ -75,7 +77,7 @@ fun Composer(
     val inset = (48 - 36 * progress.coerceIn(0f, 1f)).dp
     val toolbarHeight = with(LocalDensity.current) { (34.sp.toDp() + 8.dp).coerceAtLeast(48.dp) }
     val edge by androidx.compose.animation.animateColorAsState(
-        if (showControls) colors.primary.copy(.40f) else colors.outlineVariant.copy(.56f), label = "输入焦点")
+        if (editorFocused) colors.primary.copy(.40f) else colors.outlineVariant.copy(.56f), label = "输入焦点")
     Surface(Modifier.fillMaxWidth(), shape = MomShape.panel, color = momentumFrostColor(), shadowElevation = 2.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, edge)) {
         Box(Modifier.padding(4.dp)) {
@@ -94,6 +96,7 @@ fun Composer(
                             if (it.text != value) onValue(it.text)
                         },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp)
+                            .onFocusChanged { editorFocused = it.isFocused }
                             .then(if (editorFocus != null) Modifier.focusRequester(editorFocus) else Modifier),
                         textStyle = TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 23.sp),
                         cursorBrush = SolidColor(colors.primary), maxLines = 4,
