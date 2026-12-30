@@ -11,9 +11,12 @@ import { revokeWindowsExecutionOwners } from "../sandbox/windows-execution-manag
 import type { GroupDirectory } from "./group-workspace";
 import type { SquadReply } from "./models";
 import { GroupScratch } from "./group-scratch";
+import { groupPathInput } from "./group-recovery";
+import { localGroupFind } from "./group-find";
 
 export interface GroupTurn {
   directory: GroupDirectory;
+  memberRoute: string;
   mode: GroupExecution["mode"];
   question: string;
   owner: string;
@@ -24,8 +27,13 @@ export interface GroupTurn {
 async function groupTools(turn: GroupTurn, scratch: GroupScratch, guard: () => void): Promise<AgentTool[]> {
   const { directory, mode, owner } = turn;
   const cwd = directory.workspace.path;
-  const check = permissionService.createCanUseTool(owner, cwd, undefined, { mode, get userGoal() { return turn.question; }, guard });
-  const tools: AgentTool[] = (await getCreateReadOnlyTools())(cwd);
+  const find = localGroupFind(cwd, guard, mode === "full");
+  const check = permissionService.createCanUseTool(owner, cwd, undefined, {
+    mode, get userGoal() { return turn.question; }, guard, findBackend: find.backend,
+  });
+  // SDK 的 grep 可能启动进程并下载 rg。只读阶段不向模型展示无法执行的工具。
+  const tools: AgentTool[] = (await getCreateReadOnlyTools())(cwd, { find: { operations: find.operations } })
+    .filter(tool => mode !== "readonly" || tool.name !== "grep");
   if (mode !== "readonly") {
     const coding = (await getCreateCodingTools())(cwd);
     for (const tool of coding) {
@@ -43,7 +51,7 @@ async function groupTools(turn: GroupTurn, scratch: GroupScratch, guard: () => v
         timeout: { type: "number", minimum: 1, maximum: 300 } }, required: ["command"], additionalProperties: false },
       execute: (id, args, signal) => command.execute(id, args as Record<string, unknown>, signal, undefined) });
   }
-  const tracker = new GroupFileTracker(cwd);
+  const tracker = directory.files ??= new GroupFileTracker(cwd);
   return tools.map(tool => wrapToolWithPermission(["read", "edit", "write"].includes(tool.name) ? {
     ...tool,
     execute: (id: string, args: unknown, signal?: AbortSignal, update?: Parameters<AgentTool["execute"]>[3]) => {
@@ -54,17 +62,15 @@ async function groupTools(turn: GroupTurn, scratch: GroupScratch, guard: () => v
         return tool.execute(id, args, signal, update);
       };
       return current?.action && typeof file === "string"
-        ? tracker.run(current.action, file, current.announce, execute) : execute();
+        ? tracker.run(turn.memberRoute, current.action, file, current.announce, execute) : execute();
     },
   } : tool, {
     canUseTool: async (name, params, options) => {
       guard();
       if (params.background === true) throw Error("Background jobs are unavailable in group chat.");
       if (typeof params.path === "string") {
-        // 将权限判断与 SDK 实际使用的路径统一，尤其是 SDK 支持的 @ 前缀。
-        const raw = params.path.replace(/^@/, "").replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/gu, " ");
-        const target = canonicalPolicyPath(raw, cwd);
-        if ((mode === "standard" || mode === "readonly") && ["read", "find", "grep", "ls"].includes(name) && !isWithin(cwd, target)) {
+        const target = canonicalPolicyPath(groupPathInput(params.path), cwd);
+        if (mode !== "full" && ["read", "find", "grep", "ls"].includes(name) && !isWithin(cwd, target)) {
           throw Error("This read is outside the selected group workspace.");
         }
         params.path = target;

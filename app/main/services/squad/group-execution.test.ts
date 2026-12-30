@@ -1,26 +1,28 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import type { GroupExecution, GroupMember } from "../../../shared/squad-team";
+import type { GroupExecution, GroupMember, GroupStrategy } from "../../../shared/squad-team";
 import { GroupWorkspaces } from "./group-workspace";
 import { SquadRuntime } from "./runtime";
 import { SquadStore } from "./store";
 import { autoReviewService } from "../permission/auto-review";
+import { flushMetrics } from "../performance-metrics";
 
 vi.mock("electron", () => ({ app: { isPackaged: false }, net: { isOnline: () => true } }));
 let root: string, home: string, cwd: string, manager: ModelRuntime, server: Server;
 let db: SquadStore, runtime: SquadRuntime, directories: GroupWorkspaces, members: GroupMember[];
 let projectExists = true;
-let beforeReply: () => void;
+let beforeReply: () => void | Promise<void>;
 type Request = { model: string; max_completion_tokens?: number; max_tokens?: number;
   tools?: { function: { name: string } }[]; messages: { role: string; content: string }[] };
-type Response = string | { name: string; args: Record<string, unknown> };
+type ToolCall = { name: string; args: Record<string, unknown>; text?: string };
+type Response = string | ToolCall | ToolCall[];
 const requests: Request[] = [];
 const replies: (Response | { cut: Response })[] = [];
-const write = (file: string, content: string): Response => ({ name: "write", args: { path: file, content } });
+const write = (file: string, content: string): ToolCall => ({ name: "write", args: { path: file, content } });
 
 beforeAll(async () => {
   const parent = path.resolve("temp/tests");
@@ -36,17 +38,19 @@ beforeAll(async () => {
     const next = replies.shift() ?? "Finished";
     const limited = typeof next !== "string" && "cut" in next;
     const reply = limited ? next.cut : next;
-    const call = typeof reply !== "string";
-    beforeReply();
+    const calls = typeof reply === "string" ? [] : Array.isArray(reply) ? reply : [reply];
+    await beforeReply();
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     const packet = (delta: object, finish: string | null) => res.write("data: " + JSON.stringify({
       id: "stub", object: "chat.completion.chunk", created: 1, model: request.model,
       choices: [{ index: 0, delta, finish_reason: finish }],
       ...(finish ? { usage: { prompt_tokens: 50, completion_tokens: 8, total_tokens: 58 } } : {}),
     }) + "\n\n");
-    packet({ role: "assistant", ...(call ? { tool_calls: [{ index: 0, id: "call_" + requests.length,
-      type: "function", function: { name: reply.name, arguments: JSON.stringify(reply.args) } }] } : { content: reply }) }, null);
-    packet({}, limited ? "length" : call ? "tool_calls" : "stop");
+    packet({ role: "assistant", ...(calls.length ? { content: calls[0]?.text, tool_calls: calls.map(({ name, args }, index) => ({
+      index, id: "call_" + requests.length + (index ? "_" + index : ""),
+      type: "function", function: { name, arguments: JSON.stringify(args) },
+    })) } : { content: reply }) }, null);
+    packet({}, limited ? "length" : calls.length ? "tool_calls" : "stop");
     res.end("data: [DONE]\n\n");
   });
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
@@ -62,6 +66,7 @@ beforeAll(async () => {
     modelsStorePath: path.join(root, "cache.json"), allowModelNetwork: false });
 });
 afterAll(async () => {
+  await flushMetrics();
   if (server) await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); });
   if (root) rmSync(root, { recursive: true, force: true });
   vi.unstubAllEnvs();
@@ -82,17 +87,20 @@ beforeEach(async () => {
 });
 afterEach(() => { runtime.close(); vi.restoreAllMocks(); });
 
-async function send(mode: GroupExecution["mode"], text = "Make the file.", index = 1) {
+async function send(mode: GroupExecution["mode"], text = "Make the file.", index = 1, strategy?: GroupStrategy) {
   const id = randomUUID();
   const settings = db.ledger.settings();
   const execution = { mode, workspace: directories.list()[index]!.key };
-  await runtime.commit({ kind: "chat", version: settings.version, initial: settings.team ? undefined : members, id, text, execution });
+  await runtime.commit({ kind: "chat", version: settings.version, initial: settings.team ? undefined : members, id, text, execution, strategy });
   const turn = () => db.room(0).items.find(item => item.id === id)?.turn;
   await vi.waitFor(() => expect(turn()?.status).not.toBe("running"), { timeout: 12000, interval: 20 });
   return turn()!;
 }
 function tools(index = 0) { return requests[index]?.tools?.map(item => item.function.name) ?? []; }
 function transcript(index: number) { return JSON.stringify(requests[index]?.messages ?? []); }
+function toolReplies(index: number) {
+  return requests[index]?.messages.filter(item => item.role === "tool").map(item => item.content).join("\n") ?? "";
+}
 
 it("serves the existing page for the exact screenshot requests without invoking a model or generating scripts", async () => {
   const scene = path.join(cwd, "场景");
@@ -235,6 +243,21 @@ it("checks the selected project without rescanning unrelated folders or reusing 
   expect(picker.list()[1]!.key).not.toBe(key);
 });
 
+it.each([0, 1])("invalidates a live workspace replaced at the same path, including a freshly created default folder (%i)", index => {
+  const entry = directories.list()[index]!;
+  const active = directories.resolve(entry.key);
+  active.ensure();
+  writeFileSync(path.join(entry.path, "note.txt"), "existing");
+  active.check();
+  renameSync(entry.path, entry.path + "-original");
+  mkdirSync(entry.path);
+  expect(active.check).toThrow("SQUAD_WORKSPACE");
+  expect(() => directories.resolve(entry.key)).toThrow("SQUAD_WORKSPACE");
+  expect(directories.list()[index]!.key).toBe(entry.key);
+  expect(() => directories.resolve(entry.key)).not.toThrow();
+  expect(active.ensure).toThrow("SQUAD_WORKSPACE");
+});
+
 it("does not replace an existing file with the default group directory or offer a private app data folder", () => {
   const local = directories.list()[0]!;
   mkdirSync(path.dirname(local.path), { recursive: true });
@@ -250,6 +273,330 @@ it("does not replace an existing file with the default group directory or offer 
 
 const assign = (task: string, to = "reader") => "SQUAD " + JSON.stringify({ assign: [{ to, task }] });
 const propose = (task: string) => ["Let's discuss", "Use daylight", assign(task)];
+
+it("compares one model, the original group and automatic scheduling on the same file task", async () => {
+  const goal = "Create a single page in the selected project";
+  const measures: { requests: number; tokens: number; phases: (string | undefined)[] }[] = [];
+  for (const route of ["solo", "original", "auto"] as const) {
+    const name = "page-" + route + ".html";
+    const before = requests.length;
+    if (route === "original") replies.push("Define goal", "One self-contained page");
+    if (route !== "solo") replies.push(assign("Implement " + name));
+    replies.push(write(name, "<title>Page</title>"), "Saved");
+    if (route !== "solo") replies.push("Checked");
+    const turn = await send("standard", (route === "solo" ? "@reader " : "@all ") + goal + " " + name, 1,
+      route === "auto" ? "auto" : undefined);
+    const run = db.ledger.history(turn.id, 0).runs[0]!;
+    expect(turn.status).toBe("done");
+    expect(readFileSync(path.join(cwd, name), "utf8")).toBe("<title>Page</title>");
+    expect(run.calls.flatMap(call => call.actions ?? []).filter(op => op.tool === "write")).toHaveLength(1);
+    expect(run.strategy).toBe(turn.strategy);
+    measures.push({ requests: requests.length - before, tokens: turn.spent.tokens, phases: run.calls.map(call => call.phase) });
+  }
+  expect(measures).toEqual([
+    { requests: 2, tokens: 116, phases: [undefined] },
+    { requests: 6, tokens: 348, phases: ["open", "discuss", "plan", "execute", "review"] },
+    { requests: 4, tokens: 232, phases: ["plan", "execute", "review"] },
+  ]);
+  expect(tools(8)).toContain("assign_tasks");
+  expect(tools(11)).toContain("assign_tasks");
+  expect(tools(11)).not.toContain("write");
+});
+
+it("gives parallel opinions different angles, then hands both to the chair without exposing tools", async () => {
+  members[0]!.focus = "design";
+  replies.push("Smaller screen first", "Contrast needs checking", "One conclusion");
+  const turn = await send("full", "@all 改成窄屏布局会有什么风险？", 1, "discuss");
+  expect(turn).toMatchObject({ strategy: "discuss", status: "done" });
+  expect(requests).toHaveLength(3);
+  expect(requests.every(item => !item.tools?.length)).toBe(true);
+  expect(transcript(1)).not.toContain("Smaller screen first");
+  const summary = JSON.parse(requests[2]!.messages.at(-1)!.content);
+  expect(summary.group).toMatchObject({ phase: "plan", strategy: "discuss", allowAssignment: false,
+    participants: [{ focus: "design", coordinator: true }, { focus: "implement", coordinator: false }] });
+  expect(summary.context.replies.map((r: { text: string }) => r.text).sort()).toEqual(["Contrast needs checking", "Smaller screen first"]);
+  expect(transcript(2)).not.toContain(cwd);
+  expect(db.room(0).items.at(-1)?.text).toBe("One conclusion");
+  await expect(runtime.commit({ kind: "chat", version: db.ledger.settings().version, id: turn.id,
+    text: "@all 改成窄屏布局会有什么风险？", strategy: "review", execution: { mode: "full", workspace: turn.workspace } }))
+    .rejects.toThrow("SQUAD_CONFLICT");
+});
+
+it("never lets a discussion strategy use a worker directive even for an explicit change or a single recipient", async () => {
+  replies.push("Idea", "Alternative", assign("Write wrong.txt"));
+  expect((await send("full", "@all 修改项目文件", 1, "discuss")).problem).toBe("protocol");
+  replies.push("This is only a proposal");
+  expect((await send("full", "@reader 修改项目文件", 1, "discuss")).status).toBe("done");
+  expect(requests.every(item => !item.tools?.length)).toBe(true);
+  expect(existsSync(path.join(cwd, "wrong.txt"))).toBe(false);
+});
+
+it("keeps an explicit no-edit request tool-free even with a cross-check and a synthesis", async () => {
+  replies.push("Feature flags", "Gradual adoption", "Missing rollback", "Use staged rollout with rollback");
+  const turn = await send("standard", "@all 只讨论发布方案，先不要修改文件", 1, "review");
+  expect(turn.status).toBe("done");
+  expect(requests.every(item => !item.tools?.length)).toBe(true);
+  expect(transcript(3)).toContain("Missing rollback");
+  expect(db.ledger.history(turn.id, 0).runs[0]?.calls.map(c => c.phase)).toEqual(["discuss", "discuss", "challenge", "plan"]);
+});
+
+it("independently reads the changed file, returns a concrete objection and runs only one targeted repair", async () => {
+  const file = "button.txt";
+  const artist = (await runtime.catalog()).find(item => item.model === "artist")!;
+  members.push({ name: "artist", focus: "review", route: artist.route, provider: artist.provider, model: artist.model });
+  replies.push(assign("Implement " + file), write(file, "save"), "Saved",
+    { name: "read", args: { path: file } }, "Missing keyboard shortcut",
+    { name: "assign_tasks", args: { assign: [{ to: "reader", task: "Add Ctrl+S" }] } },
+    write(file, "save Ctrl+S"), "Fixed", { name: "read", args: { path: file } }, "Verified");
+  const turn = await send("standard", "@all Implement a save button with a shortcut", 1, "review");
+  const run = db.ledger.history(turn.id, 0).runs[0]!;
+  expect(run.calls.map(c => c.phase)).toEqual(["plan", "execute", "challenge", "review", "execute", "final"]);
+  expect(requests[3]?.model).toBe("artist");
+  expect(tools(3).sort()).toEqual(["find", "ls", "read", "request_discussion"]);
+  expect(transcript(5)).toContain("Missing keyboard shortcut");
+  expect(JSON.parse(requests[5]!.messages.at(-1)!.content).group.tasks).toMatchObject([
+    { name: "reader", status: "done", evidence: { write: 1 } },
+  ]);
+  expect(tools(5)).toContain("assign_tasks");
+  expect(tools(8).sort()).toEqual(["find", "ls", "read"]);
+  expect(turn.tasks?.map(t => t.status)).toEqual(["done", "done"]);
+  expect(readFileSync(path.join(cwd, file), "utf8")).toBe("save Ctrl+S");
+  expect(run.calls[3]?.inputs).toContain(run.calls[2]?.id);
+  expect(turn.status).toBe("done");
+});
+
+it("sends a reviewer's question back to the actual author and links both replies to the right message", async () => {
+  replies.push(assign("Create a report"), write("summary.md", "Noon"), "Saved",
+    { name: "request_discussion", args: { to: "reader", ask: "Which time did you choose?" } },
+    "I chose noon", { name: "read", args: { path: "summary.md" } }, "The file matches", "Approved");
+  const turn = await send("standard", "@all Create summary.md", 1, "review");
+  expect(turn.status).toBe("done");
+  expect(tools(3)).toContain("request_discussion");
+  expect(tools(3)).not.toContain("write");
+  expect(requests[4]?.model).toBe("reader");
+  expect(transcript(4)).toContain("Which time did you choose?");
+  expect(tools(4)).toEqual([]);
+  expect(transcript(5)).toContain("I chose noon");
+  expect(tools(5)).not.toContain("request_discussion");
+  const items = db.room(0).items;
+  expect(items[4]?.speaker?.inReplyTo).toEqual({ name: "writer", sequence: items[3]?.sequence });
+  expect(items[5]?.speaker?.inReplyTo).toEqual({ name: "reader", sequence: items[4]?.sequence });
+  expect(items.at(-1)?.text).toBe("Approved");
+});
+
+it("calls a second opinion when the chair does all the writing, and keeps the check read-only", async () => {
+  replies.push(assign("Implement", "writer"), write("one.txt", "one"), "Done", "A second opinion", "Checked");
+  const turn = await send("standard", "@all Implement the text file", 1, "auto");
+  expect(turn.status).toBe("done");
+  expect(requests[3]?.model).toBe("reader");
+  expect(tools(3)).not.toContain("write");
+  expect(transcript(4)).toContain("A second opinion");
+});
+
+it("hands blocked work and dependencies to the reviewer without inventing evidence", async () => {
+  replies.push({ name: "assign_tasks", args: { assign: [
+    { to: "reader", task: "Implement the change" }, { to: "writer", task: "Check", readonly: true, after: ["reader"] },
+  ] } }, "Will implement", "No result");
+  const turn = await send("standard", "@all Implement the change", 1, "auto");
+  expect(turn.problem).toBe("uncertain");
+  const tasks = JSON.parse(requests.at(-1)!.messages.at(-1)!.content).group.tasks;
+  expect(tasks).toMatchObject([{ status: "blocked", reason: "noEvidence" }, { status: "blocked", reason: "dependency" }]);
+  expect(tasks[0]).not.toHaveProperty("id");
+  expect(requests).toHaveLength(3);
+});
+
+it("starts independent read-only inspectors together and bases the synthesis on both actual results", async () => {
+  writeFileSync(path.join(cwd, "alpha.ts"), "const color = 'blue'");
+  writeFileSync(path.join(cwd, "beta.ts"), "const keyboard = true");
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  beforeReply = () => {
+    if (requests.length === 1) return waiting;
+    if (requests.length === 2) release();
+  };
+  replies.push({ name: "read", args: { path: "alpha.ts" } }, { name: "read", args: { path: "beta.ts" } },
+    "First evidence", "Second evidence", "Summary");
+  const turn = await send("full", "@all 审查项目代码，核对 alpha.ts 和 beta.ts", 1, "auto");
+  expect(turn.status).toBe("done");
+  expect(requests.slice(0, 2).map(r => r.model).sort()).toEqual(["reader", "writer"]);
+  expect(requests).toHaveLength(5);
+  for (const i of requests.keys()) expect(tools(i).sort()).toEqual(["find", "ls", "read"]);
+  expect([toolReplies(2), toolReplies(3)].join(" ")).toContain("blue");
+  expect([toolReplies(2), toolReplies(3)].join(" ")).toContain("keyboard");
+  expect(transcript(4)).toContain("First evidence");
+  expect(transcript(4)).toContain("Second evidence");
+  expect(transcript(4)).not.toContain("const keyboard");
+  expect(turn.tasks).toMatchObject([
+    { name: "writer", readonly: true, status: "done", evidence: { read: 1 } },
+    { name: "reader", readonly: true, status: "done", evidence: { read: 1 } },
+  ]);
+  expect(turn.tasks?.[0]?.task).not.toBe(turn.tasks?.[1]?.task);
+  expect(db.ledger.history(turn.id, 0).runs[0]?.calls.map(c => c.phase)).toEqual(["inspect", "inspect", "review"]);
+});
+
+it("does not credit a claim of reviewing the project when neither inspector used a tool", async () => {
+  replies.push("Looks good", "Yes", "All clear");
+  const turn = await send("standard", "@all inspect the project files", 1, "auto");
+  expect(turn.problem).toBe("uncertain");
+  expect(turn.tasks?.map(t => t.reason)).toEqual(["noEvidence", "noEvidence"]);
+  expect(db.room(0).items.at(-1)?.local).toBe(true);
+});
+
+it("uses a fresh read-only context for a single member and does not feed the writer's verdict back to it", async () => {
+  const claim = randomUUID(), earlier = randomUUID();
+  replies.push(earlier);
+  await send("standard", "@writer unrelated earlier topic");
+  replies.push(write("view.txt", "original"), claim, { name: "read", args: { path: "view.txt" } }, "Checked the file");
+  const turn = await send("standard", "@writer Create view.txt", 1, "review");
+  expect(turn.status).toBe("done");
+  expect(requests).toHaveLength(5);
+  expect(requests.every(req => req.model === "writer")).toBe(true);
+  expect(tools(3).sort()).toEqual(["find", "ls", "read"]);
+  expect(transcript(3)).not.toContain(earlier);
+  expect(transcript(3)).not.toContain(claim);
+  expect(transcript(3)).toContain("same model");
+  expect(JSON.parse(requests[3]!.messages.at(-1)!.content).group.uncheckedFiles).toEqual(["view.txt"]);
+  expect(toolReplies(4)).toContain("original");
+});
+
+it("flags an uninspected file even with a verbal approval and never grants the fresh reviewer a second write", async () => {
+  replies.push(write("one.txt", "1"), "Saved", "Looks correct");
+  const turn = await send("full", "@writer Create one.txt", 1, "review");
+  expect(turn.problem).toBe("uncertain");
+  expect(tools(2)).not.toContain("write");
+  expect(db.room(0).items.at(-1)).toMatchObject({ local: true, text: expect.stringContaining("unverified") });
+});
+
+it("does not infer a private target for a new group asking to continue", async () => {
+  replies.push("Private answer");
+  await send("standard", "@reader 私人草稿");
+  await send("standard", "@all 继续", 1, "auto");
+  expect(requests).toHaveLength(1);
+  expect(db.room(0).items.at(-1)).toMatchObject({ local: true, text: expect.stringContaining("任务") });
+});
+
+it("resumes a single writer from the interrupted operation log rather than replaying a blind request", async () => {
+  beforeReply = () => { if (requests.length === 2) void interrupt("暂停"); };
+  replies.push(write("index.html", "ready"), "Obsolete", "Kept the existing file");
+  const job = send("standard", "@writer Create the page", 1, "auto");
+  await vi.waitFor(() => expect(runtime.room(0).items[0]?.turn?.waiting).toBe(true), { timeout: 5000 });
+  await interrupt("继续");
+  expect((await job).status).toBe("done");
+  expect(requests).toHaveLength(3);
+  expect(JSON.parse(requests[2]!.messages.at(-1)!.content).group).toMatchObject({
+    direction: "resume", progress: [{ files: ["index.html"], incomplete: true, operations: [{ tool: "write", state: "ok" }] }],
+  });
+  expect(transcript(2)).not.toContain("Obsolete");
+  expect(readFileSync(path.join(cwd, "index.html"), "utf8")).toBe("ready");
+});
+
+it("acknowledges partial dispatch of a queued group task and carries its public goal to a previously idle member", async () => {
+  const artist = (await runtime.catalog()).find(item => item.model === "artist")!;
+  members.push({ name: "artist", route: artist.route, provider: artist.provider, model: artist.model });
+  beforeReply = () => {
+    if (requests.length === 1) {
+      void interrupt("@all Create blue.txt", "queue");
+      void interrupt("@artist 继续", "queue");
+    }
+  };
+  replies.push(assign("Create red"), write("red.txt", "red"), "Created", "First review",
+    assign("Create blue"), write("blue.txt", "blue"), "Created", "Second review", "Continuing");
+  const turn = await send("standard", "@all Create red.txt", 1, "auto");
+  expect(turn.status).toBe("done");
+  expect(requests.map(r => r.model).filter(name => name === "artist")).toHaveLength(1);
+  const history = JSON.parse(requests.at(-1)!.messages.at(-1)!.content).context.history;
+  expect(history).toMatchObject([{ text: "@all Create blue.txt", answer: "Second review",
+    operations: [{ tool: "write", state: "ok", label: "blue.txt" }] }]);
+  expect(db.room(0).items.filter(row => row.interjection).map(row => row.interjection?.status)).toEqual(["sent", "sent"]);
+});
+
+it("restores the most recent queued goal for an invited silent member on the next run", async () => {
+  const artist = (await runtime.catalog()).find(item => item.model === "artist")!;
+  members.push({ name: "artist", route: artist.route, provider: artist.provider, model: artist.model });
+  beforeReply = () => {
+    if (requests.length === 1) void interrupt("@all Create blue.txt", "queue");
+  };
+  replies.push(assign("Create red"), write("red.txt", "red"), "First reply", "First review",
+    assign("Create blue"), write("blue.txt", "blue"), "Another member's notes", "Second review");
+  expect((await send("standard", "@all Create red.txt", 1, "auto")).status).toBe("done");
+  expect(requests.every(item => item.model !== "artist")).toBe(true);
+  replies.push("Continuing from the latest goal");
+  await send("standard", "@artist 继续", 1, "auto");
+  const history = JSON.parse(requests.at(-1)!.messages.at(-1)!.content).context.history;
+  expect(history.at(-1)).toMatchObject({ text: "@all Create blue.txt", answer: "" });
+  expect(JSON.stringify(history)).not.toContain("Another member's notes");
+});
+
+it.each(["auto", "review"] as const)("cannot finish %s on a lone writer's unsupported claim", async strategy => {
+  replies.push("Saved one.txt", "Looks good");
+  const turn = await send("standard", "@writer Create one.txt", 1, strategy);
+  expect(turn.problem).toBe("uncertain");
+  expect(existsSync(path.join(cwd, "one.txt"))).toBe(false);
+  expect(requests).toHaveLength(1);
+  expect(db.room(0).items.at(-1)?.local).toBe(true);
+});
+
+it("distinguishes a read-only second task from a repair of an unfulfilled write", async () => {
+  writeFileSync(path.join(cwd, "old.txt"), "old");
+  replies.push(assign("Create one.txt"), "Promised",
+    { name: "assign_tasks", args: { assign: [{ to: "reader", task: "Check old.txt", readonly: true }] } },
+    { name: "read", args: { path: "old.txt" } }, "Confirmed", "Finished");
+  const turn = await send("standard", "@all Create one.txt", 1, "auto");
+  expect(turn.tasks?.map(task => task.status)).toEqual(["blocked", "done"]);
+  expect(turn.problem).toBe("uncertain");
+  expect(existsSync(path.join(cwd, "one.txt"))).toBe(false);
+});
+
+it("supports a targeted retry by a different participant without exposing local task IDs", async () => {
+  replies.push(assign("Create one.txt"), "Promised",
+    { name: "assign_tasks", args: { assign: [{ to: "writer", task: "Create one.txt", retryOf: 1 }] } },
+    write("one.txt", "done"), "Created", "Verified");
+  const turn = await send("standard", "@all Create one.txt", 1, "auto");
+  expect(turn.status).toBe("done");
+  expect(turn.tasks).toHaveLength(2);
+  expect(turn.tasks?.[0]).toMatchObject({ name: "reader", status: "blocked", resolvedBy: turn.tasks?.[1]?.id });
+  expect(turn.tasks?.[1]).toMatchObject({ name: "writer", status: "done", retryOf: turn.tasks?.[0]?.id });
+  expect(transcript(2)).not.toContain(turn.tasks![0]!.id);
+  expect(JSON.parse(requests[2]!.messages.at(-1)!.content).group.tasks[0]).toMatchObject({ number: 1, reason: "noEvidence" });
+  expect(readFileSync(path.join(cwd, "one.txt"), "utf8")).toBe("done");
+});
+
+it("routes a Chinese request without spaces into a read-only inspection, not local delivery", async () => {
+  mkdirSync(path.join(cwd, "src"));
+  writeFileSync(path.join(cwd, "src/入口.ts"), "const name = 'entry';");
+  replies.push({ name: "read", args: { path: "src/入口.ts" } }, "Checked entry.ts");
+  const turn = await send("auto-review", "@reader 帮我审查src/入口.ts", 1, "auto");
+  expect(turn).toMatchObject({ mode: "readonly", status: "done" });
+  expect(tools().sort()).toEqual(["find","ls","read"]);
+  expect(requests).toHaveLength(2);
+  expect(toolReplies(1)).toContain("entry");
+});
+
+it("lets an explicit inspection read named files without ever enabling writes, even in full access", async () => {
+  writeFileSync(path.join(cwd, "note.txt"), "actual text");
+  replies.push({ name: "read", args: { path: "note.txt" } }, "Inspected");
+  const turn = await send("full", "@reader 核对项目文件 note.txt，但不要修改任何文件", 1, "auto");
+  expect(turn).toMatchObject({ mode: "readonly", status: "done" });
+  expect(toolReplies(1)).toContain("actual text");
+  expect(tools().sort()).toEqual(["find", "ls", "read"]);
+  expect(requests).toHaveLength(2);
+  replies.push("No access needed");
+  await send("full", "@reader 核对项目文件 note.txt，但不要调用工具", 1, "auto");
+  expect(tools(2)).toEqual([]);
+});
+
+it("keeps task failures scoped to their own topic while the queue continues", async () => {
+  beforeReply = () => { if (requests.length === 1) void interrupt("@all Create the second file", "queue"); };
+  replies.push(assign("First"), "Will do", "Done", assign("Second"), write("next.txt", "new"), "Saved", "OK");
+  const turn = await send("standard", "@all Create the first file", 1, "auto");
+  expect(turn.problem).toBe("uncertain");
+  const recent = db.ledger.recentGroup(turn.workspace);
+  expect(recent.map(item => [item.text, item.incomplete, item.problem])).toEqual([
+    ["@all Create the second file", 0, undefined], ["@all Create the first file", 1, "uncertain"],
+  ]);
+  expect(turn.tasks?.map(task => task.status)).toEqual(["blocked", "done"]);
+  expect(JSON.parse(requests[3]!.messages.at(-1)!.content).group.tasks).toBeUndefined();
+});
 
 it("repairs a verbal promise with native dispatch, including a coordinator task and dependent verification", async () => {
   replies.push("Discuss", "Use daylight", "我来修改文件，之后请 reader 验证。",
@@ -293,6 +640,56 @@ it("waits for the actual user before resuming the worker and records their choic
   expect((await completion).status).toBe("done");
   expect(transcript(4)).toContain("选择：Oak");
   expect(readFileSync(path.join(cwd, "desk.txt"), "utf8")).toBe("oak");
+});
+
+it.each([true, false])("rejects a mixed question and write before either can take effect, question first = %s", async first => {
+  const question = { name: "ask_user", args: { askUser: "Which shade?" } };
+  const premature = write("premature.txt", "red");
+  replies.push(...propose("Write the colors"), first ? [question, premature] : [premature, question], question,
+    [write("choice.txt", "navy"), write("palette.txt", "blue")], "Saved", "Reviewed");
+  const completion = send("standard", "@all Create a color palette");
+  await vi.waitFor(() => expect(runtime.room(0).items[0]?.turn?.question?.text).toBe("Which shade?"), { timeout: 5000 });
+  await interrupt("Navy");
+  expect((await completion).status).toBe("done");
+  expect(existsSync(path.join(cwd, "premature.txt"))).toBe(false);
+  expect(toolReplies(4)).toContain("separate request");
+  expect(transcript(5)).toContain("Navy");
+  expect(readFileSync(path.join(cwd, "choice.txt"), "utf8")).toBe("navy");
+  expect(readFileSync(path.join(cwd, "palette.txt"), "utf8")).toBe("blue");
+});
+
+it("counts invalid coordination calls against the no-progress limit without starting a later assignment", async () => {
+  const invalid = { name: "assign_tasks", args: {} };
+  replies.push("Discuss", "Idea", invalid, invalid, invalid, invalid,
+    assign("After limit"), write("late.txt", "wrong"), "Written", "Done");
+  const turn = await send("standard", "@all Create a note");
+  expect(turn.status).toBe("paused");
+  expect(turn.failures).toMatchObject([{ phase: "plan", reason: "no_progress" }]);
+  expect(requests).toHaveLength(6);
+  expect(existsSync(path.join(cwd, "late.txt"))).toBe(false);
+});
+
+it("does not run a write packaged with a question that is unavailable in the current phase", async () => {
+  replies.push([write("unconfirmed.txt", "guess"), { name: "ask_user", args: { askUser: "Which tone?" } }],
+    "Which tone should I use?");
+  await send("standard", "Write the note");
+  expect(tools()).not.toContain("ask_user");
+  expect(existsSync(path.join(cwd, "unconfirmed.txt"))).toBe(false);
+  expect(toolReplies(1)).toContain("Nothing in this batch ran");
+});
+
+it("holds mixed text coordination and native writes but allows a quoted example after confirmation", async () => {
+  const question = 'SQUAD {"askUser":"Choose a material"}';
+  replies.push(...propose("Make a desk"),
+    { ...write("guess.txt", "oak"), text: "I need a choice.\n" + question }, question,
+    { ...write("desk.txt", "birch"), text: "For example\n~~~\n" + question + "\n~~~" }, "Saved", "Reviewed");
+  const completion = send("standard", "@all Create a desk");
+  await vi.waitFor(() => expect(runtime.room(0).items[0]?.turn?.question?.text).toBe("Choose a material"), { timeout: 5000 });
+  await interrupt("Birch");
+  expect((await completion).status).toBe("done");
+  expect(existsSync(path.join(cwd, "guess.txt"))).toBe(false);
+  expect(toolReplies(4)).toContain("separate request");
+  expect(readFileSync(path.join(cwd, "desk.txt"), "utf8")).toBe("birch");
 });
 
 it("rejects a cyclic plan before any tools can be run", async () => {
@@ -478,7 +875,7 @@ it("collects real proposals before delegating, then returns worker evidence to a
   expect(tools(3)).toContain("write");
   expect(readFileSync(path.join(cwd, "hello.txt"), "utf8")).toBe(marker);
   expect(transcript(5)).toContain(marker);
-  expect(tools(6).sort()).toEqual(["find", "grep", "ls", "read"]);
+  expect(tools(6).sort()).toEqual(["find", "ls", "read"]);
   expect(JSON.parse(requests[6]!.messages.at(-1)!.content).group.permission).toBe("readonly");
   expect(requests[6]?.messages[0]?.content).toContain("cannot change files or run commands");
   expect(transcript(6)).toContain("Verified");
@@ -524,7 +921,7 @@ it("does not execute salvaged tool arguments or replay successful writes on cont
   expect(existsSync(path.join(cwd, "wrong.txt"))).toBe(false);
   expect(readFileSync(path.join(cwd, "correct.txt"), "utf8")).toBe("whole");
   expect(transcript(2)).toContain("was not executed");
-  expect(transcript(3)).toContain("already succeeded");
+  expect(toolReplies(3)).toContain("already succeeded");
   expect(db.room(0).items[1]?.speaker?.actions?.filter(item => item.state === "ok").map(item => item.label))
     .toEqual(["first.txt", "correct.txt"]);
 });
@@ -584,6 +981,23 @@ it("re-prompts once after a cutoff without visible text, never inventing a succe
   expect(db.room(0).items.at(-1)).toMatchObject({ text: "", speaker: { truncated: true } });
 });
 
+it("can find files in a read-only Squad without installing helper binaries or exposing grep", async () => {
+  const fromNetwork = vi.spyOn(globalThis, "fetch");
+  const folder = path.join(cwd, "project");
+  mkdirSync(folder);
+  writeFileSync(path.join(cwd, ".gitignore"), "ignored.ts\n");
+  writeFileSync(path.join(folder, "actual.ts"), "example");
+  writeFileSync(path.join(folder, "ignored.ts"), "not part of the result");
+  replies.push({ name: "find", args: { path: ".", pattern: "*.ts" } }, "Checked filenames");
+  const turn = await send("readonly", "Check this project", 1, "auto");
+  expect(turn.status).toBe("done");
+  expect(tools().sort()).toEqual(["find", "ls", "read"]);
+  expect(toolReplies(1)).toContain("project/actual.ts");
+  expect(toolReplies(1)).not.toContain("ignored.ts");
+  expect(db.room(0).items.at(-1)?.speaker?.actions).toMatchObject([{ tool: "find", state: "ok" }]);
+  expect(fromNetwork.mock.calls.every(([url]) => String(url instanceof Request ? url.url : url).startsWith("http://127.0.0.1:"))).toBe(true);
+});
+
 it("resumes from a silent cutoff following two successful directory checks instead of starting over", async () => {
   replies.push({ name: "ls", args: { path: "." } }, { name: "find", args: { path: ".", pattern: "*.js" } },
     { cut: "" }, write("scene.js", "export const light = true;"), "Created scene", "Review");
@@ -612,7 +1026,7 @@ it("does not expose write or command tools or execute a fabricated call in read-
   replies.push(write("blocked.txt", "wrong"), "Blocked");
   const turn = await send("readonly");
   expect(turn.problem).toBeFalsy();
-  expect(tools().sort()).toEqual(["find", "grep", "ls", "read"]);
+  expect(tools().sort()).toEqual(["find", "ls", "read"]);
   expect(existsSync(path.join(cwd, "blocked.txt"))).toBe(false);
   expect(db.room(0).items[1]?.speaker?.actions?.[0]?.state).toBe("failed");
 });
@@ -682,7 +1096,7 @@ it("does not rerun a successful command with a different description after a cut
   replies.push({ name, args: { command, description: "Compute once" } }, { cut: "Partial" },
     { name: "ls", args: { path: "." } }, { name, args: { command, description: "Same operation" } }, "Finished");
   expect((await send("full")).status).toBe("done");
-  expect(transcript(4)).toContain("already succeeded");
+  expect(toolReplies(4)).toContain("already succeeded");
   expect(db.room(0).items[1]?.speaker?.actions?.map(item => item.state)).toEqual(["ok", "ok", "failed"]);
 });
 it("separates history by workspace, uses a private default directory and never writes a Pi project session", async () => {
@@ -713,9 +1127,18 @@ it("does not repeat a successful write even without a cutoff and stops a loop be
   const turn = await send("standard", "Create a note once");
   expect(turn.status).toBe("paused");
   expect(requests).toHaveLength(5);
-  expect(transcript(2)).toContain("already succeeded");
+  expect(toolReplies(2)).toContain("already succeeded");
   expect(readFileSync(path.join(cwd, "once.txt"), "utf8")).toBe("one");
   expect(existsSync(path.join(cwd, "late.txt"))).toBe(false);
+});
+
+it("treats a repeated file operation as the same under SDK path aliases, keeping genuine corrections", async () => {
+  replies.push(write("draft notes.txt", "original"), write("@./draft\u00a0notes.txt", "original"),
+    write(path.join(cwd, "draft notes.txt"), "original"), write("draft notes.txt", "revised"), "Done");
+  expect((await send("standard", "Write draft notes")).status).toBe("done");
+  expect(db.room(0).items[1]?.speaker?.actions?.map(item => item.state)).toEqual(["ok", "failed", "failed", "ok"]);
+  expect(toolReplies(3).match(/already succeeded/g)).toHaveLength(2);
+  expect(readFileSync(path.join(cwd, "draft notes.txt"), "utf8")).toBe("revised");
 });
 
 it("cleans up its own unmodified probe but keeps unrelated workspace content", async () => {
@@ -752,4 +1175,62 @@ it("keeps an explicit no-edit restriction in the middle of a request tool-free",
   await send("standard", "@所有人 先看看，先不要动文件，给我一个方案");
   expect(requests).toHaveLength(2);
   expect(requests.every(row => !row.tools?.length)).toBe(true);
+});
+
+it("keeps automatic review file readers in the selected folder and lets them read an in-scope file", async () => {
+  const privateText = randomUUID();
+  const publicText = randomUUID();
+  writeFileSync(path.join(root, "outside.txt"), privateText);
+  writeFileSync(path.join(cwd, "inside.txt"), publicText);
+  replies.push({ name: "read", args: { path: "@../outside.txt" } },
+    { name: "read", args: { path: "./inside.txt" } }, "Checked");
+  expect((await send("auto-review", "Check the project notes")).status).toBe("done");
+  expect(transcript(1)).not.toContain(privateText);
+  expect(transcript(2)).toContain(publicText);
+  expect(db.room(0).items[1]?.speaker?.actions?.map(action => action.state)).toEqual(["failed", "ok"]);
+});
+
+it("drops a superseded operation even when an automatic approval arrives after steering", async () => {
+  const review = vi.spyOn(autoReviewService, "decide").mockImplementationOnce(async () => {
+    await interrupt("Use the project folder instead");
+    return { allow: true, reason: "original request" };
+  });
+  replies.push(write("../outdated-export.txt", "wrong"), write("export.txt", "correct"), "Done");
+  expect((await send("auto-review", "Export the file")).status).toBe("done");
+  expect(review).toHaveBeenCalledOnce();
+  expect(existsSync(path.join(root, "outdated-export.txt"))).toBe(false);
+  expect(transcript(1)).toContain("Use the project folder instead");
+  expect(readFileSync(path.join(cwd, "export.txt"), "utf8")).toBe("correct");
+});
+
+it("requires a teammate to read the latest version before replacing an earlier worker's file", async () => {
+  replies.push("Discuss", "Proposal", { name: "assign_tasks", args: { assign: [
+    { to: "reader", task: "Write a draft" },
+    { to: "writer", task: "Revise the draft", after: ["reader"] },
+  ] } }, write("draft.txt", "first version"), "Saved", write("@./draft.txt", "unread replacement"),
+    { name: "read", args: { path: "draft.txt" } }, write("draft.txt", "first version with additions"), "Revised", "Checked");
+  const turn = await send("standard", "@all Create a draft and revise it");
+  expect(turn.status).toBe("done");
+  expect(toolReplies(6)).toContain("Read it again");
+  expect(toolReplies(7)).toContain("first version");
+  expect(db.room(0).items.find(item => item.speaker?.name === "writer" && item.speaker.phase === "execute")
+    ?.speaker?.actions?.map(action => action.state)).toEqual(["failed", "ok", "ok"]);
+  expect(readFileSync(path.join(cwd, "draft.txt"), "utf8")).toBe("first version with additions");
+});
+
+it("remembers a worker's read across a user question but releases the file history on a new run", async () => {
+  const file = path.join(cwd, "draft.txt");
+  writeFileSync(file, "original");
+  replies.push(...propose("Revise draft.txt"), { name: "read", args: { path: "draft.txt" } },
+    { name: "ask_user", args: { askUser: "Which theme?" } }, write("draft.txt", "overwrite"), "Needs review", "Checked");
+  const completion = send("standard", "@all Update the draft file");
+  await vi.waitFor(() => expect(runtime.room(0).items[0]?.turn?.question?.from).toBe("reader"), { timeout: 5000 });
+  writeFileSync(file, "manually updated");
+  await interrupt("Oak");
+  await completion;
+  expect(readFileSync(file, "utf8")).toBe("manually updated");
+  expect(toolReplies(6)).toContain("File changed");
+  replies.push(write("draft.txt", "replacement"), "Updated");
+  expect((await send("standard", "@reader Replace draft.txt")).status).toBe("done");
+  expect(readFileSync(file, "utf8")).toBe("replacement");
 });

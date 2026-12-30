@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { GroupFile, GroupFileAction } from "@shared/squad";
+import type { GroupFile, GroupFileAction, SquadMessage } from "@shared/squad";
 import { uiText } from "../../lib/i18n";
 import { RoundedIcon } from "../ui/RoundedIcon";
 import { toast } from "../ui/Toast";
@@ -52,5 +52,17 @@ export function GroupFiles({ files, messageId }: { files?: GroupFile[]; messageI
   if (!files?.length) return null;
   return <ul className="squad-file-list">
     {files.map((file, index) => <FileCard key={file.path} file={file} messageId={messageId} index={index} />)}
+  </ul>;
+}
+
+// 同一相对路径的存档会打开最新文件。汇总区只展示最后一次交付，保留原消息的附件索引。
+export function DeliveredFiles({ messages }: { messages: SquadMessage[] }) {
+  const latest = new Map<string, { file: GroupFile; messageId: string; index: number }>();
+  for (const message of messages) message.files?.forEach((file, index) => {
+    latest.set(file.workspace + "/" + file.path, { file, messageId: message.id, index });
+  });
+  if (!latest.size) return null;
+  return <ul className="squad-file-list">
+    {Array.from(latest, ([key, props]) => <FileCard key={key + props.messageId} {...props} />)}
   </ul>;
 }

@@ -44,7 +44,7 @@ To check for updates, open **About & updates** in Settings. Windows portable ZIP
 
 - **Projects and deliverables.** Keep multiple conversations for a project and work with the file tree, editor, and Run panel. Preview static HTML prototypes locally and open delivered files or reveal their folders from chat cards.
 - **Project agents.** Work with Mint to define and advance tasks. Delegate implementation or review to Builder, Evaluator, or custom roles, and follow their progress in the conversation.
-- **Squad group chat.** Type @ to invite configured models into one conversation to discuss, divide the work, and review results. Add instructions during a response or queue a message for later.
+- **Squad group chat.** Ask one member or invite the team. Choose discussion, automatic collaboration, or a cross-check. Members can inspect files in parallel and revise work after review. Squad Live shows each stage, file activity, and outstanding checks.
 - **Mlin.** Continue separate topics in its own window, schedule one-time tasks, or connect WeChat by QR code in Settings and continue Mlin’s main conversation in a private chat.
 - **Models and tools.** Select models per conversation, configure provider concurrency and retries, and connect MCP, Agent Skills, web search, and a separate vision model as needed.
 - **Desktop notifications.** Configure alerts for completed turns, permission requests, and questions from an agent, and choose a notification sound.

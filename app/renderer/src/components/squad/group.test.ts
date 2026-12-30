@@ -176,6 +176,81 @@ it("opens straight into chat, uses the configured default, keeps IME and multili
   expect(get(".msg-bubble-user").textContent).toContain("写下说明");
 });
 
+it.each(["zh-CN", "en"])("invites the team and explicitly changes the strategy without submitting the draft in %s", async locale => {
+  await act(async () => { await uiI18n.changeLanguage(locale); roster([lead, second]); });
+  await type("保留我的需求");
+  await click('[data-strategy="review"]');
+  expect(get('[data-strategy="review"]').textContent).toContain(uiText("squad.strategy.selfReview"));
+  expect(get(".group-strategy-hint").textContent).toBe(uiText("squad.strategy.selfReviewHelp"));
+  expect(input().value).toBe("保留我的需求");
+  await click(".group-invite-all");
+  expect(input().value).toBe("@" + uiText("squad.allTag") + " 保留我的需求");
+  expect(get('[data-strategy="review"]').textContent).toContain(uiText("squad.strategy.review"));
+  expect(get('[data-strategy="review"]').getAttribute("aria-pressed")).toBe("true");
+  expect(api.commit).not.toHaveBeenCalled();
+  await key("Enter");
+  expect(api.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    kind: "chat", strategy: "review", text: "@" + uiText("squad.allTag") + " 保留我的需求",
+  }));
+  expect(input().value).toBe("");
+  expect(get(menu).title).not.toContain(second.name);
+});
+
+it("shows the reply audience before submitting and never sends an empty @all tag", async () => {
+  await act(async () => roster([lead, second]));
+  await click(".group-invite-all");
+  expect(get(send).disabled).toBe(true);
+  await key("Enter");
+  expect(api.commit).not.toHaveBeenCalled();
+  await type("@所有人 评估方案");
+  await click(".group-invite-all");
+  expect(input().value).toBe("@" + lead.name + " 评估方案");
+  await click(".group-lineup button:nth-child(2)");
+  expect(input().value).toBe("@" + second.name + " 评估方案");
+  expect(api.commit).not.toHaveBeenCalled();
+});
+
+it("keeps discussion tool-free through a folder change without making the next action permanently read-only", async () => {
+  await act(async () => roster([lead, second]));
+  await click('[data-strategy="discuss"]');
+  await click(".group-folder");
+  await click('.group-workspaces [role="menuitemradio"]:nth-of-type(2)');
+  expect(screen.querySelector(permission)).toBeNull();
+  expect(get(".group-no-tools").title).toMatch(/不会调用/);
+  await type("@所有人 修改主页的布局");
+  await key("Enter");
+  expect(api.commit).toHaveBeenLastCalledWith(expect.objectContaining({
+    kind: "chat", strategy: "discuss", execution: { workspace: folders[1]!.key, mode: "readonly" },
+  }));
+  await click('[data-strategy="auto"]');
+  await type("@所有人 核对项目代码");
+  expect(get(permission).disabled).toBe(true);
+  expect(get(permission).textContent).toBe(uiText("squad.phase.inspect"));
+  expect(get(permission).textContent).not.toContain("旧配置");
+  expect(get(".group-strategy-hint").textContent).toContain("只读");
+  await type("@所有人 修改主页的布局");
+  expect(get(permission).disabled).toBe(false);
+  await key("Enter");
+  expect(api.commit).toHaveBeenLastCalledWith(expect.objectContaining({
+    kind: "chat", strategy: "auto", execution: { workspace: folders[1]!.key, mode: "standard" },
+  }));
+});
+
+it("never restores full access after entering discussion, even for the same recipients", async () => {
+  await click(permission);
+  await click(mode("full"));
+  const confirm = Array.from(document.querySelectorAll("button")).find(button =>
+    button.textContent === uiText("ui.permission-confirmation.confirmFullAccess"));
+  await act(async () => confirm!.click());
+  await click('[data-strategy="discuss"]');
+  await click('[data-strategy="review"]');
+  await type("检查一下这个方案");
+  await key("Enter");
+  expect(api.commit).toHaveBeenLastCalledWith(expect.objectContaining({
+    strategy: "review", execution: { workspace: folders[0]!.key, mode: "standard" },
+  }));
+});
+
 it("adds a model in one click, supports @ keyboard selection, and shows provider names and marks rather than routing ids", async () => {
   await click(manage);
   expect(document.querySelectorAll(".group-picker img")).toHaveLength(4);
@@ -246,6 +321,51 @@ it("retains the draft and blocks a silently changed recipient, including a chang
   await type("@Unknown 整理文档");
   await key("Enter");
   expect(api.commit).not.toHaveBeenCalled();
+});
+
+it("keeps stale-audience confirmation in force when quoting history", async () => {
+  rows = [{ id: crypto.randomUUID(), createdAt: Date.now(), receipts: [], text: "Earlier user message" }];
+  await act(async () => { emit({ kind: "message" }); roster([lead, second]); });
+  await type("Personal draft");
+  await act(async () => roster([{ ...newMember(choices[0]!, []), name: lead.name }, second]));
+  expect(get(send).disabled).toBe(true);
+  await act(async () => get(".group-message").focus());
+  await click('[aria-label="' + uiText("squad.quote") + '"]');
+  expect(get(".group-notice").textContent).toContain(uiText("squad.teamChanged"));
+  await key("Enter");
+  expect(api.commit).not.toHaveBeenCalled();
+});
+
+it("respects audience switches with punctuation and blocks remaining inline group mentions", async () => {
+  await act(async () => roster([lead, second]));
+  await type("@所有人。请检查项目");
+  await click(".group-invite-all");
+  expect(input().value).toBe("@" + lead.name + " 请检查项目");
+  expect(get(menu).title).not.toContain(second.name);
+  await type("请 @所有人 检查项目");
+  await click(".group-invite-all");
+  expect(get(send).disabled).toBe(true);
+  expect(get(".group-notice").textContent).toContain(uiText("squad.teamChanged"));
+  await key("Enter");
+  expect(api.commit).not.toHaveBeenCalled();
+  await type("@" + lead.name + " 请检查项目");
+  expect(get(send).disabled).toBe(false);
+});
+
+it("cancels pending capture when the composer is hidden by Squad Live", async () => {
+  await act(async () => root.render(render(false)));
+  const transcribe = vi.fn();
+  Object.assign(window.electronAPI, { voiceInput: { configured: async () => true, onConfigured: () => () => {}, transcribe } });
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn() } });
+  const capture = vi.spyOn(voiceCapture, "startVoiceCapture")
+    .mockResolvedValueOnce({ level: () => 0, stop: async () => new ArrayBuffer(64) });
+  await act(async () => root.render(render()));
+  await click(".voice-input-trigger");
+  expect(capture).toHaveBeenCalledOnce();
+  await click(".sl-trigger");
+  expect(get(".voice-input-trigger").disabled).toBe(true);
+  expect(get(".voice-input-trigger").dataset.phase).toBe("idle");
+  expect(transcribe).not.toHaveBeenCalled();
 });
 
 it("changes the generated nickname with the model but keeps a member's chosen nickname", async () => {
@@ -352,6 +472,32 @@ it("shows the failing provider inline and recontacts only that member without re
   expect(api.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     kind: "chat", text: "@" + second.name + " " + uiText("squad.retryReview"), quote: id,
     execution: { workspace: folders[0]!.key, mode: "readonly" },
+  }));
+});
+
+it("keeps retries in the original workspace, never overwrites a draft and requires explicit send for a failed writer", async () => {
+  const runId = crypto.randomUUID();
+  rows = [{ id: crypto.randomUUID(), text: "", local: true, createdAt: Date.now(), receipts: [], failure: {
+    ...second, runId, role: "maker", callId: crypto.randomUUID(), phase: "execute", problem: "request",
+    original: "@所有人 创建说明文件", mode: "full", workspace: folders[1]!.key,
+  } }];
+  await act(async () => { roster([lead, second]); emit({ kind: "message" }); });
+  await click(".group-failure button");
+  expect(input().value).toBe("");
+  await click(".group-folder");
+  await click('.group-workspaces [role="menuitemradio"]:nth-of-type(2)');
+  await type("未完成输入");
+  await click(".group-failure button");
+  expect(input().value).toBe("未完成输入");
+  await type("");
+  await click('[data-strategy="discuss"]');
+  await click(".group-failure button");
+  expect(input().value).toContain("@" + second.name + " ");
+  expect(get(".mlin-reply-preview").textContent).toContain("创建说明文件");
+  expect(api.commit).not.toHaveBeenCalled();
+  await key("Enter");
+  expect(api.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    strategy: "discuss", quote: runId, execution: { workspace: folders[1]!.key, mode: "readonly" },
   }));
 });
 
@@ -495,6 +641,20 @@ it("keeps the selected coordinator independent of mention order and replaces lea
   expect(get(menu).title).not.toContain("GLM");
 });
 
+it("jumps from a peer response to the original question without starting a new request", async () => {
+  rows = [
+    { id: crypto.randomUUID(), text: "@GLM 是哪个文件？", sequence: 7, receipts: [], createdAt: Date.now(),
+      speaker: { ...lead, role: "lead", phase: "challenge" } },
+    { id: crypto.randomUUID(), text: "在入口文件中", sequence: 8, receipts: [], createdAt: Date.now(),
+      speaker: { ...second, role: "maker", phase: "answer", inReplyTo: { name: lead.name, sequence: 7 } } },
+  ];
+  await act(async () => { roster([lead, second]); emit({ kind: "message" }); });
+  expect(get(".group-reply-origin").textContent).toContain(lead.name);
+  await click(".group-reply-origin");
+  expect(get(".group-message[data-highlighted]").textContent).toContain("是哪个文件");
+  expect(api.commit).not.toHaveBeenCalled();
+});
+
 it("finds and focuses an earlier question that is outside the loaded page", async () => {
   rows = Array.from({ length: 66 }, (_, index) => ({
     id: crypto.randomUUID(), createdAt: Date.now(), receipts: [], sequence: index + 1, text: "old-item-" + (index + 1),
@@ -515,6 +675,9 @@ it("handles collisions, fullwidth mentions, addresses and email safely", () => {
   expect(newMember(choices[2]!, [lead]).name).toBe(lead.name + "2");
   expect(mentionAt("hi a@b", 6)).toBeUndefined();
   expect(mentionAt("name@work.test", 14)).toBeUndefined();
+  for (const example of ["代码 `call @G", "转述 “@G", "```txt\n@G", "引用\n> @G"]) {
+    expect(mentionAt(example, example.length)).toBeUndefined();
+  }
   expect(addressMember("@A @B hello", "C")).toBe("@C hello");
   expect(addressMember("  ＠甲，@乙：你好", "丙")).toBe("@丙 你好");
   expect(addressMember("给 ＠阿 参考", "阿宏", mentionAt("给 ＠阿 参考", 4))).toBe("给 @阿宏 参考");
@@ -534,4 +697,53 @@ it("prepares the original quoted goal with the same recipients and waits for exp
   expect(api.commit).not.toHaveBeenCalled();
   await click(send);
   expect(api.commit).toHaveBeenCalledWith(expect.objectContaining({ kind:"chat", quote:goal }));
+});
+
+it("never offers the initial plan after a queued topic, a local ping or a model change with the same name", async () => {
+  const id = crypto.randomUUID();
+  const row: SquadMessage = { id, text: "@所有人 只讨论海报", receipts: [], createdAt: Date.now(), groupRunId: id,
+    turn: { id, status: "done", strategy: "discuss", names: [lead.name, second.name], audience: [lead, second],
+      workspace: folders[0]!.key, spent: { tokens: 23, usd: 0, estimated: false, unknown: true } } };
+  await act(async () => { roster([lead, second]); rows = [row]; emit({ kind: "message" }); });
+  expect(get(".group-notice button").textContent).toBe(uiText("squad.runPlan"));
+  await act(async () => { roster([lead, { ...newMember(choices[0]!, [lead]), name: second.name }]); });
+  expect(screen.querySelector(".group-notice button")).toBeNull();
+  await act(async () => { roster([lead, second]); rows = [{ ...row, text: "@所有人 你好" }]; emit({ kind: "message" }); });
+  expect(screen.querySelector(".group-notice button")).toBeNull();
+  await act(async () => {
+    rows = [row, { id: crypto.randomUUID(), groupRunId: id, text: "另一个话题", createdAt: Date.now(), receipts: [],
+      interjection: { delivery: "queue", status: "sent" } }];
+    emit({ kind: "message" });
+  });
+  expect(screen.querySelector(".group-notice button")).toBeNull();
+  expect(screen.textContent).toContain(uiText("squad.strategy.noteQueue"));
+});
+
+it("shows live work and folds only intermediate replies, preserving attachments and the final conclusion", async () => {
+  const id = crypto.randomUUID();
+  const row: SquadMessage = { id, groupRunId: id, text: "@所有人 更新", receipts: [], createdAt: Date.now(),
+    turn: { id, status: "running", strategy: "auto", names: [lead.name, second.name], queued: 1,
+      active: [{ name: lead.name, phase: "inspect" }, { name: second.name, phase: "inspect" }],
+      workspace: folders[0]!.key, spent: { tokens: 42, usd: 0, estimated: false, unknown: true } } };
+  await act(async () => { roster([lead, second]); rows = [row]; emit({ kind: "message" }); });
+  expect(get(".group-progress").textContent).toContain("并行");
+  expect(get(".group-progress").textContent).toContain("1 条排队");
+  await click(".group-pause");
+  expect(api.commit).toHaveBeenCalledWith(expect.objectContaining({ kind: "interject", delivery: "steer", runId: id, text: "暂停" }));
+  const speaker = { ...lead, role: "lead" } as const;
+  const entry = { groupRunId: id, receipts: [], createdAt: Date.now() };
+  await act(async () => {
+    rows = [{ ...row, turn: { ...row.turn!, status: "done" } },
+      { ...entry, id: "step1", speaker: { ...speaker, phase: "plan" }, text: "准备分工" },
+      { ...entry, id: "step2", speaker: { ...speaker, phase: "execute" }, text: "文件已保存",
+        files: [{ workspace: folders[0]!.key, bytes: 10, path: "index.html", previewable: true }] },
+      { ...entry, id: "step3", speaker: { ...speaker, phase: "review" }, text: "最终结论" }];
+    emit({ kind: "message" });
+  });
+  await click(".group-round-fold");
+  expect(screen.textContent).not.toContain("准备分工");
+  expect(screen.textContent).toContain("最终结论");
+  expect(screen.textContent).toContain("index.html");
+  await click(".group-round-fold");
+  expect(screen.textContent).toContain("准备分工");
 });

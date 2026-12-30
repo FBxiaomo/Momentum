@@ -310,6 +310,26 @@ it("isolates a missing route without sending it any data and supports repairing 
   expect(sent).toHaveLength(5);
 });
 
+it("preflights an offline host, promotes an invited participant and never sends a request to the old route", async () => {
+  models[0]!.baseUrl += "&changed=1";
+  const id = randomUUID();
+  await runtime.commit({ kind: "chat", id, text: "@all compare these proposals", version, strategy: "auto" });
+  await until(() => runtime.room(0).items[0]?.turn?.status !== "running");
+  const rows = runtime.room(0).items;
+  expect(rows[0]?.turn?.status).toBe("done");
+  expect(rows.find(row => row.failure)?.failure).toMatchObject({ name: "member0", problem: "model" });
+  expect(rows.at(-1)?.speaker).toMatchObject({ name: "member1", phase: "plan" });
+  expect(sent).toHaveLength(2);
+  for (const request of sent) {
+    const { messages } = JSON.parse(request) as { messages: { content: string }[] };
+    expect(JSON.parse(messages.at(-1)!.content)).toMatchObject({ role: "member1",
+      group: { unavailable: ["member0"], participants: [
+        { name: "member0", coordinator: false }, { name: "member1", coordinator: true },
+      ] },
+    });
+  }
+});
+
 it("fits very long peer replies to the receiving context without changing the saved reply or hiding a short proposal", async () => {
   held.add(0);
   models[1].contextWindow = 12000;

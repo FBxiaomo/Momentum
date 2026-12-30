@@ -108,6 +108,10 @@ describe("只读档纯读白名单", () => {
     for (const name of ["grep", "find", "glob"]) {
       expect(readonlyDenyReason(name), name).not.toBeNull();
     }
+    expect(readonlyDenyReason("find", { findBackend: "local-files" })).not.toBeNull();
+    expect(readonlyDenyReason("find", {}, "local-files")).toBeNull();
+    expect(readonlyDenyReason("grep", {}, "local-files")).not.toBeNull();
+    expect(readonlyDenyReason("bash", {}, "local-files")).not.toBeNull();
   });
 
   it("所有未知工具默认拒绝，写状态的产品工具不能漏过", () => {

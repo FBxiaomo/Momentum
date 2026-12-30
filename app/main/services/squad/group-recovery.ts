@@ -1,3 +1,4 @@
+import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { AgentToolCall } from "@earendil-works/pi-agent-core";
 import { classifyApiError } from "../../../shared/api-errors";
@@ -21,6 +22,11 @@ export function groupFailureReason(error: unknown): string | undefined {
 const fileMutation = (name: string) => name === "write" || name === "edit";
 const shell = (name: string) => name === "powershell" || name === "bash";
 
+// 防重和权限检查使用同样的 SDK 路径写法。这里只做字符串处理，文件系统校验仍由执行端完成。
+export function groupPathInput(value: string) {
+  return value.replace(/^@/, "").replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/gu, " ").trim();
+}
+
 function sameOperation(left: AgentToolCall, right: AgentToolCall) {
   if (left.name !== right.name) return false;
   if (shell(left.name)) return left.arguments.command === right.arguments.command;
@@ -34,6 +40,16 @@ export class GroupProgress {
   private failures = 0;
   private repeats = 0;
 
+  constructor(private readonly cwd?: string) {}
+
+  private comparable(call: AgentToolCall) {
+    if (!this.cwd || typeof call.arguments.path !== "string") return call;
+    const input = groupPathInput(call.arguments.path);
+    const file = /^~(?:[\\/]|$)/u.test(input) ? input : path.resolve(this.cwd, input);
+    const key = process.platform === "win32" ? file.toLowerCase() : file;
+    return { ...call, arguments: { ...call.arguments, path: key } };
+  }
+
   get stalled() { return this.failures >= 4 || this.repeats >= 3; }
 
   redirect() {
@@ -43,6 +59,7 @@ export class GroupProgress {
 
   block(call: AgentToolCall) {
     if (this.stalled) return "No progress. Stop tools and report what was completed.";
+    call = this.comparable(call);
     const previous = this.mutations.get(call.arguments.path);
     if (fileMutation(call.name) && previous && sameOperation(previous, call)) {
       return "This operation already succeeded. Check the existing file and use its result.";
@@ -55,6 +72,7 @@ export class GroupProgress {
   }
 
   succeeded(call: AgentToolCall, content: unknown) {
+    call = this.comparable(call);
     if (fileMutation(call.name)) {
       this.mutations.set(call.arguments.path, call);
       this.redirect();

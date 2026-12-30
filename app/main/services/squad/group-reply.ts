@@ -1,11 +1,12 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import type { GroupAction, SquadMember, SquadUsage } from "../../../shared/squad-team";
+import { projectModelContext } from "../model-context";
 import { requestScope } from "../request-scheduler";
 import type { GroupTurn } from "./group-execution";
 import type { GroupInbox } from "./group-conversation";
 import { GroupProgress } from "./group-recovery";
-import { coordinationTools, type GroupBrief } from "./group-dialogue";
+import { coordinationTools, isCoordinationTool, splitGroupDirective, type GroupBrief } from "./group-dialogue";
 import { physical, replyUsage, type SquadBackend, type SquadInput, type SquadReply } from "./models";
 
 interface Run {
@@ -73,7 +74,7 @@ async function groupLoop(run: Run, tools: AgentTool[], check: () => void): Promi
   const actions: GroupAction[] = [];
   const coordination = coordinationTools(run.brief);
   const isControl = (name: string) => coordination.some(tool => tool.name === name);
-  const progress = new GroupProgress();
+  const progress = new GroupProgress(run.turn?.directory.workspace.path);
   const total: SquadUsage = { input: 0, output: 0, cached: 0, usd: 0, estimated: false };
   let requests = 0, continuations = 0;
   let prefix = "", text = "";
@@ -81,6 +82,7 @@ async function groupLoop(run: Run, tools: AgentTool[], check: () => void): Promi
     action: actions.at(-1), announce: () => run.preview(text, actions, true),
   });
   let last: AssistantMessage | undefined;
+  let mixedCoordination = false;
   let resuming = false;
   const steering = async () => {
     check();
@@ -105,15 +107,25 @@ async function groupLoop(run: Run, tools: AgentTool[], check: () => void): Promi
       if (news) incoming.push({ role: "user", content: news, timestamp: Date.now() });
       if (incoming.length) return { context: { ...context, messages: [...context.messages, ...incoming] } };
     },
-    convertToLlm: messages => messages.filter((item): item is Message =>
-      item.role === "system" || item.role === "user" || item.role === "toolResult" ||
-      item.role === "assistant" && (item.stopReason !== "length" ||
-        item.content.some(block => block.type === "toolCall" || block.type === "text" && block.text.trim()))),
+    convertToLlm: async messages => {
+      // 与项目会话共用请求副本压缩。宿主仍用未经摘录的结果判断工具是否推进了任务。
+      let projected = messages;
+      if (tools.length && messages.some(item => item.role === "toolResult")) {
+        const { estimateTokens } = await import("@earendil-works/pi-coding-agent");
+        projected = projectModelContext(messages, model, estimateTokens).messages;
+      }
+      return projected.filter((item): item is Message =>
+        item.role === "system" || item.role === "user" || item.role === "toolResult" ||
+        item.role === "assistant" && (item.stopReason !== "length" ||
+          item.content.some(block => block.type === "toolCall" || block.type === "text" && block.text.trim())));
+    },
     beforeToolCall: async ({ toolCall }) => {
       check();
       if (run.inbox?.pauseWork()) return { block: true,
         reason: "The user redirected the group. Stop tools now and report only the current progress for replanning." };
       if (run.inbox?.pending()) return { block: true, reason: "User update pending. Reconsider this operation after reading it." };
+      if (mixedCoordination) return { block: true,
+        reason: "Nothing in this batch ran. Use an available coordination tool in a separate request or ask in text. Wait for the answer before taking action." };
       const reason = progress.block(toolCall);
       if (reason) return { block: true, reason };
     },
@@ -177,7 +189,11 @@ async function groupLoop(run: Run, tools: AgentTool[], check: () => void): Promi
       last = event.message;
       if (last.provider !== member.provider || last.model !== member.model) throw Error("SQUAD_MODEL");
       if (last.stopReason !== "error" && last.stopReason !== "aborted") run.inbox?.acknowledge();
-      if (!tools.length && last.content.some(block => block.type === "toolCall" && !isControl(block.name))) throw Error("SQUAD_PROTOCOL");
+      // 在第一个工具启动前检查整条回复。原生调用与末行指令都不能和写入混发。
+      const calls = last.content.filter(block => block.type === "toolCall");
+      mixedCoordination = calls.length > 1 && calls.some(call => isCoordinationTool(call.name)) ||
+        calls.length > 0 && splitGroupDirective(visible(last)).payload !== undefined;
+      if (!tools.length && calls.some(call => !isControl(call.name))) throw Error("SQUAD_PROTOCOL");
       let usage = replyUsage(last, reservation);
       if (usage.estimated && (last.stopReason === "error" || last.stopReason === "aborted")) {
         // 供应商未回报用量时保留已知部分。最大输出只是请求前的占位，不能算作实际消耗。
@@ -196,9 +212,9 @@ async function groupLoop(run: Run, tools: AgentTool[], check: () => void): Promi
       actions.push({ tool: event.toolName.slice(0, 60), label: actionLabel(event.args), state: "running",
         id: run.callId && run.callId + ":" + actions.length, startedAt: Date.now() });
       run.preview(text, actions, true);
-    } else if (event.type === "tool_execution_end" && last?.stopReason !== "length" && actions.length) {
-      if (isControl(event.toolName)) return;
+    } else if (event.type === "tool_execution_end" && last?.stopReason !== "length") {
       progress.finished(event.isError);
+      if (isControl(event.toolName) || !actions.length) return;
       actions[actions.length - 1]!.endedAt = Date.now();
       actions[actions.length - 1]!.state = event.isError ? "failed" : "ok";
       run.preview(text, actions, true);
@@ -206,6 +222,7 @@ async function groupLoop(run: Run, tools: AgentTool[], check: () => void): Promi
   }, signal, (_model, context) => {
     check();
     if (++requests > maxRequests) throw Error("SQUAD_TOOLS");
+    total.requests = requests;
     run.account?.({ ...total, usd: null, estimated: true });
     // 每次由 Pi 按模型最大输出和当前上下文计算可用长度。预估用量不作为请求上限。
     // 只重试本次尚未产生内容的模型请求。不得重放整个工具回合，也不覆盖供应商禁用重试的设置。

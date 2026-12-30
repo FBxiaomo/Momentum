@@ -200,7 +200,7 @@ it("opens or copies verified Squad Live actions by id only, never unapproved pat
   const runId = randomUUID(), id = randomUUID(), actionId = id + ":0";
   const { GroupFileTracker } = await import("./group-file-tracker");
   const action = { id: actionId, tool: "edit", label: "room.js", state: "ok" as const };
-  await new GroupFileTracker(folder!.path).run(action, file, () => {}, async () => writeFileSync(file, "new"));
+  await new GroupFileTracker(folder!.path).run("a".repeat(64), action, file, () => {}, async () => writeFileSync(file, "new"));
   try {
     db.ledger.configure(null, groupRoster([{ provider: "local", model: "m", name: "A", route: "a".repeat(64) }]));
     db.ledger.start({ id: runId, version: db.ledger.settings().version!, taskId: null, revision: 1, roles: ["lead"],

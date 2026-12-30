@@ -11,8 +11,8 @@ section{display:grid;grid-template-columns:1fr auto;gap:3px 10px;border-bottom:1
 b,p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}span{color:light-dark(#674898,#c4acef)}
 p{margin:0;grid-column:1/-1;opacity:.78}section[data-state=question] span,section[data-state=blocked] span{color:light-dark(#925518,#f1b472)}
 </style></head><body></body></html>`;
-const labels: Record<string,string> = { question:"待你确认",paused:"已暂停",tool:"操作中",open:"主持中",discuss:"讨论中",
-  plan:"决策中",answer:"回应中",execute:"执行中",review:"审查中",final:"总结中",chat:"回复中",queued:"排队中",running:"执行中",
+const labels: Record<string,string> = { question:"待你确认",paused:"已暂停",tool:"操作中",open:"主持中",discuss:"讨论中",inspect:"检查中",
+  plan:"决策中",answer:"回应中",execute:"执行中",challenge:"独立核对中",review:"审查中",final:"总结中",chat:"回复中",queued:"排队中",running:"执行中",
   done:"已完成",blocked:"受阻",cancelled:"已取消",idle:"等待中" };
 
 export class SquadMonitor {

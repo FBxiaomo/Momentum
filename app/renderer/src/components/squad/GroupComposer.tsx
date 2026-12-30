@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { SquadMessage } from "@shared/squad";
-import type { GroupMember, GroupWorkspace, SquadSettings, SquadTurn } from "@shared/squad-team";
-import { localGroupRequest } from "@shared/squad-intent";
+import type { GroupMember, GroupStrategy, GroupWorkspace, SquadSettings, SquadTurn } from "@shared/squad-team";
+import { groupInspectionRequested, localGroupRequest, shareInspectionFiles, withoutGroupAddress } from "@shared/squad-intent";
 import { uiText } from "../../lib/i18n";
 import { modelDisplay } from "../../lib/provider-brands";
 import { useVoiceTranscript } from "../../lib/use-voice-transcript";
@@ -13,12 +13,14 @@ import { BlurMorphText } from "../ui/BlurMorphText";
 import { ComposerPopover } from "../ui/ComposerPopover";
 import { RoundedIcon } from "../ui/RoundedIcon";
 import { GroupWorkspacePicker } from "./GroupWorkspacePicker";
+import { StrategyBar } from "./GroupStrategyBar";
 import { ProviderMark } from "../ui/ProviderLogo";
 import { addressMember, audienceKey, mentionAt, mentionOptions, roomAudience, turnMembers, type GroupChoice } from "./group-members";
 import { useSquadAction } from "./state";
 
 export interface GroupDraft {
   text: string;
+  strategy: GroupStrategy;
   mode: PermissionMode;
   workspace?: string;
   quote?: Pick<SquadMessage, "id" | "text"> & { name: string };
@@ -27,6 +29,7 @@ export interface GroupDraft {
 }
 
 export interface GroupComposerProps {
+  active: boolean;
   members: GroupMember[];
   choices: GroupChoice[];
   workspaces: GroupWorkspace[];
@@ -41,7 +44,7 @@ export interface GroupComposerProps {
   sent: () => void;
 }
 
-export function GroupComposer({ members, choices, workspaces, refreshWorkspaces, settings, turn,
+export function GroupComposer({ active, members, choices, workspaces, refreshWorkspaces, settings, turn,
   draft, setDraft, input, configure, ready, sent }: GroupComposerProps) {
   const providers = useSettingsStore(s => s.apiProviders);
   const action = useSquadAction();
@@ -53,36 +56,44 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
   const listId = useId();
   const [picker, setPicker] = useState<"menu" | ReturnType<typeof mentionAt>>();
   const [highlight, setHighlight] = useState(0);
-  const workspace = workspaces.find(item => draft.workspace ? item.key === draft.workspace : !item.projectId);
+  const workingIn = turn?.workspace ?? draft.workspace;
+  const workspace = workspaces.find(item => workingIn ? item.key === workingIn : !item.projectId);
   const available = turnMembers(members, turn);
   const recipients = roomAudience(members, draft.text, turn);
   const current = recipients.find(member => member.route === available[0]?.route) ?? recipients[0];
   const details = (member: GroupMember) => choices.find(item => item.route === member.route)?.display ?? modelDisplay(providers, member);
   const local = localGroupRequest(draft.text, draft.quote?.id);
-  const unavailable = !turn && !local && recipients.length > 0 && recipients.every(member => !choices.some(item => item.route === member.route));
+  const offline = !turn && !local ? recipients.filter(member => !choices.some(item => item.route === member.route)) : [];
+  const unavailable = recipients.length > 0 && offline.length === recipients.length;
   const audience = JSON.stringify(recipients.map(member => member.route));
   const changed = !!(draft.text || draft.quote) && draft.audience !== undefined && draft.audience !== audience;
   const authority = JSON.stringify([workspace?.key, audience]);
-  const mode = draft.mode === "full" && draft.fullFor !== authority ? "standard" : draft.mode;
+  const discuss = (turn ? turn.strategy : draft.strategy) === "discuss";
+  const inspect = !discuss && groupInspectionRequested(turn?.currentTopic?.text ?? (turn ? "" : draft.text));
+  const split = inspect && recipients.length - offline.length > 1 && shareInspectionFiles(draft.text, recipients.length - offline.length);
+  // 发送用户配置的权限上限。主进程会在落盘和派工前把只读检查限制在只读档。
+  const mode = discuss ? "readonly" : draft.mode === "full" && (draft.fullFor !== authority || inspect) ? "standard" : draft.mode;
   // 执行人或工作目录改变后丢弃原授权，即使随后切回也需要显式确认。
   useEffect(() => {
     if (!ready || draft.mode !== "full" || draft.fullFor === authority) return;
     setDraft(previous => previous.mode === "full" && previous.fullFor === draft.fullFor
       ? { ...previous, mode: "standard", fullFor: undefined } : previous);
   }, [authority, draft.mode, draft.fullFor, ready, setDraft]);
-  const disabled = !ready || !settings || !workspace || !current || unavailable || changed || !draft.text.trim();
+  const disabled = !active || !ready || !settings || !workspace || !current || unavailable || changed ||
+    !draft.text.trim() || !draft.quote && !withoutGroupAddress(draft.text);
   const mention = picker && picker !== "menu" ? picker : undefined;
   const selected = current && details(current);
   const label = !current ? uiText("squad.chooseMember") : recipients.length > 1
     ? uiText("squad.participants", { name: current.name, count: recipients.length }) : current.name;
   const hint = [current && recipients.length > 1 && uiText("squad.allHelp", { name: current.name }),
     ...recipients.map(member => member.name + " · " + details(member).label)].filter(Boolean).join("\n");
-  const placeholder = uiText(turn?.waiting ? "squad.pausedPlaceholder" : turn ? "squad.replyPlaceholder" : "squad.chatPlaceholder");
+  const placeholder = uiText(turn?.question ? "squad.strategy.questionHint" :
+    turn?.waiting ? "squad.pausedPlaceholder" : turn ? "squad.replyPlaceholder" : "squad.chatPlaceholder");
   const options = picker ? mentionOptions(available, choices, providers, uiText("squad.allTag"), mention, ready && !turn) : [];
   const index = Math.min(highlight, options.length - 1);
   const expanded = !!picker && (picker === "menu" || options.length > 0);
   useComposerHeight(input, draft.text);
-  const prepareTranscript = useVoiceTranscript(input, draft.text, "squad");
+  const prepareTranscript = useVoiceTranscript(input, draft.text, "squad", active);
   useEffect(() => {
     if (expanded) popup.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
   }, [expanded, index]);
@@ -104,7 +115,7 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
       // 成员保存期间继续输入的内容优先，不用旧的 @ 片段覆盖它。
       if (input.current?.value !== draft.text) return;
     }
-    setDraft(previous => ({ ...previous, text, audience: audienceKey(next, text, turn) }));
+    setDraft(previous => ({ ...previous, text, audience: audienceKey(next, text, turn, mention ? undefined : name) }));
     setPicker(undefined);
     input.current?.focus();
     requestAnimationFrame(() => {
@@ -119,18 +130,21 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
   async function send(delivery: "steer" | "queue" = "steer") {
     if (disabled || action.busy || !workspace || !settings) return;
     const text = draft.text.trim();
-    const key = JSON.stringify([text, draft.quote?.id, settings.version, audience, workspace.key, mode, turn?.id, delivery]);
+    const key = JSON.stringify([text, draft.quote?.id, settings.version, audience, workspace.key, mode, draft.strategy, turn?.id, delivery]);
     if (request.current?.key !== key) request.current = { id: crypto.randomUUID(), key };
     const id = request.current.id;
     setPicker(undefined);
     if (await action.commit(turn ? { kind: "interject", runId: turn.id, delivery, id, text, quote: draft.quote?.id,
       audience: recipients.map(member => member.name) } :
-      { kind: "chat", id, text, quote: draft.quote?.id, version: settings.version,
+      { kind: "chat", id, text, quote: draft.quote?.id, version: settings.version, strategy: draft.strategy,
       initial: settings.team ? undefined : members, execution: { workspace: workspace.key, mode } })) {
       request.current = undefined;
       // 回执到达前已输入的下一条内容保留。
-      setDraft(previous => previous.text === draft.text && previous.quote === draft.quote ?
-        { ...previous, text: "", audience: undefined, quote: undefined } : previous);
+      setDraft(previous => {
+        const cleared = previous.text === draft.text && previous.quote === draft.quote ?
+          { ...previous, text: "", audience: undefined, quote: undefined } : previous;
+        return !turn && cleared.mode === "full" ? { ...cleared, mode: "standard", fullFor: undefined } : cleared;
+      });
       sent();
       input.current?.focus({ preventScroll: true });
     }
@@ -139,6 +153,14 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
     !current && draft.text && members.length ? (expanded && mention ? "" : uiText(turn ? "squad.outsideTurn" : "squad.issue.member")) : unavailable ? uiText("squad.issue.model") :
     changed ? uiText("squad.teamChanged") : "";
   return <div className="relative z-10">
+    {!turn && ready && members.length > 0 && <StrategyBar members={members} recipients={recipients}
+      strategy={draft.strategy} inspecting={inspect} fileCount={split ? split.flat().length : 0}
+      disabled={action.busy} configure={configure}
+      select={name => void select({ name })}
+      choose={strategy => {
+        setDraft(previous => ({ ...previous, strategy, mode: previous.mode === "full" ? "standard" : previous.mode, fullFor: undefined }));
+        input.current?.focus({ preventScroll: true });
+      }} />}
     {draft.quote && <aside className="mlin-reply-preview">
       <div className="min-w-0"><strong>{uiText("mlin.quote.to", { v0: draft.quote.name })}</strong>
         <span className="mlin-reply-excerpt">{draft.quote.text}</span></div>
@@ -147,10 +169,15 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
         input.current?.focus();
       }}>×</button>
     </aside>}
+    {ready && !issue && !action.error && offline.length > 0 && <div role="status" className="group-notice">
+      {uiText("squad.strategy.unavailable", { names: offline.map(person => person.name).join(" · ") })}
+      <button type="button" onClick={configure}>{uiText("squad.configure")}</button>
+    </div>}
     {(issue || action.error) && <div role="alert" className="group-notice">
       {issue || action.error}
+      {changed && recipients.length > 1 && uiText("squad.strategy.audienceConflict")}
       {changed && !unavailable && current && <button type="button" onClick={() => setDraft({ ...draft, audience })}>
-        {uiText("squad.confirmAudience", { name: label })}</button>}
+        {uiText("squad.strategy.resolveAudience", { names: recipients.map(member => member.name).join(" · ") })}</button>}
       {unavailable && <button type="button" onClick={configure}>{uiText("squad.configure")}</button>}
     </div>}
     <div className="input-card">
@@ -187,11 +214,16 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
         </div>
       </div>
       <div className="input-bar">
-        <GroupWorkspacePicker selected={turn?.workspace ? workspaces.find(item => item.key === turn.workspace) : workspace}
+        <GroupWorkspacePicker selected={workspace}
           options={workspaces} refresh={refreshWorkspaces}
-          onChange={item => setDraft({ ...draft, workspace: item.key, mode: mode === "full" ? "standard" : mode, fullFor: undefined })}
+          onChange={item => setDraft({ ...draft, workspace: item.key, mode: draft.mode === "full" ? "standard" : draft.mode, fullFor: undefined })}
           disabled={!!turn || action.busy} />
-        <PermissionModePicker value={turn?.mode ?? mode} onChange={next => void changeMode(next)} disabled={!!turn || action.busy} />
+        {discuss ? <span className="group-no-tools" title={uiText("squad.strategy.discussHelp")}>
+          <RoundedIcon name="shield" size={15} /><span>{uiText("squad.strategy.noTools")}</span>
+        </span> : inspect ? <button type="button" className="permission-mode-trigger group-no-tools" disabled
+          title={uiText("squad.strategy.inspectOne")} aria-label={uiText("squad.phase.inspect")}>
+          <RoundedIcon name="shield" size={15} /><span className="permission-mode-trigger-label">{uiText("squad.phase.inspect")}</span>
+        </button> : <PermissionModePicker value={turn?.mode ?? mode} onChange={next => void changeMode(next)} disabled={!!turn || action.busy} />}
         <span className="inp-gap" ref={voiceGap} />
         <div className="composer-send-group">
           <button ref={trigger} type="button" className="model-thinking-trigger group-recipients"
@@ -244,7 +276,7 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
               <RoundedIcon name="squad" size={15} />{uiText("squad.configure")}
             </button>}
           </ComposerPopover>}
-          <VoiceInputButton active owner="squad" waveformTarget={draft.text ? voiceGap : voiceField} onText={text => edit(prepareTranscript(text))} />
+          <VoiceInputButton active={active} owner="squad" waveformTarget={draft.text ? voiceGap : voiceField} onText={text => edit(prepareTranscript(text))} />
           {turn && <ComposerSendButton key="primary" stop waiting={!!turn.waiting} disabled={action.busy} label={uiText("ui.AgentBar.stop")}
             onClick={() => void action.commit({ kind: "stop", id: turn.id })} />}
           {turn && draft.text.trim() && <button type="button" className="inp-icon-btn" disabled={action.busy || disabled}

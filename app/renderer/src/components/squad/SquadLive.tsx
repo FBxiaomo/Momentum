@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SquadMessage } from "@shared/squad";
+import { groupFileChecks } from "@shared/squad-evidence";
 import type { GroupMember, GroupWorkspace, SquadTurn } from "@shared/squad-team";
 import { uiText, useUiLocale } from "../../lib/i18n";
 import { modelDisplay } from "../../lib/provider-brands";
@@ -8,16 +9,20 @@ import { ProviderMark } from "../ui/ProviderLogo";
 import { RoundedIcon } from "../ui/RoundedIcon";
 import { toast } from "../ui/Toast";
 import type { GroupChoice } from "./group-members";
-import { GroupFiles } from "./GroupFiles";
+import { DeliveredFiles } from "./GroupFiles";
+import { Duration } from "./GroupProgress";
+import { strategyName } from "./GroupStrategyBar";
 import { LiveComparison } from "./LiveComparison";
-import { LiveQuestion } from "./LiveQuestion";
+import { LiveQuestion, type useQuestionDraft } from "./LiveQuestion";
+import { LiveStages, StageDetail, stagesFor } from "./LiveStages";
 import { FileDetail, FileRows } from "./LiveFiles";
-import { eventsFor, fileState, liveText, memberState, type LiveEvent } from "./live-model";
+import { assignmentCount, assignmentLabel, eventsFor, fileState, liveExcerpt, liveText, memberState, requestCount, type LiveEvent } from "./live-model";
 import { Failure, SquadText } from "./Parts";
 import { useSquadAction, useSquadQuery } from "./state";
 import "./live.css";
 
 interface LiveProps {
+  questionDraft?: ReturnType<typeof useQuestionDraft>;
   turn?: SquadTurn;
   items: SquadMessage[];
   members: GroupMember[];
@@ -25,20 +30,10 @@ interface LiveProps {
   workspace?: GroupWorkspace;
   close: (name?: string, sequence?: number) => void;
 }
-type Panel = { kind: "files" | "timeline" | "summary" } | { kind: "member"; name: string } | { kind: "detail"; key: string };
+type Panel = { kind: "files" | "timeline" | "summary" } | { kind: "member"; name: string } |
+  { kind: "stage"; id: string } | { kind: "detail"; key: string };
 
-function Duration({ start, end }: { start: number; end?: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (end) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [end]);
-  const elapsed = Math.max(0, Math.floor(((end ?? now) - start) / 1000));
-  return <span className="sl-duration">{liveText(end ? "duration" : "runningTime")} {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}</span>;
-}
-
-export function SquadLive({ turn, members, workspace, close, items, choices }: LiveProps) {
+export function SquadLive({ turn, members, workspace, close, items, choices, questionDraft }: LiveProps) {
   useUiLocale();
   const active = turn?.status === "running";
   const [panel, setPanel] = useState<Panel>({ kind: "files" });
@@ -52,11 +47,14 @@ export function SquadLive({ turn, members, workspace, close, items, choices }: L
   const history = useSquadQuery(turn && "live:" + turn.id, api => api.history(turn!.id, 0),
     change => change.kind === "message" || change.kind === "run" && change.id === turn?.id);
   const run = history.value?.runs.find(r => r.id === turn?.id);
+  const stages = useMemo(() => stagesFor(run), [run]);
+  const checks = useMemo(() => groupFileChecks(run?.calls ?? [], run?.roles.length === 1), [run]);
   const preview = useSquadQuery(active ? "preview:" + turn.id : undefined, api => api.preview(turn!.id),
     change => change.kind === "message" || change.kind === "preview" && change.id === turn?.id);
   const events = useMemo(() => eventsFor(run, preview.value ?? [], active), [run, preview.value, active]);
+  const stage = panel.kind === "stage" ? stages.find(item => item.id === panel.id) :
+    panel.kind === "files" && !events.some(event => event.action?.path) ? stages.at(-1) : undefined;
   const tasks = turn?.tasks ?? run?.tasks ?? [];
-  const completed = tasks.filter(task => task.status === "done").length;
   const question = items.find(item => item.id === turn?.id);
   const delivered = items.filter(item => turn && item.groupRunId === turn.id && item.files?.length);
   const people = (turn?.names ?? members.map(m => m.name)).map(name => {
@@ -66,7 +64,7 @@ export function SquadLive({ turn, members, workspace, close, items, choices }: L
     const mine = events.filter(e => e.name === name);
     const work = tasks.filter(task => task.name === name);
     const state = memberState(name, turn, current, work, mine);
-    return { name, display, mine, state, work, file: mine.find(e => e.action?.path) };
+    return { name, display, mine, state, work, member, file: mine.find(e => e.action?.path) };
   });
   function view(next: Panel) {
     setFilter("");
@@ -87,7 +85,7 @@ export function SquadLive({ turn, members, workspace, close, items, choices }: L
   const selected = panel.kind === "member" && people.find(p => p.name === panel.name);
   const focused = panel.kind === "detail" && events.find(e => e.key === panel.key);
   const failed = [history, preview].find(query => query.error);
-  const decisions = events.filter(e => e.phase && ["plan", "review", "final"].includes(e.phase));
+  const decisions = events.filter(e => e.phase && ["plan", "challenge", "review", "final"].includes(e.phase));
   const timeline = (rows: LiveEvent[]) => <div className="sl-timeline">
     {!rows.length && <small>{liveText("noEvents")}</small>}
     {rows.map(e => {
@@ -97,13 +95,14 @@ export function SquadLive({ turn, members, workspace, close, items, choices }: L
         <small>{e.time ? new Date(e.time).toLocaleTimeString([], { hour12: false }) : "–"}</small>
         <b>{e.name}</b>
         <span>{e.action && (e.interrupted ? uiText("squad.tool.interrupted") : uiText("squad.tool." + e.action.state)) + " · "}
-          {e.phase && uiText("squad.phase." + e.phase) + " · "}{e.text.slice(0, 180)}</span>
+          {e.phase && uiText("squad.phase." + e.phase) + " · "}{e.action ? e.text.slice(0, 180) : liveExcerpt(e.text)}</span>
       </button>;
     })}
   </div>;
-  const title = question?.text || workspace?.name || liveText("title");
+  const title = turn?.currentTopic?.text || question?.text || workspace?.name || liveText("title");
   const status = !turn ? "idle" : turn.question ? "select" : turn.problem ? "needsCheck" : active ? "active" : "ended";
-  const taskCount = !!tasks.length && liveText("count", { done: completed, total: tasks.length });
+  const taskCount = assignmentCount(tasks);
+  const requests = !active && run ? requestCount(run.calls) : undefined;
   return <section className="sl-root" aria-label={liveText("title")} onKeyDown={event => {
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
     event.stopPropagation();
@@ -116,8 +115,11 @@ export function SquadLive({ turn, members, workspace, close, items, choices }: L
           <h2 title={title}>{title}</h2>
           <div className="sl-line sl-muted">
             <span>{turn?.waiting && !turn.question ? uiText("squad.pausedRun") : liveText(status)}</span>
+            {turn?.strategy && <span>{strategyName(turn.strategy, turn.names.length === 1)}</span>}
+            {turn?.coordinator && <span>{uiText("squad.strategy.leader", { name: turn.coordinator })}</span>}
             {run && (active || run.endedAt) && <Duration start={run.startedAt} end={run.endedAt} />}
             {taskCount && <span>{taskCount}</span>}
+            {requests !== undefined && <span title={liveText("requestHint")}>{liveText("requests", { count: requests })}</span>}
             {workspace && <button title={workspace.path} className="sl-folder"
               onClick={() => void window.electronAPI.squad.openWorkspace(workspace.key).catch(() => toast(uiText("squad.issue.workspace")))}>
               <RoundedIcon name="folder" size={14} />{workspace.name}</button>}
@@ -133,9 +135,11 @@ export function SquadLive({ turn, members, workspace, close, items, choices }: L
           <button ref={back} className="sl-button" onClick={() => close()}><RoundedIcon name="chat" />{liveText("back")}</button>
         </div>
       </header>
+      <LiveStages stages={stages} active={active} selected={stage?.id}
+        onSelect={id => view({ kind: "stage", id })} />
       {action.error && <p role="alert">{action.error}</p>}
       {failed?.error && <Failure error={failed.error} retry={failed.retry} />}
-      {turn?.question && <LiveQuestion turn={turn} />}
+      {turn?.question && <LiveQuestion turn={turn} draft={questionDraft} />}
       {!turn && <p className="sl-muted">{liveText("empty")}</p>}
       {turn?.problem && <div className="sl-notice" role="status">{uiText("squad.issue." + turn.problem)}</div>}
       <LiveComparison delivered={delivered} events={events} />
@@ -155,19 +159,24 @@ export function SquadLive({ turn, members, workspace, close, items, choices }: L
                 <RoundedIcon name={task.after.length ? "branch" : "activity"} />
                 <button className="sl-link" onClick={() => member(task.name)}>{task.name}</button>
                 <span className="sl-fill" />
-                {task.readonly && <small>{liveText("readOnly")}</small>}<small>{liveText(task.status)}</small>
+                {task.readonly && <small>{liveText("readOnly")}</small>}<small>{assignmentLabel(task, tasks)}</small>
               </div>
               {task.task}
+              {task.reason && !task.resolvedBy && <small className="sl-reason">{uiText("squad.taskReason." + task.reason)}</small>}
+              {task.retryOf && <small>{liveText("retries", { name: tasks.find(item => item.id === task.retryOf)?.name })}</small>}
+              {task.evidence && <small>{uiText("squad.strategy.evidence", { ...task.evidence })}</small>}
             </div>)}
           </div> : <div className="sl-people">
             {people.map(p => <article className="sl-card" data-selected={selected && selected.name === p.name} key={p.name}>
               <button className="sl-person" onClick={() => member(p.name)}>
                 <span className="sl-line">
                   {p.display && <ProviderMark icon={p.display.icon} />}
-                  <span className="sl-fill"><strong>{p.name}</strong><small title={p.display?.label}>{p.display?.provider}</small></span>
+                  <span className="sl-fill"><strong>{p.name}</strong><small title={p.display?.label}>
+                    {p.display?.provider}{p.member?.focus && " · " + uiText("squad.focus." + p.member.focus)}
+                  </small></span>
                   <span className="sl-state" data-tone={p.state.tone}>{p.state.label}</span>
                 </span>
-                <span className="sl-clamp">{p.state.text?.slice(0, 250)}</span>
+                <span className="sl-clamp">{p.state.text && liveExcerpt(p.state.text, 250)}</span>
               </button>
               {p.file && <button className="sl-file" onClick={() => file(p.file!)}>
                 <RoundedIcon name="file" size={14} /><code className="sl-fill truncate">{p.file.action?.path}</code>
@@ -178,22 +187,34 @@ export function SquadLive({ turn, members, workspace, close, items, choices }: L
             <button className="sl-link" onClick={() => view({ kind: "summary" })}>{liveText("summary")}</button>
             <button className="sl-link" onClick={() => view({ kind: "timeline" })}>{liveText("timeline")}</button></div>
           {timeline(events.slice(0, 4))}
-          {delivered.map(item => <GroupFiles key={item.id} messageId={item.id} files={item.files} />)}
+          <DeliveredFiles messages={delivered} />
         </div>
         <aside className="sl-rail" ref={rail} tabIndex={-1}>
           <div className="sl-line sl-rail-title">
             {panel.kind !== "files" && <button className="sl-link" aria-label={liveText("files")} title={liveText("files")} onClick={() => view({ kind: "files" })}>
               <RoundedIcon name="back" /></button>}
-            <h3 className="sl-fill">{liveText(panel.kind)}</h3><RoundedIcon name={panel.kind === "files" ? "document" : "activity"} />
+            <h3 className="sl-fill">{liveText(stage ? "stage" : panel.kind)}</h3>
+            <RoundedIcon name={!stage && panel.kind === "files" ? "document" : "activity"} />
           </div>
-          {panel.kind === "files" && <FileRows events={events} select={file} />}
+          {stage && <StageDetail stage={stage} previews={preview.value ?? []} active={active} member={member} />}
+          {panel.kind === "files" && !stage && <>
+            {turn?.strategy === "review" && checks.total > 0 && <div className="sl-checks" data-pending={!!checks.pending.length || undefined}>
+              <span>{uiText("squad.strategy.checkCount", { read: checks.read, total: checks.total })}</span>
+              {!!checks.pending.length && <details>
+                <summary>{uiText("squad.strategy.pendingFiles")}</summary>
+                {checks.pending.map(path => <code key={path}>{path}</code>)}
+              </details>}
+            </div>}
+            <FileRows events={events} select={file} />
+          </>}
           {panel.kind === "detail" && (focused ? <FileDetail key={focused.key} event={focused} select={file} member={member}
             related={events.filter(e => e.action?.path === focused.action?.path)} /> : <small>{liveText("noFiles")}</small>)}
           {selected && <div className="sl-detail">
             <strong>{selected.name}</strong><small>{selected.display?.label}</small>
             {selected.work.map(job => <div key={job.id}>
-              <small>{liveText(job.status)} {job.after.length > 0 && liveText("after", { names: job.after.join(" · ") })}</small>{job.task}</div>)}
-            {members.some(m => m.name === selected.name) && <button className="sl-button" onClick={() => close(selected.name)}>
+              <small>{assignmentLabel(job, tasks)} {job.after.length > 0 && liveText("after", { names: job.after.join(" · ") })}</small>{job.task}</div>)}
+            {members.some(m => m.name === selected.name && m.route === selected.member?.route) &&
+              <button className="sl-button" onClick={() => close(selected.name)}>
               <RoundedIcon name="chat" />{liveText("ask")}</button>}
             {timeline(selected.mine)}
           </div>}
@@ -203,7 +224,8 @@ export function SquadLive({ turn, members, workspace, close, items, choices }: L
             {timeline(events.filter(e => !filter || e.name === filter))}
           </>}
           {panel.kind === "summary" && <div className="sl-detail">
-            {turn && <small>{liveText("tokens")} · {turn.spent.tokens.toLocaleString()} tokens</small>}
+            {turn && <small>{liveText("tokens")} · {turn.spent.estimated ? liveText("usagePending") :
+              turn.spent.tokens.toLocaleString() + " tokens"}</small>}
             {!!tasks.length && <b>{taskCount}</b>}
             {!events.some(e => e.action?.state === "ok" && ["edit", "write"].includes(e.action.tool)) && <small>{liveText("noWrites")}</small>}
             {events.some(e => e.failure || e.interrupted) && <><b>{liveText("alerts")}</b>{timeline(events.filter(e => e.failure || e.interrupted))}</>}

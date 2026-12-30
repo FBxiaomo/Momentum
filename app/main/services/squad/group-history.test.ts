@@ -6,6 +6,7 @@ import { groupRoster, type SquadCall, type SquadMember } from "../../../shared/s
 import { SquadStore } from "./store";
 import { chatInput } from "./protocol";
 import { inputBytes } from "./models";
+import { recentOperations } from "./group-history";
 
 const workspace = "e".repeat(64);
 const file = { workspace, path: "场景/index.html", bytes: 2087, previewable: true };
@@ -132,6 +133,72 @@ it("keeps queued retry prompts independent, sends no raw provider errors and exc
   expect(JSON.stringify(history)).not.toMatch(/hidden|Not sent/);
 });
 
+it("restores a started queue goal for an idle recipient after restart, without a peer's answer, tools or private updates", () => {
+  const roster = groupRoster([...team.members, { name: "观察者", route: "a".repeat(64), model: "third", provider: "third" }]);
+  const observer = roster.members[2]!;
+  store.ledger.configure(version, roster);
+  version = store.ledger.settings().version!;
+  const id = begin("@all Create red.txt", roster.members);
+  call(id, lead, "First review");
+  const topicId = randomUUID(), update = randomUUID();
+  const text = "@all Create blue.txt";
+  store.ledger.interject({ kind: "interject", id: topicId, runId: id, delivery: "queue", text });
+  call(id, lead, "Plan", { topicId });
+  store.ledger.markTopicStarted(id, topicId, [lead.role, worker.role, observer.role]);
+  store.ledger.markTopicStarted(id, topicId, [observer.role, worker.role, lead.role]);
+  store.ledger.interject({ kind: "interject", id: update, runId: id, delivery: "steer", text: "@负责人 private update" });
+  store.ledger.sent(id, [update]);
+  call(id, worker, "Wrote blue", { topicId, actions: [{ tool: "write", state: "ok", label: "blue.txt" }] });
+  call(id, lead, "Second review", { topicId, updateIds: [update] });
+  store.ledger.finish(id);
+  store.close();
+  store = open();
+  expect(store.room(0).items.find(item => item.id === topicId)?.interjection?.status).toBe("sent");
+  const recent = roster.members.map(member => store.ledger.recentGroup(workspace, member));
+  expect(recent.map(history => history.map(row => row.id))).toEqual(roster.members.map(() => [topicId, id]));
+  expect(recent[0]?.[0]?.text).toContain("private update");
+  expect(recent[1]?.[0]).toMatchObject({ answer: "Wrote blue", actions: [{ label: "blue.txt" }] });
+  expect(recent[2]?.[0]).toMatchObject({ text, answer: "", actions: [], incomplete: 0 });
+  expect(recent[2]?.[0]?.reply).toBeUndefined();
+  const next = begin("@观察者 继续", [observer]);
+  expect(store.ledger.context(observer, next, version).history.at(-1)).toMatchObject({ id: topicId, text, answer: "" });
+  expect(store.ledger.recentGroup("b".repeat(64), observer)).toEqual([]);
+  for (const replacement of [{ route: "c".repeat(64) }, { model: "other" }, { provider: "other" }]) {
+    expect(store.ledger.recentGroup(workspace, { ...observer, ...replacement }).map(row => row.id)).toEqual([id]);
+  }
+  expect(store.ledger.recentGroup(workspace, { ...observer, role: "lead", name: "新昵称" })[0]?.id).toBe(topicId);
+});
+
+it("never expands a narrower queue audience, an unsent request, a steering note or a legacy entry without recipients", () => {
+  const id = begin("@all First task", [lead, worker]);
+  call(id, worker, "First answer");
+  const note = (text: string, delivery: "queue" | "steer" = "queue") => {
+    const key = randomUUID();
+    store.ledger.interject({ kind: "interject", id: key, runId: id, delivery, text });
+    return key;
+  };
+  const legacy = note("@all Old request");
+  store.ledger.sent(id, [legacy]);
+  call(id, lead, "Older answer", { topicId: legacy });
+  const direct = note("@负责人 private task");
+  call(id, lead, "Private", { topicId: direct });
+  store.ledger.markTopicStarted(id, direct, [lead.role]);
+  expect(() => store.ledger.markTopicStarted(id, direct, [lead.role, worker.role])).toThrow("SQUAD_CONFLICT");
+  const nested = note("@all Only the current participants");
+  call(id, lead, "Nested", { topicId: nested });
+  store.ledger.markTopicStarted(id, nested, [lead.role]);
+  const steer = note("@负责人 private update", "steer");
+  expect(() => store.ledger.markTopicStarted(id, steer, [lead.role])).toThrow("SQUAD_CONFLICT");
+  const pending = note("@all Never sent");
+  expect(() => store.ledger.markTopicStarted(id, pending, ["partner"])).toThrow("SQUAD_MEMBER");
+  const reserved = call(id, lead, undefined, { topicId: pending });
+  store.ledger.interruptCall(id, reserved.id, usage);
+  store.ledger.finish(id, "stopped");
+  expect(store.room(0).items.find(item => item.id === pending)?.interjection?.status).toBe("cancelled");
+  expect(store.ledger.recentGroup(workspace, worker).map(row => row.id)).toEqual([id]);
+  expect(store.ledger.recentGroup(workspace, lead).map(row => row.id)).toEqual([nested, direct, legacy, id]);
+});
+
 it("keeps local deliveries and applied controls separate from model replies, with workspace-bound cards after restart", () => {
   const id = begin("Give me the link");
   const note = randomUUID();
@@ -167,6 +234,32 @@ it("preserves updates acknowledged by one recipient when another member times ou
   expect(store.ledger.recentGroup(workspace, lead)[0]).toMatchObject({ text: "@所有人 提出方案\n改成日落", incomplete: 0 });
   expect(store.ledger.recentGroup(workspace, worker)[0]).toMatchObject({ text: "@所有人 提出方案", incomplete: 1 });
   expect(store.room(0).items[1]?.interjection?.status).toBe("cancelled");
+});
+
+it("remembers an unverified delivery despite a confident verbal review without blaming a member", () => {
+  const id = begin("@所有人 修改页面", [lead, worker]);
+  call(id, worker, "看过文件", { phase: "execute", actions: [{ tool: "read", state: "ok", label: "page.html" }] });
+  call(id, lead, "已经完成", { phase: "review" });
+  store.ledger.finish(id, "uncertain");
+  const next = begin("继续");
+  expect(store.ledger.context(lead, next, version).history[0]).toMatchObject({
+    answer: "已经完成", incomplete: 1, problem: "uncertain",
+  });
+  expect(store.ledger.recentGroup(workspace, worker)[0]).toMatchObject({
+    incomplete: 1, problem: "uncertain", failed: undefined, actions: [{ label: "page.html" }],
+  });
+});
+
+it("retains different writes and a failed check when newer reads fill the progress window", () => {
+  const changes = [
+    { tool: "write", state: "ok", path: "first.ts" },
+    { tool: "edit", state: "ok", path: "second.ts" },
+    { tool: "bash", state: "failed" },
+  ];
+  const actions = [...changes, ...Array.from({ length: 12 }, (_, i) => ({ tool: "read", state: "ok", path: String(i) }))];
+  expect(recentOperations(actions, 3)).toEqual(changes);
+  expect(recentOperations(actions, 1)).toEqual([changes[1]]);
+  expect(recentOperations(actions, 0)).toEqual([]);
 });
 
 it("keeps the failed goal and its write checkpoint when long peer messages would otherwise evict all history", () => {

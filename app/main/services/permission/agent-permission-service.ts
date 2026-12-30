@@ -87,7 +87,7 @@ export class AgentPermissionService {
     cwd: string,
     resolveSessionId?: (sid: string) => string,
     // 无持久会话的群聊按本轮绑定的权限执行，绝不从其他会话借用权限或审批上下文。
-    turn?: { mode: PermissionMode; userGoal: string; guard(): void },
+    turn?: { mode: PermissionMode; userGoal: string; guard(): void; findBackend?: "local-files" },
   ): (toolName: string, input: Record<string, unknown>, options: CanUseToolOptions) => Promise<PermissionResult> {
     return async (toolName, input, options) => {
       const sid = resolveSessionId ? resolveSessionId(sessionId) : sessionId;
@@ -178,7 +178,7 @@ export class AgentPermissionService {
       // 只读档使用纯读白名单，未知工具默认拒绝；不能靠“新增危险工具时记得补黑名单”。
       // 高敏凭据仍禁止读取：工具结果会进入远程模型上下文，模型 API 本身就是外发通道。
       if (mode === "readonly") {
-        const blocked = readonlyDenyReason(name, input);
+        const blocked = readonlyDenyReason(name, input, turn?.findBackend);
         if (blocked) return deny("readonly.blocked", blocked.operation, name, blocked.detail);
         for (const requested of explicitPaths) {
           if (pathHitsAny(requested, protectedCredentialPaths(), cwd, resolvePath)) {
@@ -353,8 +353,11 @@ const READONLY_ALLOWED_TOOLS = new Set([
  * 只读档的纯读白名单。返回 `null` = 明确允许；任何未知工具都 fail-closed。
  * 这样新增工具必须先完成能力审查才可能进入只读档，不会因漏登记而静默获得写入/联网能力。
  */
-export function readonlyDenyReason(toolName: string, input: Record<string, unknown> = {}): { operation: string; detail: string } | null {
+export function readonlyDenyReason(toolName: string, input: Record<string, unknown> = {},
+  findBackend?: "local-files"): { operation: string; detail: string } | null {
   const name = toolName.toLowerCase();
+  // 仅信任主进程注入的本地实现。模型参数不能启用此能力，SDK 默认的 fd/rg 仍按原规则拒绝。
+  if (name === "find" && findBackend === "local-files") return null;
   if (name === "memory" || name === "experience") return ["search", "read", "read_summary"].includes(String(input.action)) ? null : { operation: "write", detail: "只读档仅查询记忆，不记录、修正或忘记" };
   if (name.startsWith("mcp__")) return { operation: "execute", detail: "只读档不启用 MCP 工具（会启动进程或联网）" };
   if (READONLY_ALLOWED_TOOLS.has(name)) return null;
