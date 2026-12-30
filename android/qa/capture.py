@@ -149,6 +149,17 @@ def tap(label, package=PACKAGE):
     shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
 
 
+def focus_editor():
+    tap("android.widget.EditText")
+    # input text 会立即注入按键，先等编辑器确实获得输入焦点，再独立核对切换前后的文本。
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        if any(n.get("package") == PACKAGE and n.get("class") == "android.widget.EditText"
+               and n.get("focused") == "true" for n in tree().iter("node")):
+            return
+    raise AssertionError("Composer did not acquire input focus")
+
+
 def draft_text():
     fields = [n for n in tree().iter("node") if n.get("package") == PACKAGE
               and n.get("class") == "android.widget.EditText"]
@@ -948,9 +959,12 @@ try:
         tap("第二供应商")
         tap("同名模型 · QA")
         wait_label("思考强度", present=False)
-        tap("android.widget.EditText")
+        focus_editor()
         shell("input", "text", "pending")
+        entered = draft_text()
+        assert entered == "pending", ("Before navigation", entered)
         shell("input", "keyevent", "BACK")
+        assert draft_text() == entered, "Closing the keyboard changed a draft"
         tap("浏览项目")
         tap("辅助项目：新建会话")
         find("新会话")
@@ -960,7 +974,9 @@ try:
         tap("桌面联调项目：新建会话")
         find("同名模型 · QA")
         find("第二供应商")
-        assert draft_text() == "pending" and len((tmp / "qa-switches").read_text().splitlines()) == 1
+        restored = draft_text()
+        assert restored == entered, ("Returned to project", entered, restored)
+        assert len((tmp / "qa-switches").read_text().splitlines()) == 1, "Draft wrote a session binding"
         capture("conversation-07a-draft")
         tap("发送")
         await_marker(tmp / "qa-draft-sent", 1)
