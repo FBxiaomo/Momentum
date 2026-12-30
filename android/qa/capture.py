@@ -159,6 +159,18 @@ def choose_auto_permission(capture_name):
     find("会话权限，自动")
 
 
+def cancel_full_permission(tmp):
+    tap("取消")
+    # 确认框和权限面板是两层窗口。等前一层真正消失，再将返回键发给权限面板。
+    wait_label("启用完全访问？", present=False, timeout=12)
+    find("会话权限")
+    find("当前为只读（旧配置）。切换后，无法从此菜单切回只读。")
+    assert not (tmp / "qa-permissions").exists()
+    shell("input", "keyevent", "BACK")
+    wait_label("会话权限，只读（旧配置）")
+    assert not (tmp / "qa-permissions").exists()
+
+
 def focus_editor():
     tap("android.widget.EditText")
     # input text 会立即注入按键，先等编辑器确实获得输入焦点，再独立核对切换前后的文本。
@@ -1358,9 +1370,7 @@ try:
         tap("完全")
         find("启用完全访问？")
         capture("conversation-04-confirm")
-        tap("取消")
-        shell("input", "keyevent", "BACK")
-        wait_label("会话权限，只读（旧配置）")
+        cancel_full_permission(tmp)
         (tmp / "qa-single-provider").touch()
         tap("选择模型")
         tap("联调供应商")
@@ -1728,11 +1738,7 @@ try:
     capture("13p-permissions")
     tap("完全")
     find("启用完全访问？")
-    tap("取消")
-    assert not (tmp / "qa-permissions").exists()
-    shell("input", "keyevent", "BACK")
-    wait_label("会话权限，只读（旧配置）")
-    assert not (tmp / "qa-permissions").exists()
+    cancel_full_permission(tmp)
     focus_editor()
     shell("input", "text", "hello")
     tap("发送")
