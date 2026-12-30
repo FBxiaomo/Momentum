@@ -108,7 +108,10 @@ def dark_menu():
     tap("跨端连接检查")
     find("已读取电脑端会话")
     tap("android.widget.EditText")
+    # 模型按钮在键盘关闭时也可使用。等编辑器得到焦点，避免模拟按键早于窗口切换。
+    find("android.widget.EditText")
     shell("input", "text", "draft")
+    find("draft")
     trigger = find("选择模型")
     tap("选择模型")
     provider = find("联调供应商")
