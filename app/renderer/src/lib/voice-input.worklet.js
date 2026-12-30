@@ -1,5 +1,6 @@
 class VoicePcmCapture extends AudioWorkletProcessor {
-  buffer = new Float32Array(2048);
+  // 16 kHz 下每 32 毫秒传一段，录音与音量计算共用同一份 PCM。
+  buffer = new Float32Array(512);
   length = 0;
   stopped = false;
 
