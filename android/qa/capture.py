@@ -149,6 +149,16 @@ def tap(label, package=PACKAGE):
     shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
 
 
+def choose_auto_permission(capture_name):
+    tap("会话权限，标准")
+    find("完全")
+    assert find("标准")[1] < find("自动")[1] < find("完全")[1]
+    assert not has_label("只读")
+    capture(capture_name)
+    tap("自动")
+    find("会话权限，自动")
+
+
 def focus_editor():
     tap("android.widget.EditText")
     # input text 会立即注入按键，先等编辑器确实获得输入焦点，再独立核对切换前后的文本。
@@ -870,11 +880,7 @@ try:
         find("GPT-5")
         capture("06a-models")
         tap("GPT-5")
-        tap("会话权限，标准")
-        find("只读")
-        capture("06b-permissions")
-        tap("只读")
-        find("会话权限，只读")
+        choose_auto_permission("06b-permissions")
         find("GPT-5")
         assert draft_text() == "Momentum"
         assert find("android.widget.EditText")[3] < initial[3] - 100
@@ -959,11 +965,7 @@ try:
         shell("input", "text", "Momentum")
         find("会话权限，标准")
         capture("10-dark-composer")
-        tap("会话权限，标准")
-        find("只读")
-        capture("10b-dark-permissions")
-        tap("只读")
-        find("会话权限，只读")
+        choose_auto_permission("10b-dark-permissions")
         shell("input", "keyevent", "BACK")
     start(1080, 440, "no")
     tmp = Path(os.environ["RUNNER_TEMP"])
@@ -997,7 +999,7 @@ try:
         capture("draft-01-interrupted")
         (tmp / "qa-hold-catalog").touch()
         (tmp / "qa-restore-relay").touch()
-        wait_label("会话权限，只读", timeout=80)
+        wait_label("会话权限，只读（旧配置）", timeout=80)
         await_marker(tmp / "qa-create-read", 2)
         await_marker(tmp / "qa-catalog-read", 1)
         assert draft_text() == "kept"
@@ -1312,15 +1314,15 @@ try:
         find("上传文档")
         capture("conversation-02-attachments")
         shell("input", "keyevent", "BACK")
-        tap("会话权限，只读")
-        find("自动审查")
+        tap("会话权限，只读（旧配置）")
+        find("自动")
         capture("conversation-03-permissions")
-        tap("完全访问")
+        tap("完全")
         find("启用完全访问？")
         capture("conversation-04-confirm")
         tap("取消")
-        tap("只读")
-        wait_label("会话权限，只读")
+        shell("input", "keyevent", "BACK")
+        wait_label("会话权限，只读（旧配置）")
         (tmp / "qa-single-provider").touch()
         tap("选择模型")
         tap("联调供应商")
@@ -1402,11 +1404,11 @@ try:
         with record_synthetic(OUT, "drawer-dots-dark", adb):
             time.sleep(3.2)
         tap("关闭项目侧栏")
-        tap("会话权限，只读")
-        find("自动审查")
+        tap("会话权限，只读（旧配置）")
+        find("自动")
         capture("conversation-10-dark-permissions")
-        tap("只读")
-        wait_label("会话权限，只读")
+        shell("input", "keyevent", "BACK")
+        wait_label("会话权限，只读（旧配置）")
         tap("复制代码")
         time.sleep(5)
         tap("android.widget.EditText")
@@ -1507,6 +1509,7 @@ try:
     find("浏览项目")
     assert not has_label("项目与会话"), "Selecting new chat did not dismiss drawer"
     assert (tmp / "qa-project-open-count").read_text() == "0", "Creating a draft opened a desktop window"
+    find("会话权限，自动")
     capture("13g-new-chat-direct")
     tap("浏览项目")
     find("项目与会话")
@@ -1543,6 +1546,8 @@ try:
     assert not has_label("项目与会话"), "Selecting a chat did not directly open the main chat surface"
     assert (tmp / "qa-project-open-count").read_text() == "0", "Opening a conversation opened a desktop window"
     capture("13h-existing-chat-direct")
+    choose_auto_permission("13h-permissions")
+    assert (tmp / "qa-permission").read_text() == "auto-review"
     tap("浏览项目")
     find("项目与会话")
     marker = tmp / "qa-secondary-entered"
@@ -1679,22 +1684,17 @@ try:
     find("思考强度")
     assert (tmp / "qa-thinking-level").read_text() == "high"
     shell("input", "keyevent", "BACK")
-    find("会话权限，只读")
-    tap("会话权限，只读")
-    find("自动审查")
+    find("会话权限，只读（旧配置）")
+    tap("会话权限，只读（旧配置）")
+    find("自动")
     capture("13p-permissions")
-    tap("完全访问")
+    tap("完全")
     find("启用完全访问？")
     tap("取消")
     assert not (tmp / "qa-permissions").exists()
-    tap("自动审查")
-    await_marker(tmp / "qa-permissions", 1)
-    wait_label("会话权限，自动审查")
-    tap("会话权限，自动审查")
-    tap("只读")
-    await_marker(tmp / "qa-permissions", 2)
-    wait_label("会话权限，只读")
-    assert (tmp / "qa-permissions").read_text().splitlines() == ["auto-review", "readonly"]
+    shell("input", "keyevent", "BACK")
+    wait_label("会话权限，只读（旧配置）")
+    assert not (tmp / "qa-permissions").exists()
     focus_editor()
     shell("input", "text", "hello")
     tap("发送")
@@ -1702,11 +1702,11 @@ try:
     wait_label("这里是分段传输的长回复，手机应完整显示正文，不显示隐藏工具输出。第二段。第三段。")
     assert not has_label("隐藏内容不应出现" * 20)
     capture("14-desktop")
-    tap("会话权限，只读")
+    tap("会话权限，只读（旧配置）")
     find("任务执行中，结束后可修改权限")
     capture("14-locked-permission")
     shell("input", "keyevent", "BACK")
-    wait_label("会话权限，只读")
+    wait_label("会话权限，只读（旧配置）")
     focus_editor()
     shell("input", "text", "draft")
     assert draft_text() == "draft"

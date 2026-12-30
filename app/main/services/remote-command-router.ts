@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { isSessionSummaryRequest, remotePermissionModeSchema, remoteAppPermissionModeSchema, type RemoteCommandEnvelope } from "../../shared/remote-protocol";
+import { isSessionSummaryRequest, remotePermissionModeSchema, type RemoteCommandEnvelope } from "../../shared/remote-protocol";
 import { normalizeExtraModels } from "../../shared/platform-presets";
 import type { AgentService } from "./agent-service";
 import { getPendingAskSnapshots, respondAsk } from "./agent-service";
@@ -189,7 +189,7 @@ export class RemoteCommandRouter {
       const snapshot = await this.coordinator.getSessionSnapshot(projectId, sessionId,
         data.view === "android", data.historyLimit, data.historyAnchor, access.app, page);
       access.check();
-      const snapshotWithDefault = access.app && !snapshot.cache?.permissionMode && this.readOnlyDefault()
+      const snapshotWithDefault = !snapshot.cache?.permissionMode && this.readOnlyDefault()
         ? { ...snapshot, cache: { contextUsage: null, updatedAt: 0, ...snapshot.cache, permissionMode: "readonly" } }
         : snapshot;
       if (!access.app || data.view !== "android") return snapshotWithDefault;
@@ -271,12 +271,12 @@ export class RemoteCommandRouter {
     access.check();
     // 旧手机不认识自动审查，续聊只能继承会话权限。修改权限统一走显式命令。
     const bound = command.sessionId ? readCache(command.sessionId) : undefined;
-    const modes = access.app ? remoteAppPermissionModeSchema : remotePermissionModeSchema;
-    const permission = command.sessionId && access.app
-      ? bound?.permissionMode
-        ? normalizePermissionMode(bound.permissionMode)
-        : this.readOnlyDefault() ? "readonly" : modes.optional().parse(data.permissionMode) ?? "standard"
-      : bound?.permissionMode ?? modes.optional().parse(data.permissionMode) ?? (this.readOnlyDefault() ? "readonly" : "standard");
+    const requested = remotePermissionModeSchema.optional().parse(data.permissionMode);
+    const inherited = bound?.permissionMode ? normalizePermissionMode(bound.permissionMode)
+      : this.readOnlyDefault() ? "readonly" : "standard";
+    // 已有 App 会话必须显式切档，发送消息不能绕过授权和权限切换流程。
+    const permission = command.sessionId && (access.app || inherited === "readonly")
+      ? inherited : requested ?? inherited;
     let model: { model: string; provider: string } | undefined;
     if (!command.sessionId && (data.model !== undefined || data.provider !== undefined)) {
       if (typeof data.model !== "string") unsupportedModel();
@@ -356,7 +356,7 @@ export class RemoteCommandRouter {
     const provider = this.resolveChoice(model, data.provider, access);
     const guard = () => {
       if (this.resolveChoice(model, data.provider, access) !== provider) unsupportedModel();
-      if (this.agentService.getChatStatus?.(sessionId) === "running") {
+      if (this.agentService.getChatStatus(sessionId) === "running") {
         throw Object.assign(new Error("请等当前回复结束后再切换模型"), { code: "SESSION_BUSY" });
       }
     };
@@ -402,8 +402,7 @@ export class RemoteCommandRouter {
   }
 
   private readOnlyDefault(): boolean {
-    const settings = this.store.getSettings?.();
-    return normalizePermissionMode(settings?.chatPermissionMode) === "readonly";
+    return normalizePermissionMode(this.store.getSettings().chatPermissionMode) === "readonly";
   }
 
   private async setPermission(command: RemoteCommandEnvelope, access: Access) {
@@ -412,10 +411,10 @@ export class RemoteCommandRouter {
     await this.activeSession(projectId, sessionId, access);
     const guard = () => {
       access.check();
-      if (this.agentService.getChatStatus?.(sessionId) === "running") throw Error("请等任务结束后再调整权限");
+      if (this.agentService.getChatStatus(sessionId) === "running") throw Error("请等任务结束后再调整权限");
     };
     guard();
-    const mode = (access.app ? remoteAppPermissionModeSchema : remotePermissionModeSchema).parse(dataObject(command).mode);
+    const mode = remotePermissionModeSchema.parse(dataObject(command).mode);
     await applySessionPermissionTransition(sessionId, { permissionMode: mode }, this.agentService, guard);
     broadcast("agent:permission-mode-changed", { sessionId, mode });
     broadcast("agent:remote-settings-changed", { sessionId, permissionMode: mode, revision: readCache(sessionId)?.updatedAt });

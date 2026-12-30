@@ -65,7 +65,8 @@ async function main() {
     "会话手势检查", "", "```text", "0123456789".repeat(13), "```", "", "滚动代码后，仍然留在本页。",
   ].join("\n")
   const flag = name => fs.existsSync(path.join(tmp,name))
-  let chosenModel = "QA", chosenLevel = "medium", chosenProvider = "qa-provider", chosenPermission = "readonly"
+  let chosenModel = "QA", chosenLevel = "medium", chosenProvider = "qa-provider", chosenPermission = "restricted"
+  let secondaryPermission = "standard"
   let mlinGranted = false
   let phoneTurn
   let sending = false
@@ -183,7 +184,7 @@ async function main() {
           await gate('qa-hold-create')
         }
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
-        return {draftId:'qa-draft',permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
+        return {draftId:'qa-draft',permissionMode:projectId === 'secondary-project' ? 'auto-review' : 'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
       case 'session.archive': {
         if (projectId !== 'pc-project' || sessionId !== 'archived' || payload.data.archived !== false || !authorized())
           throw Error('Unexpected archive operation')
@@ -228,7 +229,7 @@ async function main() {
             projectId === 'pc-project' && sending && !flag('qa-send-complete') ? 'running' : 'idle',
           cache:sessionId === 'pc-session'
             ? {permissionMode:chosenPermission,model:chosenModel,provider:chosenProvider,thinkingLevel:chosenLevel}
-            : {permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'},
+            : {permissionMode:projectId === 'secondary-project' ? secondaryPermission : 'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'},
           thinking:{level:chosenLevel,available:chosenProvider==='qa-second'?['high']:chosenModel==='QA-Beta'?['low','high']:['low','medium','high']}}
       case 'session.setModel': {
         if (!authorized() || projectId !== 'pc-project' || sessionId !== 'pc-session') throw Error('Unexpected model session')
@@ -244,6 +245,11 @@ async function main() {
       }
       case 'session.setPermission': {
         const mode = payload.data.mode
+        if (authorized() && projectId === "secondary-project" && sessionId === "secondary-session" && mode === "auto-review") {
+          secondaryPermission = mode
+          fs.writeFileSync(path.join(tmp, "qa-permission"), mode)
+          return {ok:true, permissionMode:mode}
+        }
         if (!authorized() || projectId !== 'pc-project' || sessionId !== 'pc-session' ||
           !['auto-review','readonly'].includes(mode)) throw Error('Unexpected permission selection')
         chosenPermission = mode

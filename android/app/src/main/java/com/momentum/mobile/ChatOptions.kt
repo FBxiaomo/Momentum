@@ -67,7 +67,7 @@ private fun PermissionIcon(mode: Permission, description: String?, tint: Color) 
         Permission.ReadOnly -> R.drawable.ic_permission_readonly
         Permission.Standard -> R.drawable.ic_permission_standard
         Permission.Full -> R.drawable.ic_permission_full
-        Permission.AutoReview -> R.drawable.mom_activity
+        Permission.AutoReview -> R.drawable.ic_permission_auto_review
         Permission.Unknown -> R.drawable.ic_permission_readonly
     }
     Icon(painterResource(icon), description, Modifier.size(22.dp), tint)
@@ -315,7 +315,7 @@ fun PermissionSheet(options: ChatOptions, onOptions: (ChatOptions) -> Unit, pc: 
     val running = pc?.session?.running == true
     val saving = pc?.savingSetting == true
     val draft = pc?.session?.id?.isEmpty() == true
-    val review = pc?.modelCatalog?.autoReview == true
+    val review = pc == null || pc.modelCatalog.autoReview
     val canEdit = !running && pc?.busy != true && pc?.online != false
     var confirm by remember { mutableStateOf(false) }
     var requested by remember { mutableStateOf<Permission?>(null) }
@@ -340,6 +340,8 @@ fun PermissionSheet(options: ChatOptions, onOptions: (ChatOptions) -> Unit, pc: 
                 pc == null -> "离线预览，仅在当前对话中显示"
                 saving -> "正在等待电脑确认…"
                 running -> "任务执行中，结束后可修改权限"
+                options.permission == Permission.ReadOnly -> "当前为只读（旧配置）。切换后，无法从此菜单切回只读。"
+                options.permission == Permission.Unknown -> "请先在电脑上确认当前权限。"
                 draft -> "在发送第一条消息时生效"
                 else -> "只更改当前会话，电脑端同步生效"
             }, Modifier.padding(horizontal = 10.dp).padding(bottom = 6.dp), fontSize = 13.sp, lineHeight = 19.sp,
@@ -348,8 +350,8 @@ fun PermissionSheet(options: ChatOptions, onOptions: (ChatOptions) -> Unit, pc: 
             pc?.settingNotice?.takeIf { it.failed }?.let {
                 Text(it.text, Modifier.padding(horizontal = 10.dp), color = colors.error, style = MaterialTheme.typography.bodySmall)
             }
-            Permission.entries.filter {
-                it == options.permission || (it != Permission.Unknown && (it != Permission.AutoReview || review))
+            Permission.choices.filter {
+                it != Permission.AutoReview || review || it == options.permission
             }.forEach { mode ->
                 val checked = options.permission == mode
                 val risk = mode == Permission.Full

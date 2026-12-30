@@ -126,7 +126,7 @@ describe("已授权连接的大附件暂存", () => {
       let allowed = true;
       const coordinator = { requireProject: () => project, requireSession: vi.fn(async () => ({ project, session })) };
       const router = new RemoteCommandRouter(coordinator as unknown as SessionCoordinator,
-        { sendMessage } as unknown as AgentService, {} as Store);
+        { sendMessage } as unknown as AgentService, { getSettings: () => ({ chatPermissionMode: "standard" }) } as unknown as Store);
       const inbox = setup();
       const initial = first();
       let sequence = 0;

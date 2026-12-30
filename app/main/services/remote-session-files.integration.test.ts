@@ -52,7 +52,7 @@ it("从实际 SessionManager 读取项目文件、旧图与原生生成图，逐
     const agent = { getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService;
     const project = { id: "project-1", name: "Fixture", status: "setup", path: cwd, exists: true };
     const projects = { getListed: (id: string) => id === project.id ? project : undefined } as unknown as ProjectService;
-    const router = new RemoteCommandRouter(new SessionCoordinator(projects, agent), agent, {} as Store);
+    const router = new RemoteCommandRouter(new SessionCoordinator(projects, agent), agent, { getSettings: () => ({ chatPermissionMode: "standard" }) } as unknown as Store);
     const request = (command: "session.snapshot" | "session.file.read", data: Record<string, unknown>): RemoteCommandEnvelope => ({
       version: 1, connectionId: "connection-1", sequence: 1, sentAt: Date.now(), kind: "command",
       requestId: randomUUID(), projectId: project.id, sessionId: sid, payload: { command, data },

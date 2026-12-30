@@ -212,7 +212,7 @@ describe("RemoteCommandRouter · chat permissions", () => {
     const project = { path: "/tmp/project" };
     const router = new RemoteCommandRouter(
       { requireProject: () => project, requireSession: async () => ({ project }), getSessionSnapshot: async () => ({ cache: null }) } as unknown as SessionCoordinator,
-      { sendMessage } as unknown as AgentService,
+      { sendMessage, getChatStatus: () => "idle" } as unknown as AgentService,
       { getSettings: () => ({ chatPermissionMode: saved }) } as unknown as Store,
     );
     return { router, transition, sendMessage };
@@ -221,7 +221,7 @@ describe("RemoteCommandRouter · chat permissions", () => {
   it.each(["standard", "auto-review", "full", "readonly"])("passes %s unchanged to the session transition and send paths", async mode => {
     const { router, transition, sendMessage } = setup(mode);
     await router.handle("device-1", envelope("session.setPermission", { mode }), () => true);
-    expect(transition).toHaveBeenCalledExactlyOnceWith("session-1", { permissionMode: mode }, expect.anything(), expect.anything());
+    expect(transition).toHaveBeenCalledExactlyOnceWith("session-1", { permissionMode: mode }, expect.anything(), expect.any(Function));
     await router.handle("device-1", envelope("session.send", { text: "test", permissionMode: mode }), () => true);
     expect(sendMessage.mock.calls[0]?.[3]).toBe(mode);
   });
@@ -244,6 +244,15 @@ describe("RemoteCommandRouter · chat permissions", () => {
     delete command.sessionId;
     await router.handle("device-1", command, () => true);
     expect(sendMessage.mock.calls.map(args => args[3])).toEqual(["readonly", "standard"]);
+  });
+
+  it("requires an explicit transition for elevated permissions and a live authorization", async () => {
+    const { router, transition, sendMessage } = setup();
+    const elevate = envelope("session.setPermission", { mode: "full" });
+    await expect(router.handle("device-1", elevate, () => false)).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
+    expect(transition).not.toHaveBeenCalled();
+    await asPaired(router, envelope("session.send", { text: "continue", permissionMode: "full" }));
+    expect(sendMessage.mock.calls[0]?.[3]).toBe("standard");
   });
 
   it("rejects unknown values without sending or transitioning", async () => {
