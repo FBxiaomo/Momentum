@@ -355,8 +355,6 @@ export const ChatInput = memo(function ChatInput({
     }
   };
   const hasInlineAttaches = !busy && attaches.length > 0;
-  useComposerHeight(textareaRef, input, hasInlineAttaches);
-  const prepareTranscript = useVoiceTranscript(textareaRef, input, draftKey, active);
   // 上下文窗口是模型静态属性(无需会话/网络):打开页面或切模型时主动查一次并填上,
   // 这样即使没有会话、也没有 usage 广播,圆环 hover 也能显示窗口
   useEffect(() => {
@@ -395,6 +393,8 @@ export const ChatInput = memo(function ChatInput({
       || hasDraft || attaches.length > 0 || attachMenuOpen || optimizing || composing, active, draftReady, predictionCache);
   // 录音及转写期间隐藏预测及其 Tab 入口，取消后仍可继续使用。
   const suggestion = voiceBusy ? "" : prediction;
+  useComposerHeight(textareaRef, input, hasInlineAttaches, !!suggestion);
+  const prepareTranscript = useVoiceTranscript(textareaRef, input, draftKey, active);
   const acceptSuggestion = useCallback(() => {
     if (!suggestion || textareaRef.current?.value !== "") return;
     logPredictionUi(sessionId, "accepted");

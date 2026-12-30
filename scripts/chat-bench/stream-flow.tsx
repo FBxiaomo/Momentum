@@ -24,7 +24,7 @@ const providers = ["A", "B"].map(id => ({
 }));
 let savedModel: PredictionModel = { mode: "session" };
 const savedDrafts: string[] = [];
-const suggestion = "再检查一下这次改动有没有遗漏";
+let suggestion = "再检查一下这次改动有没有遗漏";
 let predictionSetting = false;
 const agent = new Proxy({
   nativeAiModels: async () => ({ chat: providers.map(p => ({ provider: p.id, model: "small", name: "快速模型" })), image: [] }),
@@ -179,14 +179,41 @@ window.runBench = async () => {
   await until(() => !hint(), "Escape did not clear the suggestion");
   await choose("预测模型", "跟随当前会话");
   await until(() => savedModel.mode === "session", "did not restore follow mode");
+  suggestion = "那这次修复之后，再连续点几次保存还会生成两份文件吗？帮我实际测一下，看看结果怎么样。";
+  const field = input.parentElement!;
+  field.style.width = "420px";
   nextTurn("second");
   await until(hint, "second turn in the same chat did not predict");
   window.dispatchEvent(new Event("blur"));
   await delay(50);
   check(hint() && predictions.length === 2, "blur lost or repeated a prediction");
   check(predictions[1]?.modelKey === "session", "follow mode used a previous override");
+  const checkWrap = (minLines: number) => {
+    const box = hint()!;
+    const span = box.querySelector("span")!;
+    const lines = span.getClientRects();
+    const key = box.querySelector("button")!.getBoundingClientRect();
+    const frame = input.getBoundingClientRect();
+    check(span.textContent === suggestion && lines.length >= minLines && box.scrollWidth <= box.clientWidth
+      && box.scrollHeight <= box.clientHeight && key.right <= frame.right && key.bottom <= frame.bottom + 1
+      && Array.from(lines).every(r => r.left >= frame.left && r.right <= frame.right + 1 && r.bottom <= frame.bottom + 1),
+      "wrapped suggestion clipped or outside the input");
+    check(!input.value && !savedDrafts.length, "preview changed the draft");
+    return lines.length;
+  };
+  check(checkWrap(2) === 2 && input.offsetHeight > height, "expected two lines");
+  const twoLines = input.offsetHeight;
+  field.style.width = "260px";
+  checkWrap(3);
+  check(input.offsetHeight > twoLines, "narrow preview did not grow");
+  field.style.removeProperty("width");
+  check(checkWrap(1) === 1 && input.offsetHeight === height, "preview did not shrink when widened");
+  field.style.width = "420px";
+  checkWrap(2);
   input.focus(); press("Tab");
   await until(() => input.value === suggestion && !hint(), "Tab did not fill the draft");
+  check(Math.abs(input.offsetHeight - twoLines) <= 1 && input.scrollHeight <= input.clientHeight + 1, "accepted text jumped or was clipped");
+  field.style.removeProperty("width");
   check(document.activeElement === input && input.selectionStart === suggestion.length
     && input.selectionEnd === suggestion.length, "caret was not placed at the end");
   check(savedDrafts.length === 1 && savedDrafts[0] === suggestion, "accepted suggestion was not saved exactly once");
@@ -197,6 +224,6 @@ window.runBench = async () => {
   settings.remove();
   root.unmount();
   return { packets, deltas, aborts: aborts.length, predictions: predictions.length, observed: ["live mixed-block text in DOM", "ordered tool output/result",
-    "General toggle", "background turn, tab return and window blur", "configured provider and model", "follow chat without changing the session", "disabled, failed and drafted turns skipped", "Escape and Tab across turns", "caret and saved draft",
+    "General toggle", "background turn, tab return and window blur", "configured provider and model", "follow chat without changing the session", "disabled, failed and drafted turns skipped", "Escape and Tab across turns", "full wrapped prediction at two widths", "caret and saved draft",
     "stop button reached abort", "cancelled first turn", "second turn visible and completed"] };
 };

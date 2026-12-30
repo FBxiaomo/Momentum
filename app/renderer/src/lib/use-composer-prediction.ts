@@ -83,7 +83,7 @@ export function useComposerPrediction(id: string | undefined, sessionId: string,
   // 切换标签和窗口只影响展示，不会重发、取消请求或消耗本轮候选。
   const eligible = active && !blocked && draftReady && id && id !== ignored && result?.id === id
     && result.route === route && result.sid === sessionId;
-  const visible = useSyncExternalStore(eligible ? subscribeVisibility : noSubscription, isVisible);
+  const visible = useSyncExternalStore(eligible ? subscribeVisibility : noSubscription, isVisible, () => false);
   const text = eligible && visible ? result.text : "";
   useLayoutEffect(() => {
     if (!text || !result || shown.current === result.id) return;
