@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentService } from "./agent-service";
+import type { Store } from "./store";
+import type { SessionCoordinator } from "./session-coordinator";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -138,6 +141,73 @@ function receiveNothing(connection: PhoneConnection, ms: number): Promise<void> 
 }
 
 describe("RemoteTerminalService", () => {
+  it("配对连接到会话绑定：同名模型按供应商切换，撤销再配对不能复用旧回执", async () => {
+    // 使用实际连接、路由与模型控制器。模型 SDK 和缓存仅保留在测试内存，不访问个人配置。
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-settings-"));
+    const configs = {
+      first: { id: "first", name: "甲", presetId: "custom", model: "q", models: ["q"], apiKey: "test-private-field" },
+      second: { id: "second", name: "乙", presetId: "custom", model: "q", models: ["q"], baseUrl: "test-private-url" },
+    };
+    const settings = { apiProviders: { current: "first", configs } };
+    const store = { getSettings: () => settings } as unknown as Store;
+    const state = new Map([["session-1", { provider: "first", model: "q" }], ["session-2", { provider: "first", model: "q" }]]);
+    const writeCache = vi.fn((id: string, choice: { provider: string; model: string }) => state.set(id, choice));
+    vi.doMock("electron", () => ({ BrowserWindow: { getAllWindows: () => [] } }));
+    vi.doMock("./agent-service", () => ({ getPendingAskSnapshots: () => [], respondAsk: vi.fn() }));
+    vi.doMock("./ipc-broadcast", () => ({ broadcast: vi.fn() }));
+    vi.doMock("./session-cache", () => ({ readCache: (id: string) => state.get(id), writeCache }));
+    vi.doMock("./pi-init", () => ({ getModelRuntime: async () => ({
+      getModel: (provider: string, id: string) => ({ provider, id }),
+    }) }));
+    vi.doMock("./native-config", () => ({ getNativeConfig: async () => ({ resolveProviderId: (id: string) => id }) }));
+    cleanup.push(() => {
+      for (const name of ["electron", "./agent-service", "./ipc-broadcast", "./session-cache", "./pi-init", "./native-config"]) vi.doUnmock(name);
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    const { RemoteCommandRouter } = await import("./remote-command-router");
+    const { ModelController } = await import("./agent/model-control");
+    const models = new ModelController(store, {
+      findActiveChat: () => undefined, getActiveChats: () => [], frontActivity() {}, deferRefresh() {}, isPromptActive: () => false,
+    });
+    const service = {
+      getModelThinkingSupport: async () => ["low"], getChatStatus: () => "idle",
+      activateSession: async () => "test-chat", setModel: models.setModel.bind(models),
+    } as unknown as AgentService;
+    const coordinator = { requireSession: async (pid: string, sid: string) => {
+      if (pid !== "project" || !state.has(sid)) throw Error("项目或会话不可用");
+      return { project: { path: dir } };
+    } } as unknown as SessionCoordinator;
+    const router = new RemoteCommandRouter(coordinator, service, store);
+    const server = new RemoteTerminalService((id, command, live) => router.handle(id, command, live),
+      { port: 0, pairedFile: path.join(dir, "paired.json") });
+    server.on("error", () => {});
+    cleanup.push(() => server.close());
+    const phone = await connectPhone(server, await server.createPairingOffer());
+    const base = { version: 1, sentAt: Date.now(), kind: "command", projectId: "project", sessionId: "session-1" };
+    const result = await sendCommand(phone, 1, { ...base, requestId: "models",
+      payload: { command: "capability.models", data: { scope: "configured" } } });
+    expect(result.payload).toMatchObject({ ok: true, data: { providers: [{ name: "甲" }, { name: "乙" }] } });
+    expect(JSON.stringify(result.payload)).not.toMatch(/test-private|apiKey|baseUrl/);
+    const switchRequest = { ...base, requestId: "change", payload: {
+      command: "session.setModel", data: { provider: "second", model: "q" },
+    } };
+    const first = await sendCommand(phone, 2, { ...switchRequest, projectId: "unavailable", requestId: "wrong" });
+    expect(first.payload).toMatchObject({ ok: false });
+    expect(writeCache).not.toHaveBeenCalled();
+    const valid = await sendCommand(phone, 3, switchRequest);
+    expect(valid.payload).toMatchObject({ ok: true, data: { provider: "second", model: "q" } });
+    expect(state.get("session-1")).toEqual({ provider: "second", model: "q" });
+    expect(state.get("session-2")).toEqual({ provider: "first", model: "q" });
+    expect(settings.apiProviders.current).toBe("first");
+    expect(server.revokeDevice("phone-1")).toBe(true);
+    const again = await connectPhone(server, await server.createPairingOffer());
+    configs.second.models = [];
+    expect((await sendCommand(again, 1, switchRequest)).payload)
+      .toMatchObject({ ok: false, error: { code: "UNSUPPORTED_MODEL" } });
+    expect(writeCache).toHaveBeenCalledTimes(1);
+    again.socket.close();
+  });
+
   it.each(["revoke", "disable"])("invalidates the paired connection's model authorization on %s", async action => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-terminal-"));
     let live: (() => boolean) | undefined;

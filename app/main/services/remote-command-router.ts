@@ -105,11 +105,13 @@ export class RemoteCommandRouter {
     return id;
   }
 
-  async handle(deviceId: string, command: RemoteCommandEnvelope, isAuthorized?: () => boolean): Promise<unknown> {
+  async handle(deviceId: string, command: RemoteCommandEnvelope, isAuthorized: () => boolean): Promise<unknown> {
     const access: Access = {
-      app: !!isAuthorized && !deviceId.startsWith("web-"),
+      app: !deviceId.startsWith("web-"),
       check: () => {
-        if ((!isAuthorized && command.payload.command === "session.setModel") || (isAuthorized && !isAuthorized())) throw Object.assign(new Error("设备授权已失效，请重新连接"), { code: "DEVICE_REVOKED" });
+        if (!isAuthorized?.()) {
+          throw Object.assign(new Error("设备授权已失效，请重新连接"), { code: "DEVICE_REVOKED" });
+        }
       },
     };
     access.check();
@@ -186,8 +188,9 @@ export class RemoteCommandRouter {
     access.check();
     // 旧手机不认识自动审查，续聊只能继承会话权限。修改权限统一走显式命令。
     const bound = command.sessionId ? readCache(command.sessionId) : undefined;
-    const permission = bound?.permissionMode ?? (access.app ? remoteAppPermissionModeSchema : remotePermissionModeSchema).optional().parse(data.permissionMode) ?? "standard";
-    let model: string | { model: string; provider: string } | undefined;
+    const modes = access.app ? remoteAppPermissionModeSchema : remotePermissionModeSchema;
+    const permission = bound?.permissionMode ?? modes.optional().parse(data.permissionMode) ?? "standard";
+    let model: { model: string; provider: string } | undefined;
     if (!command.sessionId && (data.model !== undefined || data.provider !== undefined)) {
       if (typeof data.model !== "string") unsupportedModel();
       const provider = this.resolveChoice(data.model, data.provider, access);

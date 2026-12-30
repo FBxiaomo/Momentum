@@ -56,10 +56,10 @@ it("reads the actual persisted conversation via the remote router without requir
       payload: { command: "session.snapshot", data: view ? { view } : {} },
     });
     const begin = performance.now();
-    const full = await router.handle("device", request()) as {messages: {type:string;message:unknown}[]};
+    const full = await router.handle("device", request(), () => true) as {messages: {type:string;message:unknown}[]};
     const fullMs = performance.now() - begin;
     const compactBegin = performance.now();
-    const compact = await router.handle("device", request("android")) as typeof full;
+    const compact = await router.handle("device", request("android"), () => true) as typeof full;
     const compactMs = performance.now() - compactBegin;
     const raw = JSON.stringify(full), lean = JSON.stringify(compact);
     expect(full.messages.some(m => m.type === "toolResult")).toBe(true);

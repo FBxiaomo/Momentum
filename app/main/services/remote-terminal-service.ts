@@ -869,7 +869,8 @@ export class RemoteTerminalService extends EventEmitter {
     }
 
     this.pruneCommandResults();
-    const cacheKey = `${connection.deviceId}:${command.requestId}`;
+    // 重新配对后即便设备 ID、请求号相同，也不能沿用旧绑定的回执。
+    const cacheKey = `${connection.pairingBinding}:${connection.deviceId}:${command.requestId}`;
     // 同一手机可能连续点开两个会话；较早的慢快照完成后不能把订阅切回旧会话。
     // session.list 也会由首页后台刷新发出，不能作废正在打开的会话快照。
     const name = command.payload.command;

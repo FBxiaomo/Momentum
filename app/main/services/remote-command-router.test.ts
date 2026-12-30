@@ -44,6 +44,10 @@ function envelope(command: RemoteCommandName, data: Record<string, unknown>, ses
   };
 }
 
+function asPaired(router: RemoteCommandRouter, command: RemoteCommandEnvelope) {
+  return router.handle("device-1", command, () => true);
+}
+
 function createRouter() {
   const requireSession = vi.fn(async () => ({
     project: { path: "/tmp/project" },
@@ -86,7 +90,7 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
   };
   it("exposes only the active provider, real aliases and provider-specific thinking levels", async () => {
     const { router, getModelThinkingSupport } = setup();
-    const catalog = await router.handle("device-1", envelope("capability.models", {}));
+    const catalog = await asPaired(router, envelope("capability.models", {}));
     expect(catalog).toMatchObject({ currentProvider: "active", providers: [{
       id: "active", models: [{ id: "qa", name: "QA Alias", thinkingLevels: ["low", "high"] }],
     }] });
@@ -95,7 +99,7 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
   });
   it("rejects an explicit stale or unauthorized provider without activating the session", async () => {
     const { router, activateSession, setModel } = setup();
-    await expect(router.handle("device-1", envelope("session.setModel", { model: "qa", provider: "hidden" }), () => true))
+    await expect(asPaired(router, envelope("session.setModel", { model: "qa", provider: "hidden" })))
       .rejects.toMatchObject({ code: "UNSUPPORTED_MODEL" });
     expect(activateSession).not.toHaveBeenCalled();
     expect(setModel).not.toHaveBeenCalled();
@@ -111,11 +115,11 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     expect(getModelThinkingSupport).toHaveBeenCalledWith("shared", "hidden");
     expect(JSON.stringify(app)).not.toMatch(/synthetic-|apiKey|baseUrl|empty/);
     for (const other of [await router.handle("web-desktop", configured(), () => true),
-      await router.handle("phone", configured()), await router.handle("phone", envelope("capability.models", {}), () => true)]) {
+      await router.handle("phone", envelope("capability.models", {}), () => true)]) {
       expect(JSON.stringify(other)).not.toContain("private-model");
     }
     await expect(router.handle("web-desktop", switchToOther(), () => true)).rejects.toMatchObject({ code: "UNSUPPORTED_MODEL" });
-    await expect(router.handle("phone", switchToOther())).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
+    await expect(router.handle("phone", switchToOther(), () => false)).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
   });
   it("accepts identical model IDs on different providers and leaves desktop defaults intact", async () => {
     const { router, settings, setModel, requireSession } = setup();
@@ -169,7 +173,7 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     const { router, sendMessage } = setup();
     const command = envelope("session.send", { text: "hello", model: "qa", provider: "active", thinkingLevel: "high" });
     delete command.sessionId;
-    await router.handle("device-1", command);
+    await asPaired(router, command);
     expect(sendMessage).toHaveBeenCalledWith("/tmp/project", "hello", null, "standard", "mobile",
       { model: "qa", provider: "active" }, undefined, "high", undefined, undefined);
   });
@@ -177,7 +181,7 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
 
 it("returns bounded system resource diagnostics without project or session data", async () => {
   const { router } = createRouter();
-  const result = await router.handle("device-1", envelope("diagnostic.sample", {})) as { cpuPercent: number | null; memoryPercent: number };
+  const result = await asPaired(router, envelope("diagnostic.sample", {})) as { cpuPercent: number | null; memoryPercent: number };
   expect(Object.keys(result).sort()).toEqual(["cpuPercent", "memoryPercent"]);
   if (result.cpuPercent !== null) {
     expect(result.cpuPercent).toBeGreaterThanOrEqual(0);
@@ -198,7 +202,7 @@ describe("RemoteCommandRouter · shell.stop", () => {
     const stop = vi.spyOn(backgroundShellRegistry, "stop").mockReturnValue(true);
     const { router } = createRouter();
 
-    await expect(router.handle("device-1", envelope("shell.stop", { shellId: "shell-1" })))
+    await expect(asPaired(router, envelope("shell.stop", { shellId: "shell-1" })))
       .resolves.toEqual({ ok: true });
     expect(stop).toHaveBeenCalledWith("shell-1", "user");
   });
@@ -208,7 +212,7 @@ describe("RemoteCommandRouter · shell.stop", () => {
     const stop = vi.spyOn(backgroundShellRegistry, "stop").mockReturnValue(true);
     const { router } = createRouter();
 
-    await expect(router.handle("device-1", envelope("shell.stop", { shellId: "shell-1" })))
+    await expect(asPaired(router, envelope("shell.stop", { shellId: "shell-1" })))
       .rejects.toMatchObject({ code: "SHELL_NOT_FOUND" });
     expect(stop).not.toHaveBeenCalled();
   });
@@ -218,9 +222,9 @@ describe("RemoteCommandRouter · shell.stop", () => {
     vi.spyOn(backgroundShellRegistry, "stop").mockReturnValue(true);
     const { router } = createRouter();
 
-    await expect(router.handle("device-1", envelope("shell.stop", { shellId: "shell-1" })))
+    await expect(asPaired(router, envelope("shell.stop", { shellId: "shell-1" })))
       .rejects.toMatchObject({ code: "SHELL_NOT_FOUND" });
-    await expect(router.handle("device-1", envelope("shell.stop", { shellId: "shell-404" })))
+    await expect(asPaired(router, envelope("shell.stop", { shellId: "shell-404" })))
       .rejects.toMatchObject({ code: "SHELL_NOT_FOUND" });
   });
 });
@@ -233,7 +237,7 @@ describe("RemoteCommandRouter · shell.readLog", () => {
     stubShells([{ id: "shell-1", sessionId: "session-1", logPath }]);
     const { router } = createRouter();
 
-    const result = await router.handle("device-1", envelope("shell.readLog", { shellId: "shell-1" }));
+    const result = await asPaired(router, envelope("shell.readLog", { shellId: "shell-1" }));
     expect(result).toEqual({ content: "line-1\nline-2\n", truncated: false });
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -242,9 +246,9 @@ describe("RemoteCommandRouter · shell.readLog", () => {
     stubShells([{ id: "shell-1", sessionId: "session-2", logPath: "/tmp/whatever.log" }]);
     const { router } = createRouter();
 
-    await expect(router.handle("device-1", envelope("shell.readLog", { shellId: "shell-1" })))
+    await expect(asPaired(router, envelope("shell.readLog", { shellId: "shell-1" })))
       .rejects.toMatchObject({ code: "SHELL_NOT_FOUND" });
-    await expect(router.handle("device-1", envelope("shell.readLog", { shellId: "shell-404" })))
+    await expect(asPaired(router, envelope("shell.readLog", { shellId: "shell-404" })))
       .rejects.toMatchObject({ code: "SHELL_NOT_FOUND" });
   });
 });
@@ -254,7 +258,7 @@ describe("RemoteCommandRouter · delegation.stop", () => {
     const record = createDelegation("session-1", [{ task: "做事" }], "session-1");
     const { router, stopDelegationTask } = createRouter();
 
-    await expect(router.handle("device-1", envelope("delegation.stop", {
+    await expect(asPaired(router, envelope("delegation.stop", {
       delegationId: record.delegationId,
       taskIndex: 0,
     }))).resolves.toEqual({ ok: true });
@@ -265,7 +269,7 @@ describe("RemoteCommandRouter · delegation.stop", () => {
     const record = createDelegation("session-2", [{ task: "做事" }], "session-2");
     const { router, stopDelegationTask } = createRouter();
 
-    await expect(router.handle("device-1", envelope("delegation.stop", {
+    await expect(asPaired(router, envelope("delegation.stop", {
       delegationId: record.delegationId,
       taskIndex: 0,
     }))).rejects.toMatchObject({ code: "DELEGATION_NOT_FOUND" });
@@ -276,11 +280,11 @@ describe("RemoteCommandRouter · delegation.stop", () => {
     const record = createDelegation("session-1", [{ task: "做事" }], "session-1");
     const { router, stopDelegationTask } = createRouter();
 
-    await expect(router.handle("device-1", envelope("delegation.stop", {
+    await expect(asPaired(router, envelope("delegation.stop", {
       delegationId: record.delegationId,
       taskIndex: 3,
     }))).rejects.toMatchObject({ code: "DELEGATION_NOT_FOUND" });
-    await expect(router.handle("device-1", envelope("delegation.stop", {
+    await expect(asPaired(router, envelope("delegation.stop", {
       delegationId: "not-a-uuid",
       taskIndex: 0,
     }))).rejects.toThrow();
@@ -302,7 +306,7 @@ describe("RemoteCommandRouter · 独立浏览项目", () => {
       {} as SessionCoordinator, {} as AgentService,
       { getSettings: () => ({}) } as unknown as Store,
     );
-    await expect(router.handle("device-1", envelope("capability.models", {})))
+    await expect(asPaired(router, envelope("capability.models", {})))
       .resolves.toMatchObject({ features: { projectBrowse: true, sessionView: true, backgroundProjects: true } });
   });
 
@@ -310,12 +314,12 @@ describe("RemoteCommandRouter · 独立浏览项目", () => {
     const router = routerWith({ requireSession: vi.fn() as never });
     const command = envelope("session.view", { viewerId: "viewer-1" });
     command.sessionId = "view-session";
-    await expect(router.handle("device-1", command)).resolves.toEqual({ ok: true });
+    await expect(asPaired(router, command)).resolves.toEqual({ ok: true });
     expect(isSessionOpenElsewhere("view-session")).toBe(true);
     const leave = envelope("session.view", { viewerId: "viewer-1" });
     delete leave.sessionId;
     leave.sequence = command.sequence + 1;
-    await router.handle("device-1", leave);
+    await asPaired(router, leave);
     expect(isSessionOpenElsewhere("view-session")).toBe(false);
     removeMobileConnection("device-1", command.connectionId);
   });
@@ -324,25 +328,25 @@ describe("RemoteCommandRouter · 独立浏览项目", () => {
     const projects: RemoteProject[] = [{ id: "p1", name: "P1", status: "development", open: false }];
     const listProjects = vi.fn(() => projects);
     const router = routerWith({ listProjects });
-    await expect(router.handle("device-1", envelope("project.list", {}))).resolves.toEqual(projects);
+    await expect(asPaired(router, envelope("project.list", {}))).resolves.toEqual(projects);
     expect(listProjects).toHaveBeenCalledOnce();
   });
 
   it("accepts legacy project.open as a permission check only", async () => {
     const requireProject = vi.fn() as never;
     const router = routerWith({ requireProject });
-    await expect(router.handle("device-1", envelope("project.open", {})))
+    await expect(asPaired(router, envelope("project.open", {})))
       .resolves.toEqual({ ok: true, projectId: "project-1" });
     expect(requireProject).toHaveBeenCalledExactlyOnceWith("project-1");
     const missing = envelope("project.open", {});
     delete missing.projectId;
-    await expect(router.handle("device-1", missing)).rejects.toThrow();
+    await expect(asPaired(router, missing)).rejects.toThrow();
   });
 
   it.each(["project.open", "session.create", "session.send"] as const)("rejects inaccessible project on %s", async name => {
     const router = routerWith({ requireProject: () => { throw new Error("unavailable"); } });
     const cmd = envelope(name, { text: "hello" });
     delete cmd.sessionId;
-    await expect(router.handle("device-1", cmd)).rejects.toThrow("unavailable");
+    await expect(asPaired(router, cmd)).rejects.toThrow("unavailable");
   });
 });

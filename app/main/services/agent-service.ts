@@ -1094,7 +1094,14 @@ export class AgentService {
   }
 
   async setModel(sessionId: string, modelName: string, provider?: string, guard?: () => void): Promise<void> {
-    return this.modelControl.setModel(sessionId, modelName, provider, guard);
+    if (this.mutatingSessions.has(sessionId)) throw new Error("会话正在处理另一项操作，请稍后重试");
+    if (!guard) return this.modelControl.setModel(sessionId, modelName, provider);
+    if (this.startingSessions.has(sessionId) || this.findActiveChat(sessionId)?.session?.isCompacting) {
+      throw new Error("会话正在处理另一项操作，请稍后重试");
+    }
+    this.mutatingSessions.add(sessionId);
+    try { await this.modelControl.setModel(sessionId, modelName, provider, guard); }
+    finally { this.mutatingSessions.delete(sessionId); }
   }
 
   async killChat(chatId: string): Promise<void> {
