@@ -3,11 +3,33 @@ import { uiText } from "../../lib/i18n";
 
 export const liveText = (key: string, data?: Record<string, unknown>) => uiText("squad.live." + key, data);
 
+// 摘要按钮中仅显示纯文本。原始 Markdown 在阶段详情和群聊里完整保留。
+export function liveExcerpt(text: string, limit = 180) {
+  return text.slice(0, limit + 96).replace(/\[([^\]\n]+)\]\([^)]+\)/gu, "$1")
+    .replace(/(\*\*|__|`)([^`*\n]+?)\1/gu, "$2")
+    .replace(/^#{1,6}\s+/gmu, "").replace(/\s+/gu, " ").trim().slice(0, limit);
+}
 export type LiveEvent = {
   key: string; name: string; text: string; action?: GroupAction; time?: number; interrupted?: boolean;
   callId: string; phase?: SquadPreview["phase"]; failure?: boolean;
 };
 export type Assignment = NonNullable<SquadTurn["tasks"]>[number];
+
+export function assignmentCount(tasks: Assignment[]) {
+  const current = tasks.filter(task => !task.resolvedBy);
+  return current.length ? liveText("count", { done: current.filter(task => task.status === "done").length, total: current.length }) : undefined;
+}
+
+// 不用发言条数代替模型调用，一次发言可能包含多次工具往返、追问或续写。
+export function requestCount(calls: SquadRun["calls"]) {
+  if (!calls.length || calls.some(call => !call.endedAt || call.usage?.requests === undefined)) return;
+  return calls.reduce((sum, call) => sum + call.usage!.requests!, 0);
+}
+
+export function assignmentLabel(task: Assignment, tasks: Assignment[]) {
+  const retry = task.resolvedBy && tasks.find(item => item.id === task.resolvedBy);
+  return retry ? liveText("resolvedBy", { name: retry.name }) : liveText(task.status);
+}
 
 export function operation(action: GroupAction) {
   return uiText("squad.tool." + (["read", "find", "grep", "ls", "write", "edit"].includes(action.tool) ? action.tool : "shell"));
@@ -55,6 +77,7 @@ export function memberState(name: string, turn: SquadTurn | undefined, preview: 
   if (turn.waiting && !turn.question) return { tone: "wait", label: uiText("squad.pausedRun"), text: current?.task ?? last?.text };
   if (!inactive && preview) return { tone: "active", label: preview.phase ? uiText("squad.phase." + preview.phase) : liveText("thinking"),
     text: current?.task || preview.text || liveText("thinking") };
+  if (current?.resolvedBy) return { tone: "ok", label: liveText("resolved"), text: assignmentLabel(current, turn.tasks ?? []) };
   if (last?.failure || turn.failures?.some(f => f.name === name)) return { tone: "bad", label: liveText("needsCheck"), text: last?.text ?? current?.task };
   if (current) {
     if (inactive && ["running", "queued"].includes(current.status)) return { label: uiText("squad.tool.interrupted"), text: current.task };

@@ -1,0 +1,160 @@
+/* 复用聊天内容区和输入卡的左右边界。主工具栏保持与普通会话同一高度。 */
+.group-strategy-bar, .group-progress, .group-round-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 6px var(--s3);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.group-strategy-bar, .group-progress {
+  position: relative;
+  z-index: 1;
+  margin: 0 var(--chat-content-inset-right) 9px var(--chat-content-inset);
+  padding: 0 var(--s1);
+}
+:is(.group-strategy-bar, .group-welcome, .group-progress, .group-round-summary) button {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  border-radius: var(--radius-full);
+  transition: var(--md-control-feedback);
+  & svg { flex: none; }
+  &:enabled:hover { background: var(--md-hover); color: var(--color-text-primary); }
+  &:disabled { opacity: .55; cursor: default; }
+  &:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
+}
+.group-modes {
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--radius-full);
+  padding: 3px;
+  background: var(--md-hover);
+  & .selection-indicator { background: var(--md-selected); border-radius: var(--radius-full); }
+  & button {
+    position: relative; z-index: 1; min-height: 28px;
+    padding: 3px 12px;
+    font-weight: 500; color: var(--color-text-secondary);
+    white-space: nowrap;
+  }
+  & button[aria-pressed="true"] { color: var(--md-on-selected); background: var(--md-selected); }
+  &:has([data-positioned="true"]) button[aria-pressed="true"] { background: transparent; }
+}
+.group-invite-all {
+  margin-inline-start: auto;
+  min-height: 30px;
+  padding: 4px 10px;
+  font-weight: 500;
+  color: var(--color-accent);
+  &[data-all] { background: var(--color-accent-bg); }
+}
+.group-strategy-hint { width: 100%; padding-inline-start: 9px; font-size: var(--text-2xs); overflow-wrap: anywhere; }
+.group-reply-origin {
+  color: var(--color-accent); font-weight: 500; flex: 0 1 auto;
+  max-width: 32%; padding: 2px 6px; font-size: var(--text-xs); border-radius: var(--radius-lg);
+  background: var(--color-accent-subtle); transition: var(--md-control-feedback);
+  &:hover { background: var(--color-accent-high); }
+  &:focus-visible { outline: 2px solid var(--md-primary); }
+}
+.group-no-tools { display: inline-flex; align-items: center; gap: 5px; color: var(--color-text-secondary); font-size: var(--text-xs); }
+[data-squad-chat] .chat-empty-brand-stage {
+  position: relative;
+  min-height: 100%;
+  padding-block: var(--workspace-toolbar-height) var(--s5);
+}
+.group-welcome {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center;
+  gap: 21px;
+  padding: 0 var(--s5);
+  max-width: min(100%, 620px);
+  font-size: var(--text-sm);
+  pointer-events: auto;
+  & p {
+    color: var(--color-text-secondary);
+    line-height: 1.6;
+    text-wrap: balance;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+}
+.group-lineup {
+  display: flex; justify-content: center; align-items: center;
+  gap: var(--s2); flex-wrap: wrap;
+  max-width: 100%;
+  & button {
+    max-width: 152px;
+    border: 1px solid var(--color-border-light);
+    border-radius: var(--radius-xl);
+    gap: var(--s2);
+    text-align: left;
+    padding: 8px 14px 8px 10px;
+    line-height: 1.4;
+    background: var(--color-input-card);
+    & strong { font-weight: 550; font-size: var(--text-sm); }
+    & small { display: block; color: var(--color-text-secondary); font-size: var(--text-2xs); }
+    &[data-unavailable] { color: var(--color-danger); }
+  }
+  & .provider-mark { width: 30px; height: 30px; }
+  & .provider-mark img { width: 22px; height: 22px; }
+  & button.group-lineup-add {
+    width: 36px; height: 36px; padding: 0; justify-content: center;
+    color: var(--color-text-secondary); border-style: dashed; background: transparent; border-radius: var(--radius-full);
+  }
+}
+.group-progress {
+  border-bottom: 1px solid var(--color-border-light);
+  padding-bottom: 5px;
+  & > button { padding: 5px 9px; min-height: 30px; }
+  & [role=alert] { width: 100%; color: var(--color-danger); }
+  & .group-progress-open { flex: 1; gap: 10px; }
+  & .group-progress-open > svg, & b { color: var(--color-accent); }
+  &[data-waiting] .group-progress-open > svg { color: var(--color-warning); }
+  & b { margin-inline-start: auto; font-weight: 500; }
+  & :is(b, small, .sl-duration), & .group-pause { font-size: var(--text-xs); flex: none; }
+  & .sl-duration { font-variant-numeric: tabular-nums; }
+  & .group-pause { background: var(--md-hover); }
+}
+.group-round-summary {
+  margin: 0 min(var(--s8), var(--chat-content-inset-right)) var(--s3) min(var(--s8), var(--chat-content-inset));
+  border-top: 1px solid var(--color-border-light);
+  padding-block: 4px;
+  & button { min-height: 28px; padding: 4px 7px; }
+  & .group-round-open { gap: var(--s2); flex-wrap: wrap; }
+  & b { font-weight: 500; }
+  & .group-round-open svg { color: var(--color-accent); }
+  &[data-needs-check] .group-round-open svg { color: var(--color-warning); }
+  & .group-round-fold { margin-inline-start: auto; }
+  & .group-round-fold[aria-expanded="false"] svg { transform: rotate(90deg); }
+}
+.sl-reason { display: block; color: var(--color-warning); }
+@container workspace (max-width: 620px) {
+  .group-modes button { padding-inline: 9px; }
+  .group-strategy-bar, .group-progress { padding-inline: 0; gap: 5px; }
+  .group-progress .sl-duration { display: none; }
+  .group-lineup button { max-width: 132px; }
+}
+@container workspace (max-width: 480px) {
+  .group-modes button { padding-inline: 8px; }
+  .group-modes button > svg, .group-no-tools > span, .group-progress small { display: none; }
+  .group-invite-all { padding-inline: 6px; }
+  .group-welcome { gap: var(--s3); padding-inline: var(--s3); }
+  .group-welcome p { max-width: 25em; }
+  .group-lineup { gap: 6px; }
+  .group-lineup button { max-width: 116px; padding: 7px 8px; gap: 5px; }
+  .group-lineup .provider-mark { width: 24px; height: 24px; }
+  .group-lineup .provider-mark img { width: 18px; height: 18px; }
+  .group-strategy-bar { font-size: var(--text-2xs); }
+  .group-progress .group-progress-open { gap: 6px; }
+}
+@container workspace (max-width: 365px) {
+  .group-modes button { padding-inline: 6px; }
+  .group-invite-all > svg { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.group-strategy-bar, .group-welcome, .group-progress, .group-round-summary) button { transition: none; }
+}

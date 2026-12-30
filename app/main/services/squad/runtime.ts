@@ -15,7 +15,7 @@ import type { GroupDirectory, GroupWorkspaces } from "./group-workspace";
 import type { GroupTurn } from "./group-execution";
 import { replyInGroup } from "./group-reply";
 import { groupFailureReason } from "./group-recovery";
-import { localGroupRequest } from "../../../shared/squad-intent";
+import { groupInspectionRequested, localGroupRequest } from "../../../shared/squad-intent";
 import { assertGitWorkspaceAvailable } from "../git-workbench-reservations";
 
 export interface SquadNotifier {
@@ -93,9 +93,14 @@ export class SquadRuntime {
   room(page: number) {
     const room = this.store.room(page);
     const turn = room.activeTurn ?? room.items.find(item => item.turn?.status === "running")?.turn;
-    const conversation = turn && this.active.get(turn.id)?.conversation;
-    if (turn && conversation?.names) {
+    const job = turn && this.active.get(turn.id);
+    const conversation = job?.conversation;
+    if (turn && job && conversation?.names) {
       turn.names = conversation.names;
+      turn.coordinator = conversation.coordinator;
+      turn.currentTopic = conversation.currentTopic;
+      turn.active = Array.from(job.previews.values(), ({ name, phase }) => ({ name, phase }));
+      turn.queued = conversation.queued;
       turn.waiting = conversation.waiting;
       turn.question = conversation.question;
       turn.tasks = conversation.tasks.map(task => ({ ...task }));
@@ -217,10 +222,21 @@ export class SquadRuntime {
       directory?.check();
       if (directory) assertGitWorkspaceAvailable(directory.workspace.path);
       job.directory = directory;
+      const restrict = command.strategy === "discuss" || command.strategy && groupInspectionRequested(command.text);
+      const execution = restrict && command.execution ? { ...command.execution, mode: "readonly" as const } : command.execution;
       if (!ledger.start({ id: job.id, taskId: null, version, revision: 1,
-        roles: members.map(item => item.role), text: command.text, quote: command.quote, execution: command.execution })) return;
-      const conversation = job.conversation = new GroupConversation({ id: job.id, version, members, models, ledger, roster: team.members,
-        signal: job.controller.signal, directory, execution: command.execution,
+        roles: members.map(item => item.role), text: command.text, quote: command.quote, execution,
+        strategy: command.strategy })) return;
+      // 预检已经确认无法绑定的线路不能进入派工与复核候选。保留失败卡，便于单独修复。
+      const offline = command.strategy && runtime ? members.filter((_, i) => !models[i]) : [];
+      for (const person of offline) {
+        const callId = randomUUID();
+        ledger.reserve(job.id, { id: callId, role: person.role, step: "chat", phase: "discuss", inputs: [], startedAt: Date.now(),
+          usage: { requests: 0, input: 0, output: 0, cached: 0, usd: 0, estimated: false } });
+        ledger.failCall(job.id, callId, "model");
+      }
+      const conversation = job.conversation = new GroupConversation({ id: job.id, version, members, models, ledger, roster: team.members, offline,
+        signal: job.controller.signal, directory, execution, strategy: command.strategy,
         changed: () => this.changed(job), call: round => this.call(job, round) });
       this.launch(job, () => conversation.run(command.text, command.quote));
     } else {
@@ -380,7 +396,6 @@ export class SquadRuntime {
         ledger.reserve(job.id, call, hold);
         reserved = true;
         if (step === "chat") active.addEventListener("abort", interrupted, { once: true });
-        this.progress(job);
         const update = (text: string, actions?: GroupAction[], changed = false, continuing = false) => {
           if (signal.aborted) return;
           // 仅在实际续写时给讨论成员新的响应时间，执行成员仍受整轮工具时限约束。
@@ -396,6 +411,7 @@ export class SquadRuntime {
           }
         };
         if (step === "chat") update("");
+        this.progress(job);
         const guard = () => { ledger.guard(job.id); };
         const result = await cancellable(step === "chat" ?
           replyInGroup({ callId: id, backend, member, input, reservation: usage, signal, guard, preview: update, turn: round.execution,

@@ -27,8 +27,9 @@ export function relativeFile(root: string, value: string) {
 }
 
 // 一次查找只解析一次系统保护清单，避免每个目录、每个候选文件都重复同步访问磁盘。
-function allowedTarget(root: string) {
-  const blocked = protectedTargetsForMode("standard", root).map(item => canonicalPolicyPath(item, root));
+export function allowedTarget(root: string) {
+  const blocked = protectedTargetsForMode("standard", root).map(item => canonicalPolicyPath(item, root))
+    .filter(item => isWithin(root, item) || isWithin(item, root));
   return (file: string) => isWithin(root, file) && !blocked.some(item => isWithin(item, file));
 }
 

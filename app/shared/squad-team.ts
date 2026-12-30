@@ -1,8 +1,12 @@
 import { z } from "zod";
-import { addressedByName, contactName } from "./squad-intent";
+import { addressedByName, contactName, groupAddressText } from "./squad-intent";
 import type { SquadNoticeState, SquadOptions, SquadProfile } from "./squad-routing";
 
 export const squadRoles = ["lead", "maker", "specialist", "partner"] as const;
+export const groupFocuses = ["research", "design", "implement", "review"] as const;
+export type GroupFocus = typeof groupFocuses[number];
+export const groupStrategies = ["auto", "discuss", "review"] as const;
+export type GroupStrategy = typeof groupStrategies[number];
 export const groupAllNames = ["all", "所有人"];
 export const squadRole = z.enum(squadRoles);
 export type SquadRole = z.infer<typeof squadRole>;
@@ -15,6 +19,7 @@ const route = z.string().regex(/^[a-f0-9]{64}$/);
 const identifier = z.string().trim().min(1).max(300);
 export const squadMember = z.object({
   role: squadRole,
+  focus: z.enum(groupFocuses).optional(),
   name: z.string().trim().regex(/^[\p{L}\p{N}_-]{1,20}$/u),
   provider: identifier, model: identifier, route, budget,
 }).strict();
@@ -63,6 +68,7 @@ export const squadOperation = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("configure"), version: z.uuid().nullable(), team: squadTeam.nullable() }).strict(),
   z.object({ kind: z.literal("members"), version: z.uuid().nullable(), members: groupMembers }).strict(),
   z.object({ kind: z.literal("chat"), version: z.uuid().nullable(), id: z.uuid(), text: z.string().trim().min(1).max(24000),
+    strategy: z.enum(groupStrategies).optional(),
     initial: groupMembers.optional(), quote: z.uuid().optional(), execution: groupExecution.optional() }).strict(),
   z.object({ kind: z.literal("interject"), runId: z.uuid(), id: z.uuid(), text: z.string().trim().min(1).max(24000),
     delivery: z.enum(["steer", "queue"]), quote: z.uuid().optional(), answerTo: z.uuid().optional(),
@@ -77,13 +83,15 @@ export const squadOperation = z.discriminatedUnion("kind", [
 ]);
 export type SquadOperation = z.infer<typeof squadOperation>;
 export type GroupInterjection = Extract<SquadOperation, { kind: "interject" }>;
-export type GroupPhase = "open" | "discuss" | "plan" | "answer" | "execute" | "review" | "final";
+export type GroupPhase = "open" | "discuss" | "inspect" | "plan" | "answer" | "execute" | "challenge" | "review" | "final";
 
 export const squadProblems = ["budget", "unpriced", "model", "timeout", "cycle", "turns", "protocol", "review", "question", "superseded",
   "request", "uncertain", "source", "stopped", "conflict", "context", "truncated", "member", "distinct", "workspace", "tools"] as const;
 export type SquadProblem = typeof squadProblems[number];
 export type SquadStep = "chat" | "plan" | "produce" | "ask" | "answer" | "review" | "question";
 export interface SquadUsage {
+  /** Pi 开始的模型请求次数，不含传输层内部重试。早期记录没有该字段。 */
+  requests?: number;
   input: number;
   output: number;
   cached: number;
@@ -126,6 +134,7 @@ export interface SquadEvidence {
   previous?: { id: string; revision: number };
 }
 export interface SquadRun {
+  strategy?: GroupStrategy;
   tasks?: GroupTask[];
   id: string;
   taskId: string | null;
@@ -157,6 +166,7 @@ export interface SquadHistory {
   more: boolean;
 }
 export interface SquadSpeaker {
+  inReplyTo?: { name: string; sequence: number };
   interrupted?: boolean;
   contact?: SquadCall["contact"];
   phase?: GroupPhase;
@@ -182,12 +192,28 @@ export interface GroupTask {
   id: string;
   name: string;
   task: string;
+  targets?: string[];
+  /** 本机用真实任务 ID 关联修正，模型仅使用本话题中可见的任务序号。 */
+  retryOf?: string;
+  resolvedBy?: string;
+  problem?: SquadProblem;
   status: "queued" | "running" | "done" | "blocked" | "cancelled";
+  reason?: "dependency" | "noEvidence" | "failure" | "redirected" | "choice";
+  /** 已完成的操作，不能当作用户目标已通过验收。 */
+  evidence?: { read: number; write: number; command: number };
   /** Names in the same dispatch, never model routes. */
   after: string[];
   readonly?: boolean;
 }
 export interface SquadTurn {
+  strategy?: GroupStrategy;
+  startedAt?: number;
+  endedAt?: number;
+  coordinator?: string;
+  currentTopic?: { id: string; text: string };
+  audience?: { name: string; route: string }[];
+  active?: { name: string; phase?: GroupPhase }[];
+  queued?: number;
   quotedGoalId?: string;
   tasks?: GroupTask[];
   question?: { id?: string; from: string; text: string; options: string[] };
@@ -210,7 +236,7 @@ export type SquadRecipient = { members: SquadMember[]; unknown?: string };
 // 只识别显式提及，不把邮箱、网址或引用里的 @ 当成新增收件人。
 export function squadRecipients(team: Pick<SquadTeam, "members">, text: string): SquadRecipient {
   const found = new Set<SquadMember>();
-  for (const match of text.matchAll(/(?:^|[\s，,、。！？!?:：])[@＠]([\p{L}\p{N}_-]+)/gu)) {
+  for (const match of groupAddressText(text).matchAll(/(?:^|[\s，,、。！？!?:：])[@＠]([\p{L}\p{N}_-]+)/gu)) {
     const name = match[1]!.toLowerCase();
     if (groupAllNames.includes(name)) team.members.forEach(member => found.add(member));
     else {
@@ -227,7 +253,7 @@ export function squadRecipients(team: Pick<SquadTeam, "members">, text: string):
 
 // 插话限于本轮参与者。无点名时发给全体，明确点名时仅交给被点名者。
 export function groupTargets(members: SquadMember[], text: string) {
-  if (!/(?:^|[\s，,、。！？!?:：])[@＠][\p{L}\p{N}_-]/u.test(text)) {
+  if (!/(?:^|[\s，,、。！？!?:：])[@＠][\p{L}\p{N}_-]/u.test(groupAddressText(text))) {
     const directed = addressedByName(members, text);
     return directed ? [directed] : contactName(text) ? [] : members;
   }

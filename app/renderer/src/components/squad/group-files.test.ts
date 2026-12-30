@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { GroupFile, SquadApi } from "@shared/squad";
 import { uiI18n, uiText } from "../../lib/i18n";
-import { GroupFiles } from "./GroupFiles";
+import { DeliveredFiles, GroupFiles } from "./GroupFiles";
 
 vi.mock("../ui/Toast", () => ({ toast: vi.fn() }));
 afterEach(() => vi.unstubAllGlobals());
@@ -40,5 +40,18 @@ it("renders verified file actions by message and index, hides script preview, an
     expect(screen.querySelector("[role=alert]")).toBeNull();
     await act(async () => root.render(createElement(GroupFiles, { messageId, files: [] })));
     expect(screen.children).toHaveLength(0);
+    const updated = crypto.randomUUID();
+    const base = { createdAt: 0, text: "", receipts: [] };
+    await act(async () => root.render(createElement(DeliveredFiles, { messages: [
+      { ...base, id: messageId, files },
+      { ...base, id: updated, files: [{ ...files[0]!, bytes: 4096 }] },
+    ] })));
+    expect(screen.querySelectorAll(".squad-file-card")).toHaveLength(2);
+    expect(screen.textContent).toContain("4.0 KB");
+    expect(screen.textContent).not.toContain("2.0 KB");
+    await act(async () => screen.querySelector<HTMLButtonElement>(".squad-file-preview")!.click());
+    expect(fileAction).toHaveBeenLastCalledWith(updated, 0, "preview");
+    await act(async () => screen.querySelectorAll<HTMLButtonElement>(".squad-file-card:last-child button")[0]!.click());
+    expect(fileAction).toHaveBeenLastCalledWith(messageId, 1, "reveal");
   } finally { await act(async () => root.unmount()); }
 });

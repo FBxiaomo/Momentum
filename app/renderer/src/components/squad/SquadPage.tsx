@@ -19,8 +19,10 @@ export default function SquadPage({ active, onProject, onProviders }: {
   const settings = useSquadTeam(active);
   const tasks = useSquad(state => SQUAD_TASKS_ENABLED && state.view.mode === "tasks");
   const defaultMode = useSettingsStore(state => state.chatPermissionMode);
-  const [draft, setDraft] = useState<GroupDraft>(() => ({ text: "", mode: defaultMode === "full" ? "standard" : defaultMode }));
-  // 启动时全局配置可能晚于群聊首帧到达。只补回旧只读限制，不跟随其他会话升权。
+  const [draft, setDraft] = useState<GroupDraft>(() => ({
+    text: "", mode: defaultMode === "full" ? "standard" : defaultMode, strategy: "auto",
+  }));
+  // 全局配置可晚于群聊首帧到达。只补回更严格的限制，不能跟随其他会话升权。
   useLayoutEffect(() => {
     if (defaultMode === "readonly") setDraft(previous => previous.mode === "standard" ? { ...previous, mode: "readonly" } : previous);
   }, [defaultMode]);

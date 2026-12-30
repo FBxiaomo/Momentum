@@ -21,18 +21,18 @@ it("protects active writers and rejects a stale write until the file is read aga
   writeFileSync(file, "first");
   const first = new GroupFileTracker(root), second = new GroupFileTracker(root);
   const skip = async () => {};
-  await first.run(action("read"), file, skip, skip);
+  await first.run("a", action("read"), file, skip, skip);
   const edit = action("edit");
-  await second.run(edit, file, skip, async () => {
-    await expect(first.run(action(), file, skip, skip)).rejects.toThrow(/Another Squad/);
+  await second.run("b", edit, file, skip, async () => {
+    await expect(first.run("a", action(), file, skip, skip)).rejects.toThrow(/Another Squad/);
     writeFileSync(file, "changed");
   });
   expect(edit.change).toMatchObject({ added: 1, removed: 1, created: false });
   expect(groupActionDiff(edit.id!)).toContain("-first");
   expect(JSON.stringify(edit)).not.toContain("changed");
-  await expect(first.run(action(), file, skip, skip)).rejects.toThrow(/File changed/);
-  await first.run(action("read"), file, skip, skip);
-  await expect(first.run(action(), file, skip, skip)).resolves.toBeUndefined();
+  await expect(first.run("a", action(), file, skip, skip)).rejects.toThrow(/File changed/);
+  await first.run("a", action("read"), file, skip, skip);
+  await expect(first.run("a", action(), file, skip, skip)).resolves.toBeUndefined();
 });
 
 it("excludes sensitive, probe and binary content, truncates long patches and releases failed writers", async () => {
@@ -40,13 +40,28 @@ it("excludes sensitive, probe and binary content, truncates long patches and rel
   for (const filename of [".env", "api-secret.txt", "probe.bin"]) {
     const op = action();
     const file = path.join(root, filename);
-    await tracker.run(op, file, () => {}, async () => writeFileSync(file, filename.endsWith(".bin") ? "\0B" : "secret"));
+    await tracker.run("a", op, file, () => {}, async () => writeFileSync(file, filename.endsWith(".bin") ? "\0B" : "secret"));
     expect(op.change).toBeUndefined();
     expect(groupActionDiff(op.id!)).toBeNull();
   }
   const file = path.join(root, "index.js"), op = action();
-  await expect(tracker.run(action(), file, () => {}, async () => { throw Error("denied"); })).rejects.toThrow("denied");
-  await tracker.run(op, file, () => {}, async () => writeFileSync(file, "a".repeat(9000)));
+  await expect(tracker.run("a", action(), file, () => {}, async () => { throw Error("denied"); })).rejects.toThrow("denied");
+  await tracker.run("a", op, file, () => {}, async () => writeFileSync(file, "a".repeat(9000)));
   expect(op.change).toMatchObject({ truncated: true, created: true });
   expect(groupActionDiff(op.id!)).toHaveLength(8192);
+});
+
+it("requires a fresh read after a concurrent change, including when the very first read became stale", async () => {
+  const file = path.join(root, "index.js"), tracker = new GroupFileTracker(root);
+  const skip = async () => {};
+  const write = vi.fn(async () => writeFileSync(file, "edited"));
+  writeFileSync(file, "original");
+  await expect(tracker.run("a", action("read"), file, skip, async () => {
+    writeFileSync(file, "manual edit");
+  })).rejects.toThrow(/while reading/);
+  await expect(tracker.run("a", action("edit"), file, skip, write)).rejects.toThrow(/Read it again/);
+  expect(write).not.toHaveBeenCalled();
+  await tracker.run("a", action("read"), file, skip, skip);
+  await tracker.run("a", action("edit"), file, skip, write);
+  expect(write).toHaveBeenCalledOnce();
 });

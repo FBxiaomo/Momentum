@@ -9,6 +9,7 @@ import {
   squadSpend, squadTeam, type SquadBudget, type SquadCall, type SquadEvidence, type SquadHistory,
   type SquadMember, type SquadProblem, type SquadRole, type SquadRun, type SquadSettings,
   type SquadTeam, type SquadUsage, type GroupAction, type GroupExecution, type GroupInterjection, type GroupPhase, type GroupTask,
+  type GroupStrategy,
 } from "../../../shared/squad-team";
 
 export const squadSchema = `
@@ -30,11 +31,17 @@ export const squadSchema = `
   CREATE TABLE IF NOT EXISTS group_execution(
     run_id TEXT PRIMARY KEY, workspace TEXT NOT NULL, mode TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS group_topics(
+    id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, strategy TEXT, problem TEXT
+  );
   CREATE TABLE IF NOT EXISTS group_tasks(
     run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, snapshot TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS group_notes(
     id TEXT PRIMARY KEY, run_id TEXT NOT NULL, delivery TEXT NOT NULL, quote TEXT, sent INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS group_topic_audiences(
+    topic_id TEXT PRIMARY KEY REFERENCES group_notes(id) ON DELETE CASCADE, roles TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS notes_by_run ON group_notes(run_id);
   CREATE TABLE IF NOT EXISTS group_message_data(
@@ -63,7 +70,7 @@ export const questionSql = `(SELECT entry FROM calls WHERE run_id=${runSql}
   AND json_extract(entry,'$.step')='question' ORDER BY rowid DESC LIMIT 1)`;
 type Row = Record<string, unknown>;
 type RunRequest = Pick<SquadRun, "id" | "taskId" | "revision" | "roles"> & {
-  version: string; text?: string; quote?: string; execution?: GroupExecution;
+  version: string; text?: string; quote?: string; execution?: GroupExecution; strategy?: GroupStrategy;
   options?: SquadOptions; profile?: SquadProfile; materialNames?: string[];
 };
 type Output = Pick<SquadCall, "text" | "step" | "to" | "replyTo" | "verdict" | "responseModel" | "workers" | "truncated" | "contact">;
@@ -119,6 +126,7 @@ export class SquadLedger {
       if (previous) {
         const execution = db.prepare("SELECT * FROM group_execution WHERE run_id=?").get(id);
         if (previous.task_id !== taskId || previous.version !== version || previous.revision !== revision ||
+          this.strategy(id) !== request.strategy ||
           execution?.workspace !== request.execution?.workspace || execution?.mode !== request.execution?.mode ||
           previous.quote !== (quote ?? null) || !taskId && db.prepare("SELECT text FROM messages WHERE id=?").get(id)?.text !== text) {
           throw Error("SQUAD_CONFLICT");
@@ -140,6 +148,7 @@ export class SquadLedger {
         VALUES(?,?,?,?,?,?,?,'running',?)`).run(id, taskId, revision, version, JSON.stringify(team), JSON.stringify(roles), quote ?? null, Date.now());
       if (request.execution) db.prepare("INSERT INTO group_execution VALUES(?,?,?)")
         .run(id, request.execution.workspace, request.execution.mode);
+      if (request.strategy) db.prepare("INSERT INTO group_topics(id,run_id,strategy) VALUES(?,?,?)").run(id, id, request.strategy);
       if (request.options && request.profile) {
         const { options, profile } = request;
         db.prepare("INSERT INTO run_choices VALUES(?,?,?,?,?,?,?)").run(id, profile.type, JSON.stringify(profile),
@@ -181,6 +190,22 @@ export class SquadLedger {
     this.guard(runId);
     this.open().prepare("UPDATE group_notes SET sent=1 WHERE run_id=? AND sent=0 AND id IN (SELECT value FROM json_each(?))")
       .run(runId, JSON.stringify(ids));
+  }
+  // 首位成员确认收到时才保存本话题的收件范围。排队时的 @全员 可能只指当时参与的子集。
+  markTopicStarted(runId: string, topicId: string, roles: SquadRole[]) {
+    this.transaction(db => {
+      const run = this.guard(runId);
+      const selected = decode<SquadRole[]>(run.roles).filter(role => roles.includes(role));
+      if (run.task_id || !selected.length || selected.length !== roles.length) throw Error("SQUAD_MEMBER");
+      const audience = JSON.stringify(selected);
+      const note = db.prepare(`SELECT n.sent,a.roles FROM group_notes n
+        LEFT JOIN group_topic_audiences a ON a.topic_id=n.id
+        WHERE n.run_id=? AND n.id=? AND n.delivery='queue'`).get(runId, topicId);
+      if (note?.sent === 1 && note.roles === audience) return;
+      if (note?.sent !== 0) throw Error("SQUAD_CONFLICT");
+      db.prepare("INSERT INTO group_topic_audiences(topic_id,roles) VALUES(?,?)").run(topicId, audience);
+      db.prepare("UPDATE group_notes SET sent=1 WHERE id=?").run(topicId);
+    });
   }
   applied(runId: string, ids: string[]) {
     if (!ids.length) return;
@@ -375,15 +400,28 @@ export class SquadLedger {
     const tasks = decode<GroupTask[]>(saved.snapshot);
     // A crash or stop can leave a snapshot between two dispatches. Never show a stale live writer.
     if (row.status !== "running") for (const item of tasks) {
-      if (item.status === "running" || item.status === "queued") item.status = "cancelled";
+      if (item.status === "running" || item.status === "queued" || item.reason === "choice") {
+        item.status = "cancelled";
+        item.reason = undefined;
+      }
     }
     return tasks;
+  }
+  private strategy(id: string) {
+    return this.open().prepare("SELECT strategy FROM group_topics WHERE id=?").get(id)?.strategy as GroupStrategy | undefined;
+  }
+  recordTopic(runId: string, topicId: string, problem: SquadProblem) {
+    this.guard(runId);
+    this.open().prepare(`INSERT INTO group_topics(id,run_id,problem) VALUES(?,?,?)
+      ON CONFLICT(id) DO UPDATE SET problem=excluded.problem WHERE run_id=excluded.run_id`)
+      .run(topicId, runId, problem);
   }
   private unpack(row: Row): SquadRun {
     const db = this.open();
     const id = String(row.id);
     const choice = db.prepare("SELECT * FROM run_choices WHERE run_id=?").get(id);
     return { id, taskId: row.task_id as string | null, revision: Number(row.revision), tasks: this.tasks(row),
+      strategy: !row.task_id ? this.strategy(id) : undefined,
       ...(choice ? { method: choice.method as SquadRun["method"], profile: decode<SquadProfile>(choice.profile),
         mlin: !!choice.mlin, wechat: choice.wechat as SquadRun["wechat"], materialNames: decode<string[]>(choice.materials) } : {}),
       team: decode(row.team), roles: decode(row.roles), status: row.status as SquadRun["status"],
@@ -481,23 +519,30 @@ export class SquadLedger {
         status: note.sent === 2 ? "applied" : note.sent ? "sent" : note.status === "running" ? "pending" : "cancelled" };
       if (note.quoted) message.quote = String(note.quoted);
     }
-    const rows = db.prepare(`SELECT r.*, e.workspace, e.mode, substr(q.text,1,140) AS quoted,
+    const rows = db.prepare(`SELECT r.*, e.workspace, e.mode, s.strategy, substr(q.text,1,140) AS quoted,
       (SELECT g.id FROM runs g LEFT JOIN group_execution x ON x.run_id=g.id
        WHERE g.id=r.quote AND g.task_id IS NULL AND x.workspace IS e.workspace) AS quoted_goal FROM runs r
       LEFT JOIN messages q ON q.id=r.quote LEFT JOIN group_execution e ON e.run_id=r.id
+      LEFT JOIN group_topics s ON s.id=r.id
       WHERE r.task_id IS NULL AND r.id IN (${params})`).all(...keys);
     for (const row of rows) {
       const id = String(row.id);
       const message = map.get(id)!;
       const team = decode<SquadTeam>(row.team);
       const roles = decode<SquadRole[]>(row.roles);
+      const audience = roles.flatMap(role => {
+        const person = team.members.find(item => item.role === role);
+        return person ? [{ name: person.name, route: person.route }] : [];
+      });
       message.quote = row.quoted ? String(row.quoted) : undefined;
       message.groupRunId = id;
       message.turn = {
+        strategy: row.strategy as GroupStrategy || undefined,
+        startedAt: Number(row.started), endedAt: Number(row.ended) || undefined,
         tasks: this.tasks(row),
         quotedGoalId: row.quoted_goal ? String(row.quoted_goal) : undefined,
         id, status: row.status as SquadRun["status"], problem: row.problem ? row.problem as SquadProblem : undefined,
-        names: roles.flatMap(role => team.members.find(item => item.role === role)?.name ?? []),
+        audience, names: audience.map(person => person.name),
         workspace: row.workspace ? String(row.workspace) : undefined,
         mode: row.mode as GroupExecution["mode"] | undefined,
         spent: squadSpend(this.costs(null, id).map(item => item.usage)),
@@ -536,16 +581,23 @@ export class SquadLedger {
         workspace: row.workspace as string || undefined, mode: row.mode as GroupExecution["mode"] || undefined };
     }
     const speakers = db.prepare(`SELECT c.id, c.run_id, c.role, r.team, json_extract(c.entry,'$.responseModel') AS actual,
+      parent.role AS respondent, original.rowid AS origin,
       json_extract(c.entry,'$.reason') AS reason,
       json_extract(c.entry,'$.contact') AS contact,
       json_extract(c.entry,'$.actions') AS actions, json_extract(c.entry,'$.modelName') AS modelName,
       json_extract(c.entry,'$.truncated') AS truncated, json_extract(c.entry,'$.phase') AS phase
-      FROM calls c JOIN runs r ON r.id=c.run_id WHERE r.task_id IS NULL AND c.id IN (${params})
+      FROM calls c JOIN runs r ON r.id=c.run_id
+      LEFT JOIN calls parent ON parent.id=json_extract(c.entry,'$.replyTo') AND parent.run_id=c.run_id AND parent.role<>c.role
+      LEFT JOIN messages original ON original.id=parent.id
+      WHERE r.task_id IS NULL AND c.id IN (${params})
       AND json_extract(c.entry,'$.problem') IS NULL`).all(...keys);
     for (const row of speakers) {
       map.get(String(row.id))!.groupRunId = String(row.run_id);
-      const member = decode<SquadTeam>(row.team).members.find(item => item.role === row.role);
+      const team = decode<SquadTeam>(row.team);
+      const member = team.members.find(item => item.role === row.role);
+      const respondent = row.origin && team.members.find(item => item.role === row.respondent);
       if (member) map.get(String(row.id))!.speaker = { name: member.name, role: member.role, provider: member.provider,
+        inReplyTo: respondent ? { name: respondent.name, sequence: Number(row.origin) } : undefined,
         interrupted: row.reason === "interrupted" || undefined,
         contact: row.contact ? decode<SquadCall["contact"]>(row.contact) : undefined,
         model: member.model, responseModel: row.actual ? String(row.actual) : undefined,

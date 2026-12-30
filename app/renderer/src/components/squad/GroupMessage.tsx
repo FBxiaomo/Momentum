@@ -1,5 +1,6 @@
 import { memo, useState, type ReactNode } from "react";
 import type { SquadMessage } from "@shared/squad";
+import { groupIntent } from "@shared/squad-intent";
 import type { GroupAction, GroupMember, GroupPhase, SquadProblem, SquadSpeaker, SquadTurn } from "@shared/squad-team";
 import { uiText } from "../../lib/i18n";
 import { modelDisplay } from "../../lib/provider-brands";
@@ -11,7 +12,7 @@ import { ProviderLogo } from "../ui/ProviderLogo";
 import { SquadText, time } from "./Parts";
 import { useSquadAction, useSquadQuery } from "./state";
 import { GroupFiles } from "./GroupFiles";
-import { LiveQuestion } from "./LiveQuestion";
+import { LiveQuestion, type useQuestionDraft } from "./LiveQuestion";
 import type { GroupChoice } from "./group-members";
 
 function replyProblem(problem: SquadProblem) {
@@ -26,7 +27,8 @@ function replyProblem(problem: SquadProblem) {
   return uiText("squad.noReply");
 }
 
-function Identity({ speaker, choices, phase }: {
+function Identity({ speaker, choices, phase, children }: {
+  children?: ReactNode;
   speaker: Pick<GroupMember | SquadSpeaker, "provider" | "model" | "name">;
   choices: GroupChoice[];
   phase?: GroupPhase;
@@ -38,6 +40,7 @@ function Identity({ speaker, choices, phase }: {
     <ProviderLogo icon={display.icon} className="group-avatar" />
     <strong className="truncate">{speaker.name}</strong>
     {phase && <span className="group-phase">{uiText("squad.phase." + phase)}</span>}
+    {children}
     <span className="group-byline truncate">{display.provider}{display.model !== speaker.name && " · " + display.model}</span>
   </div>;
 }
@@ -92,6 +95,7 @@ function MemberFailure({ failure, choices, retry, configure, active, children }:
 }) {
   const [dismissed, setDismissed] = useState(false);
   const reason = failure.reason || (failure.problem === "request" ? "request" : undefined);
+  const prepare = (!failure.phase || failure.phase === "execute") && !["greet", "contact"].includes(groupIntent(failure.original));
   return <>
     <Identity speaker={failure} choices={choices} phase={failure.phase} />
     <div className="msg-in msg-ai-flow">
@@ -100,7 +104,7 @@ function MemberFailure({ failure, choices, retry, configure, active, children }:
       <div className="group-failure">
         <span role="status">{reason ? uiText("squad.reason." + reason) : replyProblem(failure.problem)}</span>
         {dismissed ? <span>{uiText("squad.skipNotice")}</span> : !active && <div>
-          <button type="button" onClick={() => retry(failure)}>{uiText("squad.retryMember")}</button>
+          <button type="button" onClick={() => retry(failure)}>{uiText(prepare ? "squad.strategy.prepRetry" : "squad.retryMember")}</button>
           <button type="button" onClick={() => configure(failure.route)}>{uiText("squad.switchModel")}</button>
           <button type="button" onClick={() => setDismissed(true)}>{uiText("squad.skipMember")}</button>
         </div>}
@@ -109,7 +113,9 @@ function MemberFailure({ failure, choices, retry, configure, active, children }:
   </>;
 }
 
-export const GroupMessage = memo(function GroupMessage({ message, index, choices, quote, highlighted, retry, configure, active, contact }: {
+export const GroupMessage = memo(function GroupMessage({ message, index, choices, quote, highlighted, retry, configure, active, contact, children, jump }: {
+  jump: (sequence: number) => void;
+  children?: ReactNode;
   message: SquadMessage;
   index: number;
   choices: GroupChoice[];
@@ -139,7 +145,12 @@ export const GroupMessage = memo(function GroupMessage({ message, index, choices
         <span>{text}</span>
         <GroupFiles files={message.files} messageId={message.id} />
       </div> : speaker ? <>
-      <Identity speaker={speaker} choices={choices} phase={speaker.phase} />
+      <Identity speaker={speaker} choices={choices} phase={speaker.phase}>
+        {speaker.inReplyTo && <button type="button" className="group-reply-origin truncate"
+          title={uiText("squad.live.jump")} onClick={() => jump(speaker.inReplyTo!.sequence)}>
+          {uiText("squad.strategy.inReplyTo", { name: speaker.inReplyTo.name })}
+        </button>}
+      </Identity>
       <Assistant actions={speaker.actions} interrupted={speaker.interrupted} text={text}>
         <GroupFiles files={message.files} messageId={message.id} />
         {speaker.contact && <button type="button" className="group-contact" disabled={active}
@@ -164,7 +175,8 @@ export const GroupMessage = memo(function GroupMessage({ message, index, choices
             </div>
             <div className="flex items-center justify-end mt-0.5 min-h-6">
               {message.interjection && <span className="group-note-state" role="status">
-                {uiText("squad.note." + (message.interjection.status === "pending" ? message.interjection.delivery : message.interjection.status))}
+                {uiText(message.interjection.delivery === "queue" && message.interjection.status === "sent" ?
+                  "squad.strategy.noteQueue" : "squad.note." + (message.interjection.status === "pending" ? message.interjection.delivery : message.interjection.status))}
               </span>}
               <BubbleActions text={text} visible={visible} reply={reply} inline />
             </div>
@@ -181,10 +193,12 @@ export const GroupMessage = memo(function GroupMessage({ message, index, choices
         </p>
       </div>}
     </>}
+    {children}
   </article>;
 });
 
-export function Streaming({ turn, members, choices }: {
+export function Streaming({ turn, members, choices, questionDraft }: {
+  questionDraft: ReturnType<typeof useQuestionDraft>;
   turn: SquadTurn;
   members: GroupMember[];
   choices: GroupChoice[];
@@ -193,7 +207,7 @@ export function Streaming({ turn, members, choices }: {
   const preview = useSquadQuery("preview:" + turn.id, api => api.preview(turn.id), change =>
     (change.kind === "preview" && change.id === turn.id) || change.kind === "message");
   const items = preview.value;
-  if (turn.question) return <div className="msg-in msg-ai-flow"><LiveQuestion turn={turn} /></div>;
+  if (turn.question) return <div className="msg-in msg-ai-flow"><LiveQuestion turn={turn} draft={questionDraft} /></div>;
   if (turn.waiting) return <div className="group-failure" role="status">
     <span>{action.error || uiText("squad.pausedRun")}</span>
     <button type="button" disabled={action.busy} onClick={() => void action.commit({ kind: "interject", id: crypto.randomUUID(),
