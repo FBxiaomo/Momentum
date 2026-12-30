@@ -24,6 +24,7 @@ import { readShellLogTail } from "./shell-log";
 import type { Store } from "./store";
 import type { SessionCoordinator } from "./session-coordinator";
 import { bindMobileUploads, trackUpload } from "./upload-cache";
+import { type RemoteUploadInbox, unsupportedUpload } from "./remote-attachment-upload";
 import { projectSessionFiles, RemoteSessionFiles } from "./remote-session-files";
 import { emHome } from "../utils/paths";
 import { setMobileView } from "./session-visibility";
@@ -33,6 +34,7 @@ const textSchema = z.string().trim().max(100_000).default("");
 
 interface Access {
   app: boolean;
+  uploads?: RemoteUploadInbox;
   check: () => void;
 }
 
@@ -111,9 +113,11 @@ export class RemoteCommandRouter {
     return id;
   }
 
-  async handle(deviceId: string, command: RemoteCommandEnvelope, isAuthorized: () => boolean): Promise<unknown> {
+  async handle(deviceId: string, command: RemoteCommandEnvelope, isAuthorized: () => boolean,
+    uploads?: RemoteUploadInbox): Promise<unknown> {
     const access: Access = {
       app: !deviceId.startsWith("web-"),
+      uploads,
       check: () => {
         if (!isAuthorized?.()) {
           throw Object.assign(new Error("设备授权已失效，请重新连接"), { code: "DEVICE_REVOKED" });
@@ -168,7 +172,27 @@ export class RemoteCommandRouter {
       access.check();
       if (!access.app || data.view !== "android") return snapshot;
       const { path: root } = this.coordinator.requireProject(projectId);
-      return { ...snapshot, messages: projectSessionFiles({ projectId, sessionId, root }, snapshot.messages) };
+      return { ...snapshot, messages: projectSessionFiles({ projectId, sessionId, root }, snapshot.messages, data.sessionFiles === true) };
+    }
+    if (name === "session.upload.chunk" || name === "session.upload.cancel") {
+      if (!access.app || !uploads) unsupportedUpload();
+      const projectId = requireProjectId(command);
+      const { sessionId, connectionId } = command;
+      const data = dataObject(command);
+      const root = this.coordinator.requireProject(projectId).path;
+      const owner = { projectId, root, sessionId, deviceId, connectionId };
+      if (name === "session.upload.cancel") {
+        uploads.cancel(owner, data.uploadId);
+        return { ok: true };
+      }
+      // 第一片绑定项目和已有会话。后续片逐次核对绑定，在真正发送前再检查一次会话。
+      if (sessionId && data.files !== undefined) {
+        const result = await this.coordinator.requireSession(projectId, sessionId, false);
+        if (result.session.archivedAt) throw Object.assign(new Error("此会话已归档，请先恢复"), { code: "SESSION_ARCHIVED" });
+        if (result.project.path !== root) throw Object.assign(new Error("项目已变更，请重新选择"), { code: "PROJECT_NOT_FOUND" });
+      }
+      access.check();
+      return uploads.append(owner, data);
     }
     if (name === "session.file.read") {
       if (!access.app) throw Object.assign(new Error("请使用已授权的 App 查看文件"), { code: "UNSUPPORTED_COMMAND" });
@@ -218,10 +242,14 @@ export class RemoteCommandRouter {
     const projectId = requireProjectId(command);
     const data = dataObject(command);
     const text = textSchema.parse(data.text);
-    const project = command.sessionId
-      ? (await this.coordinator.requireSession(projectId, command.sessionId)).project
-      : this.coordinator.requireProject(projectId);
+    const staged = data.attachmentUploadId !== undefined;
+    if (staged && (!access.app || !access.uploads || data.attachments !== undefined)) unsupportedUpload();
+    const resumed = command.sessionId ? await this.coordinator.requireSession(projectId, command.sessionId, false) : undefined;
+    const project = resumed?.project ?? this.coordinator.requireProject(projectId);
     access.check();
+    if (staged && resumed?.session.archivedAt) {
+      throw Object.assign(new Error("此会话已归档，请先恢复"), { code: "SESSION_ARCHIVED" });
+    }
     // 旧手机不认识自动审查，续聊只能继承会话权限。修改权限统一走显式命令。
     const bound = command.sessionId ? readCache(command.sessionId) : undefined;
     const modes = access.app ? remoteAppPermissionModeSchema : remotePermissionModeSchema;
@@ -235,7 +263,11 @@ export class RemoteCommandRouter {
       if (typeof data.model !== "string" || bound?.provider !== this.resolveChoice(data.model, data.provider, access) ||
           data.model !== bound?.model) unsupportedModel();
     }
-    const attached = saveRemoteAttachments(data.attachments);
+    const attachments = staged
+      ? access.uploads!.take({ deviceId, projectId, root: project.path, sessionId: command.sessionId,
+          connectionId: command.connectionId }, data.attachmentUploadId)
+      : data.attachments;
+    const attached = saveRemoteAttachments(attachments);
     if (!text && attached.markers.length === 0) throw Object.assign(new Error("消息或附件不能为空"), { code: "INVALID_COMMAND" });
     const agentText = [...attached.markers, ...(text ? [text] : [])].join("\n");
     const result = await this.agentService.sendMessage(

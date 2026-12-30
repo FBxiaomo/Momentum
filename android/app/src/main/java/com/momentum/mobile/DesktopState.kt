@@ -51,6 +51,21 @@ internal fun toggleExpandedProject(ids: Set<String>, projectId: String): Set<Str
 internal fun reconnectDelayMillis(failures: Int): Long =
     (1_000L shl failures.coerceIn(0, 5)).coerceAtMost(30_000L)
 
+// 短暂连接后立即掉线仍算连续失败。稳定跨过两个心跳周期再恢复快速首重试。
+internal class ConnectionBackoff {
+    private var failures = 0
+    private var connectedAt: Long? = null
+    fun connected(now: Long) { connectedAt = now }
+    fun interrupted(now: Long): Long {
+        if (connectedAt?.let { now - it >= 30_000L } == true) failures = 0
+        connectedAt = null
+        val delay = reconnectDelayMillis(failures)
+        failures = (failures + 1).coerceAtMost(5)
+        return delay
+    }
+}
+internal fun remainingDraft(submitted: String, current: String): String = current.removePrefix(submitted)
+
 class DesktopState(app: Application) : AndroidViewModel(app) {
     private val vault = DesktopVault(app)
     private var connection: Job? = null
@@ -111,6 +126,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     var expandedProjects by mutableStateOf(emptySet<String>())
         private set
     private var dirty = false
+    var uploadProgress by mutableStateOf<Int?>(null)
+        private set
     private var sendingKey: Pair<String?, String?>? = null
     private val uncertain = mutableStateMapOf<Pair<String?, String?>, Boolean>()
     var paired by mutableStateOf(false)
@@ -201,7 +218,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         private set
     var olderPageError by mutableStateOf<String?>(null)
         private set
-    private fun historyOptions() = obj("view" to "android", "historyLimit" to historyLimit, "historyAnchor" to historyAnchor)
+    private fun historyOptions() = obj("view" to "android", "sessionFiles" to true, "historyLimit" to historyLimit, "historyAnchor" to historyAnchor)
     private fun resetHistoryWindow() {
         historyLimit = 48; historyAnchor = null
         hasEarlierMessages = false; loadingEarlierMessages = false; olderPageError = null
@@ -482,6 +499,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         folderLoading.clear()
         sendingKey?.let { uncertain[it] = true }
         sendingKey = null
+        uploadProgress = null
         operation?.cancel()
         operation = null
         opening = null
@@ -543,6 +561,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
 
     fun connect(uri: String? = null) {
         if (!deviceReady) { queuedPairing = uri; return }
+        if (uri == null && connection?.isActive == true) {
+            if (retrying && !online) resumeLink.trySend(Unit)
+            return
+        }
         stop()
         error = null
         connecting = true
@@ -572,13 +594,14 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 } finally { pairing.close() }
             }
             val credential = device ?: run { stop(); return@launch }
-            var failures = 0
+            val backoff = ConnectionBackoff()
             while (isActive) {
+                if (retrying && !foreground && !TaskMessageService.running) resumeLink.receive()
                 val link = DesktopLink()
                 client = link
                 try {
                     link.listen(credential, {
-                        failures = 0
+                        backoff.connected(android.os.SystemClock.elapsedRealtime())
                         connecting = false
                         retrying = false
                         online = true
@@ -595,6 +618,12 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 } catch (e: Exception) {
                     if (!isActive) return@launch
                     if (BuildConfig.DEBUG) android.util.Log.i("MomentumTasks", "connection closed: " + e.javaClass.simpleName)
+                    if (e is ConnectionDisabled) {
+                        stop()
+                        status = "电脑端已暂停手机访问"
+                        error = "请先在电脑上开启 App 访问，再重新连接"
+                        return@launch
+                    }
                     if (e is Revoked) {
                         stop(true)
                         error = "配对已失效，请重新扫码"
@@ -614,9 +643,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 retrying = true
                 status = "连接中断，正在自动重连…"
                 // 系统收回后台网络后避免在锁屏期间反复握手，点开通知时直接唤醒。
-                if (!foreground && !TaskMessageService.running) resumeLink.receive()
-                else withTimeoutOrNull(reconnectDelayMillis(failures)) { resumeLink.receive() }
-                failures = (failures + 1).coerceAtMost(5)
+                val wait = backoff.interrupted(android.os.SystemClock.elapsedRealtime())
+                if (foreground || TaskMessageService.running) withTimeoutOrNull(wait) { resumeLink.receive() }
             }
         }
     }
@@ -828,6 +856,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         resetSettingUi()
         sendingKey?.let { uncertain[it] = true }
         sendingKey = null
+        uploadProgress = null
         operation?.cancel()
         updates?.cancel()
         updates = null
@@ -1097,15 +1126,21 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         load { link ->
             val p = requireNotNull(project).id
             val sid = session?.id?.takeIf { it.isNotBlank() }
-            sendingKey = previous
             try {
-                val response = link.command("session.send", p, sid, obj("text" to text,
-                    "attachments" to outgoing.takeIf { it.isNotEmpty() }?.let(::attachmentPayload),
-                    "permissionMode" to choice.permission.wire, "model" to choice.model.takeUnless { it == "默认模型" },
-                    "thinkingLevel" to choice.thinkingLevel,
-                    "provider" to choice.providerId?.takeIf { sid == null && choice.model != "默认模型" })) as JSONObject
+                val payload = obj("text" to text, "permissionMode" to choice.permission.wire,
+                    "model" to choice.model.takeUnless { it == "默认模型" }, "thinkingLevel" to choice.thinkingLevel,
+                    "provider" to choice.providerId?.takeIf { sid == null && choice.model != "默认模型" })
+                val response = sendWithAttachments(link, p, sid, payload, outgoing, progress = { percent ->
+                    if (key == previous && client === link) uploadProgress = percent
+                }) { data ->
+                    link.command("session.send", p, sid, data) { sendingKey = previous } as JSONObject
+                }
                 val newId = response.getString("sessionId")
-                val extra = draft.takeUnless { it == text }.orEmpty()
+                currentCoroutineContext().ensureActive()
+                if (key != previous || client !== link) return@load
+                val extra = remainingDraft(text, draft)
+                val submitted = outgoing.mapTo(hashSetOf()) { it.id }
+                val retained = attachments.filterNot { it.id in submitted }
                 drafts.remove(previous)
                 pendingAttachments.remove(previous)
                 uncertain.remove(previous)
@@ -1115,6 +1150,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         running = true, updatedAt = System.currentTimeMillis())
                     else session?.copy(running = true, updatedAt = System.currentTimeMillis())
                 draft = extra
+                setAttachments(retained)
                 execution.clear()
                 recentConversations.remove(WorkRef(p, newId))
                 trackCurrent()
@@ -1131,12 +1167,16 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 // This may have reached the PC before the acknowledgement was lost.
                 // Preserve the draft and require explicit acknowledgement before another send.
+                if (e is LinkError && e.code in setOf("INVALID_UPLOAD", "UNSUPPORTED_UPLOAD", "QUEUE_LIMIT")) {
+                    settingNotice = SettingNotice(e.detail, failed = true)
+                    return@load
+                }
                 if (e is LinkError && e.code in setOf("UNSUPPORTED_MODEL", "MODEL_UNAVAILABLE")) {
                     settingNotice = SettingNotice(e.detail, failed = true)
                     refreshModelCatalog()
                     return@load
                 }
-                if (paired && client === link && e !is LinkError) uncertain[previous] = true
+                if (paired && client === link && sendingKey == previous && e !is LinkError) uncertain[previous] = true
                 throw e
             } finally { if (sendingKey == previous) sendingKey = null }
         }

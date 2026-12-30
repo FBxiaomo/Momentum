@@ -520,7 +520,8 @@ fun ChatScreen(
                 onSend()
                 attachmentNotice = null
             }, attachments = attachments,
-                notice = if (readingAttachments) "正在读取附件…" else attachmentNotice,
+                notice = pc?.uploadProgress?.let { if (it < 100) "正在传输附件 · $it%" else "等待电脑确认…" }
+                    ?: if (readingAttachments) "正在读取附件…" else attachmentNotice,
                 reading = readingAttachments,
                 onPick = { kind ->
                     if (readingAttachments) return@Composer

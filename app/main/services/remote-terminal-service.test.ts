@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentService } from "./agent-service";
 import type { Store } from "./store";
 import type { SessionCoordinator } from "./session-coordinator";
+import type { RemoteUploadInbox } from "./remote-attachment-upload";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -141,6 +142,42 @@ function receiveNothing(connection: PhoneConnection, ms: number): Promise<void> 
 }
 
 describe("RemoteTerminalService", () => {
+  it.each(["revoke", "disable", "disconnect"])("分块协商只在 App 中生效，%s 会回收本次连接暂存", async action => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-inbox-"));
+    const owner = { deviceId: "phone-1", connectionId: "connection-1", root: dir, projectId: "p", sessionId: "s" };
+    let active: RemoteUploadInbox | undefined;
+    const service = new RemoteTerminalService(async (_, request, authorized, uploads) => {
+      if (!authorized() || !uploads) throw Error("没有可用的暂存");
+      active = uploads;
+      return uploads.append(owner, request.payload.data);
+    }, { port: 0, pairedFile: path.join(dir, "paired.json") });
+    service.on("error", () => {});
+    cleanup.push(() => { service.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    const client = await connectPhone(service, await service.createPairingOffer(), ["attachment-chunks"]);
+    expect(client.ack.capabilities).toContain("attachment-chunks");
+    const uploadId = "5532d03a-36c9-4608-967f-fdd1926138c2";
+    const frame = {
+      version: 1, kind: "command", projectId: "p", sessionId: "s", sentAt: Date.now(), requestId: "repeated",
+      payload: { command: "session.upload.chunk", data: { uploadId, file: 0, offset: 0, data: "QUFB",
+        files: [{ name: "a.txt", kind: "doc", mimeType: "text/plain", size: 3 }] } },
+    };
+    expect((await sendCommand(client, 1, frame)).payload).toMatchObject({ ok: true, data: { complete: true } });
+    // 若误用了发送回执缓存，重复请求会跳过序号校验并再次返回成功。
+    expect((await sendCommand(client, 2, frame)).payload).toMatchObject({ ok: false, error: { code: "INVALID_UPLOAD" } });
+    expect(active).toBeDefined();
+    if (action === "revoke") service.revokeDevice("phone-1");
+    else if (action === "disable") service.setAccessPolicy({ allowApp: false, allowWeb: true });
+    else {
+      client.socket.close();
+      await vi.waitFor(() => expect(service.listDevices().some(device => device.online)).toBe(false));
+    }
+    expect(() => active!.take(owner, uploadId)).toThrow();
+    client.socket.close();
+    const web = await connectPhone(service, await service.createPairingOffer(), ["attachment-chunks"], "web-test");
+    expect(web.ack.capabilities).toBeUndefined();
+    web.socket.close();
+  });
+
   it("配对连接到会话绑定：同名模型按供应商切换，撤销再配对不能复用旧回执", async () => {
     // 使用实际连接、路由与模型控制器。模型 SDK 和缓存仅保留在测试内存，不访问个人配置。
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-settings-"));

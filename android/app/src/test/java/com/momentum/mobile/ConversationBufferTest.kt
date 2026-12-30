@@ -40,6 +40,9 @@ class ConversationBufferTest {
         assertNull(cache.read("project",item))
         cache.store("project",item,listOf(PcLine(true,"图片",listOf(PcAttachment("图片","image")))))
         assertNull(cache.read("project",item))
+        cache.store("project", item, listOf(PcLine(false,"文件", files = listOf(
+            SessionFileRef("id", "例图.png", "image/png", inline = true, preview = "thumbnail")))))
+        assertNull(cache.read("project", item))
         repeat(7) { cache.store("project",item.copy(id=it.toString()),rows) }
         assertNull(cache.read("project", item.copy(id="1")))
         assertNotNull(cache.read("project",item.copy(id="6")))

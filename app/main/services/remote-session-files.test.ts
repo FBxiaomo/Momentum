@@ -2,7 +2,9 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { localTarget, projectSessionFiles, RemoteSessionFiles } from "./remote-session-files";
-import { bindMobileUploads, trackUpload } from "./upload-cache";
+import { bindDesktopUploads, bindMobileUploads, trackUpload } from "./upload-cache";
+import { androidConversation } from "./remote-android-execution";
+import { pathToFileURL } from "node:url";
 import { RemoteCommandRouter } from "./remote-command-router";
 import type { AgentService } from "./agent-service";
 import type { SessionCoordinator } from "./session-coordinator";
@@ -139,11 +141,84 @@ describe("当前会话可见的文件", () => {
     expect(projectSessionFiles(owner, [entry])[0].mobileFiles).toBeUndefined();
     bindMobileUploads("p", "s", [{ path: file, name: "原始名称.txt" }]);
     const item = projectSessionFiles(owner, [entry])[0].mobileFiles![0];
-    expect(item).toMatchObject({ name: "原始名称.txt", attachment: name });
+    expect(item).toMatchObject({ name: "原始名称.txt", attachment: "原始名称.txt" });
     expect(JSON.stringify(item)).not.toContain(path.dirname(file));
     expect(projectSessionFiles({ ...owner, sessionId: "other" }, [{ ...entry, session_id: "other" }])[0].mobileFiles).toBeUndefined();
     fixture.read.mockResolvedValue([entry]);
     expect(Buffer.from((await read(item.id)).data, "base64").toString()).toBe("attachment");
+  });
+  it("can restore legacy embedded images, compacting only when advertised and omitting upload paths", async () => {
+    const image = row([{ type: "image", data: png, mimeType: "image/png" },
+      { type: "text", text: "[Image #1: /private-path/old.png]\n历史图片" }], "user");
+    const legacy = projectSessionFiles(owner, [image], false)[0];
+    expect(legacy.mobileFiles).toBeUndefined();
+    expect(JSON.stringify(legacy)).toContain(png);
+    expect(JSON.stringify(legacy)).not.toContain("/private-path");
+    const current = projectSessionFiles(owner, [image], true)[0];
+    expect(current.mobileFiles?.[0]).toMatchObject({ name: "图片-1.png", mime: "image/png", attachment: "图片-1.png", preview: png });
+    expect(JSON.stringify(current.message)).not.toContain(png);
+    expect(JSON.stringify(current.message)).not.toContain("/private-path");
+    fixture.read.mockResolvedValue([image]);
+    expect((await read(current.mobileFiles![0].id)).data).toBe(png);
+    const dropped = projectSessionFiles(owner, [{ ...image, image_stripped: true }])[0];
+    expect(JSON.stringify(dropped)).not.toContain(png);
+    const huge = row([{ type: "image", data: png.slice(0, 24) + "A".repeat(150_000) }], "user");
+    const reduced = projectSessionFiles(owner, [huge])[0];
+    expect(reduced.mobileFiles?.[0]?.preview).toBeUndefined();
+    expect(JSON.stringify(reduced).length).toBeLessThan(900);
+  });
+  it("maps successful generate_image output using the stored tool result, never the input or a client path", async () => {
+    const image = path.join(root, "output.png");
+    fs.writeFileSync(image, Buffer.from(png, "base64"));
+    const generated = { ...row("", "toolResult"), message: {
+      toolName: "generate_image", toolCallId: "g1", generatedImagePath: image, isError: false, input: "do-not-expose",
+    } };
+    const project = androidConversation([generated], false, false, []);
+    expect(JSON.stringify(project)).not.toContain(root);
+    expect(JSON.stringify(project)).not.toContain("do-not-expose");
+    const out = projectSessionFiles(owner, project.visible)[0];
+    expect(out.mobileFiles?.[0]).toMatchObject({ name: "output.png", inline: true, mime: "image/png" });
+    expect(JSON.stringify(out)).not.toContain("generatedImagePath");
+    fixture.read.mockResolvedValue([generated]);
+    expect((await read(out.mobileFiles![0].id)).data).toBe(png);
+    const failed = { ...generated, message: { ...generated.message, isError: true } };
+    expect(androidConversation([failed], false, false, []).visible).toHaveLength(0);
+    fixture.read.mockResolvedValue([failed]);
+    await expect(read(out.mobileFiles![0].id)).rejects.toMatchObject({ code: "FILE_UNAVAILABLE" });
+    const foreign = { ...generated, message: { ...generated.message, generatedImagePath: path.join(fixture.root, "output.png") } };
+    fixture.read.mockResolvedValue([foreign]);
+    await expect(read(out.mobileFiles![0].id)).rejects.toMatchObject({ code: "FILE_UNAVAILABLE" });
+  });
+  it("only a matching desktop window can associate a staged file, and replaced files stop resolving", async () => {
+    const name = "777-desktop.md";
+    const file = path.resolve(fixture.root, "home", "uploads", name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "desktop");
+    trackUpload(name, 7, { sender: 5, displayName: "电脑端.md" });
+    const marker = `[File #1: ${file}]\n请查看`;
+    const entry = row(marker, "user");
+    bindDesktopUploads("p", "s", 6, marker);
+    expect(projectSessionFiles(owner, [entry])[0].mobileFiles).toBeUndefined();
+    bindDesktopUploads("p", "s", 5, marker);
+    const verified = projectSessionFiles(owner, [entry])[0];
+    expect(verified.mobileFiles![0].name).toBe("电脑端.md");
+    expect(JSON.stringify(verified)).not.toContain("777-desktop");
+    fixture.read.mockResolvedValue([entry]);
+    expect(Buffer.from((await read(verified.mobileFiles![0].id)).data, "base64").toString()).toBe("desktop");
+    fs.writeFileSync(file, "replacement");
+    await expect(read(verified.mobileFiles![0].id)).rejects.toMatchObject({ code: "FILE_UNAVAILABLE" });
+    const manuallyTyped = row(`[File #1: ${path.join(root, "other.txt")}]`, "user");
+    expect(projectSessionFiles(owner, [manuallyTyped])[0].mobileFiles).toBeUndefined();
+  });
+  it("accepts desktop file URLs only inside the authorized root", async () => {
+    const file = path.join(root, "说明 文档.txt");
+    fs.writeFileSync(file, "文件");
+    const entry = row(`[说明](${pathToFileURL(file).href}#L8)`);
+    const item = projectSessionFiles(owner, [entry])[0].mobileFiles![0];
+    expect(item.name).toBe("说明 文档.txt");
+    expect(localTarget("file://server/other-notes.txt")).toBeUndefined();
+    fixture.read.mockResolvedValue([entry]);
+    expect(Buffer.from((await read(item.id)).data, "base64").toString()).toBe("文件");
   });
   it("uses a consistent bounded transfer, validating the original connection, revision and offset", async () => {
     const bytes = Buffer.from("内容".repeat(110_000));

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import path from "node:path";
 import type { getSessionMessages } from "./session-service";
 
 export const ANDROID_EXECUTION_CAPABILITY = "android-execution";
@@ -141,6 +142,10 @@ export function androidConversation(rows: Row[], running: boolean, waiting: bool
     const message = fields(row.message);
     if (row.type === "toolResult") {
       for (const record of stepsOf({ ...message, type: "tool_result" })) merge(active, record);
+      if (message.toolName === "generate_image" && !message.isError && typeof message.generatedImagePath === "string") {
+        const name = path.basename(message.generatedImagePath.replaceAll("\\", "/"));
+        visible.push({ ...row, type: "assistant", message: { content: [{ type: "generatedImage", name }] } });
+      }
       continue;
     }
     if (row.type !== "user" && row.type !== "assistant") continue;

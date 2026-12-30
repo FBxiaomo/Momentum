@@ -948,6 +948,120 @@ try:
     find("项目与会话")
     find("桌面联调项目")
     assert not has_label("跨端连接检查"), "Initially collapsed folder leaked its children"
+    if os.environ.get("QA_UPLOAD_ONLY") == "true":
+        tap("桌面联调项目")
+        tap("跨端连接检查")
+        find("已读取电脑端会话")
+        local = tmp / "qa-15mb.txt"
+        local.write_bytes(b"A" * (15 * 1024 * 1024))
+        adb("push", str(local), "/sdcard/Download/qa-15mb.txt")
+        shell("content", "call", "--uri", "content://media", "--method", "scan_file", "--arg", "/sdcard/Download/qa-15mb.txt")
+        tap("添加附件")
+        tap("上传文档")
+        deadline = time.monotonic() + 50
+        selected = roots = downloads = False
+        while time.monotonic() < deadline:
+            root = tree()
+            if any(n.get("package") == PACKAGE and n.get("content-desc") == "移除 qa-15mb.txt" for n in root.iter("node")):
+                break
+            if selected:
+                picker_action(root, {"Select", "Open", "Add", "Done", "OK", "SELECT", "OPEN"})
+            elif picker_action(root, {"qa-15mb.txt"}):
+                selected = True
+            elif not roots and picker_action(root, {"Show roots", "Open navigation drawer"}):
+                roots = True
+            elif roots and not downloads and picker_action(root, {"Downloads"}):
+                downloads = True
+            time.sleep(.4)
+        find("移除 qa-15mb.txt")
+        capture("upload-01-selected")
+        tap("发送")
+        await_marker(tmp / "qa-upload-parts", 1)
+        capture("upload-02-sending")
+        wait_label("电脑端已收到 15 MB 文档", timeout=90)
+        assert (tmp / "qa-upload-ok").read_text() == "15728640"
+        positions = [int(i) for i in (tmp / "qa-upload-parts").read_text().splitlines()]
+        assert positions == [i*384*1024 for i in range(1,41)], positions
+        assert not (tmp / "qa-reconnected").exists()
+        capture("upload-03-complete")
+        (OUT / "upload.txt").write_text("PASS 15 MiB validated byte-by-byte, 40 sequential receipts, one connection.")
+        sys.exit(0)
+
+    if os.environ.get("QA_TRANSFER_ONLY") == "true":
+        tap("桌面联调项目")
+        tap("跨端连接检查")
+        find("打开本地文档")
+        find("查看图片 qa-view.png")
+        assert not (tmp / "qa-file-read").exists()
+        if os.environ.get("QA_PROGRESS_ONLY") == "true":
+            (tmp / "qa-run-activity").touch()
+            await_marker(tmp / "qa-burst-sent", 1)
+            wait_label("连续流片段 320")
+            find("命令 2 条")
+            find("读取 1 次")
+            find("修改 1 次")
+            find("4 步")
+            assert not has_label("不可见的测试参数") and not has_label("不发送的底层输出")
+            capture("progress-01-running")
+            x,y = center("展开执行记录")
+            with record_synthetic(OUT, "execution", adb):
+                shell("input","tap",x,y)
+                time.sleep(2.8)
+            find("收起执行记录")
+            capture("progress-02-detail")
+            tap("收起执行记录")
+            (tmp / "qa-end-activity").touch()
+            wait_label("本轮任务已结束")
+            find("执行记录")
+            find("命令 2 条")
+            assert not (tmp / "qa-reconnected").exists(), "A burst caused reconnection"
+            capture("progress-03-finished")
+            (OUT / "progress.txt").write_text("PASS 320 consecutive messages and four tools, duplicate done events counted once, recovered history, no reconnect.")
+            sys.exit(0)
+        capture("transfer-01-chat")
+        tap("打开本地文档")
+        find("会话文档已打开")
+        find("保存到手机")
+        find("其他应用打开")
+        capture("transfer-02-preview")
+        tap("保存到手机")
+        deadline = time.monotonic()+30
+        saved = False
+        while time.monotonic() < deadline:
+            root = tree()
+            if picker_action(root, {"SAVE","Save","保存"}):
+                saved = True
+                break
+            time.sleep(.4)
+        assert saved, "No DocumentsUI save action"
+        wait_label("已保存到手机")
+        expected = "# 会话文档已打开\n\n只在点击后传输。\n".encode()
+        saved_bytes = adb("exec-out","cat","/sdcard/Download/qa-notes.md")
+        assert saved_bytes == expected, ("Unexpected saved bytes",len(saved_bytes),len(expected))
+        capture("transfer-03-saved")
+        tap("关闭预览")
+        tap("查看图片 qa-view.png")
+        find("图片预览 qa-view.png")
+        capture("transfer-04-photo")
+        with record_synthetic(OUT, "photo-zoom", adb):
+            shell("input","tap",530,1000)
+            shell("input","tap",530,1000)
+            time.sleep(1.2)
+            shell("input","swipe",700,1000,300,1000,400)
+        capture("transfer-05-zoom")
+        assert (OUT / "transfer-04-photo.png").read_bytes() != (OUT / "transfer-05-zoom.png").read_bytes()
+        tap("关闭预览")
+        tap("测试已移除文件")
+        find("文件已移除，或不在这段会话允许查看的范围内")
+        assert not has_label("保存到手机")
+        capture("transfer-06-gone")
+        tap("关闭预览")
+        reads = (tmp / "qa-file-read").read_text().splitlines()
+        assert reads.count("qa-link/0") == 1 and len([x for x in reads if x.startswith("qa-png/")]) > 1, reads
+        assert not (tmp / "qa-reconnected").exists()
+        (OUT / "transfer.txt").write_text("PASS no proactive fetch, document opened and saved with all original bytes, chunked image, zoom gesture, missing file and no reconnection.")
+        sys.exit(0)
+
     if os.environ.get("QA_WORKSPACE_ONLY") == "true":
         tap("桌面联调项目")
         tap("跨端连接检查")

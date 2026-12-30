@@ -1,4 +1,5 @@
 import { ANDROID_EXECUTION_CAPABILITY, androidStreamFrame, mergeAndroidExecution, type AndroidExecution } from "./remote-android-execution";
+import { ATTACHMENT_CHUNKS_CAPABILITY, RemoteUploadInbox } from "./remote-attachment-upload";
 import { androidReplyTail } from "./remote-android-reply-tail";
 import { EventEmitter } from "node:events";
 import * as crypto from "node:crypto";
@@ -152,6 +153,7 @@ interface AuthenticatedConnection {
   mlinPeer: { readonly name: string };
   /** 客户端在 mobile-hello 中声明支持增量流：只影响发往本连接的 agent:stream 编码 */
   androidExecution: boolean;
+  uploads?: RemoteUploadInbox;
   streamDelta: boolean;
   streamEncoder: StreamDeltaEncoder;
 }
@@ -167,6 +169,7 @@ export type RemoteCommandHandler = (
   deviceId: string,
   command: RemoteCommandEnvelope,
   isAuthorized: () => boolean,
+  uploads?: RemoteUploadInbox,
 ) => Promise<unknown>;
 
 function timingSafeEqualBase64(actual: string, expected: string): boolean {
@@ -429,6 +432,7 @@ export class RemoteTerminalService extends EventEmitter {
     for (const [socket, connection] of this.connections) {
       if (connection.deviceId !== deviceId) continue;
       this.connections.delete(socket);
+      connection.uploads?.clear();
       removeMobileConnection(connection.deviceId, connection.connectionId);
       socket.close(1008, "device revoked");
     }
@@ -574,6 +578,7 @@ export class RemoteTerminalService extends EventEmitter {
     for (const [socket, connection] of this.connections) {
       if (this.isDeviceAllowed(connection.deviceId)) continue;
       this.connections.delete(socket);
+      connection.uploads?.clear();
       removeMobileConnection(connection.deviceId, connection.connectionId);
       socket.close(1008, "channel disabled");
       disconnected = true;
@@ -626,6 +631,7 @@ export class RemoteTerminalService extends EventEmitter {
     this.compactOffers.clear();
     this.lookupAttempts.clear();
     for (const [socket, connection] of this.connections) {
+      connection.uploads?.clear();
       removeMobileConnection(connection.deviceId, connection.connectionId);
       socket.close(1001, "server shutdown");
     }
@@ -672,6 +678,7 @@ export class RemoteTerminalService extends EventEmitter {
       const connection = this.connections.get(socket);
       if (connection) {
         this.connections.delete(socket);
+        connection.uploads?.clear();
         removeMobileConnection(connection.deviceId, connection.connectionId);
         this.emit("devices-changed");
       }
@@ -795,6 +802,7 @@ export class RemoteTerminalService extends EventEmitter {
     for (const [existingSocket, connection] of this.connections) {
       if (connection.deviceId === deviceId) {
         this.connections.delete(existingSocket);
+        connection.uploads?.clear();
         removeMobileConnection(deviceId, connection.connectionId);
         existingSocket.close(1000, "replaced by new connection");
       }
@@ -808,7 +816,10 @@ export class RemoteTerminalService extends EventEmitter {
       && (message.capabilities as unknown[]).includes(STREAM_DELTA_CAPABILITY);
     const androidExecution = !deviceId.startsWith("web-") && Array.isArray(message.capabilities)
       && message.capabilities.includes(ANDROID_EXECUTION_CAPABILITY);
+    const uploadNegotiated = !deviceId.startsWith("web-") && Array.isArray(message.capabilities)
+      && message.capabilities.includes(ATTACHMENT_CHUNKS_CAPABILITY);
     const capabilities = [
+      ...(uploadNegotiated ? [ATTACHMENT_CHUNKS_CAPABILITY] : []),
       ...(streamDelta ? [STREAM_DELTA_CAPABILITY] : []),
       ...(androidExecution ? [ANDROID_EXECUTION_CAPABILITY] : []),
     ];
@@ -822,6 +833,7 @@ export class RemoteTerminalService extends EventEmitter {
       pairingBinding: this.mlinDeviceBinding(deviceId),
       mlinPeer: { name: device.name },
       androidExecution,
+      uploads: uploadNegotiated ? new RemoteUploadInbox() : undefined,
       streamDelta,
       streamEncoder: new StreamDeltaEncoder(),
     };
@@ -907,12 +919,13 @@ export class RemoteTerminalService extends EventEmitter {
     // Never serve a stale snapshot or project from the mutation deduplication cache.
     // Recheck project access and avoid retaining chat histories on every refresh.
     const summaryRead = isSessionSummaryRequest(command);
-    const cacheable = name !== "session.file.read" && !privateMlin && !name.startsWith("project.") && name !== "session.list"
+    const transfer = name === "session.file.read" || name.startsWith("session.upload.");
+    const cacheable = !transfer && !privateMlin && !name.startsWith("project.") && name !== "session.list"
       && name !== "session.snapshot" && name !== "session.view" && name !== "capability.models";
     let cached = cacheable ? this.commandResults.get(cacheKey) : undefined;
     if (!cached) {
       try {
-        const handled = await this.commandHandler(connection.deviceId, command, isAuthorized);
+        const handled = await this.commandHandler(connection.deviceId, command, isAuthorized, connection.uploads);
         // 快照生成与订阅正式生效之间的帧从应用事件环形缓冲补齐；之后的新帧走实时订阅。
         const data = command.payload.command === "session.snapshot" && command.sessionId
           ? this.catchUpSnapshot(handled, command.sessionId, (command.payload.data as { view?: string } | undefined)?.view === "android")
@@ -937,7 +950,7 @@ export class RemoteTerminalService extends EventEmitter {
     }
     if (!isAuthorized()) return;
     const result = cached.payload as { ok?: boolean; data?: unknown };
-    if (result.ok && name !== "session.file.read" && !summaryRead && (subscriptionVersion === undefined || subscriptionVersion === this.subscriptionVersions.get(connection.deviceId))) {
+    if (result.ok && !transfer && !summaryRead && (subscriptionVersion === undefined || subscriptionVersion === this.subscriptionVersions.get(connection.deviceId))) {
       if (release || name === "session.create") {
         this.sessionSubscriptions.delete(connection.deviceId);
         this.lastSessionSelection.set(connection.deviceId, { connectionId: command.connectionId, sequence });

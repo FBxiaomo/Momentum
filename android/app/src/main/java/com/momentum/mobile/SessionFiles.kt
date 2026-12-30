@@ -57,7 +57,8 @@ internal fun sessionFileName(displayName: String, mime: String): String {
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
         "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> "pptx"
         else -> if (ext in setOf("txt", "log", "mdx", "tsv", "ts", "tsx", "jsx", "vue", "kt", "java", "py",
-                "go", "c", "cpp", "rs", "sql", "css", "yaml", "yml", "toml", "swift", "dart", "h", "hpp")) ext else "txt"
+                "go", "c", "cpp", "rs", "sql", "css", "yaml", "yml", "toml", "swift", "dart", "h", "hpp",
+                "html", "htm", "xml", "js", "mjs", "cjs", "svelte", "less", "scss", "sh", "rb", "php")) ext else "txt"
     }
     val stem = (if (ext == actual) name.substringBeforeLast(".") else name).take(72).ifBlank { "会话文件" }
     return "$stem.$actual"

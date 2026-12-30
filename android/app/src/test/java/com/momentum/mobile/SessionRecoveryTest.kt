@@ -33,6 +33,35 @@ class SessionRecoveryTest {
         assertEquals(1000L, reconnectDelayMillis(-1))
     }
 
+    @Test fun unstableHandshakesDoNotEraseBackoffUntilTwoHeartbeatsHavePassed() {
+        val waits = ConnectionBackoff()
+        assertEquals(1000L, waits.interrupted(100))
+        waits.connected(2500)
+        assertEquals(2000L, waits.interrupted(2800))
+        waits.connected(4900)
+        assertEquals(4000L, waits.interrupted(5000))
+        waits.connected(10000)
+        assertEquals(1000L, waits.interrupted(40000))
+    }
+
+    @Test fun queueOverflowIsRejectedBeforeTheSocketCanCancelItself() {
+        val limit = 16L * 1024 * 1024
+        assertTrue(fitsSocketQueue(limit, 0))
+        assertEquals(false, fitsSocketQueue(limit + 1, 0))
+        assertEquals(false, fitsSocketQueue(8192, limit - 8191))
+        assertTrue(fitsSocketQueue(8192, limit - 8192))
+    }
+
+    @Test fun keepNewEditsAndPrioritizeActiveProjectWithoutChangingTheSourceList() {
+        assertEquals("下条", remainingDraft("上一条", "上一条下条"))
+        assertEquals("重写", remainingDraft("上一条", "重写"))
+        assertEquals("", remainingDraft("已发", "已发"))
+        val rows = listOf(PcItem("a", "甲"), PcItem("b", "乙"), PcItem("c", "丙"))
+        assertEquals(listOf("c","a","b"), prioritizeDrawerProject(rows, "c").map { it.id })
+        assertEquals(rows, prioritizeDrawerProject(rows, null))
+        assertEquals("a", rows.first().id)
+    }
+
     @Test fun desktopDotWaveIsContinuousAndMatchesCssKeyframes() {
         assertEquals(0f, sessionDotLift(0f), .00001f)
         assertEquals(1f, sessionDotLift(.26f), .00001f)

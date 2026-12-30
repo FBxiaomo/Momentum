@@ -85,7 +85,7 @@ internal class RecentConversations {
         remove(key)
         if (row.id.isEmpty() || row.running || row.awaitingInput || lines.isEmpty()) return
         val tail = lines.takeLast(48)
-        if (tail.any { it.attachments.isNotEmpty() }) return
+        if (tail.any { it.attachments.isNotEmpty() || it.files.isNotEmpty() }) return
         val count = tail.sumOf { it.text.length.toLong() }
         if (count > 65_536L) return
         cost += count.toInt()

@@ -49,6 +49,9 @@ function safeName(name: string) {
 /** 只接受当前平台的本机路径。剥离编辑器行列号，保留文件名中的转义空格。 */
 export function localTarget(raw: string): string | undefined {
   if (!raw || raw.length > 2048) return;
+  // file: 仅允许本机空 authority 的文件目标，不让客户端打开系统 URI。
+  if (/^file:\/\/\/(?!\/)/i.test(raw)) raw = raw.substring("file://".length);
+  else if (/^file:/i.test(raw)) return;
   let file: string;
   try {
     file = decodeURIComponent(raw.split("#", 1)[0]).replace(/:(?:\d+)(?::\d+)?$/, "");
@@ -56,6 +59,7 @@ export function localTarget(raw: string): string | undefined {
   if (!file || /[?*"<>\x00-\x1f\x7f]/.test(file)) return;
   file = file.replaceAll("\\", "/");
   if (file.startsWith("//") || file.split("/").includes("..")) return;
+  if (process.platform === "win32" && /^\/[a-z]:\//i.test(file)) file = file.slice(1);
   if (file.slice(/^[a-z]:\//i.test(file) ? 2 : 0).includes(":")) return;
   if (process.platform === "win32" ? file.startsWith("/") : /^[a-z]:\//i.test(file)) return;
   return file;
@@ -84,7 +88,7 @@ function linkedFile(owner: Owner, entry: string, raw: string, inline: boolean, a
     const bound = mobileUploadName(leaf, owner.projectId, owner.sessionId);
     if (!bound || !safeName(bound) || !safeName(leaf)) return;
     name = bound;
-  } else if (!within(root, file)) return;
+  } else if (attachment || !within(root, file)) return;
   const type = mime(name);
   if (!type || mime(leaf) !== type) return;
   return {
@@ -105,36 +109,77 @@ function detectImage(data: string) {
   return;
 }
 
+const marker = /^\[(Image|File)\s+#\d+:\s*([^\r\n\]]{1,2048})\][ \t]*$/gm;
+type ContentBlock = { type?: string; name?: string; text?: string; data?: string };
+type MessageData = {
+  content?: unknown; customType?: unknown; toolName?: string; isError?: boolean; generatedImagePath?: unknown;
+  details?: { attachments?: { name: string; kind: string }[] };
+};
+
+function generated(owner: Owner, entry: string, name?: string) {
+  if (!name || !safeName(name)) return;
+  const type = mime(name);
+  if (!type?.startsWith("image/")) return;
+  return { id: fileId(owner, entry, "generated:" + name), name, mime: type, inline: true };
+}
+
 function sources(owner: Owner, entry: Message): Source[] {
-  if ((entry.type !== "user" && entry.type !== "assistant") || !entry.uuid || entry.session_id !== owner.sessionId) return [];
-  const message = entry.message as { content?: unknown; customType?: unknown } | null;
+  if (!entry.uuid || entry.session_id !== owner.sessionId) return [];
+  const message = entry.message as MessageData | null;
   if (message?.customType) return [];
+  if (entry.type === "toolResult") {
+    // 仅重新打开当前分支中由图片工具真实产出的文件，不接收手机指定路径。
+    if (message?.toolName !== "generate_image" || message.isError || typeof message.generatedImagePath !== "string") return [];
+    const source = linkedFile(owner, entry.uuid, message.generatedImagePath, true, false);
+    const metadata = generated(owner, entry.uuid, source?.metadata.name);
+    return source && !source.upload && metadata ? [{ ...source, metadata }] : [];
+  }
+  if (entry.type !== "user" && entry.type !== "assistant") return [];
   const content = message?.content;
-  const blocks: { type?: string; text?: string; data?: string }[] = Array.isArray(content) ? content : [];
+  const blocks: ContentBlock[] = Array.isArray(content) ? content : [];
   const text = typeof content === "string" ? content :
     blocks.filter(b => b?.type === "text" && typeof b.text === "string").map(b => b.text).join("\n");
   const items: Source[] = [];
-  if (entry.type === "user") {
-    // 仅文件附件标记；正文中用户随手粘贴的链接不构成文件授权。
-    for (const match of text.matchAll(/^\[(?:Image|File)\s+#\d+:\s*([^\n\r\]]{1,2048})\]\s*$/gm)) {
-      const file = linkedFile(owner, entry.uuid, match[1].trim(), false, true);
-      if (file) items.push(file);
-      if (items.length === 10) break;
+  const images: (Source | undefined)[] = [];
+  const user = entry.type === "user";
+  if (user) {
+    // 仅已由桌面登记归属的附件标记。手动写入的标记、正文里的链接均不构成授权。
+    let count = 0;
+    for (const match of text.matchAll(marker)) {
+      const source = linkedFile(owner, entry.uuid, match[2].trim(), false, true);
+      if (source && !(entry.image_stripped && match[1] === "Image")) items.push(source);
+      if (match[1] === "Image") images.push(source);
+      if (++count === 10) break;
     }
-    return items;
   }
+  const declared = message?.details?.attachments;
+  const names = user && Array.isArray(declared) ? declared.filter(x => x?.kind === "image") : [];
   let n = 0;
   for (const block of blocks) {
+    if (entry.image_stripped) continue;
+    if (!user && block?.type === "generatedImage") {
+      const metadata = generated(owner, entry.uuid, block.name);
+      if (metadata) items.push({ metadata });
+      continue;
+    }
     if (block?.type !== "image" || typeof block.data !== "string") continue;
+    const index = n++;
     const ext = detectImage(block.data);
-    if (!ext || entry.image_stripped) continue;
-    const number = ++n;
+    if (!ext) continue;
+    const original = images[index];
+    if (original && original.metadata.mime === types[ext]) {
+      original.embedded = block.data; // 缩略图沿用现有像素；点按再从已登记副本下载原文件。
+      continue;
+    }
+    const alias = names[index]?.name;
+    const name = alias && safeName(alias) && mime(alias) === types[ext] ? alias : `图片-${index + 1}.${ext}`;
     items.push({
-      metadata: { id: fileId(owner, entry.uuid, "image:" + number), name: `图片-${number}.${ext}`, mime: types[ext], inline: true },
+      metadata: { id: fileId(owner, entry.uuid, "image:" + index), name, mime: types[ext],
+        ...(user ? { attachment: name } : { inline: true }) },
       embedded: block.data,
     });
   }
-  if (text.length > 140_000 || !text.includes("[")) return items;
+  if (user || text.length > 140_000 || !text.includes("[")) return items;
   const unique = new Set<string>();
   try {
     // 兼容桌面回复中未用尖括号包围的带空格路径，同时排除代码片段、代码围栏和普通正文。
@@ -151,21 +196,50 @@ function sources(owner: Owner, entry: Message): Source[] {
   return items;
 }
 
+function publicMessage<T extends Message>(entry: T, items: Source[], compact: boolean): T {
+  const message = entry.message as MessageData | null;
+  const content = message?.content;
+  if (entry.type === "assistant" && Array.isArray(content)) {
+    return { ...entry, message: { ...message, content: content.filter(b => b?.type !== "image" && b?.type !== "generatedImage") } };
+  }
+  if (entry.type !== "user" || !message) return entry;
+  const declared: { name: string; kind: string }[] = [];
+  const declare = (name: string, kind: string) => {
+    if (!declared.some(it => it.name === name && it.kind === kind)) declared.push({ name, kind });
+  };
+  const details = message.details?.attachments;
+  if (Array.isArray(details)) for (const part of details) {
+    if (typeof part?.name === "string" && safeName(part.name)) declare(part.name, part.kind === "image" ? "image" : "doc");
+  }
+  if (compact) {
+    for (const item of items) declare(item.metadata.name, item.metadata.mime.startsWith("image/") ? "image" : "doc");
+  }
+  const publicText = (text: string) => text.replace(marker, (source, kind: string, raw: string) => {
+    const leaf = path.basename(raw.trim().replaceAll("\\", "/"));
+    const name = items.find(item => item.metadata.attachment === leaf)?.metadata.name ?? leaf;
+    return source.replace(raw, safeName(name) ? name : (kind === "Image" ? "图片" : "文件"));
+  });
+  const visible = typeof content === "string" ? publicText(content) : !Array.isArray(content) ? content :
+    content.filter(b => b?.type !== "image" || !(compact || entry.image_stripped))
+      .map(b => b?.type === "text" && typeof b.text === "string" ? { ...b, text: publicText(b.text) } : b);
+  return { ...entry, message: { ...message, content: visible, details: declared.length ? { attachments: declared } : undefined } };
+}
+
 /** 不为文件路径发起读取，也不在历史里重复放入大图。仅分发本次窗口内的元数据和少量已有缩略图。 */
-export function projectSessionFiles<T extends Message>(owner: Owner, messages: T[]): Array<T & { mobileFiles?: RemoteSessionFile[] }> {
+export function projectSessionFiles<T extends Message>(owner: Owner, messages: T[], compact = true): Array<T & { mobileFiles?: RemoteSessionFile[] }> {
   let budget = 1024 * 1024;
   return messages.map(entry => {
     const items = sources(owner, entry);
-    const message = entry.message as { content?: unknown } | null;
-    const visible = entry.type === "assistant" && Array.isArray(message?.content) ?
-      { ...entry, message: { ...message, content: message.content.filter(b => b?.type !== "image") } } : entry;
-    if (!items.length) return visible;
+    const visible = publicMessage(entry, items, compact);
+    if (!items.length || (!compact && entry.type === "user")) return visible;
     return {
       ...visible,
       mobileFiles: items.map(({ metadata, embedded }) => {
-        if (!embedded || embedded.length > PREVIEW_LIMIT || embedded.length > budget) return metadata;
+        // 不把上传缓存的存储名、随机前缀或目录下发给移动端。
+        const ref = metadata.attachment ? { ...metadata, attachment: metadata.name } : metadata;
+        if (!embedded || embedded.length > PREVIEW_LIMIT || embedded.length > budget) return ref;
         budget -= embedded.length;
-        return { ...metadata, preview: embedded };
+        return { ...ref, preview: embedded };
       }),
     };
   });
@@ -173,7 +247,7 @@ export function projectSessionFiles<T extends Message>(owner: Owner, messages: T
 
 /** 路径必须与授权根下的真实路径一致，禁止符号链接、目录、硬链接和个人配置。 */
 async function readConfined(owner: Owner, source: Source) {
-  if (source.embedded) {
+  if (!source.file && source.embedded) {
     if (source.embedded.length > Math.ceil(MAX_BYTES / 3) * 4) throw tooLarge();
     if (!/^[a-zA-Z0-9+/]+={0,2}$/.test(source.embedded)) throw denied();
     return Buffer.from(source.embedded, "base64");
@@ -183,7 +257,10 @@ async function readConfined(owner: Owner, source: Source) {
   const root = path.resolve(source.upload ? path.join(emHome(), "uploads") : resolveHome(owner.root));
   if (root === path.parse(root).root || !path.relative(root, os.homedir()) || !within(root, candidate) ||
       /^(?:\\\\|\/\/)/.test(root) || !source.upload && pathHitsAny(candidate, [emHome(), ...protectedCredentialPaths()], root)) throw denied();
+  const rootInfo = await lstat(root);
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) throw denied();
   const realRoot = await realpath(root);
+  if (path.relative(os.homedir(), realRoot) === "" || realRoot === path.parse(realRoot).root) throw denied();
   const local = path.join(realRoot, path.relative(root, candidate));
   const check = async () => {
     if (path.relative(await realpath(root), realRoot) || path.relative(await realpath(candidate), local)) throw denied();
@@ -206,6 +283,7 @@ async function readConfined(owner: Owner, source: Source) {
       offset += result.bytesRead;
     }
     if (!same(await check()) || !same(await handle.stat({ bigint: true }))) throw denied();
+    if (source.upload && mobileUploadName(path.basename(candidate), owner.projectId, owner.sessionId) !== source.metadata.name) throw denied();
     return bytes;
   } finally { await handle.close(); }
 }
@@ -251,7 +329,7 @@ export class RemoteSessionFiles {
       if (!offset && !revision) {
         this.forget(device);
         const entryId = Buffer.from(id.split(".")[0], "base64url").toString("utf8");
-        const messages = await getSessionMessages(owner.sessionId, owner.root, false);
+        const messages = await getSessionMessages(owner.sessionId, owner.root, "activity");
         check();
         const entry = messages.find(m => m.uuid === entryId);
         const source = entry && sources(owner, entry).find(item => item.metadata.id === id);

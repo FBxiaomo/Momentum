@@ -69,7 +69,23 @@ async function main() {
     {id:'bulk-project',name:'长列表项目'},
   ]
   fs.writeFileSync(path.join(tmp,'qa-project-open-count'),'0')
-  const service = new RemoteTerminalService(async (_, {payload,projectId,sessionId}, authorized) => {
+  const transferPeer = process.env.QA_TRANSFER_ONLY === "true" ? require("./transfer-fixture.cjs")(tmp) : null
+  let uploadConnection
+  const service = new RemoteTerminalService(async (deviceId, {payload,projectId,sessionId,connectionId}, authorized, uploads) => {
+    if (process.env.QA_UPLOAD_ONLY === "true") {
+      if (uploadConnection && uploadConnection !== connectionId) fs.writeFileSync(path.join(tmp,"qa-reconnected"),"1")
+      uploadConnection = connectionId
+    }
+    if (payload.command.startsWith("session.upload.") || (payload.command === "session.send" && payload.data?.attachmentUploadId)) {
+      return require("./upload-fixture.cjs")({tmp,messages,deviceId,projectId,sessionId,connectionId,payload,authorized,uploads})
+    }
+    if (transferPeer) {
+      transferPeer.observe(connectionId)
+      if (payload.command === "session.file.read" || payload.command === "session.snapshot") {
+        if (!authorized() || projectId !== "pc-project" || sessionId !== "pc-session") throw Error("Wrong transfer context")
+        return payload.command === "session.file.read" ? transferPeer.read(payload.data) : transferPeer.snapshot()
+      }
+    }
     switch(payload.command) {
       case 'project.list': return projectRows.map(project => ({...project,open:openedProjects.has(project.id)}))
       case 'project.open':
@@ -267,6 +283,7 @@ async function main() {
       default: throw Error(payload.command)
     }
   }, {port:0,pairedFile:path.join(tmp,'qa-devices.json'),relayFile:desktopConfig})
+  transferPeer?.attach(service)
   const offer = await service.createPairingOffer('10.0.2.2')
   // Terminate the disposable relay process to reproduce a real WSS transport interruption.
   // Restore it on the exact same address/certificate; the desktop and Android must both reconnect.

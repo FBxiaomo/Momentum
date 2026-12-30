@@ -97,11 +97,13 @@ internal fun replyParts(markdown: String, refs: MutableMap<String, String> = mut
 private data class ReplyParagraph(val part: ReplyPart, val inline: AnnotatedString?)
 private data class FormattedReply(val source: String, val rows: List<ReplyParagraph>)
 
-private fun formatReply(text: String, accent: Color, code: Color, listener: LinkInteractionListener): FormattedReply {
+private fun formatReply(text: String, accent: Color, code: Color, listener: LinkInteractionListener,
+                        files: List<SessionFileRef>): FormattedReply {
+    val fileTargets = files.mapNotNullTo(mutableSetOf()) { it.target }
     val refs = mutableMapOf<String, String>()
     val parts = replyParts(text, refs)
     return FormattedReply(text, parts.map { part ->
-        ReplyParagraph(part, if (part.language == null) inlineText(part.content, accent, code, refs, listener) else null)
+        ReplyParagraph(part, if (part.language == null) inlineText(part.content, accent, code, refs, listener, fileTargets) else null)
     })
 }
 
@@ -127,12 +129,12 @@ internal fun AssistantReply(text: String, streaming: Boolean = false,
     val code = androidx.compose.ui.graphics.lerp(colors.primary, colors.onPrimaryContainer, .42f)
     // 短回复同步排版，长文和流式追加在后台合并处理。首次显示不会先闪出一屏 Markdown 源码。
     val formatted = if (!streaming && text.length <= 4096) {
-        remember(text, accent, code, listener) { formatReply(text, accent, code, listener) }
+        remember(text, accent, code, listener, files) { formatReply(text, accent, code, listener, files) }
     } else {
         val latest by rememberUpdatedState(text)
-        val result by produceState<FormattedReply?>(null, accent, code, listener) {
+        val result by produceState<FormattedReply?>(null, accent, code, listener, files) {
             snapshotFlow { latest }.conflate().collect { valueToRender ->
-                value = withContext(Dispatchers.Default) { formatReply(valueToRender, accent, code, listener) }
+                value = withContext(Dispatchers.Default) { formatReply(valueToRender, accent, code, listener, files) }
             }
         }
         result?.takeIf { it.source == text || streaming && text.startsWith(it.source) }

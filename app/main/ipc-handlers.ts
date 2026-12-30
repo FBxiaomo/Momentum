@@ -105,6 +105,7 @@ import {
 import { getMcpStatus, reloadMcpTools, retryMcpServer, testMcpServer, loginMcpServer, logoutMcpServer } from "./services/mcp-runtime";
 import {
   trackUpload,
+  bindDesktopUploads,
   getUploadStats,
   cleanFiles,
   cleanAll,
@@ -644,6 +645,17 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   ipcMain.handle("agent:setModel", (_e, { sessionId, model, provider }) => {
     return agentService.setModel(sessionId, model, provider);
   });
+  function registerUploads(event: Electron.IpcMainInvokeEvent, sessionId: string, text: unknown, projectPath?: string) {
+    try {
+      if (typeof text !== "string" || !/\[(?:Image|File) #/.test(text)) return;
+      const owner = BrowserWindow.fromWebContents(event.sender);
+      if (!owner || owner.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return;
+      const id = getWindowProjectId(owner.id);
+      if (!id || (projectPath && !chatWorkspaceRoot(event, projectPath))) return;
+      bindDesktopUploads(id, sessionId, event.sender.id, text);
+    } catch { /* 附件回读不可用不能影响消息本身的发送和回执。 */ }
+  }
+
   ipcMain.handle("agent:sendMessage", async (event, { projectPath, message, sessionId, permissionMode, model, provider, images, thinkingLevel, systemPayload, tabId, memoryMode, workspaceKey, workspaceProjectId }) => {
     record("ipc.send", traceFor(sessionId)?.trace, event.sender.id);
     if(workspaceKey!==undefined && (sessionId || typeof workspaceKey!=="string" || !/^[a-f0-9]{64}$/.test(workspaceKey) || p.relative(historyRoot(event, workspaceProjectId),p.resolve(resolveHome(projectPath)))!==""))throw Error("Invalid first-send workspace");
@@ -652,6 +664,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
       const draftKey = typeof tabId === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(tabId) ? windowsDraftKey(event.sender.id, tabId) : undefined;
       const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
       const result = await agentService.sendMessage(projectPath, message, sessionId ?? null, permissionMode, window, provider && model ? { provider, model } : model, images, thinkingLevel, systemPayload, tabId, memoryMode === undefined ? undefined : z.enum(["record", "use", "off"]).parse(memoryMode),creationSessionReady(projectService,projectPath,sessionId,systemPayload),draftKey, data => { if (!event.sender.isDestroyed()) event.sender.send("agent:sandbox-preparation", data); },undefined,false,workspaceKey);
+      if (!isHiddenMessage(systemPayload)) registerUploads(event, result.sessionId, message, projectPath);
       if (!isHiddenMessage(systemPayload)) broadcast("agent:stream", {
         type: "user_message",
         sessionId: result.sessionId,
@@ -688,6 +701,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   }));
   ipcMain.handle("agent:steer", (_e, { sessionId, text, images, tabId }) => {
     void agentService.steer(sessionId, text, images).then(() => {
+      registerUploads(_e, sessionId, text);
       broadcast("agent:stream", {
         type: "user_message",
         sessionId,
@@ -720,7 +734,9 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   }).refine(draft => draft.text.trim() || draft.attaches.length > 0);
   ipcMain.handle("agent:queue-message", (_e, payload: unknown) => {
     const { sessionId, draft, id } = z.object({ sessionId: chatQueueSessionId, draft: chatQueueDraft, id: z.uuid().optional() }).parse(payload);
-    return agentService.enqueueChatMessage(sessionId, draft, id);
+    const accepted = agentService.enqueueChatMessage(sessionId, draft, id);
+    if (accepted) registerUploads(_e, sessionId, draft.prompt);
+    return accepted;
   });
   ipcMain.handle("agent:read-chat-queue", (_e, sessionId: unknown) => agentService.getChatQueue(chatQueueSessionId.parse(sessionId)));
   ipcMain.handle("agent:chat-queue-action", (_e, payload: unknown) => {
@@ -1558,7 +1574,7 @@ const filePath = p.join(projectPath, "task.json");
     const ext = p.extname(name).toLowerCase();
     const mime = IMAGE_MIME[ext] || "image/png";
     const result = { path: filePath, dataUrl: preview ? `data:${mime};base64,${buf.toString("base64")}` : "" };
-    trackUpload(safeName, buf.length);
+    trackUpload(safeName, buf.length, { sender: _e.sender.id, displayName: name });
     return result;
   });
 

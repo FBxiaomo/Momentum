@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.widget.Toast
@@ -27,9 +29,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -51,6 +53,7 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -68,6 +71,21 @@ internal class SessionFileViewer {
         val mime = sniffImageMime(data) ?: "image/jpeg"
         current = SessionFileRequest(SessionFileRef("local", item.name, mime), data)
     }
+    // 手动打开过的大图只在当前连接和会话内保留至多四张小缩略图，滚动列表不会触发网络读取。
+    private var thumbnails by mutableStateOf<Map<String, ImageBitmap>>(emptyMap())
+    fun thumbnail(ref: SessionFileRef) = thumbnails[ref.id]
+    suspend fun rememberImage(ref: SessionFileRef, image: ImageBitmap) {
+        if (ref.preview != null || !ref.mime.startsWith("image/")) return
+        val thumb = withContext(Dispatchers.Default) {
+            val ratio = (320f / maxOf(image.width, image.height)).coerceAtMost(1f)
+            Bitmap.createScaledBitmap(image.asAndroidBitmap(), (image.width * ratio).toInt().coerceAtLeast(1),
+                (image.height * ratio).toInt().coerceAtLeast(1), true).asImageBitmap()
+        }
+        val next = LinkedHashMap(thumbnails)
+        if (next.size == 4 && ref.id !in next) next.remove(next.keys.first())
+        next[ref.id] = thumb
+        thumbnails = next
+    }
     fun close() { current = null }
 }
 
@@ -79,7 +97,7 @@ internal fun rememberSessionFileViewer(pc: DesktopState?): SessionFileViewer? {
     val link = pc.fileLink()
     val viewer = remember(project, session, link) { SessionFileViewer() }
     viewer.current?.let { request ->
-        key(viewer, request) { FilePreview(request, project, session, link, viewer::close) }
+        key(viewer, request) { FilePreview(request, project, session, link, viewer) }
     }
     return viewer
 }
@@ -96,7 +114,7 @@ internal fun SentFileItem(item: PcAttachment, files: List<SessionFileRef>, viewe
     val file = files.firstOrNull { it.attachment == item.name }
         ?: files.firstOrNull { it.attachment != null && it.name == item.name }
     if (file != null && viewer != null) {
-        SessionFileItem(file, viewer)
+        SessionFileItem(file, viewer, sent = true)
     } else {
         Surface(shape = MomShape.item, color = MaterialTheme.colorScheme.surface) {
             Text(item.name, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 13.sp,
@@ -106,14 +124,17 @@ internal fun SentFileItem(item: PcAttachment, files: List<SessionFileRef>, viewe
 }
 
 @Composable
-internal fun SessionFileItem(file: SessionFileRef, viewer: SessionFileViewer) {
+internal fun SessionFileItem(file: SessionFileRef, viewer: SessionFileViewer, sent: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val photo = file.mime.startsWith("image/")
-    val label = (if (photo) "查看图片 " else "查看文件 ") + file.name
+    val thumbnail = viewer.thumbnail(file)
+    val label = (if (photo && sent) "已发送图片 " else if (photo) "查看图片 " else "查看文件 ") + file.name
     Surface(onClick = { viewer.open(file) }, shape = MomShape.item, color = colors.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .52f)),
         modifier = Modifier.widthIn(max = 340.dp).semantics { contentDescription = label }) {
-        if (file.preview != null && photo) {
+        if (thumbnail != null && photo) {
+            Image(thumbnail, label, Modifier.size(180.dp), contentScale = ContentScale.Crop)
+        } else if (file.preview != null && photo) {
             Base64Image(file.preview, Modifier.size(180.dp), label)
         } else {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -133,7 +154,8 @@ internal fun SessionFileItem(file: SessionFileRef, viewer: SessionFileViewer) {
 }
 
 @Composable
-private fun FilePreview(request: SessionFileRequest, project: String, session: String, link: DesktopLink?, close: () -> Unit) {
+private fun FilePreview(request: SessionFileRequest, project: String, session: String, link: DesktopLink?, viewer: SessionFileViewer) {
+    val close = viewer::close
     val context = LocalContext.current
     val ref = request.ref
     val colors = MaterialTheme.colorScheme
@@ -152,6 +174,8 @@ private fun FilePreview(request: SessionFileRequest, project: String, session: S
             staged.transfer(link, project, session, ref, request.local) { progress = it }
             file = staged.file
             awaitCancellation()
+        } catch (_: TimeoutCancellationException) {
+            problem = "电脑端响应超时，请重试"
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             problem = when {
@@ -175,7 +199,8 @@ private fun FilePreview(request: SessionFileRequest, project: String, session: S
             try {
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri, "w")?.use { output ->
-                        source.inputStream().use { input -> input.copyTo(output) }
+                        val bytes = source.inputStream().use { input -> input.copyTo(output) }
+                        check(bytes == source.length())
                     } ?: error("无法写入")
                 }
                 note = "已保存到手机"
@@ -213,7 +238,7 @@ private fun FilePreview(request: SessionFileRequest, project: String, session: S
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     val source = file
                     when {
-                        source != null -> PreviewContent(source, ref)
+                        source != null -> PreviewContent(source, ref, viewer = viewer.takeIf { request.local == null })
                         problem != null -> Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Icon(painterResource(R.drawable.ic_attachment_doc), null, Modifier.size(36.dp), tint = colors.primary)
@@ -257,7 +282,7 @@ private fun FilePreview(request: SessionFileRequest, project: String, session: S
 }
 
 @Composable
-private fun PreviewContent(file: File, ref: SessionFileRef) {
+private fun PreviewContent(file: File, ref: SessionFileRef, viewer: SessionFileViewer?) {
     val photo = ref.mime.startsWith("image/")
     val pdf = ref.mime == "application/pdf"
     val text = ref.mime.startsWith("text/") || ref.mime == "application/json"
@@ -278,6 +303,12 @@ private fun PreviewContent(file: File, ref: SessionFileRef) {
         }
     }
     val value = preview
+    LaunchedEffect(value?.image, viewer) {
+        if (photo && viewer != null && value?.image != null) {
+            try { viewer.rememberImage(ref, value.image) }
+            catch (_: OutOfMemoryError) { /* 缩略图非必需，节省低内存设备开销。 */ }
+        }
+    }
     when {
         value == null -> RunningDots("正在准备预览")
         value.image != null -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -329,7 +360,25 @@ private fun decodePhoto(file: File): Preview {
     val options = BitmapFactory.Options().apply {
         inSampleSize = thumbnailSampleSize(bounds.outWidth, bounds.outHeight, maxEdge = 2048)
     }
-    return Preview(image = BitmapFactory.decodeFile(file.absolutePath, options)?.asImageBitmap())
+    val bitmap = BitmapFactory.decodeFile(file.absolutePath, options) ?: return Preview()
+    val orientation = runCatching {
+        ExifInterface(file.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    val matrix = Matrix().apply {
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> setRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> setRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> setRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> setScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { setRotate(90f); postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_TRANSVERSE -> { setRotate(270f); postScale(-1f, 1f) }
+        }
+    }
+    if (matrix.isIdentity) return Preview(image = bitmap.asImageBitmap())
+    val oriented = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    if (oriented !== bitmap) bitmap.recycle()
+    return Preview(image = oriented.asImageBitmap())
 }
 
 private fun decodePage(file: File, index: Int): Preview {

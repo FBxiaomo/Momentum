@@ -391,7 +391,10 @@ async function parseEntriesToMessages(mgr: { getEntries(): unknown[]; getLeafId(
         ? { ...msg, content: normalizeToolCallBlocks(msg.content) }
         : role !== "toolResult" ? msg : includeToolResult === "activity"
           ? { toolName: msg.toolName, toolCallId: msg.toolCallId, durationMs: msg.durationMs,
-              isError: msg.isError, nestedCalls: msg.nestedCalls }
+              isError: msg.isError, nestedCalls: msg.nestedCalls,
+              // 只在本地识别真实工具创建的项目图片。对外投影不带路径、提示词或模型凭据。
+              ...(msg.toolName === "generate_image" && !msg.isError && typeof msg.details === "object" && msg.details
+                ? { generatedImagePath: (msg.details as Record<string, unknown>).generatedImagePath } : {}) }
           : toolMessageForUi(msg);
 
       messages.push({

@@ -8,6 +8,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
+import okio.utf8Size
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.*
@@ -108,6 +110,9 @@ internal class LinkError(message: String, val code: String? = null) : Exception(
     val unavailable get() = code in setOf("PROJECT_NOT_FOUND", "SESSION_NOT_FOUND", "SESSION_ARCHIVED", "PROJECT_NOT_OPEN")
 }
 internal class Revoked : Exception()
+internal class ConnectionDisabled : Exception()
+internal fun fitsSocketQueue(bytes: Long, queued: Long) =
+    bytes in 0L..(16L * 1024 * 1024) && queued in 0L..(16L * 1024 * 1024 - bytes)
 internal class LinkInterrupted : Exception()
 
 // The QR pins the exact leaf DER. Only after matching it can the peer certificate
@@ -150,10 +155,12 @@ internal class DesktopLink {
     private val replies = ReplyBuffer()
     private var sent = 0L
     private var received = 0L
+    var chunkUploadSupported = false
+        private set
     private val pending = mutableMapOf<String, CompletableDeferred<Any>>()
     fun close() {
         ws?.cancel()
-        frames.close()
+        frames.cancel()
         pending.values.toList().forEach { it.completeExceptionally(LinkInterrupted()) }
         pending.clear()
     }
@@ -193,15 +200,20 @@ internal class DesktopLink {
         ws = client.newWebSocket(request.build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { ready.complete(Unit) }
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (!frames.trySend(text).isSuccess) webSocket.cancel()
+                // OkHttp 的读取线程可以暂停。密文按序到达，队列短时拥堵不能丢帧或主动断链。
+                // close() 取消队列时也会唤醒挂起的发送者。
+                frames.trySendBlocking(text)
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 ready.completeExceptionally(t)
                 frames.close(t)
             }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                frames.close(if (code == 1008 && reason in listOf("device revoked", "unknown device", "authentication failed")) Revoked()
-                    else LinkError("电脑已断开连接"))
+                frames.close(when {
+                    code == 1008 && reason in listOf("device revoked", "unknown device", "authentication failed") -> Revoked()
+                    code == 1008 && reason == "channel disabled" -> ConnectionDisabled()
+                    else -> LinkError("电脑已断开连接")
+                })
                 webSocket.close(1000, null)
             }
         })
@@ -209,7 +221,11 @@ internal class DesktopLink {
     }
     private fun write(frame: JSONObject) = writeString(frame.toString())
     private fun writeString(frame: String) {
-        if (ws?.send(frame) != true) {
+        val socket = ws
+        if (socket != null && !fitsSocketQueue(frame.utf8Size(), socket.queueSize())) {
+            throw LinkError("发送内容过大或队列繁忙，请稍后重试或分批发送附件", "QUEUE_LIMIT")
+        }
+        if (socket?.send(frame) != true) {
             frames.close(LinkInterrupted())
             ws?.cancel()
             throw LinkInterrupted()
@@ -263,33 +279,50 @@ internal class DesktopLink {
         val device = credential.getString("deviceId")
         val nonce = id()
         write(obj("type" to "mobile-hello", "deviceId" to device, "deviceName" to credential.getString("deviceName"),
-            "capabilities" to JSONArray(listOf("stream-delta", "android-execution")),
+            "capabilities" to JSONArray(listOf("stream-delta", "android-execution", "attachment-chunks")),
             "connectionId" to cid, "nonce" to nonce, "proof" to keys.proof("hello:$device:$cid:$nonce").b64()))
         val ack = withTimeout(8000) { read() }
         require(ack.getString("type") == "mobile-hello-ack" && ack.getString("connectionId") == cid)
         keys.verify(ack, "hello-ack:$device:$cid:$nonce")
+        chunkUploadSupported = ack.optJSONArray("capabilities")?.let { caps ->
+            (0 until caps.length()).any { caps.optString(it) == "attachment-chunks" }
+        } == true
         connected()
         while (true) {
-            val sequence = ++received
-            val envelope = withContext(Dispatchers.Default) {
-                keys.open(cid, sequence, read()).also(replies::decode)
+            val batch = withContext(Dispatchers.Default) {
+                var raw = frames.receive()
+                val decoded = ArrayList<JSONObject>(4)
+                val begin = System.nanoTime()
+                var consumed = 0
+                while (true) {
+                    val envelope = keys.open(cid, ++received, JSONObject(raw))
+                    replies.decode(envelope)
+                    decoded.add(envelope)
+                    // 增量按原序合并。只消化已经到达的短帧，不等待后续包，限制单批占用。
+                    if (++consumed >= 16 || raw.length > 96_000 || System.nanoTime() - begin >= 4_000_000L) break
+                    raw = frames.tryReceive().getOrNull() ?: break
+                }
+                decoded
             }
-            if (envelope.optString("kind") == "event") {
-                changed((envelope.opt("projectId") as? String)?.takeIf { it.isNotBlank() },
-                    (envelope.opt("sessionId") as? String)?.takeIf { it.isNotBlank() },
-                    envelope.getJSONObject("payload"))
-                continue
-            }
-            val result = pending.remove(envelope.optString("requestId")) ?: continue
-            val payload = envelope.getJSONObject("payload")
-            if (payload.optBoolean("ok")) result.complete(payload.opt("data") ?: JSONObject.NULL)
-            else {
-                val error = payload.optJSONObject("error")
-                result.completeExceptionally(LinkError(error?.optString("message") ?: "电脑未能完成操作", error?.optString("code")))
+            for (envelope in batch) {
+                if (envelope.optString("kind") == "event") {
+                    changed((envelope.opt("projectId") as? String)?.takeIf { it.isNotBlank() },
+                        (envelope.opt("sessionId") as? String)?.takeIf { it.isNotBlank() },
+                        envelope.getJSONObject("payload"))
+                    continue
+                }
+                val result = pending.remove(envelope.optString("requestId")) ?: continue
+                val payload = envelope.getJSONObject("payload")
+                if (payload.optBoolean("ok")) result.complete(payload.opt("data") ?: JSONObject.NULL)
+                else {
+                    val error = payload.optJSONObject("error")
+                    result.completeExceptionally(LinkError(error?.optString("message") ?: "电脑未能完成操作", error?.optString("code")))
+                }
             }
         }
     }
-    suspend fun command(name: String, project: String? = null, session: String? = null, data: JSONObject? = null): Any {
+    suspend fun command(name: String, project: String? = null, session: String? = null, data: JSONObject? = null,
+                        onQueued: (() -> Unit)? = null): Any {
         val request = id()
         val reply = CompletableDeferred<Any>()
         pending[request] = reply
@@ -306,6 +339,7 @@ internal class DesktopLink {
                 currentCoroutineContext().ensureActive()
                 writeString(frame)
                 sent = seq
+                onQueued?.invoke()
             }
             return withTimeout(60000) { reply.await() }
         } finally { pending.remove(request) }

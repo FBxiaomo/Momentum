@@ -15,6 +15,8 @@ export const remoteCommandNameSchema = z.enum([
   "session.create",
   "session.snapshot",
   "session.file.read",
+  "session.upload.chunk",
+  "session.upload.cancel",
   "session.view",
   "session.send",
   "session.steer",

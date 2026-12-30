@@ -5,7 +5,7 @@
  * Auto-cleanup runs at startup: 60-day age or 10GB cap.
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, lstatSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { emHome } from "../utils/paths";
 
@@ -15,6 +15,7 @@ interface UploadOwner {
   projectId: string;
   sessionId: string;
   displayName: string;
+  identity: string;
 }
 
 export interface FileMeta {
@@ -57,8 +58,17 @@ function writeMeta(meta: Record<string, FileMeta>): void {
   writeFileSync(META_FILE, JSON.stringify(meta, null, 2));
 }
 
+// 尚未发送的电脑附件只在原窗口内可登记，重启或被替换的文件均不能靠粘贴路径取得归属。
+type PendingUpload = { sender: number; displayName: string };
+const pendingDesktop = new Map<string, PendingUpload & { identity: string }>();
+function identity(filename: string): string {
+  const info = lstatSync(path.join(UPLOAD_DIR, filename), { bigint: true });
+  if (!info.isFile() || info.nlink !== 1n || !info.ino) throw Error("Invalid upload");
+  return [info.dev, info.ino, info.ctimeNs, info.mtimeNs, info.size].join("/");
+}
+
 /** Register an uploaded file in metadata (called by saveUpload) */
-export function trackUpload(filename: string, size: number): void {
+export function trackUpload(filename: string, size: number, desktop?: PendingUpload): void {
   const meta = readMeta();
   const existing = meta[filename];
   meta[filename] = {
@@ -66,9 +76,29 @@ export function trackUpload(filename: string, size: number): void {
     created: existing?.created || Date.now(),
   };
   writeMeta(meta);
+  pendingDesktop.delete(filename);
+  if (desktop && isSafeUploadName(filename)) {
+    try {
+      if (pendingDesktop.size >= 512) pendingDesktop.delete(pendingDesktop.keys().next().value!);
+      pendingDesktop.set(filename, { ...desktop, identity: identity(filename) });
+    } catch { /* 本地上传成功但无法确认来源，禁用移动端回读。 */ }
+  }
 }
 
-// ── Scan ───────────────────────────────────────────
+export function bindDesktopUploads(projectId: string, sessionId: string, sender: number, message: string): void {
+  const files: Array<{ path: string; name: string }> = [];
+  for (const match of message.matchAll(/^\[(?:Image|File)\s+#\d+:\s*([^\r\n\]]+)\]\s*$/gm)) {
+    const file = match[1].trim();
+    const name = path.basename(file);
+    const item = pendingDesktop.get(name);
+    if (!item || sender !== item.sender || path.dirname(file) !== UPLOAD_DIR) continue;
+    pendingDesktop.delete(name);
+    try {
+      if (identity(name) === item.identity) files.push({ path: file, name: item.displayName });
+    } catch { /* 已失效的草稿副本不再登记。 */ }
+  }
+  bindMobileUploads(projectId, sessionId, files);
+}
 
 /** 只在消息发送成功后登记归属。索引故障不能让手机误以为发送失败而重发。 */
 export function bindMobileUploads(projectId: string, sessionId: string, files: { path: string; name: string }[]): void {
@@ -78,7 +108,9 @@ export function bindMobileUploads(projectId: string, sessionId: string, files: {
     for (const file of files) {
       const name = path.basename(file.path);
       if (path.dirname(file.path) !== UPLOAD_DIR || !isSafeUploadName(name) || !Object.hasOwn(meta, name)) continue;
-      meta[name].mobileOwner = { projectId, sessionId, displayName: file.name };
+      if (meta[name].mobileOwner) continue;
+      const displayName = path.basename(file.name.replaceAll("\\", "/"));
+      meta[name].mobileOwner = { projectId, sessionId, displayName, identity: identity(name) };
     }
     writeMeta(meta);
   } catch { /* 未登记的临时副本不向移动端提供下载。 */ }
@@ -88,7 +120,7 @@ export function mobileUploadName(filename: string, projectId: string, sessionId:
   if (!isSafeUploadName(filename)) return;
   try {
     const owner = readMeta()[filename]?.mobileOwner;
-    if (owner && owner.projectId === projectId && owner.sessionId === sessionId) return owner.displayName;
+    if (owner && owner.projectId === projectId && owner.sessionId === sessionId && owner.identity === identity(filename)) return owner.displayName;
   } catch { /* 索引不可用时拒绝读取。 */ }
   return;
 }

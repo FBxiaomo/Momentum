@@ -32,7 +32,8 @@ private data class InlineLink(val labelStart: Int, val labelEnd: Int, val target
 
 private class InlineReader(
     private val source: String, private val accent: Color, code: Color,
-    private val refs: Map<String, String>, private val listener: LinkInteractionListener?
+    private val refs: Map<String, String>, private val listener: LinkInteractionListener?,
+    private val fileTargets: Set<String>
 ) {
     private val out = AnnotatedString.Builder()
     private val codeStyle = SpanStyle(color = code,
@@ -80,7 +81,7 @@ private class InlineReader(
         if (webAddress(target)) {
             out.addStyle(urlStyle, start, out.length)
             out.addLink(LinkAnnotation.Url(target, linkInteractionListener = listener), start, out.length)
-        } else if (listener != null && (localFile.containsMatchIn(target) || relativeFile.matches(target))) {
+        } else if (listener != null && (target in fileTargets || localFile.containsMatchIn(target) || relativeFile.matches(target))) {
             // 打开电脑明确列出的本会话文件。没有对应标识时只能复制路径。
             out.addStyle(SpanStyle(color = accent, fontWeight = FontWeight.Medium), start, out.length)
             out.addLink(LinkAnnotation.Clickable(target, linkInteractionListener = listener), start, out.length)
@@ -186,7 +187,7 @@ private class InlineReader(
 }
 
 internal fun inlineText(text: String, accent: Color, code: Color, refs: Map<String, String> = emptyMap(),
-                        listener: LinkInteractionListener? = null): AnnotatedString {
+                        listener: LinkInteractionListener? = null, fileTargets: Set<String> = emptySet()): AnnotatedString {
     if (text.length > 140_000 || text.none { it in "[*`_\\<~" }) return AnnotatedString(text)
-    return InlineReader(text, accent, code, refs, listener).render()
+    return InlineReader(text, accent, code, refs, listener, fileTargets).render()
 }
