@@ -337,6 +337,7 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
     var drop by remember { mutableStateOf<Tab?>(null) }
     val swiping by pager.interactionSource.collectIsDraggedAsState()
     var drift by remember { mutableFloatStateOf(0f) }
+    var lensReady by remember { mutableStateOf(false) }
     val holding by remember { derivedStateOf { finger != null } }
     val selected by rememberUpdatedState(tab)
     val action by rememberUpdatedState(onSelect)
@@ -390,7 +391,23 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
             }
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                // 取样与原生长按计时并行，普通点击或取消立即停止。拖动时不再等待采样。
+                val frames = DockPressFrames()
+                val sampling = if (Build.VERSION.SDK_INT >= 33 && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        var last = withFrameNanos { it }
+                        repeat(DockPressFrames.SAMPLES) {
+                            val next = withFrameNanos { it }
+                            frames.record(next - last)
+                            last = next
+                        }
+                    }
+                } else null
+                val held = try { awaitLongPressOrCancellation(down.id) }
+                    finally { sampling?.cancel() }
+                if (held == null) return@awaitEachGesture
+                lensReady = frames.ready
+                if (BuildConfig.QA_FIXTURES) android.util.Log.i("MomentumDock", frames.diagnostic())
                 velocity.resetTracking()
                 move(held.position.x, held.uptimeMillis)
                 var commit = false
@@ -412,7 +429,7 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
             }
         }
         .dockLens(isSystemInDarkTheme(), colors.surface, colors.primaryContainer, colors.outline, colors.primary,
-            holding = holding,
+            holding = holding, ready = lensReady,
             position = { finger ?: if (drop != null) settled.value else dockPagePosition(pager.currentPage, pager.currentPageOffsetFraction) },
             lift = { lift.value }, stretch = { stretch.value })
         .padding(horizontal = 10.dp, vertical = 10.dp),

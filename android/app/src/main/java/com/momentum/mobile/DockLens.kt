@@ -24,6 +24,25 @@ internal fun dockStretch(delta: Float, elapsedMs: Long): Float =
 internal fun dockDestination(position: Float, velocityInTabs: Float): Int =
     (position + (velocityInTabs * .055f).coerceIn(-.32f, .32f)).roundToInt().coerceIn(0, 2)
 
+// 利用按下到识别长按之间的帧间隔选取本次渲染方式。允许一次偶发迟帧，
+// 设备来不及给出足够样本时先用 Canvas，下一次长按会重新评估。
+internal class DockPressFrames {
+    private var count = 0
+    private var missed = 0
+    private var total = 0L
+    fun diagnostic() = "samples=$count late=$missed elapsedUs=${total / 1000} ready=$ready"
+    val ready get() = count == SAMPLES && missed <= 1 && total <= SAMPLES * 28_000_000L
+
+    fun record(nanos: Long) {
+        if (nanos <= 0 || count == SAMPLES) return
+        count++
+        total += nanos.coerceAtMost(200_000_000L)
+        if (nanos > 34_000_000L) missed++
+    }
+
+    companion object { const val SAMPLES = 6 }
+}
+
 // 一次轻微的冷启动延迟不影响后续手势。极慢帧或连续三次低于约 30 fps 才回退。
 internal class DockFrameBudget {
     private var late = 0
@@ -72,7 +91,7 @@ private fun refraction(): Refraction {
 @Composable
 internal fun Modifier.dockLens(
     dark: Boolean, surface: Color, selected: Color, edge: Color, accent: Color,
-    holding: Boolean, position: () -> Float, lift: () -> Float, stretch: () -> Float,
+    holding: Boolean, ready: Boolean, position: () -> Float, lift: () -> Float, stretch: () -> Float,
 ): Modifier {
     val view = LocalView.current
     val shader = remember(view) {
@@ -82,10 +101,14 @@ internal fun Modifier.dockLens(
         else null
     }
     var fallback by remember(view) { mutableStateOf(false) }
-    val glass = if (fallback) null else shader
-    LaunchedEffect(glass) {
-        if (BuildConfig.DEBUG) android.util.Log.i("MomentumDock",
-            if (fallback) "canvas after slow frames" else if (glass == null) "canvas" else "native AGSL")
+    val glass = if (!ready || fallback) null else shader
+    LaunchedEffect(holding, glass) {
+        if (BuildConfig.DEBUG && holding) android.util.Log.i("MomentumDock", when {
+            shader == null -> "canvas only"
+            fallback -> "canvas after slow frames"
+            glass == null -> "canvas before drag"
+            else -> "native AGSL"
+        })
     }
     // 仅在手指按住时监测，松手即停止请求帧。回退保留选中区域、放大和边缘高光。
     LaunchedEffect(holding, glass) {

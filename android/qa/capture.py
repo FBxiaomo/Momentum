@@ -361,8 +361,11 @@ def dock_interaction(mode):
     find("我的电脑")
     renderer = shell("logcat", "-d", "-s", "MomentumDock:I")
     (OUT / "renderer.txt").write_text(renderer)
-    expected = "native AGSL" if int(shell("getprop", "ro.build.version.sdk")) >= 33 else "canvas"
-    assert expected in renderer, renderer
+    # 慢设备可以在首次启动昂贵的折射着色器前直接选用 Canvas。
+    if int(shell("getprop", "ro.build.version.sdk")) >= 33:
+        assert "native AGSL" in renderer or "canvas before drag" in renderer, renderer
+    else:
+        assert "canvas only" in renderer and "native AGSL" not in renderer, renderer
     capture(f"experience-mine-{mode}")
 
 
