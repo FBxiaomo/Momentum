@@ -62,15 +62,17 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private var listPoll: Job? = null
     private var homePoll: Job? = null
     private var homeVisible = false
-    private val homeSynced = mutableStateMapOf<String, Long>()
-    var homeProjectListReady by mutableStateOf(false)
+    internal var homeSnapshot by mutableStateOf<HomeOverview?>(null)
         private set
     var homeSyncing by mutableStateOf(false)
         private set
-    val homeSyncedCount get() = projects.count { homeSynced.containsKey(it.id) }
-    internal fun homeSessions(): List<HomeSession> = projects.flatMap { project ->
-        if (!homeSynced.containsKey(project.id)) emptyList()
-        else folderSessions[project.id].orEmpty().map { HomeSession(project, it) }
+    var homePartial by mutableStateOf(false)
+        private set
+    fun retryHome() {
+        if (homeSyncing) return
+        homePoll?.cancel()
+        homePoll = null
+        syncHome()
     }
     private var device: JSONObject? = null
     private var queuedPairing: String? = null
@@ -342,15 +344,15 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                     homeSyncing = true
                     try {
                         refreshProjects(link, useRecent = true)
-                        homeProjectListReady = true
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) {
-                        homeProjectListReady = false
-                        homeSynced.clear()
+                        homePartial = true
                         homeSyncing = false
                         delay(15_000)
                         continue
                     }
+                    // 文件夹可独立刷新，卡组等这一轮所有项目都有结果再原子替换。
+                    val refreshed = mutableSetOf<String>()
                     val visible = projects.map { it.id }
                     for (id in visible) {
                         ensureActive()
@@ -361,16 +363,24 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                             val rows = readSessions(link, id)
                             if (client === link && online && projects.any { it.id == id }) {
                                 updateFolder(id, rows)
-                                homeSynced[id] = System.currentTimeMillis()
+                                refreshed.add(id)
                             }
                         } catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { homeSynced.remove(id) }
-                        delay(100)
+                        catch (_: Exception) { /* 其余项目仍可展示，失败的项目不报作已完成。 */ }
                     }
+                    ensureActive()
+                    if (client !== link || !homeVisible || drawerVisible || !foreground || !online) break
+                    val data = projects.filter { it.id in refreshed }.flatMap { item ->
+                        folderSessions[item.id].orEmpty().map { HomeSession(item, it) }
+                    }
+                    val overview = withContext(Dispatchers.Default) { homeOverview(data) }
+                    if (client !== link || !online || projects.map { it.id } != visible) continue
+                    homePartial = refreshed.size < visible.size
+                    homeSnapshot = overview
                     homeSyncing = false
                     delay(15_000)
                 }
-            } finally { homeSyncing = false }
+            } finally { if (homePoll === coroutineContext[Job]) homeSyncing = false }
         }
     }
 
@@ -419,7 +429,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         listPoll?.cancel()
         listPoll = null
         homePoll?.cancel(); homePoll = null
-        homeSynced.clear(); homeSyncing = false; homeProjectListReady = false
+        homeSnapshot = null; homeSyncing = false; homePartial = false
         folderLoading.clear()
         sendingKey?.let { uncertain[it] = true }
         sendingKey = null
@@ -589,7 +599,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         expandedProjects = expandedProjects.intersect(visibleIds)
         folderSessions.keys.filterNot { it in visibleIds }.forEach { folderSessions.remove(it) }
         folderErrors.keys.filterNot { it in visibleIds }.forEach { folderErrors.remove(it) }
-        homeSynced.keys.filterNot { it in visibleIds }.forEach { homeSynced.remove(it) }
+        homeSnapshot = homeSnapshot?.let { data ->
+            HomeOverview(data.waiting.filter { it.project.id in visibleIds }, data.running.filter { it.project.id in visibleIds },
+                data.recent.filter { it.project.id in visibleIds })
+        }
         pendingFolders.retainAll(visibleIds)
         if (drawerVisible) queueFolders(visibleFolders)
     }

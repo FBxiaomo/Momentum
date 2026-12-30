@@ -28,6 +28,18 @@ class HomeDeckTest {
         assertEquals(0f, deckReveal(0f, .1f, .6f), .001f)
         assertEquals(1f, deckReveal(1f, .1f, .6f), .001f)
     }
+    @Test fun coldStartWaitsForACompleteOrderAndPreservesTheRecentSlotWhenEmpty() {
+        val first = homeCards(null, true, true, true, "")
+        assertTrue(first.single().loading)
+        assertFalse(first.any { it.kind == WorkKind.Create })
+        val list = homeCards(homeOverview(emptyList()), true, true, true, "")
+        assertEquals(listOf(WorkKind.Recent, WorkKind.Create), list.map { it.kind })
+        val received = homeOverview(listOf(HomeSession(PcItem("project", "工作"), PcItem("s", "会话", updatedAt = 1234))))
+        assertEquals(list.map { it.kind }, homeCards(received, true, true, true, "").map { it.kind })
+        assertEquals("重新同步", homeCards(null, true, true, true, "", partial = true).single().action)
+        assertEquals("刷新项目", homeCards(homeOverview(emptyList()), true, true, false, "").single().action)
+    }
+
     @Test fun urgentCardsUseTheExactProjectAndSessionAndDisappearOffline() {
         val p = PcItem("a","工作")
         val waiting = HomeSession(p, PcItem("1","确认选项",true,60,true))

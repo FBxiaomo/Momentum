@@ -73,6 +73,11 @@ async function main() {
           {sessionId:'secondary-session',title:'辅助项目会话',status:'idle',updatedAt:2000},
           {sessionId:'secondary-archive',title:'辅助项目已归档',archivedAt:Date.now(),status:'idle'},
         ]
+        if (projectId === 'bulk-project' && flag('qa-home-hold')) {
+          fs.appendFileSync(path.join(tmp,'qa-home-requested'),'1\n')
+          const deadline = Date.now() + 35000
+          while (flag('qa-home-hold') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
+        }
         if (projectId === 'bulk-project') return Array.from({length:48},(_,index) => ({
           sessionId:'bulk-'+index,title:'历史会话'+String(index+1).padStart(2,'0'),status:'idle',updatedAt:1000+index,
         }))

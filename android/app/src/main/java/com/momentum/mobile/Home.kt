@@ -3,7 +3,6 @@ package com.momentum.mobile
 import androidx.activity.compose.BackHandler
 import android.text.format.DateUtils
 import androidx.compose.animation.*
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
@@ -77,14 +76,20 @@ private fun localGreeting(): Pair<String, String> {
 }
 
 internal data class HomeCard(val kind: WorkKind, val title: String, val subject: String, val detail: String,
-    val action: String, val target: HomeSession? = null)
+    val action: String, val target: HomeSession? = null, val loading: Boolean = false)
 
-internal fun homeCards(work: HomeOverview, paired: Boolean, online: Boolean, hasProjects: Boolean,
-    offlineStatus: String): List<HomeCard> = buildList {
+internal fun homeCards(work: HomeOverview?, paired: Boolean, online: Boolean, hasProjects: Boolean,
+    offlineStatus: String, partial: Boolean = false): List<HomeCard> = buildList {
     if (!online) {
         add(if (paired) HomeCard(WorkKind.Computer, "恢复电脑连接", "回到你的工作", offlineStatus, "设备管理")
             else HomeCard(WorkKind.Computer, "连接你的电脑", "从手机继续工作",
                 "在电脑端打开「连接手机」，扫描二维码。项目和会话会显示在这里。", "设备管理"))
+        return@buildList
+    }
+    if (work == null) {
+        // 首轮摘要未完成时不放可误触的新任务卡，仍可通过侧栏新建。
+        add(if (partial) HomeCard(WorkKind.Recent, "最近活动", "暂时无法读取项目", "检查电脑连接后再试。", "重新同步")
+            else HomeCard(WorkKind.Recent, "最近活动", "正在同步项目", "正在读取电脑端的会话摘要…", "浏览项目", loading = true))
         return@buildList
     }
     fun addEntry(kind: WorkKind, label: String, entries: List<HomeSession>, action: String) {
@@ -96,8 +101,13 @@ internal fun homeCards(work: HomeOverview, paired: Boolean, online: Boolean, has
     addEntry(WorkKind.Approval, "等待确认", work.waiting, "查看会话")
     addEntry(WorkKind.Running, "正在进行", work.running, "查看进度")
     addEntry(WorkKind.Recent, "最近活动", work.recent, "继续查看")
+    if (work.recent.isEmpty() && hasProjects) {
+        add(if (partial) HomeCard(WorkKind.Recent, "最近活动", "部分项目未同步", "暂时无法获取全部会话。", "重新同步")
+            else HomeCard(WorkKind.Recent, "最近活动", "暂无近期会话", "你可以从项目中查找以往的会话。", "浏览项目"))
+    }
     add(HomeCard(WorkKind.Create, "新任务", "开始一项新任务",
-        if (hasProjects) "选择项目，打开一段新会话。" else "先在电脑端创建或打开项目。", "选择项目"))
+        if (hasProjects) "选择项目，打开一段新会话。" else "先在电脑端创建或打开项目。",
+        if (hasProjects) "选择项目" else "刷新项目"))
 }
 
 @Composable
@@ -122,14 +132,14 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
     val status = when {
         !pc.paired -> "未连接"
         !pc.online -> if (pc.connecting) "正在恢复连接，任务状态暂不可用。" else "电脑离线，任务状态暂不可用。"
-        !pc.homeProjectListReady || pc.homeSyncedCount < pc.projects.size -> "正在同步项目"
+        pc.homePartial -> "部分项目未同步"
+        pc.homeSnapshot == null -> "正在同步项目"
         else -> pc.name.ifBlank { "已连接" }
     }
-    val work by remember(pc) { derivedStateOf {
-        if (pc.online && pc.homeProjectListReady) homeOverview(pc.homeSessions()) else homeOverview(emptyList())
-    } }
-    val cards = remember(work, pc.paired, pc.online, pc.projects.size, status) {
-        homeCards(work, pc.paired, pc.online, pc.projects.isNotEmpty(), status)
+    val snapshot = pc.homeSnapshot.takeIf { pc.online }
+    val work = snapshot ?: remember { homeOverview(emptyList()) }
+    val cards = remember(snapshot, pc.paired, pc.online, pc.projects.size, status, pc.homePartial) {
+        homeCards(snapshot, pc.paired, pc.online, pc.projects.isNotEmpty(), status, pc.homePartial)
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 6.dp),
@@ -188,6 +198,7 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
                             card.target != null -> open(card.target.project, card.target.session)
                             card.kind == WorkKind.Computer -> devices()
                             card.kind == WorkKind.Create && pc.projects.isNotEmpty() -> newChat()
+                            card.kind == WorkKind.Create || pc.homePartial -> pc.retryHome()
                             else -> projects()
                         }
                     }
@@ -195,6 +206,9 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
             }
         }
         val count = work.waiting.size + work.running.size
+        if (pc.online && pc.homePartial && snapshot != null) {
+            TextButton(onClick = pc::retryHome, enabled = !pc.homeSyncing) { Text("部分项目未同步 · 重试") }
+        }
         if (pc.online && count > 1) {
             TextButton(onClick = { showTasks = true }) {
                 Text("查看全部任务 · $count")
@@ -287,16 +301,16 @@ private fun WorkCard(motion: DeckMotion, card: HomeCard, index: Int, expanded: B
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (card.kind == WorkKind.Running && expanded) RunningDots()
+                        if ((card.kind == WorkKind.Running || card.loading) && expanded) RunningDots()
                         Text(card.title, style = MaterialTheme.typography.labelLarge, color = accent)
                     }
                     Text(card.subject, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp,
-                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        minLines = if (card.kind == WorkKind.Recent) 2 else 1, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 WorkArtwork(card.kind, 58.dp)
             }
             Text(card.detail, fontSize = 14.sp, lineHeight = 21.sp, color = colors.onSurfaceVariant,
-                maxLines = 4, overflow = TextOverflow.Ellipsis)
+                maxLines = if (card.kind == WorkKind.Recent && !card.loading) 1 else 4, overflow = TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(accent.copy(alpha = .095f), MomShape.capsule)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
