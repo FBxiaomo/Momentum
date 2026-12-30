@@ -50,6 +50,17 @@ class ReplyInlineTest {
         assertEquals(2, escaped.getLinkAnnotations(0, escaped.length).size)
     }
 
+    @Test fun plainLinksRetainChinesePunctuationAndDoNotLeakFromCode() {
+        val raw = "请看 https://example.org/guide_(v2)?q=1，另见（http://example.org）。`https://example.org/code`"
+        val result = render(raw)
+        val expected = listOf("https://example.org/guide_(v2)?q=1", "http://example.org")
+        assertEquals(expected, result.getLinkAnnotations(0, result.length).map { (it.item as LinkAnnotation.Url).url })
+        val sent = sentText(raw, Color.Blue, LinkInteractionListener {})
+        assertEquals(raw, sent.text)
+        assertEquals(expected, sent.getLinkAnnotations(0, sent.length).map { (it.item as LinkAnnotation.Url).url })
+        assertEquals(0, render("abchttps://x.test").getLinkAnnotations(0, 8).size)
+    }
+
     @Test fun unknownSchemesCannotInvokeIntentsOrAutoLoadContent() {
         for (url in listOf("intent://app", "javascript:alert(1)", "data:text/html,a", "file:///sdcard/file",
                 "https://", "https://u:p@example.com", "http://a b.net", "//example.org")) {

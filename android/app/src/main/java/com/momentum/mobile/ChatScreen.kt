@@ -248,7 +248,12 @@ internal fun SentMessage(text: String, attachments: List<PcAttachment> = emptyLi
                     }
                 }
                 others.forEach { item -> SentFileItem(item, files, viewer) }
-                if (text.isNotBlank()) SelectionContainer { Text(text, fontSize = 16.sp, lineHeight = 24.sp) }
+                if (text.isNotBlank()) SelectionContainer {
+                    val listener = rememberReplyListener()
+                    val ink = MaterialTheme.colorScheme.primary
+                    val content = remember(text, ink, listener) { sentText(text, ink, listener) }
+                    Text(content, fontSize = 16.sp, lineHeight = 24.sp)
+                }
             }
         }
     }

@@ -108,12 +108,10 @@ private fun formatReply(text: String, accent: Color, code: Color, listener: Link
 }
 
 @Composable
-internal fun AssistantReply(text: String, streaming: Boolean = false,
-                            files: List<SessionFileRef> = emptyList(), viewer: SessionFileViewer? = null) {
-    val colors = MaterialTheme.colorScheme
+internal fun rememberReplyListener(files: List<SessionFileRef> = emptyList(), viewer: SessionFileViewer? = null): LinkInteractionListener {
     val context = LocalContext.current
     val handler = androidx.compose.ui.platform.LocalUriHandler.current
-    val listener = remember(handler, context, files, viewer) { LinkInteractionListener { link ->
+    return remember(handler, context, files, viewer) { LinkInteractionListener { link ->
         when (link) {
             is LinkAnnotation.Url -> runCatching { handler.openUri(link.url) }.onFailure {
                 android.widget.Toast.makeText(context, "无法打开链接，请检查浏览器", android.widget.Toast.LENGTH_SHORT).show()
@@ -125,6 +123,13 @@ internal fun AssistantReply(text: String, streaming: Boolean = false,
             }
         }
     } }
+}
+
+@Composable
+internal fun AssistantReply(text: String, streaming: Boolean = false,
+                            files: List<SessionFileRef> = emptyList(), viewer: SessionFileViewer? = null) {
+    val colors = MaterialTheme.colorScheme
+    val listener = rememberReplyListener(files, viewer)
     val accent = colors.primary
     val code = androidx.compose.ui.graphics.lerp(colors.primary, colors.onPrimaryContainer, .42f)
     // 短回复同步排版，长文和流式追加在后台合并处理。首次显示不会先闪出一屏 Markdown 源码。

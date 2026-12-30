@@ -1148,6 +1148,28 @@ try:
         find("图片预览 qa-view.png")
         verify_preview_bars(False)
         capture("transfer-07-dark-photo")
+        # 人为断开一次性中继，覆盖文件完整下载后、系统保存确认前这一窗口。
+        tap("保存到手机")
+        deadline = time.monotonic()+25
+        while time.monotonic() < deadline:
+            if any(n.get("package","").endswith(".documentsui") and n.get("text","").upper() in {"SAVE","保存"}
+                   for n in tree().iter("node")): break
+            time.sleep(.3)
+        else: raise AssertionError("No DocumentsUI photo save")
+        (tmp / "qa-cut-relay").touch()
+        await_marker(tmp / "qa-relay-cut", 1)
+        time.sleep(1)
+        assert picker_action(tree(), {"SAVE", "Save", "保存"})
+        wait_label("已保存到手机")
+        find("连接中断，正显示已下载的副本")
+        assert adb("exec-out","cat","/sdcard/Download/qa-view.png") == Path("android/app/src/main/res/drawable-nodpi/launcher_brand.png").read_bytes()
+        capture("transfer-08-offline-copy")
+        (tmp / "qa-restore-relay").touch()
+        wait_label("连接中断，正显示已下载的副本", present=False, timeout=75)
+        find("图片预览 qa-view.png")
+        tap("关闭预览")
+        find("打开本地文档")
+        (OUT / "post-transfer-recovery.txt").write_text("PASS deliberate relay disconnect while saving, all image bytes verified, reconnect kept preview, returned to chat.")
         (OUT / "transfer.txt").write_text("PASS no proactive fetch, document opened and saved with all original bytes, chunked image, zoom gesture, missing file and no reconnection.")
         sys.exit(0)
 

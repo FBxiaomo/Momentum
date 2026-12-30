@@ -74,6 +74,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private val vault = DesktopVault(app)
     private var connection: Job? = null
     private var client: DesktopLink? = null
+    // 断线不等于撤销。已经下载并点过保存的文件属于当前会话，换授权或失去访问权才清掉。
+    internal var fileAccessGeneration by mutableIntStateOf(0)
+        private set
     internal fun fileLink(): DesktopLink? = client?.takeIf { online && !unavailable }
     internal val execution = ExecutionTracker()
     internal val archives = ProjectArchives(viewModelScope) { client?.takeIf { online } }
@@ -546,6 +549,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     fun stop(forget: Boolean = false) {
+        fileAccessGeneration++
         queuedPairing = null
         connection?.cancel()
         connection = null
@@ -823,6 +827,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     private fun accessLost(reason: String) {
+        fileAccessGeneration++
         project?.id?.let { p -> session?.id?.let { sid ->
             recentConversations.remove(WorkRef(p, sid))
         } }

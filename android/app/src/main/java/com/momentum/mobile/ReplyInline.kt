@@ -28,6 +28,51 @@ internal fun webAddress(target: String): Boolean {
 internal fun linkDestination(raw: String) = raw.trim().replace(linkTitle, "").removeSurrounding("<", ">")
     .replace(escapedPunctuation) { it.groupValues[1] }
 
+// 裸网址也能在中文句子中点开，括号和句末标点不属于链接时留在正文中。
+private val bareHttp = Regex("""https?://[^\s<>`"“”‘’「」『』【】、，。！？；：（）]{1,4096}""", RegexOption.IGNORE_CASE)
+
+private fun plainUrlAt(text: String, offset: Int, end: Int): String? {
+    if (offset > 0 && text[offset-1] in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/@") return null
+    if (offset > 1 && text[offset-2] == ']' && text[offset-1] == '(') return null
+    val match = bareHttp.matchAt(text, offset) ?: return null
+    var right = minOf(end, match.range.last + 1)
+    if (right == offset + 4096 && right < end && !text[right].isWhitespace()) return null
+    var balance = 0
+    for (i in offset until right) {
+        if (text[i] == '(') balance++
+        if (text[i] == ')' && --balance < 0) { right = i; break }
+    }
+    val target = text.substring(offset, right).trimEnd('.', ',', '?', '!', ';', ':', '\'', ']', '}', '*', '~')
+    return target.takeIf(::webAddress)
+}
+
+/** 保持用户自己发送的文字不变，只为网址添加点击能力。 */
+internal fun sentText(text: String, accent: Color, listener: LinkInteractionListener): AnnotatedString {
+    if (!text.contains("http", ignoreCase = true)) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        var code = false
+        var i = 0
+        var links = 0
+        while (i < text.length && links < 256) {
+            val ch = text[i]
+            if (ch == '`') code = !code
+            if (!code && (ch == 'h' || ch == 'H')) {
+                val target = plainUrlAt(text, i, text.length)
+                if (target != null) {
+                    val end = i + target.length
+                    addStyle(SpanStyle(color = accent, textDecoration = TextDecoration.Underline), i, end)
+                    addLink(LinkAnnotation.Url(target, linkInteractionListener = listener), i, end)
+                    i = end
+                    links++
+                    continue
+                }
+            }
+            i++
+        }
+    }
+}
+
 private data class InlineLink(val labelStart: Int, val labelEnd: Int, val target: String, val next: Int)
 
 private class InlineReader(
@@ -135,6 +180,19 @@ private class InlineReader(
                     continue
                 }
             }
+            if (allowLink && (c == 'h' || c == 'H')) {
+                val target = plainUrlAt(source, pos, end)
+                if (target != null) {
+                    flush()
+                    spans++
+                    val mark = out.length
+                    out.append(target)
+                    addTarget(target, mark)
+                    pos += target.length
+                    plain = pos
+                    continue
+                }
+            }
             if (allowLink && c == '<' && source.startsWith("http", pos + 1, ignoreCase = true)) {
                 val finish = closing(pos, end, '<', '>')
                 if (finish > pos) {
@@ -188,6 +246,6 @@ private class InlineReader(
 
 internal fun inlineText(text: String, accent: Color, code: Color, refs: Map<String, String> = emptyMap(),
                         listener: LinkInteractionListener? = null, fileTargets: Set<String> = emptySet()): AnnotatedString {
-    if (text.length > 140_000 || text.none { it in "[*`_\\<~" }) return AnnotatedString(text)
+    if (text.length > 140_000 || text.none { it in "hH[*`_\\<~" }) return AnnotatedString(text)
     return InlineReader(text, accent, code, refs, listener, fileTargets).render()
 }

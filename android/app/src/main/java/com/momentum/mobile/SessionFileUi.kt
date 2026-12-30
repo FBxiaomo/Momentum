@@ -109,7 +109,9 @@ internal fun rememberSessionFileViewer(pc: DesktopState?): SessionFileViewer? {
     val project = pc.project?.id ?: return null
     val session = pc.session?.id ?: return null
     val link = pc.fileLink()
-    val viewer = remember(project, session, link) { SessionFileViewer() }
+    // 短暂换线时保留已完整下载的副本与系统保存回调。未完成的读取仍绑定原连接，
+    // 断线后只有点「重新读取」才会使用新连接。撤销、切会话或项目移除时整体释放。
+    val viewer = remember(project, session, pc.fileAccessGeneration) { SessionFileViewer() }
     viewer.current?.let { request ->
         key(viewer, request) { FilePreview(request, project, session, link, viewer) }
     }
@@ -219,7 +221,7 @@ private fun FilePreview(request: SessionFileRequest, project: String, session: S
                 e is LinkError && e.code == "FILE_TOO_LARGE" -> "文件超过 15 MB，请在电脑上查看"
                 e is LinkError && e.code == "SESSION_ARCHIVED" -> "此会话已归档，请先恢复"
                 e is LinkError && e.code == "FILE_UNAVAILABLE" -> "文件已移除，或不在这段会话允许查看的范围内"
-                link == null || e is LinkInterrupted -> "连接中断，请在恢复连接后重新打开文件"
+                link == null || e is LinkInterrupted -> "连接中断，恢复后可重新读取"
                 else -> "文件未能完整传输，请重试"
             }
         } finally {
@@ -299,6 +301,8 @@ private fun FilePreview(request: SessionFileRequest, project: String, session: S
                 }
                 val current = file
                 if (current != null) {
+                    if (link == null && request.local == null) Text("连接中断，正显示已下载的副本",
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     note?.let { Text(it, Modifier.padding(6.dp), style = MaterialTheme.typography.bodySmall) }
                     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(onClick = { openExternal(current) }, enabled = !saving, modifier = Modifier.weight(1f)
