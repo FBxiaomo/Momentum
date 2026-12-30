@@ -81,6 +81,11 @@ fun OptionBar(
     val colors = MaterialTheme.colorScheme
     val directory = pc?.modelCatalog ?: previewCatalog
     val mode = options.permission
+    if (pc?.loadingConversation == true && mode == Permission.Unknown) {
+        // 占用与操作条相同的高度，未收到电脑快照前不显示虚假的权限和模型。
+        Spacer(Modifier.fillMaxWidth().height(48.dp))
+        return
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { onPick(Picker.Permission) }, enabled = available) {
             PermissionIcon(mode, "会话权限，${mode.label}", when (mode) {
@@ -97,7 +102,6 @@ fun OptionBar(
                     colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface)) {
                     Column(Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.End) {
                         if (pc != null) Text(when {
-                            pc.loadingConversation -> "同步会话中"
                             pc.savingSetting -> "等待电脑确认"
                             else -> directory.providerLabel(options)
                         }, fontSize = 11.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant,

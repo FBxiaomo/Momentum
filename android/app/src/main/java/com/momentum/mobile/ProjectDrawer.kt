@@ -141,9 +141,12 @@ fun ProjectDrawer(
                 .padding(horizontal = 14.dp)) {
                 val focusSearch = remember { FocusRequester() }
                 // 打开后固定项目顺序。切换会话、关闭侧栏的同一帧不让列表重新洗牌。
-                val fromProject = remember { desktop.project?.id ?: desktop.drawerProjectId }
-                LaunchedEffect(open, fromProject) {
-                    if (open && fromProject != null) browseList.scrollToItem(0)
+                var fromProject by remember { mutableStateOf(desktop.project?.id ?: desktop.drawerProjectId) }
+                LaunchedEffect(open) {
+                    if (open) {
+                        fromProject = desktop.project?.id ?: desktop.drawerProjectId
+                        if (fromProject != null) browseList.scrollToItem(0)
+                    }
                 }
                 val term = query.trim()
                 val searching = search && term.isNotEmpty()

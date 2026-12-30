@@ -27,6 +27,7 @@ module.exports = function transferPeer(tmp) {
       firstConnection = id
     },
     snapshot() {
+      fs.appendFileSync(path.join(tmp,"qa-stream-reads"),JSON.stringify({sequence,running,done})+"\n")
       const messages = [result]
       if (done) messages.push({ type:"assistant",uuid:"end", message:{content:"本轮任务已结束"},
         execution:{phase:"done",steps} })

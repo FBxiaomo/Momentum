@@ -310,14 +310,14 @@ export async function createWindow(hash?: string, isMain = false, background = f
     const coordinator = new SessionCoordinator(projectService, agentService);
     const commandRouter = new RemoteCommandRouter(coordinator, agentService, store);
     const remoteTerminalService = new RemoteTerminalService(
-      async (deviceId, command, isAuthorized, uploads) => {
+      async (deviceId, command, isAuthorized, uploads, download) => {
         if (command.payload.command.startsWith("mlin.chat.")) {
           return mobileMlin.handle(deviceId, command);
         }
         if (command.payload.command.startsWith("mlin.documents.")) {
           return mlinRemote(deviceId, command);
         }
-        return commandRouter.handle(deviceId, command, isAuthorized, uploads);
+        return commandRouter.handle(deviceId, command, isAuthorized, uploads, download);
       },
       { port: store.getSettings().mobileAppPort ?? 47_778, relayFile: path.join(emHome(), "mobile-relay.json") },
     );

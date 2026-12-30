@@ -17,7 +17,7 @@ type Owner = { projectId: string; sessionId: string; root: string };
 type Source = { metadata: RemoteSessionFile; file?: string; upload?: boolean; embedded?: string };
 type Download = {
   revision: string; offset: number; bytes: Buffer; owner: Owner; connection: string;
-  metadata: RemoteSessionFile; check: () => void; timer?: NodeJS.Timeout;
+  metadata: RemoteSessionFile; check: () => void; timer?: NodeJS.Timeout; unwatch?: () => void;
 };
 const MAX_BYTES = 15 * 1024 * 1024; // 与 App 上传同一预算。
 const CHUNK_BYTES = 384 * 1024;
@@ -314,11 +314,17 @@ export class RemoteSessionFiles {
     const previous = this.transfers.get(device);
     if (!previous) return;
     clearTimeout(previous.timer);
+    previous.unwatch?.();
     this.transfers.delete(device);
     previous.bytes.fill(0);
   }
 
-  async read(owner: Owner, device: string, connection: string, raw: unknown, check: () => void): Promise<RemoteSessionFileChunk> {
+  async read(owner: Owner, device: string, connection: string, raw: unknown, authorized: () => void,
+    signal?: AbortSignal): Promise<RemoteSessionFileChunk> {
+    const check = () => {
+      authorized();
+      if (signal?.aborted) throw denied();
+    };
     check();
     const request = remoteFileReadSchema.safeParse(raw);
     if (!request.success || this.reading.has(device)) throw denied();
@@ -335,10 +341,20 @@ export class RemoteSessionFiles {
         const source = entry && sources(owner, entry).find(item => item.metadata.id === id);
         if (!source) throw denied();
         const bytes = await readConfined(owner, source);
-        check();
-        validateContents(bytes, source.metadata);
+        try {
+          check();
+          validateContents(bytes, source.metadata);
+        } catch (error) {
+          bytes.fill(0);
+          throw error;
+        }
         active = { owner, check, bytes, revision: randomUUID(), connection, metadata: source.metadata, offset: 0 };
         this.transfers.set(device, active);
+        if (signal) {
+          const abort = () => this.forget(device);
+          signal.addEventListener("abort", abort, { once: true });
+          active.unwatch = () => signal.removeEventListener("abort", abort);
+        }
       }
       if (!active || active.connection !== connection || active.owner.projectId !== owner.projectId ||
           active.owner.sessionId !== owner.sessionId || active.owner.root !== owner.root || active.metadata.id !== id ||

@@ -4,6 +4,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalFocusManager
@@ -54,12 +57,13 @@ internal fun PageHeader(title: String, onHome: () -> Unit, onProjects: () -> Uni
         pc == null -> null
         !pc.online -> if (pc.retrying) "正在重连" else "连接中断"
         pc.unavailable -> "不可用"
-        pc.loadingConversation -> if (pc.lines.isEmpty()) "正在加载" else "正在刷新"
+        pc.loadingConversation -> if (pc.lines.isEmpty()) null else "正在刷新"
         pc.question != null -> "待回答"
         pc.session?.running == true -> "执行中"
         else -> null
     }
     val busy = pc?.session?.running == true && pc.online && !pc.unavailable
+    LaunchedEffect(busy) { if (!busy) stopping = false }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ChromeButton("浏览项目", onProjects) { MomentumIcon(MomentumGlyph.Back, null, Modifier.size(22.dp)) }
@@ -128,7 +132,7 @@ internal fun PageHeader(title: String, onHome: () -> Unit, onProjects: () -> Uni
     if (details) AlertDialog(onDismissRequest = { details = false }, shape = MomShape.panel,
         title = { Text("会话详情") }, text = {
             SelectionContainer {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
                     if (pc != null) {
                         Text(listOfNotNull(pc.project?.name, pc.name.takeIf { it.isNotBlank() }, status).joinToString(" · "))
@@ -146,6 +150,16 @@ internal fun ConversationLoader(modifier: Modifier = Modifier) {
     val phase = rememberInfiniteTransition(label = "打开会话").animateFloat(0f, 1f,
         animationSpec = infiniteRepeatable(tween(1580, easing = LinearEasing)), label = "消息气泡浮动")
     val accent = scheme.primary
+    val star = remember {
+        Path().apply {
+            moveTo(0f, -1f)
+            cubicTo(.14f, -.32f, .32f, -.14f, 1f, 0f)
+            cubicTo(.32f, .14f, .14f, .32f, 0f, 1f)
+            cubicTo(-.14f, .32f, -.32f, .14f, -1f, 0f)
+            cubicTo(-.32f, -.14f, -.14f, -.32f, 0f, -1f)
+            close()
+        }
+    }
     val face = remember(scheme) {
         Brush.linearGradient(listOf(lerp(scheme.primary, Color.White, .18f), scheme.primary,
             lerp(scheme.primary, scheme.secondary, .27f)))
@@ -169,11 +183,16 @@ internal fun ConversationLoader(modifier: Modifier = Modifier) {
                         Offset((29.5f + 9f*i)*u, (42f - 3.8f*lift)*u))
                 }
             }
-            val x = 61*u
-            val y = (20 + 2*wave)*u
-            val arm = (4.4f + wave)*u
-            drawLine(scheme.secondary, Offset(x-arm,y), Offset(x+arm,y), 2*u, androidx.compose.ui.graphics.StrokeCap.Round)
-            drawLine(scheme.secondary, Offset(x,y-arm), Offset(x,y+arm), 2*u, androidx.compose.ui.graphics.StrokeCap.Round)
+            val radius = (7.2f + wave * 1.15f) * u
+            withTransform({
+                translate(60f * u, (19.5f + 1.6f * wave) * u)
+                scale(radius, radius, Offset.Zero)
+            }) { drawPath(star, lerp(scheme.secondary, scheme.primary, .12f)) }
+            val glint = (3.0f - .55f * wave) * u
+            withTransform({
+                translate(67f * u, (28.5f - wave) * u)
+                scale(glint, glint, Offset.Zero)
+            }) { drawPath(star, scheme.primary.copy(alpha = .7f)) }
         }
         if (maxHeight > 112.dp) Text("正在加载会话…", Modifier.offset(y = side/2 + 12.dp),
             textAlign = TextAlign.Center, color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)

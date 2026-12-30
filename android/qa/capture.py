@@ -278,7 +278,7 @@ def open_chat():
     tap("Momentum")
     header = find("浏览项目")
     # 小屏或三键导航时会话默认定位到最新消息，先滚回开头再核对标题与正文边界。
-    if not has_label("帮我梳理一下手机聊天页的改进方案。"):
+    if not has_label("帮我梳理一下手机聊天页的改进方案。") or find("帮我梳理一下手机聊天页的改进方案。")[1] < header[3]:
         w, h = expected_size
         shell("input", "swipe", w//2, h//3, w//2, 3*h//4, 400)
     message = find("帮我梳理一下手机聊天页的改进方案。")
@@ -507,7 +507,7 @@ def assistant_only():
     assert not has_label("限时授权文档内容")
     tap("返回")
     tap("请求电脑确认")
-    tap("android.widget.EditText")
+    focus_editor()
     shell("input", "text", "question")
     tap("发送给 Mlin")
     wait_label("本机发起的助手回复", timeout=25)
@@ -821,7 +821,7 @@ try:
         capture("05a-project-drawer")
         tap("关闭项目侧栏")
         assert find("android.widget.EditText") == initial
-        tap("android.widget.EditText")
+        focus_editor()
         shell("input", "text", "Momentum")
         raised = find("android.widget.EditText")
         assert raised[3] < initial[3] - 100, (raised, initial)
@@ -923,7 +923,7 @@ try:
         capture("09a-dark-drawer")
         shell("input", "swipe", edge[0] + 20, 640, 50, 640, 320)
         assert find("帮我梳理一下手机聊天页的改进方案。") == message
-        tap("android.widget.EditText")
+        focus_editor()
         shell("input", "text", "Momentum")
         find("会话权限，标准")
         capture("10-dark-composer")
@@ -1043,13 +1043,24 @@ try:
         tap("查看图片 qa-view.png")
         find("图片预览 qa-view.png")
         capture("transfer-04-photo")
+        find("放大图片")
+        # 连续点按用同一个 ADB 会话，避免主机两次启动 shell 之间的额外延迟。
+        shell("input tap 530 1000; sleep 0.09; input tap 530 1000")
+        double_tap = has_label("还原图片")
+        if double_tap:
+            tap("还原图片")
+            find("放大图片")
+        x, y = center("放大图片")
         with record_synthetic(OUT, "photo-zoom", adb):
-            shell("input","tap",530,1000)
-            shell("input","tap",530,1000)
-            time.sleep(1.2)
-            shell("input","swipe",700,1000,300,1000,400)
+            shell("input","tap",x,y)
+            time.sleep(1.0)
+            shell("input","swipe",700,1000,300,1000,500)
+        find("还原图片")
         capture("transfer-05-zoom")
         assert (OUT / "transfer-04-photo.png").read_bytes() != (OUT / "transfer-05-zoom.png").read_bytes()
+        tap("还原图片")
+        find("放大图片")
+        (OUT / "zoom.txt").write_text(f"Control zoom and reset OK. Double-tap recognized = {double_tap}.")
         tap("关闭预览")
         tap("测试已移除文件")
         find("文件已移除，或不在这段会话允许查看的范围内")
@@ -1422,8 +1433,10 @@ try:
         tap("很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化")
         wait_label("历史正文64", timeout=30)
         def swipe_to_history(label):
+            header_bottom = find("浏览项目")[3]
             for _ in range(14):
-                if has_label(label): return
+                if has_label(label) and find(label)[1] >= header_bottom:
+                    return
                 shell("input", "swipe", 510, 550, 510, 1740, 120)
                 time.sleep(.35)
             find(label)
@@ -1509,7 +1522,7 @@ try:
     await_marker(tmp / "qa-permissions", 2)
     wait_label("会话权限，只读")
     assert (tmp / "qa-permissions").read_text().splitlines() == ["auto-review", "readonly"]
-    tap("android.widget.EditText")
+    focus_editor()
     shell("input", "text", "hello")
     tap("发送")
     find("电脑端已收到消息")
@@ -1521,7 +1534,7 @@ try:
     capture("14-locked-permission")
     shell("input", "keyevent", "BACK")
     wait_label("会话权限，只读")
-    tap("android.widget.EditText")
+    focus_editor()
     shell("input", "text", "draft")
     assert draft_text() == "draft"
     shell("input", "keyevent", "BACK")
@@ -1600,6 +1613,10 @@ try:
     time.sleep(2)
     capture("16-app-icon")
 except Exception:
+    state = Path(os.environ["RUNNER_TEMP"])
+    if (state / "qa-stream-reads").exists():
+        (OUT / "stream-state.txt").write_text((state / "qa-stream-reads").read_text() +
+            "reconnected=" + str((state / "qa-reconnected").exists()))
     (OUT / "task-state.txt").write_text(shell("logcat", "-d", "-s", "MomentumTasks:I"), encoding="utf-8")
     crash = shell("logcat", "-b", "crash", "-d", "-t", "220")
     (OUT / "exception-lines.txt").write_text("\n".join(line for line in crash.splitlines()

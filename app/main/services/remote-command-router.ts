@@ -114,7 +114,7 @@ export class RemoteCommandRouter {
   }
 
   async handle(deviceId: string, command: RemoteCommandEnvelope, isAuthorized: () => boolean,
-    uploads?: RemoteUploadInbox): Promise<unknown> {
+    uploads?: RemoteUploadInbox, download?: AbortSignal): Promise<unknown> {
     const access: Access = {
       app: !deviceId.startsWith("web-"),
       uploads,
@@ -201,7 +201,7 @@ export class RemoteCommandRouter {
       const { project, session } = await this.coordinator.requireSession(projectId, sessionId, false);
       if (session.archivedAt) throw Object.assign(new Error("此会话已归档，请先恢复"), { code: "SESSION_ARCHIVED" });
       const owner = { projectId, sessionId, root: project.path };
-      const chunk = await this.files.read(owner, deviceId, command.connectionId, command.payload.data, access.check);
+      const chunk = await this.files.read(owner, deviceId, command.connectionId, command.payload.data, access.check, download);
       access.check();
       if (this.coordinator.requireProject(projectId).path !== owner.root)
         throw Object.assign(new Error("此项目已变更，请重新选择"), { code: "PROJECT_NOT_FOUND" });

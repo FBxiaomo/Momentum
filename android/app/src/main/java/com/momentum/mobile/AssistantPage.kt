@@ -67,7 +67,7 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
                         fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(10.dp))
                     Text(when {
-                        !pc.paired -> "先连接一台电脑，随后就能在手机上与 Mlin 对话。"
+                        !pc.paired -> "连接电脑，就能在这里与 Mlin 对话。"
                         !pc.online -> if (pc.connecting) "正在恢复与电脑的连接…" else "连接电脑后继续对话。"
                         state.granted -> "当前使用电脑端的主会话。这里只显示从本机发起的消息，离开应用后将隐藏正文。"
                         state.working -> "请在电脑端确认本次请求。"

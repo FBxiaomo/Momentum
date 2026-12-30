@@ -109,6 +109,10 @@ internal class LinkError(message: String, val code: String? = null) : Exception(
     }
     val unavailable get() = code in setOf("PROJECT_NOT_FOUND", "SESSION_NOT_FOUND", "SESSION_ARCHIVED", "PROJECT_NOT_OPEN")
 }
+// 命令超时不等于调用方协程被取消。保留外层轮询，并让发送端按未确认处理。
+internal suspend fun <T : Any> awaitDesktopResult(reply: Deferred<T>, timeout: Long = 60_000): T =
+    withTimeoutOrNull(timeout) { reply.await() } ?: throw java.net.SocketTimeoutException("等待电脑响应超时")
+
 internal class Revoked : Exception()
 internal class ConnectionDisabled : Exception()
 internal fun fitsSocketQueue(bytes: Long, queued: Long) =
@@ -220,9 +224,9 @@ internal class DesktopLink {
         withTimeout(10000) { ready.await() }
     }
     private fun write(frame: JSONObject) = writeString(frame.toString())
-    private fun writeString(frame: String) {
+    private fun writeString(frame: String, size: Long = frame.utf8Size()) {
         val socket = ws
-        if (socket != null && !fitsSocketQueue(frame.utf8Size(), socket.queueSize())) {
+        if (socket != null && !fitsSocketQueue(size, socket.queueSize())) {
             throw LinkError("发送内容过大或队列繁忙，请稍后重试或分批发送附件", "QUEUE_LIMIT")
         }
         if (socket?.send(frame) != true) {
@@ -330,18 +334,19 @@ internal class DesktopLink {
             // 编码大附件不能堵住主线程。保持线序，只有成功入队的帧才占用序号。
             outgoing.withLock {
                 val seq = sent + 1
-                val frame = withContext(Dispatchers.Default) {
-                    keys.seal(cid, seq, obj("version" to 1, "connectionId" to cid, "sequence" to seq,
+                val (frame, size) = withContext(Dispatchers.Default) {
+                    val encoded = keys.seal(cid, seq, obj("version" to 1, "connectionId" to cid, "sequence" to seq,
                         "sentAt" to System.currentTimeMillis(), "kind" to "command", "requestId" to request,
                         "projectId" to project, "sessionId" to session,
                         "payload" to obj("command" to name, "data" to data))).toString()
+                    encoded to encoded.utf8Size()
                 }
                 currentCoroutineContext().ensureActive()
-                writeString(frame)
+                writeString(frame, size)
                 sent = seq
                 onQueued?.invoke()
             }
-            return withTimeout(60000) { reply.await() }
+            return awaitDesktopResult(reply)
         } finally { pending.remove(request) }
     }
 }

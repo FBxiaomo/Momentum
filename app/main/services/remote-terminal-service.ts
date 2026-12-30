@@ -154,8 +154,15 @@ interface AuthenticatedConnection {
   /** 客户端在 mobile-hello 中声明支持增量流：只影响发往本连接的 agent:stream 编码 */
   androidExecution: boolean;
   uploads?: RemoteUploadInbox;
+  download?: { projectId?: string; sessionId?: string; controller: AbortController };
   streamDelta: boolean;
   streamEncoder: StreamDeltaEncoder;
+}
+
+function releaseTransfers(connection: AuthenticatedConnection) {
+  connection.uploads?.clear();
+  connection.download?.controller.abort();
+  connection.download = undefined;
 }
 
 interface CachedCommandResult {
@@ -170,6 +177,7 @@ export type RemoteCommandHandler = (
   command: RemoteCommandEnvelope,
   isAuthorized: () => boolean,
   uploads?: RemoteUploadInbox,
+  download?: AbortSignal,
 ) => Promise<unknown>;
 
 function timingSafeEqualBase64(actual: string, expected: string): boolean {
@@ -432,7 +440,7 @@ export class RemoteTerminalService extends EventEmitter {
     for (const [socket, connection] of this.connections) {
       if (connection.deviceId !== deviceId) continue;
       this.connections.delete(socket);
-      connection.uploads?.clear();
+      releaseTransfers(connection);
       removeMobileConnection(connection.deviceId, connection.connectionId);
       socket.close(1008, "device revoked");
     }
@@ -578,7 +586,7 @@ export class RemoteTerminalService extends EventEmitter {
     for (const [socket, connection] of this.connections) {
       if (this.isDeviceAllowed(connection.deviceId)) continue;
       this.connections.delete(socket);
-      connection.uploads?.clear();
+      releaseTransfers(connection);
       removeMobileConnection(connection.deviceId, connection.connectionId);
       socket.close(1008, "channel disabled");
       disconnected = true;
@@ -631,7 +639,7 @@ export class RemoteTerminalService extends EventEmitter {
     this.compactOffers.clear();
     this.lookupAttempts.clear();
     for (const [socket, connection] of this.connections) {
-      connection.uploads?.clear();
+      releaseTransfers(connection);
       removeMobileConnection(connection.deviceId, connection.connectionId);
       socket.close(1001, "server shutdown");
     }
@@ -678,7 +686,7 @@ export class RemoteTerminalService extends EventEmitter {
       const connection = this.connections.get(socket);
       if (connection) {
         this.connections.delete(socket);
-        connection.uploads?.clear();
+        releaseTransfers(connection);
         removeMobileConnection(connection.deviceId, connection.connectionId);
         this.emit("devices-changed");
       }
@@ -802,7 +810,7 @@ export class RemoteTerminalService extends EventEmitter {
     for (const [existingSocket, connection] of this.connections) {
       if (connection.deviceId === deviceId) {
         this.connections.delete(existingSocket);
-        connection.uploads?.clear();
+        releaseTransfers(connection);
         removeMobileConnection(deviceId, connection.connectionId);
         existingSocket.close(1000, "replaced by new connection");
       }
@@ -912,6 +920,16 @@ export class RemoteTerminalService extends EventEmitter {
     const release = name === "session.view" && !command.sessionId &&
       (command.payload.data as { releaseSubscription?: boolean } | undefined)?.releaseSubscription === true;
     const navigation = name === "session.snapshot" || name === "session.send" || name === "session.create" || release;
+    // 同一会话的状态刷新不会中断下载。改看其他会话、结束订阅或归档时立即抹除暂存。
+    const download = connection.download;
+    const same = download && download.projectId === command.projectId && download.sessionId === command.sessionId;
+    if (download && (release || (!same && (navigation || name === "session.file.read")) || (same && name === "session.archive"))) {
+      download.controller.abort();
+      connection.download = undefined;
+    }
+    if (name === "session.file.read" && !connection.download) {
+      connection.download = { projectId: command.projectId, sessionId: command.sessionId, controller: new AbortController() };
+    }
     const subscriptionVersion = navigation ? (this.subscriptionVersions.get(connection.deviceId) ?? 0) + 1 : undefined;
     if (subscriptionVersion !== undefined) this.subscriptionVersions.set(connection.deviceId, subscriptionVersion);
     // 文档和 Mlin 私人会话每次都要重新检查绑定，不在设备命令缓存中保留正文。
@@ -925,7 +943,9 @@ export class RemoteTerminalService extends EventEmitter {
     let cached = cacheable ? this.commandResults.get(cacheKey) : undefined;
     if (!cached) {
       try {
-        const handled = await this.commandHandler(connection.deviceId, command, isAuthorized, connection.uploads);
+        const downloadSignal = name === "session.file.read" ? connection.download?.controller.signal : undefined;
+        const handled = await this.commandHandler(connection.deviceId, command, isAuthorized, connection.uploads, downloadSignal);
+        if (downloadSignal?.aborted) throw Object.assign(new Error("文件读取已取消"), { code: "TRANSFER_CANCELLED" });
         // 快照生成与订阅正式生效之间的帧从应用事件环形缓冲补齐；之后的新帧走实时订阅。
         const data = command.payload.command === "session.snapshot" && command.sessionId
           ? this.catchUpSnapshot(handled, command.sessionId, (command.payload.data as { view?: string } | undefined)?.view === "android")

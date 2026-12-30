@@ -64,6 +64,10 @@ internal class ConnectionBackoff {
         return delay
     }
 }
+// 运行中的元数据快照可能已赶上事件游标，但 SDK 尚未把正文落盘或补入缓冲。
+internal fun retainPartial(running: Boolean, partial: Boolean, hasBoundary: Boolean, received: String, saved: String?) =
+    running && partial && !hasBoundary && received.isNotBlank() && received != saved
+
 internal fun remainingDraft(submitted: String, current: String): String = current.removePrefix(submitted)
 
 class DesktopState(app: Application) : AndroidViewModel(app) {
@@ -154,14 +158,17 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private var streamSequence = -1L
     private val recentConversations = RecentConversations()
     private var pendingReply: String? = null
+    private var receivingPartial = false
     private var paint: Job? = null
     private fun resetReply() {
+        receivingPartial = false
         paint?.cancel()
         paint = null
         pendingReply = null
         liveText = ""
     }
     private fun displayReply(text: String, partial: Boolean) {
+        receivingPartial = partial
         if (!partial || liveText.isEmpty()) {
             paint?.cancel()
             paint = null
@@ -490,6 +497,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         recentConversations.clear()
         paint?.cancel()
         pendingReply = null
+        receivingPartial = false
         updates?.cancel()
         updates = null
         listPoll?.cancel()
@@ -705,7 +713,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         val sid = session?.id
         val current = projects.find { it.id == p }
         if (current == null) {
-            unavailableReason = "项目已移除或目录暂不可用"
+            accessLost("项目已移除或目录暂不可用")
             return
         }
         project = current
@@ -814,6 +822,17 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         if (drawerVisible) queueFolders(visibleFolders)
     }
 
+    private fun accessLost(reason: String) {
+        project?.id?.let { p -> session?.id?.let { sid ->
+            recentConversations.remove(WorkRef(p, sid))
+        } }
+        lines = emptyList()
+        question = null
+        execution.clear()
+        resetReply()
+        unavailableReason = reason
+    }
+
     private fun load(target: Pair<String, String>? = null, block: suspend (DesktopLink) -> Unit) {
         val link = client
         if (!online || link == null) return
@@ -826,14 +845,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 // Transport loss is handled once by the connection loop; don't stack modal errors.
                 if (isActive && online && e !is LinkInterrupted) {
                     if (target != null && key == target) {
-                        if (e is LinkError && e.unavailable) {
-                            recentConversations.remove(WorkRef(target.first, target.second))
-                            lines = emptyList()
-                            resetReply()
-                        }
-                        unavailableReason = (e as? LinkError)?.detail ?: "会话加载失败，请重试"
+                        if (e is LinkError && e.unavailable) accessLost(e.detail)
+                        else unavailableReason = (e as? LinkError)?.detail ?: "会话加载失败，请重试"
                     } else if (target == null && session != null && e is LinkError && e.unavailable) {
-                        unavailableReason = e.detail
+                        accessLost(e.detail)
                     } else error = (e as? LinkError)?.detail ?: "操作未确认，请刷新会话后检查结果"
                 }
             } finally {
@@ -938,7 +953,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 awaitingInput = (data.optJSONArray("pendingAsks")?.length() ?: 0) > 0)
             session = updated
             trackCurrent()
-            // An already archived active chat stays readable, but must not reappear in the drawer.
+            // 已被移出列表的会话不会因迟到的状态更新重新插入。
             val id = project?.id
             if (id != null) folderSessions[id]?.let { rows ->
                 folderSessions[id] = rows.map { if (it.id == updated.id) updated else it }
@@ -956,18 +971,19 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 ?: options.thinkingLevel.takeIf { same })
         val cursor = data.optLong("eventSequence", -1)
         if (cursor >= streamSequence) {
+            val running = session?.running == true
+            val last = data.optJSONArray("bufferedEvents")?.rows()?.lastOrNull {
+                it.optString("type") in replyBoundaries
+            }
+            val saved = parsed?.lastOrNull()?.takeIf { !it.user }?.text
+            val retain = retainPartial(running, receivingPartial, last != null, pendingReply ?: liveText, saved)
+            if (!retain) resetReply()
             streamSequence = cursor
-            resetReply()
             execution.restore(data)
-            if (session?.running == true) {
-                // A running reply may not be on disk yet. Only the latest cumulative frame matters.
-                val last = data.optJSONArray("bufferedEvents")?.rows()?.lastOrNull {
-                    it.optString("type") in replyBoundaries
-                }
-                if (last != null && last.optBoolean("partial") && last.optString("type") == "message") {
-                    liveText = last.replyText()
-                    streamSequence = maxOf(cursor, last.optLong("eventSequence", -1))
-                }
+            if (running && last != null && last.optBoolean("partial") && last.optString("type") == "message") {
+                val restored = last.replyText()
+                if (restored.isNotBlank() && restored != saved) displayReply(restored, partial = true)
+                streamSequence = maxOf(cursor, last.optLong("eventSequence", -1))
             }
         }
         if (parsed != null) {
@@ -1018,6 +1034,13 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 taskWake.trySend(Unit)
             }
         }
+        if (matches && channel == "session:list-changed" && payload.optJSONObject("data")?.optString("action") == "archived") {
+            updates?.cancel()
+            updates = null
+            dirty = false
+            accessLost("此会话已归档，请在项目中恢复")
+            return
+        }
         if (!foreground || unavailable || !matches) return
         when (payload.optString("channel")) {
             "agent:stream" -> {
@@ -1033,9 +1056,12 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         if (text == null) { scheduleRefresh(); return }
                         val partial = frame.optBoolean("partial")
                         if (text.isNotBlank()) displayReply(text, partial)
-                        if (partial) return
+                        if (partial || text.isBlank() && session?.running == true) return
                     }
-                    "turn_start", "turn_end", "user_message", "error", "waiting_user" -> Unit
+                    // 同一轮的工具续写也会触发 turn_start，步骤已单独增量到达。
+                    "turn_start" -> if (session?.running == true) return
+                    "turn_end", "error" -> receivingPartial = false
+                    "user_message", "waiting_user" -> Unit
                     else -> return
                 }
             }
@@ -1065,7 +1091,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                     if (client === link && key == (p to sid)) applySnapshot(data)
                 } catch (e: LinkError) {
                     if (isActive && client === link && key == (p to sid)) {
-                        if (e.unavailable) unavailableReason = e.detail
+                        if (e.unavailable) accessLost(e.detail)
                         else if (loadingEarlierMessages) olderPageError = "更早消息未加载，点此重试"
                     }
                 } catch (_: Exception) {
@@ -1267,7 +1293,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 }
                 scheduleRefresh()
             } catch (e: LinkError) {
-                if (e.unavailable) unavailableReason = e.detail
+                if (e.unavailable) accessLost(e.detail)
                 fail(e.detail)
                 if (modelChanged) refreshModelCatalog()
                 if (!e.unavailable) scheduleRefresh()

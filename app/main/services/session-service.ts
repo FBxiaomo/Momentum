@@ -165,19 +165,24 @@ function sortSessions(list: SessionListItem[]): SessionListItem[] {
 
 // ── 公开 API ─────────────────────────────────────────
 
+// Android 文件分块、会话快照和侧栏共用原生元数据索引；归档状态仍按每次请求重新读取。
+async function currentSessionMetadata(resolved: string) {
+  const manager = await ensureSessionManagerClass();
+  const dir = getPiSessionDir(resolved);
+  return readSessionListMetadata(dir, async () => {
+    const listed = await manager.list(resolved, dir);
+    void completeLegacyFallbackTitles(resolved, listed);
+    return listed;
+  });
+}
+
 export async function listSessions(
   projectPath: string,
   { includePreview = true }: { includePreview?: boolean } = {},
 ): Promise<SessionListItem[]> {
   const resolved = path.resolve(resolveHome(projectPath));
   if (!includePreview) {
-    const manager = await ensureSessionManagerClass();
-    const dir = getPiSessionDir(resolved);
-    const sessions = await readSessionListMetadata(dir, async () => {
-      const listed = await manager.list(resolved, dir);
-      void completeLegacyFallbackTitles(resolved, listed);
-      return listed;
-    });
+    const sessions = await currentSessionMetadata(resolved);
     const pinned = readPinned();
     const archived = readArchived();
     const titles = readTitles();
@@ -515,6 +520,10 @@ export async function getSessionInfo(
   includePreview = true,
 ): Promise<SessionListItem | null> {
   const resolved = path.resolve(resolveHome(projectPath));
+  if (!includePreview) {
+    const current = (await currentSessionMetadata(resolved)).find(s => s.sessionId === sessionId);
+    return current ? toListItem(current, readPinned(), readArchived(), readTitles()) : null;
+  }
   const sessions = await listPiSessions(resolved);
   const info = sessions.find((s) => s.id === sessionId);
   if (!info) return null;
@@ -523,7 +532,7 @@ export async function getSessionInfo(
   const pinned = readPinned();
   const archived = readArchived();
   const titles = readTitles();
-  return toListItem(toSessionListMetadata(info), pinned, archived, titles, includePreview ? await readSessionPreview(info.path) : undefined);
+  return toListItem(toSessionListMetadata(info), pinned, archived, titles, await readSessionPreview(info.path));
 }
 
 /**

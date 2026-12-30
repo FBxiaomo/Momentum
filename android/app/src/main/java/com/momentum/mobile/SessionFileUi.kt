@@ -15,6 +15,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -418,17 +422,19 @@ private fun ZoomableImage(image: ImageBitmap, title: String) {
         transition?.cancel()
         move((scale * zoom).coerceIn(1f, 6f), pan, Offset(size.width / 2f, size.height / 2f))
     }
+    val enlarged by remember(image) { derivedStateOf { scale > 1.1f } }
+    fun toggleZoom(anchor: Offset) {
+        transition?.cancel()
+        val target = if (enlarged) 1f else 2.5f
+        transition = scope.launch {
+            animate(scale, target, animationSpec = MomMotion.track()) { value, _ ->
+                move(value.coerceIn(1f, 6f), Offset.Zero, anchor)
+            }
+        }
+    }
     Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { size = it }
         .transformable(transform).pointerInput(image) {
-            detectTapGestures(onDoubleTap = { tap ->
-                transition?.cancel()
-                val target = if (scale > 1.1f) 1f else 2.5f
-                transition = scope.launch {
-                    animate(scale, target, animationSpec = MomMotion.track()) { value, _ ->
-                        move(value.coerceIn(1f, 6f), Offset.Zero, tap)
-                    }
-                }
-            })
+            detectTapGestures(onDoubleTap = { anchor -> toggleZoom(anchor) })
         }) {
         Image(image, "图片预览 $title", Modifier.fillMaxSize().graphicsLayer {
             scaleX = scale
@@ -436,5 +442,22 @@ private fun ZoomableImage(image: ImageBitmap, title: String) {
             translationX = offset.x
             translationY = offset.y
         }, contentScale = ContentScale.Fit)
+        val colors = MaterialTheme.colorScheme
+        Surface(onClick = { toggleZoom(Offset(size.width * .5f, size.height * .5f)) },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp)
+                .semantics { contentDescription = if (enlarged) "还原图片" else "放大图片" },
+            shape = CircleShape, shadowElevation = 4.dp, color = momentumFrostColor()) {
+            Box(contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(24.dp)) {
+                    val u = this.size.minDimension / 24f
+                    val pen = 1.8f*u
+                    val color = colors.onSurface
+                    drawCircle(color, 7.1f*u, Offset(10.5f*u, 10.5f*u), style = Stroke(pen))
+                    drawLine(color, Offset(16f*u, 16f*u), Offset(21f*u, 21f*u), pen, StrokeCap.Round)
+                    drawLine(color, Offset(7.4f*u, 10.5f*u), Offset(13.6f*u, 10.5f*u), pen, StrokeCap.Round)
+                    if (!enlarged) drawLine(color, Offset(10.5f*u, 7.4f*u), Offset(10.5f*u, 13.6f*u), pen, StrokeCap.Round)
+                }
+            }
+        }
     }
 }

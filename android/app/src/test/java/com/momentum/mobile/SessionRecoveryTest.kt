@@ -62,6 +62,25 @@ class SessionRecoveryTest {
         assertEquals("a", rows.first().id)
     }
 
+    @Test fun aSlowCommandDoesNotCancelThePollingLoop() = kotlinx.coroutines.runBlocking {
+        val slow = kotlinx.coroutines.CompletableDeferred<String>()
+        try {
+            awaitDesktopResult(slow, 10L)
+            org.junit.Assert.fail("A timeout must be surfaced")
+        } catch (_: java.net.SocketTimeoutException) {
+            assertTrue(slow.isActive)
+        }
+        assertEquals("later", awaitDesktopResult(kotlinx.coroutines.CompletableDeferred("later")))
+    }
+
+    @Test fun runningMetadataRefreshDoesNotEraseTheLatestUnpersistedReply() {
+        assertTrue(retainPartial(true, true, false, "片段 320", null))
+        assertEquals(false, retainPartial(true, true, true, "片段 320", null))
+        assertEquals(false, retainPartial(true, true, false, "片段 320", "片段 320"))
+        assertEquals(false, retainPartial(false, true, false, "片段 320", null))
+        assertEquals(false, retainPartial(true, false, false, "片段 320", "正文"))
+    }
+
     @Test fun desktopDotWaveIsContinuousAndMatchesCssKeyframes() {
         assertEquals(0f, sessionDotLift(0f), .00001f)
         assertEquals(1f, sessionDotLift(.26f), .00001f)

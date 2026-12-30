@@ -178,6 +178,32 @@ describe("RemoteTerminalService", () => {
     web.socket.close();
   });
 
+  it.each(["revoke", "disable", "disconnect", "navigate", "release"])("连接或会话变化会取消文件读取：%s", async action => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-file-read-"));
+    let active: AbortSignal | undefined;
+    const service = new RemoteTerminalService(async (_, command, _authorized, _uploads, download) => {
+      if (command.payload.command === "session.file.read") active = download;
+      return {};
+    }, { port: 0, pairedFile: path.join(dir, "paired.json") });
+    service.on("error", () => {});
+    cleanup.push(() => { service.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    const client = await connectPhone(service, await service.createPairingOffer());
+    const frame = { version: 1, kind: "command", projectId: "p", sessionId: "s", sentAt: Date.now(), requestId: "file" };
+    await sendCommand(client, 1, { ...frame, payload: { command: "session.file.read", data: { id: "file" } } });
+    expect(active?.aborted).toBe(false);
+    await sendCommand(client, 2, { ...frame, requestId: "same", payload: { command: "session.snapshot" } });
+    expect(active?.aborted).toBe(false);
+    if (action === "revoke") service.revokeDevice("phone-1");
+    else if (action === "disable") service.setAccessPolicy({ allowApp: false, allowWeb: true });
+    else if (action === "navigate") await sendCommand(client, 3, { ...frame, requestId: "other", sessionId: "other",
+      payload: { command: "session.snapshot" } });
+    else if (action === "release") await sendCommand(client, 3, { ...frame, requestId: "release", sessionId: undefined,
+      payload: { command: "session.view", data: { releaseSubscription: true } } });
+    else client.socket.close();
+    await vi.waitFor(() => expect(active?.aborted).toBe(true));
+    client.socket.close();
+  });
+
   it("配对连接到会话绑定：同名模型按供应商切换，撤销再配对不能复用旧回执", async () => {
     // 使用实际连接、路由与模型控制器。模型 SDK 和缓存仅保留在测试内存，不访问个人配置。
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-settings-"));
