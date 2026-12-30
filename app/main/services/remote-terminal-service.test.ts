@@ -138,6 +138,27 @@ function receiveNothing(connection: PhoneConnection, ms: number): Promise<void> 
 }
 
 describe("RemoteTerminalService", () => {
+  it.each(["revoke", "disable"])("invalidates the paired connection's model authorization on %s", async action => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-terminal-"));
+    let live: (() => boolean) | undefined;
+    const service = new RemoteTerminalService(async (_id, _command, authorized) => {
+      live = authorized;
+      return { ok: authorized() };
+    }, { port: 0, pairedFile: path.join(dir, "paired.json") });
+    service.on("error", () => {});
+    cleanup.push(() => { service.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    const connection = await connectPhone(service, await service.createPairingOffer());
+    const result = await sendCommand(connection, 1, {
+      version: 1, sentAt: Date.now(), kind: "command", requestId: "model-auth",
+      payload: { command: "capability.models", data: { scope: "configured" } },
+    });
+    expect(result.payload).toMatchObject({ ok: true, data: { ok: true } });
+    expect(live?.()).toBe(true);
+    if (action === "revoke") expect(service.revokeDevice("phone-1")).toBe(true);
+    else service.setAccessPolicy({ allowApp: false, allowWeb: true });
+    expect(live?.()).toBe(false);
+    connection.socket.close();
+  });
   it("catches up the Android view with its latest public partial only; raw tool frames stay off the phone", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-terminal-"));
     const service = new RemoteTerminalService(async () => {

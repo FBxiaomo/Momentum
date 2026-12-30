@@ -22,19 +22,17 @@ private fun JSONObject.replyText() = optJSONArray("blocks")?.rows().orEmpty()
     .filter { it.optString("type") == "text" }.joinToString("\n") { it.optString("text") }
 
 private fun JSONObject.catalog(): PhoneModelCatalog {
-    val current = textOrNull("currentProvider")
-    val directory = optJSONArray("providers")?.rows().orEmpty()
-    val provider = (if (current != null) directory.find { it.optString("id") == current } else directory.firstOrNull())
-        ?: return PhoneModelCatalog()
-    return PhoneModelCatalog(provider.textOrNull("id"), provider.textOrNull("name"), provider.textOrNull("currentModel"), provider.optJSONArray("models")?.rows().orEmpty().mapNotNull { row ->
-            val id = row.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            PhoneModel(id, row.optString("name").ifBlank { id }, row.optJSONArray("thinkingLevels")?.strings())
-        })
-}
-private fun Permission.wire() = when (this) {
-    Permission.ReadOnly -> "readonly"
-    Permission.Full -> "full"
-    Permission.Standard -> "standard"
+    val features = optJSONObject("features")
+    val directory = optJSONArray("providers")?.rows().orEmpty().mapNotNull { entry ->
+        val providerId = entry.textOrNull("id") ?: return@mapNotNull null
+        val models = entry.optJSONArray("models")?.rows().orEmpty().mapNotNull model@ { row ->
+            val id = row.textOrNull("id") ?: return@model null
+            PhoneModel(id, row.textOrNull("name") ?: id, row.optJSONArray("thinkingLevels")?.strings())
+        }
+        PhoneProvider(providerId, entry.textOrNull("name") ?: providerId, entry.textOrNull("currentModel"), models)
+    }
+    return phoneCatalog(textOrNull("currentProvider"), directory, features?.optBoolean("sessionProviders") == true,
+        features?.optBoolean("autoReview") == true)
 }
 // Older desktop versions omit status; archivedAt is already present in protocol v1.
 private fun JSONArray.activeSessions() = rows().filter { it.optLong("archivedAt", 0L) == 0L }.map {
@@ -146,8 +144,26 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         private set
     private var sessionThinking by mutableStateOf<List<String>?>(null)
     val thinkingLevels: List<String>?
-        get() = sessionThinking ?: if (options.providerId == null || options.providerId == modelCatalog.providerId)
-            modelCatalog.supported(options.model) else null
+        get() = sessionThinking ?: modelCatalog.model(options)?.thinkingLevels
+    var catalogLoading by mutableStateOf(false)
+        private set
+    var catalogFailed by mutableStateOf(false)
+        private set
+    internal var settingNotice by mutableStateOf<SettingNotice?>(null)
+        private set
+    var savingSetting by mutableStateOf(false)
+        private set
+
+    fun dismissSettingNotice() { settingNotice = null }
+    private fun resetSettingUi() {
+        modelRefresh?.cancel()
+        modelRefresh = null
+        catalogLoading = false
+        catalogFailed = false
+        savingSetting = false
+        settingNotice = null
+    }
+
     var busy by mutableStateOf(false)
     var unavailableReason by mutableStateOf<String?>(null)
         private set
@@ -438,10 +454,11 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         opening = null
         loadingEarlierMessages = false
         catalogLoaded = false
+        modelCatalog = PhoneModelCatalog()
+        resetSettingUi()
         streamSequence = -1L
         releaseSupported = false
         presence?.cancel()
-        modelRefresh?.cancel()
         dirty = false
         busy = false
     }
@@ -608,10 +625,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun readCatalog(link: DesktopLink): PhoneModelCatalog {
-        val result = link.command("capability.models") as JSONObject
+        val result = link.command("capability.models", data = obj("scope" to "configured")) as JSONObject
         currentCoroutineContext().ensureActive()
         releaseSupported = result.optJSONObject("features")?.optBoolean("backgroundProjects") == true
-        return result.catalog()
+        return withContext(Dispatchers.Default) { result.catalog() }
     }
 
     private suspend fun restore(link: DesktopLink) {
@@ -768,8 +785,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     fun leave() {
         if (session != null || opening != null) releaseSubscription()
         opening = null
-        modelRefresh?.cancel()
-        modelRefresh = null
+        resetSettingUi()
         sendingKey?.let { uncertain[it] = true }
         sendingKey = null
         operation?.cancel()
@@ -803,14 +819,14 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         presence?.cancel()
         updates?.cancel()
         updates = null
-        modelRefresh?.cancel()
+        resetSettingUi()
         dirty = false
         project = latest
         resetHistoryWindow()
         unavailableReason = null
         expandedProjects = expandedProjects + target.id
         sessionThinking = null
-        options = ChatOptions(modelCatalog.currentModel ?: "默认模型", providerId = modelCatalog.providerId)
+        options = ChatOptions("默认模型", Permission.Unknown)
         resetReply()
         streamSequence = -1L
         lines = recentConversations.read(target.id, item).orEmpty()
@@ -821,12 +837,11 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 if (item.id.isNotEmpty()) historyOptions() else null) as JSONObject
             currentCoroutineContext().ensureActive()
             if (client !== link || key != (target.id to item.id)) return@load
-            val catalog = modelCatalog
             val cache = data.optJSONObject("cache") ?: data
-            val model = cache.optString("model").ifEmpty { catalog.currentModel.orEmpty() }
-            options = ChatOptions(model.ifEmpty { "默认模型" },
-                Permission.entries.find { it.wire() == cache.optString("permissionMode") } ?: Permission.Standard,
-                cache.textOrNull("thinkingLevel"), cache.textOrNull("provider") ?: catalog.providerId)
+            val mode = cache.textOrNull("permissionMode")
+            options = modelCatalog.resolveDefaults(ChatOptions(cache.textOrNull("model") ?: "默认模型",
+                if (mode == null) Permission.Standard else Permission.fromWire(mode),
+                cache.textOrNull("thinkingLevel"), cache.textOrNull("provider")))
             if (item.id.isNotEmpty()) applySnapshot(data)
             currentCoroutineContext().ensureActive()
             if (client !== link || key != (target.id to item.id)) return@load
@@ -859,15 +874,14 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         }
         val thinking = data.optJSONObject("thinking")
         sessionThinking = thinking?.optJSONArray("available")?.strings()
-        data.optJSONObject("cache")?.let { cache ->
-            options = options.copy(model = cache.optString("model").ifBlank { options.model },
-                permission = Permission.entries.find { it.wire() == cache.optString("permissionMode") } ?: options.permission,
-                providerId = cache.textOrNull("provider") ?: options.providerId,
-                thinkingLevel = cache.textOrNull("thinkingLevel") ?: thinking?.textOrNull("level") ?: options.thinkingLevel)
-        }
-        if (data.optJSONObject("cache") == null) {
-            thinking?.textOrNull("level")?.let { options = options.copy(thinkingLevel = it) }
-        }
+        val cache = data.optJSONObject("cache")
+        val actual = cache?.textOrNull("model") ?: options.model
+        val provider = cache?.textOrNull("provider") ?: options.providerId
+        val same = actual == options.model && provider == options.providerId
+        options = options.copy(model = actual, providerId = provider,
+            permission = cache?.textOrNull("permissionMode")?.let { Permission.fromWire(it) } ?: options.permission,
+            thinkingLevel = thinking?.textOrNull("level") ?: cache?.textOrNull("thinkingLevel")
+                ?: options.thinkingLevel.takeIf { same })
         val cursor = data.optLong("eventSequence", -1)
         if (cursor >= streamSequence) {
             streamSequence = cursor
@@ -1015,6 +1029,18 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     fun send() {
         val outgoing = attachments
         if (busy || !online || unavailable || (draft.isBlank() && outgoing.isEmpty()) || sendUnconfirmed) return
+        if (options.permission == Permission.Unknown ||
+            options.permission == Permission.AutoReview && !modelCatalog.autoReview) {
+            settingNotice = SettingNotice("请先在电脑上确认权限，或更新电脑端后重新连接", failed = true)
+            return
+        }
+        val draftSession = session?.id.isNullOrBlank()
+        val choice = options
+        if (draftSession && choice.model != "默认模型" && (choice.providerId == null || modelCatalog.model(choice) == null)) {
+            settingNotice = SettingNotice("当前供应商或模型不可用，请重新选择", failed = true)
+            refreshModelCatalog()
+            return
+        }
         val text = draft
         val previous = key
         load { link ->
@@ -1024,9 +1050,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             try {
                 val response = link.command("session.send", p, sid, obj("text" to text,
                     "attachments" to outgoing.takeIf { it.isNotEmpty() }?.let(::attachmentPayload),
-                    "permissionMode" to options.permission.wire(), "model" to options.model.takeUnless { it == "默认模型" },
-                    "thinkingLevel" to options.thinkingLevel,
-                    "provider" to options.providerId?.takeIf { sid == null && modelCatalog.models.any { model -> model.id == options.model } })) as JSONObject
+                    "permissionMode" to choice.permission.wire, "model" to choice.model.takeUnless { it == "默认模型" },
+                    "thinkingLevel" to choice.thinkingLevel,
+                    "provider" to choice.providerId?.takeIf { sid == null && choice.model != "默认模型" })) as JSONObject
                 val newId = response.getString("sessionId")
                 val extra = draft.takeUnless { it == text }.orEmpty()
                 drafts.remove(previous)
@@ -1052,6 +1078,11 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 // This may have reached the PC before the acknowledgement was lost.
                 // Preserve the draft and require explicit acknowledgement before another send.
+                if (e is LinkError && e.code == "UNSUPPORTED_MODEL") {
+                    settingNotice = SettingNotice(e.detail, failed = true)
+                    refreshModelCatalog()
+                    return@load
+                }
                 if (paired && client === link && e !is LinkError) uncertain[previous] = true
                 throw e
             } finally { if (sendingKey == previous) sendingKey = null }
@@ -1061,8 +1092,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     fun refreshModelCatalog() {
         val link = client ?: return
         val current = key
-        if (!online || unavailable) return
-        modelRefresh?.cancel()
+        if (!online || unavailable || catalogLoading) return
+        catalogLoading = true
+        catalogFailed = false
         modelRefresh = viewModelScope.launch {
             try {
                 val catalog = readCatalog(link)
@@ -1070,48 +1102,87 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                     modelCatalog = catalog
                     catalogLoaded = true
                     updatePresence()
-                    if (options.model == "默认模型" && catalog.currentModel != null)
-                        options = options.copy(model = catalog.currentModel)
+                    options = catalog.resolveDefaults(options)
                 }
-            } catch (_: Exception) { /* Preserve the last authorized catalog on transient loss. */ }
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (isActive && client === link && key == current) catalogFailed = true
+            } finally {
+                if (isActive && client === link && key == current) catalogLoading = false
+            }
         }
     }
 
     fun configure(next: ChatOptions) {
+        fun fail(message: String) { settingNotice = SettingNotice(message, failed = true) }
         if (busy || !online || unavailable || next == options) return
+        if (session?.running == true) return fail("请等当前回复结束后再修改会话设置")
         val previous = options
         val modelChanged = next.model != previous.model || next.providerId != previous.providerId
         val levelChanged = next.thinkingLevel != previous.thinkingLevel
-        if (modelChanged && (next.providerId != modelCatalog.providerId || modelCatalog.models.none { it.id == next.model })) return
-        if (levelChanged && !modelChanged && next.thinkingLevel !in selectableThinking(thinkingLevels)) return
-        val sid = session?.id.orEmpty()
+        val enabledLevels = modelCatalog.model(next)?.thinkingLevels
+        if (modelChanged && (next.providerId == null || modelCatalog.model(next) == null)) {
+            refreshModelCatalog()
+            return fail("供应商或模型已不可用，请重新选择")
+        }
+        if (levelChanged && !modelChanged && next.thinkingLevel !in selectableThinking(thinkingLevels))
+            return fail("当前模型不支持该思考强度")
+        if (previous.permission != next.permission && (next.permission == Permission.Unknown ||
+                next.permission == Permission.AutoReview && !modelCatalog.autoReview)) return fail("请先更新电脑端再使用此权限")
+        val sid = session?.id ?: return
         val p = project?.id ?: return
+        val detail = when {
+            modelChanged -> modelCatalog.pairLabel(next)
+            levelChanged -> "思考强度 · " + thinkingLabel(next.thinkingLevel)
+            else -> "会话权限 · " + next.permission.label
+        }
         if (sid.isEmpty()) {
-            if (modelChanged) {
-                sessionThinking = null
-            }
-            options = if (modelChanged && next.thinkingLevel !in modelCatalog.supported(next.model).orEmpty())
+            if (modelChanged) sessionThinking = null
+            options = if (modelChanged && next.thinkingLevel !in enabledLevels.orEmpty())
                 next.copy(thinkingLevel = null) else next
+            settingNotice = SettingNotice("新会话将使用 $detail")
             return
         }
+        // 让写操作先于新的快照；在途旧读取不能覆盖较新的选择。
+        updates?.cancel()
+        updates = null
+        loadingEarlierMessages = false
+        settingNotice = null
+        savingSetting = true
         load { link ->
-            when {
-                modelChanged -> {
-                    link.command("session.setModel", p, sid, obj("model" to next.model, "provider" to next.providerId))
-                    sessionThinking = null
-                    // The desktop adapts thinking to the new model; display the acknowledged snapshot.
-                    options = next.copy(thinkingLevel = null)
+            try {
+                val result = when {
+                    modelChanged -> link.command("session.setModel", p, sid, obj("model" to next.model, "provider" to next.providerId))
+                    levelChanged -> link.command("session.setThinking", p, sid, obj("level" to next.thinkingLevel))
+                    else -> link.command("session.setPermission", p, sid, obj("mode" to next.permission.wire))
+                } as JSONObject
+                currentCoroutineContext().ensureActive()
+                if (client !== link || key != (p to sid)) return@load
+                val accepted = result.optBoolean("ok")
+                val verified = when {
+                    modelChanged -> acknowledgedModel(next, modelCatalog, accepted, result.textOrNull("model"), result.textOrNull("provider"))
+                    levelChanged -> accepted && (!result.has("level") || result.textOrNull("level") == next.thinkingLevel)
+                    else -> accepted && (!result.has("permissionMode") || result.textOrNull("permissionMode") == next.permission.wire)
                 }
-                levelChanged -> {
-                    link.command("session.setThinking", p, sid, obj("level" to next.thinkingLevel))
-                    options = next
+                if (!verified) {
+                    fail("电脑未确认本次更改，正在重新同步")
+                } else {
+                    if (modelChanged) sessionThinking = null
+                    options = if (modelChanged) next.copy(thinkingLevel = null) else next
+                    settingNotice = SettingNotice("已切换至 $detail")
                 }
-                else -> {
-                    link.command("session.setPermission", p, sid, obj("mode" to next.permission.wire()))
-                    options = next
-                }
+                scheduleRefresh()
+            } catch (e: LinkError) {
+                if (e.unavailable) unavailableReason = e.detail
+                fail(e.detail)
+                if (modelChanged) refreshModelCatalog()
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                fail("更改未确认，正在重新同步")
+                scheduleRefresh()
+            } finally {
+                if (key == (p to sid) && client === link) savingSetting = false
             }
-            if (modelChanged || levelChanged) applySnapshot(link.command("session.snapshot", p, sid, historyOptions()) as JSONObject)
         }
     }
     override fun onCleared() {

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { isSessionSummaryRequest, type RemoteCommandEnvelope } from "../../shared/remote-protocol";
+import { isSessionSummaryRequest, remotePermissionModeSchema, remoteAppPermissionModeSchema, type RemoteCommandEnvelope } from "../../shared/remote-protocol";
 import { normalizeExtraModels } from "../../shared/platform-presets";
 import type { AgentService } from "./agent-service";
 import { getPendingAskSnapshots, respondAsk } from "./agent-service";
@@ -28,7 +28,16 @@ import { emHome } from "../utils/paths";
 import { setMobileView } from "./session-visibility";
 
 const textSchema = z.string().trim().max(100_000).default("");
-const permissionSchema = z.enum(["readonly", "standard", "full"]);
+
+
+interface Access {
+  app: boolean;
+  check: () => void;
+}
+
+function unsupportedModel(): never {
+  throw Object.assign(new Error("供应商或模型已不可用，请刷新后重新选择"), { code: "UNSUPPORTED_MODEL" });
+}
 const attachmentSchema = z.object({
   name: z.string().min(1).max(255),
   kind: z.enum(["image", "doc"]),
@@ -86,7 +95,24 @@ export class RemoteCommandRouter {
     private readonly store: Store,
   ) {}
 
-  async handle(deviceId: string, command: RemoteCommandEnvelope): Promise<unknown> {
+  private resolveChoice(model: string, requested: unknown, access: Access): string {
+    access.check();
+    const providers = this.store.getSettings().apiProviders;
+    const id = requested === undefined ? providers?.current : requested;
+    if (!providers || typeof id !== "string" || !id.trim() || (!access.app && id !== providers.current) ||
+        !Object.hasOwn(providers.configs, id) || !model.trim() || model.length > 200 ||
+        !providers.configs[id]?.models?.includes(model)) unsupportedModel();
+    return id;
+  }
+
+  async handle(deviceId: string, command: RemoteCommandEnvelope, isAuthorized?: () => boolean): Promise<unknown> {
+    const access: Access = {
+      app: !!isAuthorized && !deviceId.startsWith("web-"),
+      check: () => {
+        if ((!isAuthorized && command.payload.command === "session.setModel") || (isAuthorized && !isAuthorized())) throw Object.assign(new Error("设备授权已失效，请重新连接"), { code: "DEVICE_REVOKED" });
+      },
+    };
+    access.check();
     const name = command.payload.command;
     if (name === "diagnostic.sample") {
       const cpu = () => os.cpus().reduce((sum, item) => ({ idle: sum.idle + item.times.idle,
@@ -133,12 +159,12 @@ export class RemoteCommandRouter {
         provider: settings.apiProviders?.current ?? null,
       };
     }
-    if (name === "session.send") return this.send(command, deviceId);
+    if (name === "session.send") return this.send(command, deviceId, access);
     if (name === "session.steer") return this.steer(command, deviceId);
     if (name === "session.abort") return this.abort(command);
-    if (name === "session.setModel") return this.setModel(command);
-    if (name === "session.setThinking") return this.setThinking(command);
-    if (name === "session.setPermission") return this.setPermission(command);
+    if (name === "session.setModel") return this.setModel(command, access);
+    if (name === "session.setThinking") return this.setThinking(command, access);
+    if (name === "session.setPermission") return this.setPermission(command, access);
     if (name === "session.answerAsk") return this.answerAsk(command);
     if (name === "session.rename") return this.rename(command);
     if (name === "session.pin") return this.pin(command);
@@ -146,33 +172,33 @@ export class RemoteCommandRouter {
     if (name === "shell.stop") return this.stopShell(command);
     if (name === "shell.readLog") return this.readShellLog(command);
     if (name === "delegation.stop") return this.stopDelegation(command);
-    if (name === "capability.models") return this.models();
+    if (name === "capability.models") return this.models(access, dataObject(command).scope === "configured");
     throw Object.assign(new Error(`不支持的命令：${name}`), { code: "UNSUPPORTED_COMMAND" });
   }
 
-  private async send(command: RemoteCommandEnvelope, deviceId: string): Promise<unknown> {
+  private async send(command: RemoteCommandEnvelope, deviceId: string, access: Access): Promise<unknown> {
     const projectId = requireProjectId(command);
     const data = dataObject(command);
     const text = textSchema.parse(data.text);
     const project = command.sessionId
       ? (await this.coordinator.requireSession(projectId, command.sessionId)).project
       : this.coordinator.requireProject(projectId);
+    access.check();
+    // 旧手机不认识自动审查，续聊只能继承会话权限。修改权限统一走显式命令。
+    const bound = command.sessionId ? readCache(command.sessionId) : undefined;
+    const permission = bound?.permissionMode ?? (access.app ? remoteAppPermissionModeSchema : remotePermissionModeSchema).optional().parse(data.permissionMode) ?? "standard";
+    let model: string | { model: string; provider: string } | undefined;
+    if (!command.sessionId && (data.model !== undefined || data.provider !== undefined)) {
+      if (typeof data.model !== "string") unsupportedModel();
+      const provider = this.resolveChoice(data.model, data.provider, access);
+      model = { model: data.model, provider };
+    } else if (command.sessionId && data.provider !== undefined) {
+      if (typeof data.model !== "string" || bound?.provider !== this.resolveChoice(data.model, data.provider, access) ||
+          data.model !== bound?.model) unsupportedModel();
+    }
     const attached = saveRemoteAttachments(data.attachments);
     if (!text && attached.markers.length === 0) throw Object.assign(new Error("消息或附件不能为空"), { code: "INVALID_COMMAND" });
     const agentText = [...attached.markers, ...(text ? [text] : [])].join("\n");
-    const permission = permissionSchema.optional().parse(data.permissionMode) ?? "standard";
-    // A new mobile draft can pin the authorized default provider selected in its menu.
-    // Never accept an arbitrary provider from a remote device or change an existing binding.
-    let model: string | { model: string; provider: string } | undefined = typeof data.model === "string" ? data.model : undefined;
-    if (!command.sessionId && typeof data.provider === "string") {
-      const providers = this.store.getSettings().apiProviders;
-      const current = providers?.current;
-      const config = current ? providers?.configs?.[current] : undefined;
-      if (data.provider !== current || !model || !(config?.models ?? []).includes(model)) {
-        throw Object.assign(new Error("当前供应商或模型已变更，请重新选择"), { code: "UNSUPPORTED_MODEL" });
-      }
-      model = { model, provider: current };
-    }
     const result = await this.agentService.sendMessage(
       project.path,
       agentText,
@@ -225,31 +251,33 @@ export class RemoteCommandRouter {
     return { ok: true };
   }
 
-  private async setModel(command: RemoteCommandEnvelope): Promise<{ ok: true }> {
+  private async setModel(command: RemoteCommandEnvelope, access: Access) {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
     const { project } = await this.coordinator.requireSession(projectId, sessionId);
     const data = dataObject(command);
     const model = z.string().min(1).max(200).parse(data.model);
-    // Keep the established remote default-provider boundary, even if PC settings changed while a menu was open.
-    const providers = this.store.getSettings().apiProviders;
-    const provider = providers?.current ?? undefined;
-    if (typeof data.provider === "string" && (data.provider !== provider ||
-        !(provider && providers?.configs?.[provider]?.models?.includes(model)))) {
-      throw Object.assign(new Error("当前供应商或模型已变更，请重新选择"), { code: "UNSUPPORTED_MODEL" });
-    }
+    const provider = this.resolveChoice(model, data.provider, access);
+    const guard = () => {
+      if (this.resolveChoice(model, data.provider, access) !== provider) unsupportedModel();
+      if (this.agentService.getChatStatus(sessionId) === "running") throw Error("请等当前回复结束后再切换模型");
+    };
+    guard();
     await this.agentService.activateSession(sessionId, project.path);
-    await this.agentService.setModel(sessionId, model, provider);
-    broadcast("agent:remote-settings-changed", { sessionId, model, revision: readCache(sessionId)?.updatedAt });
-    return { ok: true };
+    guard();
+    await this.agentService.setModel(sessionId, model, provider, guard);
+    broadcast("agent:remote-settings-changed", { sessionId, model, provider, revision: readCache(sessionId)?.updatedAt });
+    return { ok: true, model, provider };
   }
 
-  private async setThinking(command: RemoteCommandEnvelope): Promise<{ ok: true }> {
+  private async setThinking(command: RemoteCommandEnvelope, access: Access) {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
     const { project } = await this.coordinator.requireSession(projectId, sessionId);
     const level = z.string().min(1).max(32).parse(dataObject(command).level);
     await this.agentService.activateSession(sessionId, project.path);
+    access.check();
+    if (this.agentService.getChatStatus(sessionId) === "running") throw Error("请等当前回复结束后再调整思考强度");
     const supported = this.agentService.getThinkingInfo(sessionId)?.available;
     if (supported?.length && !supported.includes(level)) {
       throw Object.assign(new Error("当前模型不支持该思考等级"), { code: "UNSUPPORTED_THINKING_LEVEL" });
@@ -259,18 +287,23 @@ export class RemoteCommandRouter {
     // 桌面端订阅该事件以实时刷新输入卡片；远程修改也应走同一条更新路径。
     broadcast("agent:thinking-level-changed", { sessionId, level, available: supported });
     broadcast("agent:remote-settings-changed", { sessionId, thinkingLevel: level, revision: readCache(sessionId)?.updatedAt });
-    return { ok: true };
+    return { ok: true, level };
   }
 
-  private async setPermission(command: RemoteCommandEnvelope): Promise<{ ok: true }> {
+  private async setPermission(command: RemoteCommandEnvelope, access: Access) {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
     await this.coordinator.requireSession(projectId, sessionId);
-    const mode = permissionSchema.parse(dataObject(command).mode);
-    await applySessionPermissionTransition(sessionId, { permissionMode: mode }, this.agentService);
+    const guard = () => {
+      access.check();
+      if (this.agentService.getChatStatus(sessionId) === "running") throw Error("请等任务结束后再调整权限");
+    };
+    guard();
+    const mode = (access.app ? remoteAppPermissionModeSchema : remotePermissionModeSchema).parse(dataObject(command).mode);
+    await applySessionPermissionTransition(sessionId, { permissionMode: mode }, this.agentService, guard);
     broadcast("agent:permission-mode-changed", { sessionId, mode });
     broadcast("agent:remote-settings-changed", { sessionId, permissionMode: mode, revision: readCache(sessionId)?.updatedAt });
-    return { ok: true };
+    return { ok: true, permissionMode: mode };
   }
 
   private async answerAsk(command: RemoteCommandEnvelope): Promise<{ ok: true }> {
@@ -378,34 +411,36 @@ export class RemoteCommandRouter {
     return { ok: true };
   }
 
-  private async models(): Promise<unknown> {
-    const providers = this.store.getSettings().apiProviders;
-    const currentProvider = providers?.current;
-    const config = currentProvider ? providers?.configs?.[currentProvider] : undefined;
-    const labels = new Map<string, string>();
-    // Match the desktop label priority: built-in catalog, then the user's explicit alias.
-    if (config?.presetId && config.presetId !== "custom") {
-      try {
-        const { getPiModels } = await import("./pi-init");
-        for (const item of await getPiModels(config.presetId, this.store)) if (item.name) labels.set(item.id, item.name);
-      } catch { /* An unavailable label catalog must not block model selection. */ }
-    }
-    for (const item of normalizeExtraModels(config?.extraModels)) labels.set(item.id, item.name);
-    return {
-      // 手机端模型选择只暴露当前生效供应商的配置，
-      // 不让远程端切到未选中的供应商或看到无关模型。
-      features: { sessionView: true, projectBrowse: true, backgroundProjects: true, mlinChat: true },
-      currentProvider: currentProvider ?? null,
-      providers: config && currentProvider ? [{
-        id: currentProvider,
-        name: config.name,
-        currentModel: config.model,
-        models: await Promise.all((config.models ?? []).map(async (model) => ({
-          id: model,
-          name: labels.get(model) ?? model,
-          thinkingLevels: await this.agentService.getModelThinkingSupport(model, currentProvider),
+  private async models(access: Access, requestAll: boolean): Promise<unknown> {
+    const settings = this.store.getSettings().apiProviders;
+    const current = settings?.current ?? null;
+    const all = access.app && requestAll;
+    const configs = Object.entries(settings?.configs ?? {}).filter(([id, cfg]) =>
+      (all || id === current) && id.trim() && cfg.models?.some(m => m.trim() && m.length <= 200));
+    const providers = await Promise.all(configs.map(async ([id, config]) => {
+      const labels = new Map<string, string>();
+      if (config.presetId && config.presetId !== "custom") {
+        try {
+          const { getPiModels } = await import("./pi-init");
+          for (const item of await getPiModels(config.presetId, this.store)) if (item.name) labels.set(item.id, item.name);
+        } catch { /* 目录暂不可用时仍可按模型 ID 选择。 */ }
+      }
+      for (const item of normalizeExtraModels(config.extraModels)) labels.set(item.id, item.name);
+      const ids = [...new Set(config.models.filter(m => m.trim() && m.length <= 200))];
+      // 严格的公开字段白名单。仅提供显示名称、模型和思考级别，不透传配置对象。
+      return {
+        id, name: config.name || id, currentModel: ids.includes(config.model) ? config.model : ids[0],
+        models: await Promise.all(ids.map(async model => ({
+          id: model, name: labels.get(model) ?? model,
+          thinkingLevels: await this.agentService.getModelThinkingSupport(model, id),
         }))),
-      }] : [],
+      };
+    }));
+    access.check();
+    return {
+      features: { sessionView: true, projectBrowse: true, backgroundProjects: true, mlinChat: true,
+        sessionProviders: all, autoReview: access.app },
+      currentProvider: current, providers,
     };
   }
 }

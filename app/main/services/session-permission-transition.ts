@@ -16,20 +16,21 @@ export async function waitForSessionPermissionTransition(sessionId: string): Pro
   while (transitions.has(sessionId)) await transitions.get(sessionId)?.catch(() => undefined);
 }
 
-export function applySessionPermissionTransition(sessionId: string, data: Partial<SessionCache>, service: PermissionTransitionService): Promise<void> {
+export function applySessionPermissionTransition(sessionId: string, data: Partial<SessionCache>, service: PermissionTransitionService, guard?: () => void): Promise<void> {
   const run = (transitions.get(sessionId) ?? Promise.resolve()).catch(() => undefined)
-    .then(() => transition(sessionId, data, service));
+    .then(() => transition(sessionId, data, service, guard));
   transitions.set(sessionId, run);
   const remove = () => { if (transitions.get(sessionId) === run) transitions.delete(sessionId); };
   void run.then(remove, remove);
   return run;
 }
 
-async function transition(sessionId: string, data: Partial<SessionCache>, service: PermissionTransitionService): Promise<void> {
+async function transition(sessionId: string, data: Partial<SessionCache>, service: PermissionTransitionService, guard?: () => void): Promise<void> {
   let preparedSession: object | undefined;
   const next = data.permissionMode;
   for (;;) {
     const step = await withSessionCreationLock(async () => {
+      guard?.();
       const previous = readCache(sessionId)?.permissionMode;
       const session = service.sandboxSessionIdentity(sessionId);
       if (session && session !== preparedSession && next !== undefined &&

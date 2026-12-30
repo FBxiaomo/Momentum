@@ -147,7 +147,7 @@ interface AuthenticatedConnection {
   keys: RemoteSessionKeys;
   receivedSequence: number;
   sentSequence: number;
-  mlinBinding?: string;
+  pairingBinding?: string;
   mlinPeer: { readonly name: string };
   /** 客户端在 mobile-hello 中声明支持增量流：只影响发往本连接的 agent:stream 编码 */
   streamDelta: boolean;
@@ -164,6 +164,7 @@ interface CachedCommandResult {
 export type RemoteCommandHandler = (
   deviceId: string,
   command: RemoteCommandEnvelope,
+  isAuthorized: () => boolean,
 ) => Promise<unknown>;
 
 function timingSafeEqualBase64(actual: string, expected: string): boolean {
@@ -345,7 +346,7 @@ export class RemoteTerminalService extends EventEmitter {
     if (deviceId.startsWith("web-") || !this.accessPolicy.allowApp) return;
     const connection = [...this.connections.values()].find(c =>
       c.deviceId === deviceId && c.connectionId === connectionId);
-    if (connection?.mlinBinding && connection.mlinBinding === this.mlinDeviceBinding(deviceId))
+    if (connection?.pairingBinding && connection.pairingBinding === this.mlinDeviceBinding(deviceId))
       return connection.mlinPeer;
   }
 
@@ -802,7 +803,7 @@ export class RemoteTerminalService extends EventEmitter {
       keys,
       receivedSequence: 0,
       sentSequence: 0,
-      mlinBinding: this.mlinDeviceBinding(deviceId),
+      pairingBinding: this.mlinDeviceBinding(deviceId),
       mlinPeer: { name: device.name },
       streamDelta,
       streamEncoder: new StreamDeltaEncoder(),
@@ -872,6 +873,11 @@ export class RemoteTerminalService extends EventEmitter {
     // 同一手机可能连续点开两个会话；较早的慢快照完成后不能把订阅切回旧会话。
     // session.list 也会由首页后台刷新发出，不能作废正在打开的会话快照。
     const name = command.payload.command;
+    // 异步激活及读取目录后再次核对同一条连接，撤销、换绑、关闭通道立即作废。
+    const isAuthorized = () => this.connections.get(connection.socket) === connection &&
+      connection.socket.readyState === WebSocket.OPEN && !!connection.pairingBinding &&
+      connection.pairingBinding === this.mlinDeviceBinding(connection.deviceId);
+    if (!isAuthorized()) return;
     // Presence heartbeats (and a hidden Web tab) must not change subscriptions.
     const release = name === "session.view" && !command.sessionId &&
       (command.payload.data as { releaseSubscription?: boolean } | undefined)?.releaseSubscription === true;
@@ -888,10 +894,7 @@ export class RemoteTerminalService extends EventEmitter {
     let cached = cacheable ? this.commandResults.get(cacheKey) : undefined;
     if (!cached) {
       try {
-        if (privateMlin && (!connection.mlinBinding || connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) {
-          throw Error("Device pairing has changed");
-        }
-        const handled = await this.commandHandler(connection.deviceId, command);
+        const handled = await this.commandHandler(connection.deviceId, command, isAuthorized);
         // 快照生成与订阅正式生效之间的帧从应用事件环形缓冲补齐；之后的新帧走实时订阅。
         const data = command.payload.command === "session.snapshot" && command.sessionId
           ? this.catchUpSnapshot(handled, command.sessionId, (command.payload.data as { view?: string } | undefined)?.view === "android")
@@ -911,10 +914,10 @@ export class RemoteTerminalService extends EventEmitter {
           sessionId: command.sessionId,
         };
       }
+      if (!isAuthorized()) return;
       if (cacheable) this.commandResults.set(cacheKey, cached);
     }
-    if (this.connections.get(connection.socket) !== connection ||
-      (privateMlin && connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) return;
+    if (!isAuthorized()) return;
     const result = cached.payload as { ok?: boolean; data?: unknown };
     if (result.ok && !summaryRead && (subscriptionVersion === undefined || subscriptionVersion === this.subscriptionVersions.get(connection.deviceId))) {
       if (release || name === "session.create") {

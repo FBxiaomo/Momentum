@@ -3,10 +3,52 @@ package com.momentum.mobile
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
-import org.junit.Assert.assertEquals
+import org.junit.Assert.*
 import org.junit.Test
 
 class ModelMenuTest {
+    private val first = PhoneProvider("p1", "桌面", "q", listOf(PhoneModel("q", "甲", listOf("low"))))
+    private val second = PhoneProvider("p2", "自选", "q", listOf(PhoneModel("q", "乙", listOf("high"))))
+    private val chosen = ChatOptions("q", providerId = "p2")
+
+    @Test fun sameModelIdDoesNotShareLabelLevelsSelectionOrReceipt() {
+        val directory = phoneCatalog("p1", listOf(first, second), true, true)
+        assertEquals("自选 · 乙", directory.pairLabel(chosen))
+        assertEquals(listOf("high"), directory.model(chosen)?.thinkingLevels)
+        assertTrue(directory.isCurrent(chosen, second, second.models.single()))
+        assertFalse(directory.isCurrent(chosen, first, first.models.single()))
+        assertFalse(acknowledgedModel(chosen, directory, true, "q", "p1"))
+        assertFalse(acknowledgedModel(chosen, directory, true, null, null))
+        assertFalse(acknowledgedModel(chosen, directory, false, "q", "p2"))
+        assertTrue(acknowledgedModel(chosen, directory, true, "q", "p2"))
+        assertEquals("p1", directory.providerId)
+    }
+
+    @Test fun oldComputerDoesNotOfferExtraProvidersOrSilentlyReassignAnExistingChat() {
+        val directory = phoneCatalog("p1", listOf(first, second), false, false)
+        assertEquals(listOf(first), directory.providers)
+        assertNull(directory.model(chosen))
+        assertEquals(chosen, directory.resolveDefaults(chosen))
+        assertEquals("p2 · q", directory.pairLabel(chosen))
+        assertFalse(acknowledgedModel(chosen, directory, true, null, null))
+        assertTrue(acknowledgedModel(chosen.copy(providerId = "p1"), directory, true, null, null))
+        assertEquals("p1", directory.resolveDefaults(ChatOptions("默认模型")).providerId)
+        assertFalse(directory.autoReview)
+    }
+
+    @Test fun skipEmptyEntriesAndDisambiguateIdenticalNames() {
+        val firstCopy = first.copy(models = first.models + first.models + PhoneModel("", "", null))
+        val other = second.copy(name = first.name)
+        val empty = second.copy(id = "p3", models = emptyList())
+        val directory = phoneCatalog("p3", listOf(firstCopy, other, empty), true, true)
+        assertEquals(listOf("桌面 · p1", "桌面 · p2"), directory.providers.map { it.name })
+        assertEquals(1, directory.providers[0].models.size)
+        assertNull(directory.provider(null))
+        assertTrue(phoneCatalog(null, listOf(empty), true, true).providers.isEmpty())
+        assertEquals(Permission.AutoReview, Permission.fromWire("auto-review"))
+        assertEquals(Permission.Unknown, Permission.fromWire("new-mode"))
+    }
+
     @Test fun menuMovesFromTriggerAboveBelowAndInNarrowWindows() {
         val size = IntSize(280, 202)
         val window = IntSize(390, 440)

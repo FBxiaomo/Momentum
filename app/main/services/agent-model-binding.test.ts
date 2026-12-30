@@ -26,7 +26,7 @@ describe("selected model identity binding", () => {
     expect(mocks.broadcast).toHaveBeenCalledWith("agent:model-changed", { sessionId: "session", provider: "new-provider", model: "new-model" });
   });
 
-  it("restores the prior runtime model and leaves the advertised binding alone when the cache write fails", async () => {
+  it.each(["cache failure", "authorization lost"])("restores the prior runtime model and leaves the advertised binding alone on %s", async reason => {
     mocks.broadcast.mockClear();
     const store = { getSettings: () => ({ apiProviders: { current: "new-provider", configs: { "new-provider": { id: "new-provider" } } } }) } as unknown as Store;
     const service = new AgentService(store);
@@ -37,9 +37,11 @@ describe("selected model identity binding", () => {
     };
     const chat = { chatId: "chat", sessionId: "session", provider: original.provider, currentModel: original.id, session };
     (service as unknown as { activeChats: Map<string, typeof chat> }).activeChats.set("chat", chat);
-    mocks.writeCache.mockImplementationOnce(() => { throw new Error("cache is read-only"); });
-
-    await expect(service.setModel("session", "new-model", "new-provider")).rejects.toThrow("cache is read-only");
+    mocks.writeCache.mockClear();
+    const guard = vi.fn().mockImplementationOnce(() => {}).mockImplementationOnce(() => { throw Error(reason); });
+    if (reason === "cache failure") mocks.writeCache.mockImplementationOnce(() => { throw Error(reason); });
+    await expect(service.setModel("session", "new-model", "new-provider", reason === "cache failure" ? undefined : guard)).rejects.toThrow(reason);
+    if (reason === "authorization lost") expect(mocks.writeCache).not.toHaveBeenCalled();
     expect(session.setModel.mock.calls).toEqual([[mocks.model], [original]]);
     expect(session.setThinkingLevel).toHaveBeenCalledWith("medium");
     expect(chat).toMatchObject({ provider: original.provider, currentModel: original.id, session: { model: original } });

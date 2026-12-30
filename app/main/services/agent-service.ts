@@ -1093,8 +1093,8 @@ export class AgentService {
     return this.modelControl.getThinkingInfo(sessionId);
   }
 
-  async setModel(sessionId: string, modelName: string, provider?: string): Promise<void> {
-    return this.modelControl.setModel(sessionId, modelName, provider);
+  async setModel(sessionId: string, modelName: string, provider?: string, guard?: () => void): Promise<void> {
+    return this.modelControl.setModel(sessionId, modelName, provider, guard);
   }
 
   async killChat(chatId: string): Promise<void> {

@@ -56,12 +56,14 @@ export class ModelController {
   }
 
   /** 会话热切模型并广播前端（手动切换与 skill model 字段共用收口） */
-  private async applySessionModel(chat: ActiveChat, model: Model<any>, modelName: string): Promise<void> {
+  private async applySessionModel(chat: ActiveChat, model: Model<any>, modelName: string, guard?: () => void): Promise<void> {
     const session = chat.session!;
     const original = session.model;
     const thinking = session.thinkingLevel;
     try {
       await session.setModel(model);
+      // SDK 切换异步完成时，设备可能已撤销。缓存写入前最后核对，失败沿用原有回滚。
+      guard?.();
       writeCache(chat.sessionId, { model: modelName, provider: model.provider });
     } catch (error) {
       if (original && session.model !== original) {
@@ -228,11 +230,13 @@ export class ModelController {
     }
   }
 
-  async setModel(sessionId: string, modelName: string, provider?: string): Promise<void> {
+  async setModel(sessionId: string, modelName: string, provider?: string, guard?: () => void): Promise<void> {
     const chat = this.host.findActiveChat(sessionId);
     const target = provider ?? chat?.provider ?? chat?.session?.model?.provider ?? readCache(sessionId)?.provider;
     const model = await this.resolveModelByName(modelName, target);
     if (!model) throw new Error(`模型不可用：${modelName}，请检查供应商配置`);
+    guard?.();
+    if (guard && (model.provider !== target || model.id !== modelName)) throw new Error("模型绑定已变化，请刷新后重选");
     if (!chat?.session) {
       const choice = { model: modelName, provider: model.provider };
       writeCache(sessionId, choice);
@@ -240,7 +244,7 @@ export class ModelController {
       this.host.frontActivity();
       return;
     }
-    await this.applySessionModel(chat, model, modelName);
+    await this.applySessionModel(chat, model, modelName, guard);
   }
 
   /** skill frontmatter `model` 字段触发的会话级切换；模型不存在降级忽略。 */

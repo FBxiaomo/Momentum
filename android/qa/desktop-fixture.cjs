@@ -46,7 +46,7 @@ async function main() {
   const {RemoteTerminalService} = require(path.join(tmp, 'desktop.cjs'))
   const messages = [{type:'assistant', message:{content:'已读取电脑端会话'}}]
   const flag = name => fs.existsSync(path.join(tmp,name))
-  let chosenModel = "QA", chosenLevel = "medium"
+  let chosenModel = "QA", chosenLevel = "medium", chosenProvider = "qa-provider", chosenPermission = "readonly"
   let mlinGranted = false
   let phoneTurn
   let sending = false
@@ -59,7 +59,7 @@ async function main() {
     {id:'bulk-project',name:'长列表项目'},
   ]
   fs.writeFileSync(path.join(tmp,'qa-project-open-count'),'0')
-  const service = new RemoteTerminalService(async (_, {payload,projectId,sessionId}) => {
+  const service = new RemoteTerminalService(async (_, {payload,projectId,sessionId}, authorized) => {
     switch(payload.command) {
       case 'project.list': return projectRows.map(project => ({...project,open:openedProjects.has(project.id)}))
       case 'project.open':
@@ -90,11 +90,20 @@ async function main() {
           {sessionId:'archived',title:'已归档历史',archivedAt:Date.now(),status:'idle'},
           {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle',updatedAt:1500},
         ]
-      case 'capability.models': return {features:{backgroundProjects:true,mlinChat:true},currentProvider:'qa-provider',providers:[{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
-        {id:'QA',name:'QA',thinkingLevels:['low','medium','high']},
-        {id:'QA-Beta',name:'QA Beta',thinkingLevels:['low','high']},
-        ...Array.from({length:7},(_,index)=>({id:'QA-'+index,name:'QA '+index,thinkingLevels:null}))
-      ]}]}
+      case 'capability.models': {
+        const list = payload.data?.scope === 'configured' && authorized()
+        const providers = [{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
+          {id:'QA',name:'QA',thinkingLevels:['low','medium','high']},
+          {id:'QA-Beta',name:'QA Beta',thinkingLevels:['low','high']},
+          ...Array.from({length:7},(_,index)=>({id:'QA-'+index,name:'QA '+index,thinkingLevels:null}))
+        ]}]
+        if (list && !flag('qa-single-provider')) providers.push({id:'qa-second',name:'第二供应商',currentModel:'QA',models:[
+          {id:'QA',name:'同名模型 · QA',thinkingLevels:['high']},
+          {id:'rejected',name:'已移除的模型',thinkingLevels:null}
+        ]})
+        return {features:{backgroundProjects:true,mlinChat:true,sessionProviders:list,autoReview:list},
+          currentProvider:'qa-provider',providers}
+      }
       case 'mlin.chat.authorize':
         mlinGranted = true
         return {authorized:true,remainingMs:900000}
@@ -134,14 +143,30 @@ async function main() {
           }] : [],
           status:sessionId === 'pc-task' ? (flag('qa-task-complete') ? 'idle' : 'running') :
             projectId === 'pc-project' && sending && !flag('qa-send-complete') ? 'running' : 'idle',
-          cache:{permissionMode:'readonly',model:chosenModel,provider:'qa-provider',thinkingLevel:chosenLevel},
-          thinking:{level:chosenLevel,available:chosenModel==='QA-Beta'?['low','high']:['low','medium','high']}}
-      case 'session.setModel':
-        if (projectId !== 'pc-project' || payload.data.provider !== 'qa-provider' || payload.data.model !== 'QA-Beta') throw Error('Unexpected model selection')
-        chosenModel = payload.data.model
-        chosenLevel = 'low'
+          cache:sessionId === 'pc-session'
+            ? {permissionMode:chosenPermission,model:chosenModel,provider:chosenProvider,thinkingLevel:chosenLevel}
+            : {permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'},
+          thinking:{level:chosenLevel,available:chosenProvider==='qa-second'?['high']:chosenModel==='QA-Beta'?['low','high']:['low','medium','high']}}
+      case 'session.setModel': {
+        if (!authorized() || projectId !== 'pc-project' || sessionId !== 'pc-session') throw Error('Unexpected model session')
+        const {model,provider} = payload.data
+        if (model === 'rejected') throw Object.assign(Error('模型已移除，请重新选择'), {code:'UNSUPPORTED_MODEL'})
+        if (!(provider === 'qa-provider' && model === 'QA-Beta' || provider === 'qa-second' && model === 'QA')) throw Error('Unexpected model selection')
+        chosenModel = model
+        chosenProvider = provider
+        chosenLevel = provider === 'qa-second' ? 'high' : 'low'
         fs.writeFileSync(path.join(tmp,'qa-chosen-model'),chosenModel)
-        return {ok:true}
+        fs.appendFileSync(path.join(tmp,'qa-switches'),provider + '/' + model + '\n')
+        return {ok:true,model,provider}
+      }
+      case 'session.setPermission': {
+        const mode = payload.data.mode
+        if (!authorized() || projectId !== 'pc-project' || sessionId !== 'pc-session' ||
+          !['auto-review','readonly'].includes(mode)) throw Error('Unexpected permission selection')
+        chosenPermission = mode
+        fs.appendFileSync(path.join(tmp,'qa-permissions'),mode + '\n')
+        return {ok:true,permissionMode:mode}
+      }
       case 'session.setThinking':
         if (projectId !== 'pc-project' || chosenModel !== 'QA-Beta' || payload.data.level !== 'high') throw Error('Unexpected thinking selection')
         chosenLevel = payload.data.level
@@ -178,7 +203,7 @@ async function main() {
             {type:'assistant',message:{content:'电脑端已收到图片'}})
           return {sessionId:'pc-session'}
         }
-        if (data.text !== 'hello' || data.permissionMode !== 'readonly' || data.model !== 'QA-Beta' || data.thinkingLevel !== 'high') throw Error('Unexpected request')
+        if (data.text !== 'hello' || data.permissionMode !== 'readonly' || data.provider !== undefined || data.model !== 'QA-Beta' || data.thinkingLevel !== 'high') throw Error('Unexpected request')
         if (++sendCount !== 1) throw Error('Unexpected duplicate send')
         sending = true
         fs.writeFileSync(path.join(tmp,'qa-send-count'),String(sendCount))

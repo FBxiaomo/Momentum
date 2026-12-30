@@ -9,12 +9,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -31,21 +33,6 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.launch
 
-enum class Picker { Model, Permission }
-enum class Permission(val label: String, val detail: String) {
-    ReadOnly("只读", "仅查看文件和回答问题"),
-    Standard("标准", "允许修改项目，敏感操作需确认"),
-    Full("完全访问", "允许直接执行命令和修改文件")
-}
-data class ChatOptions(val model: String = "自动", val permission: Permission = Permission.Standard,
-                       val thinkingLevel: String? = null, val providerId: String? = null)
-
-data class PhoneModel(val id: String, val name: String, val thinkingLevels: List<String>?)
-data class PhoneModelCatalog(val providerId: String? = null, val providerName: String? = null,
-                             val currentModel: String? = null, val models: List<PhoneModel> = emptyList()) {
-    fun label(model: String): String = models.find { it.id == model }?.name ?: model
-    fun supported(model: String): List<String>? = models.find { it.id == model }?.thinkingLevels
-}
 private val desktopThinkingOrder = listOf("low", "medium", "high", "xhigh", "max")
 internal fun selectableThinking(available: List<String>?): List<String> =
     desktopThinkingOrder.filter { it in available.orEmpty() }
@@ -53,9 +40,9 @@ internal fun thinkingLabel(level: String?): String = when (level) {
     "off" -> "关闭"; "minimal" -> "极低"; "low" -> "低"; "medium" -> "中"; "high" -> "高"
     "xhigh" -> "极高"; "max" -> "最高"; null -> "未确认"; else -> level
 }
-// Only the pre-existing offline debug preview. Paired devices never see these examples.
-private val previewCatalog = PhoneModelCatalog(models = listOf("自动", "GPT-5", "Claude Sonnet", "Gemini Pro")
-    .map { PhoneModel(it, it, null) })
+// 仅隔离测试工作区使用，正式客户端从电脑读取目录。
+private val previewCatalog = PhoneModelCatalog("preview", listOf(PhoneProvider("preview", "本地预览", "自动",
+    listOf("自动", "GPT-5", "Claude Sonnet", "Gemini Pro").map { PhoneModel(it, it, null) })))
 
 internal fun modelPopoverPosition(anchor: IntRect, window: IntSize, content: IntSize, margin: Int, gap: Int): IntOffset {
     val x = (anchor.right - content.width).coerceIn(margin, (window.width - margin - content.width).coerceAtLeast(margin))
@@ -75,38 +62,59 @@ internal fun modelPopoverOrigin(anchor: IntRect, origin: IntOffset, size: IntSiz
         ((anchor.center.y - origin.y).toFloat() / size.height.coerceAtLeast(1)).coerceIn(0f, 1f))
 
 @Composable
-fun OptionBar(
-    options: ChatOptions, catalog: PhoneModelCatalog?, thinkingLevels: List<String>?,
-    modelExpanded: Boolean, available: Boolean, onPick: (Picker) -> Unit,
-    onOptions: (ChatOptions) -> Unit, onModelClose: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    val shield = when (options.permission) {
+private fun PermissionIcon(mode: Permission, description: String?, tint: Color) {
+    val icon = when (mode) {
         Permission.ReadOnly -> R.drawable.ic_permission_readonly
         Permission.Standard -> R.drawable.ic_permission_standard
         Permission.Full -> R.drawable.ic_permission_full
+        Permission.AutoReview -> R.drawable.mom_activity
+        Permission.Unknown -> R.drawable.ic_permission_readonly
     }
-    val directory = catalog ?: previewCatalog
+    Icon(painterResource(icon), description, Modifier.size(22.dp), tint)
+}
+
+@Composable
+fun OptionBar(
+    options: ChatOptions, pc: DesktopState?, modelExpanded: Boolean,
+    available: Boolean, onPick: (Picker) -> Unit, onOptions: (ChatOptions) -> Unit, onModelClose: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val directory = pc?.modelCatalog ?: previewCatalog
+    val mode = options.permission
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { onPick(Picker.Permission) }, enabled = available) {
-            Icon(painterResource(shield), "会话权限，${options.permission.label}", Modifier.size(22.dp),
-                tint = if (options.permission == Permission.Full) colors.error else colors.onSurfaceVariant)
+            PermissionIcon(mode, "会话权限，${mode.label}", when (mode) {
+                Permission.Full -> colors.error
+                Permission.AutoReview -> colors.primary
+                else -> colors.onSurfaceVariant
+            })
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-            // The popup is attached to this button, never the Activity or a bottom sheet.
             Box {
                 TextButton(onClick = { onPick(Picker.Model) }, enabled = available,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 3.dp),
                     modifier = Modifier.semantics { contentDescription = "选择模型" },
                     colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface)) {
-                    Text(if (options.providerId == null || options.providerId == directory.providerId) directory.label(options.model) else options.model, style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (options.thinkingLevel != null) {
-                        Text(" · " + thinkingLabel(options.thinkingLevel), style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurfaceVariant, maxLines = 1)
+                    Column(Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.End) {
+                        if (pc != null) Text(when {
+                            pc.loadingConversation -> "同步会话中"
+                            pc.savingSetting -> "等待电脑确认"
+                            else -> directory.providerLabel(options)
+                        }, fontSize = 11.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(directory.label(options), fontSize = 14.sp, lineHeight = 19.sp,
+                                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (options.thinkingLevel != null) Text(" · " + thinkingLabel(options.thinkingLevel),
+                                fontSize = 12.sp, lineHeight = 16.sp, color = colors.onSurfaceVariant, maxLines = 1)
+                        }
                     }
+                    Spacer(Modifier.width(6.dp))
+                    MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(13.dp).graphicsLayer { rotationZ = -90f },
+                        colors.onSurfaceVariant)
                 }
-                ModelPopover(modelExpanded, directory, options, thinkingLevels, available,
-                    onOptions = onOptions, onClose = onModelClose)
+                ModelPopover(modelExpanded, directory, options, pc, available, onOptions, onModelClose)
             }
         }
     }
@@ -116,7 +124,7 @@ private enum class ModelPage { Models, Providers, Thinking }
 
 @Composable
 private fun ModelPopover(
-    expanded: Boolean, catalog: PhoneModelCatalog, options: ChatOptions, thinkingLevels: List<String>?,
+    expanded: Boolean, catalog: PhoneModelCatalog, options: ChatOptions, pc: DesktopState?,
     available: Boolean, onOptions: (ChatOptions) -> Unit, onClose: () -> Unit
 ) {
     val visibility = remember { MutableTransitionState(false) }
@@ -129,7 +137,7 @@ private fun ModelPopover(
     val top = safe.getTop(density)
     val bottom = safe.getBottom(density)
     val availableHeight = with(density) { (area.height - top - bottom).toDp() - 24.dp }.coerceAtLeast(112.dp)
-    val maxWidth = with(density) { area.width.toDp() - 24.dp }.coerceIn(120.dp, 292.dp)
+    val maxWidth = with(density) { area.width.toDp() - 24.dp }.coerceIn(120.dp, 328.dp)
     val margin = with(density) { 12.dp.roundToPx() }
     val gap = with(density) { 8.dp.roundToPx() }
     var origin by remember { mutableStateOf(TransformOrigin(1f, 1f)) }
@@ -142,7 +150,14 @@ private fun ModelPopover(
     } }
     var page by remember { mutableStateOf(ModelPage.Models) }
     fun changePage(next: ModelPage) { page = next }
-    LaunchedEffect(expanded) { if (expanded) changePage(ModelPage.Models) }
+    var browsing by remember { mutableStateOf<String?>(null) }
+    val current = options.providerId ?: catalog.providerId
+    val viewed = catalog.provider(browsing ?: current)
+    val running = pc?.session?.running == true
+    val canChange = available && !running && pc?.catalogFailed != true
+    LaunchedEffect(expanded) {
+        if (expanded) { page = ModelPage.Models; browsing = null }
+    }
     // 焦点属于 Popup 窗口，Activity 的返回回调收不到它消费的返回键。
     // 子页面先回模型列表，根页面再关闭。
     Popup(popupPositionProvider = position, onDismissRequest = {
@@ -155,63 +170,98 @@ private fun ModelPopover(
             Surface(modifier = Modifier.width(maxWidth).heightIn(max = availableHeight.coerceAtMost(420.dp)),
                 shape = MomShape.panel, color = colors.surface, shadowElevation = 5.dp,
                 border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .6f))) {
-                Crossfade(page, animationSpec = tween(MomMotion.fadeMillis), label = "model-menu-page") { activePage ->
-                    val compactScroll = activePage != ModelPage.Models
-                    Column(Modifier.then(if (compactScroll) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        when (activePage) {
-                            ModelPage.Providers -> {
-                                MenuRow("供应商", leading = MomentumGlyph.Back, onClick = { changePage(ModelPage.Models) })
-                                catalog.providerName?.let { name ->
-                                    MenuRow(name, trailing = "当前 · ${catalog.models.size}",
-                                        selected = true, onClick = { changePage(ModelPage.Models) })
+                // 每次只绘制当前页。供应商点选仅用于浏览，选择具体模型才写入会话。
+                key(page, viewed?.id) {
+                    val reveal = remember { androidx.compose.animation.core.Animatable(.78f) }
+                    LaunchedEffect(Unit) { reveal.animateTo(1f, MomMotion.effects(quick = true)) }
+                    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+                    val levels = selectableThinking(pc?.thinkingLevels)
+                    val compact = availableHeight < 260.dp
+                    val sameProvider = viewed?.id == current
+                    val thinkingRow: @Composable () -> Unit = {
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        MenuRow("思考强度", trailing = if (levels.isEmpty()) "不可调" else thinkingLabel(options.thinkingLevel),
+                            chevron = levels.isNotEmpty(), enabled = canChange && levels.isNotEmpty(),
+                            onClick = { changePage(ModelPage.Thinking) })
+                    }
+                    val providerRow: @Composable () -> Unit = {
+                        if (pc != null) MenuRow(viewed?.name ?: "选择供应商", trailing = if (sameProvider) "供应商" else "浏览中",
+                            chevron = true, emphasized = true, onClick = { changePage(ModelPage.Providers) })
+                    }
+                    Column(Modifier.padding(8.dp).graphicsLayer { alpha = reveal.value }) {
+                        if (page == ModelPage.Models && !compact) providerRow()
+                        if (pc?.catalogLoading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), state = list,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (page == ModelPage.Models && compact) item("provider") { providerRow() }
+                            if (page != ModelPage.Models) item("back") {
+                                MenuRow(if (page == ModelPage.Providers) "供应商" else "思考强度",
+                                    leading = MomentumGlyph.Back, emphasized = true, onClick = { changePage(ModelPage.Models) })
+                            }
+                            if (pc != null) {
+                                item("current") {
+                                    EmptyMenu("当前 · " + catalog.pairLabel(options))
+                                }
+                                if (running) item("busy") { EmptyMenu("当前任务执行中，结束后可修改") }
+                                if (pc.catalogFailed) item("failed") {
+                                    MenuRow("目录同步失败，点此重试", onClick = pc::refreshModelCatalog)
                                 }
                             }
-                            ModelPage.Thinking -> {
-                                MenuRow("思考强度", leading = MomentumGlyph.Back, onClick = { changePage(ModelPage.Models) })
-                                val levels = selectableThinking(thinkingLevels)
-                                if (levels.isEmpty()) EmptyMenu("当前模型未提供可选思考等级")
-                                levels.forEach { level ->
-                                    MenuRow(thinkingLabel(level), selected = options.thinkingLevel == level,
-                                        enabled = available, onClick = {
-                                            if (options.thinkingLevel != level) onOptions(options.copy(thinkingLevel = level))
-                                            changePage(ModelPage.Models)
-                                        })
-                                }
-                            }
-                            ModelPage.Models -> {
-                                // Virtualize authorized models; even a very large catalogue should open
-                                // without composing every row. Pin thinking on normal-height windows.
-                                val uniqueModels = remember(catalog.models) { catalog.models.distinctBy { it.id } }
-                                val compact = availableHeight < 220.dp
-                                val levels = selectableThinking(thinkingLevels)
-                                val thinkingRow: @Composable () -> Unit = {
-                                    HorizontalDivider(Modifier.padding(vertical = 5.dp))
-                                    MenuRow("思考强度", trailing = thinkingLabel(options.thinkingLevel),
-                                        chevron = levels.isNotEmpty(), enabled = available && levels.isNotEmpty(),
-                                        onClick = { changePage(ModelPage.Thinking) })
-                                }
-                                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
-                                    catalog.providerName?.let { name ->
-                                        item("provider") {
-                                            MenuRow(name, trailing = catalog.models.size.toString(), chevron = true,
-                                                emphasized = true, onClick = { changePage(ModelPage.Providers) })
+                            when (page) {
+                                ModelPage.Providers -> {
+                                    items(catalog.providers, key = { "provider:" + it.id }) { provider ->
+                                        val isDefault = provider.id == catalog.providerId
+                                        MenuRow(provider.name, trailing = (if (isDefault) "默认 · " else "") + "${provider.models.size} 个模型",
+                                            selected = provider.id == current, onClick = {
+                                                browsing = provider.id
+                                                changePage(ModelPage.Models)
+                                            })
+                                    }
+                                    if (pc != null && !pc.catalogLoading && !pc.catalogFailed) {
+                                        item("scope") {
+                                            EmptyMenu(when {
+                                                !catalog.sessionProviders -> "电脑端仅共享默认供应商。更新电脑端后可切换供应商。"
+                                                catalog.providers.isEmpty() -> "没有可选模型。请在电脑上配置供应商及其模型。"
+                                                catalog.providers.size == 1 -> "目前只有一家供应商配置了模型。可在电脑上添加后刷新。"
+                                                else -> "选中模型后仅更改当前会话，不影响电脑默认设置。"
+                                            })
+                                            TextButton(onClick = pc::refreshModelCatalog) { Text("刷新列表") }
                                         }
                                     }
-                                    if (uniqueModels.isEmpty()) item("empty") { EmptyMenu("没有可用模型") }
-                                    items(uniqueModels, key = { "model:" + it.id }) { model ->
-                                        val selected = model.id == options.model &&
-                                            (options.providerId == null || options.providerId == catalog.providerId)
-                                        MenuRow(model.name, selected = selected, enabled = available, onClick = {
-                                            if (!selected) onOptions(options.copy(model = model.id, providerId = catalog.providerId))
-                                            onClose()
-                                        })
-                                    }
-                                    if (compact) item("thinking") { thinkingRow() }
                                 }
-                                if (!compact) thinkingRow()
+                                ModelPage.Thinking -> {
+                                    if (levels.isEmpty()) item("empty") { EmptyMenu("当前模型未提供可选思考等级") }
+                                    items(levels, key = { "level:" + it }) { level ->
+                                        MenuRow(thinkingLabel(level), selected = options.thinkingLevel == level,
+                                            enabled = canChange, onClick = {
+                                                if (options.thinkingLevel != level) onOptions(options.copy(thinkingLevel = level))
+                                                changePage(ModelPage.Models)
+                                            })
+                                    }
+                                }
+                                ModelPage.Models -> {
+                                    if (viewed == null && pc?.catalogLoading != true && pc?.catalogFailed != true) {
+                                        item("empty") {
+                                            EmptyMenu(if (catalog.providers.isEmpty()) "电脑端未提供可用模型，请在电脑上检查配置"
+                                                else "当前供应商不在目录中，请选择其他供应商")
+                                        }
+                                    }
+                                    if (viewed != null) {
+                                        if (!sameProvider) item("preview") { EmptyMenu("选中模型后切换到该供应商") }
+                                        else if (catalog.model(options) == null) item("stale") { EmptyMenu("当前模型已不在列表中，请重新选择") }
+                                        items(viewed.models, key = { "model:" + it.id }) { model ->
+                                            val selected = catalog.isCurrent(options, viewed, model)
+                                            MenuRow(model.name, selected = selected, enabled = canChange, onClick = {
+                                                if (!selected) onOptions(options.copy(model = model.id, providerId = viewed.id))
+                                                onClose()
+                                            })
+                                        }
+                                    }
+                                    if (sameProvider && compact && pc != null) item("thinking") { thinkingRow() }
+                                }
                             }
                         }
+                        if (page == ModelPage.Models && sameProvider && !compact && pc != null) thinkingRow()
                     }
                 }
             }
@@ -236,7 +286,7 @@ private fun MenuRow(title: String, trailing: String? = null, leading: MomentumGl
             .padding(horizontal = 9.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             leading?.let { MomentumIcon(it, null, Modifier.size(18.dp)) }
-            Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Text(title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (enabled) colors.onSurface else colors.onSurfaceVariant.copy(alpha = .6f))
@@ -254,30 +304,75 @@ private fun EmptyMenu(text: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PermissionSheet(options: ChatOptions, onOptions: (ChatOptions) -> Unit, offline: Boolean, onClose: () -> Unit) {
+fun PermissionSheet(options: ChatOptions, onOptions: (ChatOptions) -> Unit, pc: DesktopState?, onClose: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
-            Text("会话权限", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleLarge)
-            Text(if (offline) "离线预览，仅在当前对话中显示" else "更改将应用到电脑端会话",
-                Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Permission.entries.forEach { mode ->
-                val choice = options.copy(permission = mode)
-                Surface(selected = choice == options, onClick = {
-                    if (choice != options) onOptions(choice)
-                    scope.launch { sheet.hide(); if (!sheet.isVisible) onClose() }
-                }, shape = MaterialTheme.shapes.large, color = if (choice == options)
-                    MaterialTheme.colorScheme.primary.copy(alpha = .09f) else Color.Transparent) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(mode.label)
-                            Text(mode.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val colors = MaterialTheme.colorScheme
+    val running = pc?.session?.running == true
+    val saving = pc?.savingSetting == true
+    val draft = pc?.session?.id?.isEmpty() == true
+    val review = pc?.modelCatalog?.autoReview == true
+    val canEdit = !running && pc?.busy != true && pc?.online != false
+    var confirm by remember { mutableStateOf(false) }
+    var requested by remember { mutableStateOf<Permission?>(null) }
+    fun close() {
+        scope.launch { sheet.hide(); if (!sheet.isVisible) onClose() }
+    }
+    fun choose(mode: Permission) {
+        if (!canEdit) return
+        if (mode == options.permission) { close(); return }
+        requested = mode
+        onOptions(options.copy(permission = mode))
+    }
+    LaunchedEffect(options.permission, requested, saving) {
+        if (requested == options.permission && !saving) close()
+    }
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet, containerColor = colors.surface,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
+            .padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("会话权限", Modifier.padding(horizontal = 10.dp), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text(when {
+                pc == null -> "离线预览，仅在当前对话中显示"
+                saving -> "正在等待电脑确认…"
+                running -> "任务执行中，结束后可修改权限"
+                draft -> "在发送第一条消息时生效"
+                else -> "只更改当前会话，电脑端同步生效"
+            }, Modifier.padding(horizontal = 10.dp).padding(bottom = 6.dp), fontSize = 13.sp, lineHeight = 19.sp,
+                color = colors.onSurfaceVariant)
+            if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+            pc?.settingNotice?.takeIf { it.failed }?.let {
+                Text(it.text, Modifier.padding(horizontal = 10.dp), color = colors.error, style = MaterialTheme.typography.bodySmall)
+            }
+            Permission.entries.filter {
+                it == options.permission || (it != Permission.Unknown && (it != Permission.AutoReview || review))
+            }.forEach { mode ->
+                val checked = options.permission == mode
+                val risk = mode == Permission.Full
+                val tint = when { risk -> colors.error; checked -> colors.primary; else -> colors.onSurfaceVariant }
+                Surface(selected = checked, enabled = canEdit, onClick = {
+                    if (risk && !checked) confirm = true else choose(mode)
+                }, shape = MomShape.item,
+                    color = if (checked) tint.copy(alpha = .10f) else Color.Transparent) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PermissionIcon(mode, null, tint)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(mode.label, fontWeight = FontWeight.Medium, fontSize = 16.sp,
+                                color = if (risk) tint else colors.onSurface)
+                            Text(mode.detail, fontSize = 12.sp, lineHeight = 18.sp, color = colors.onSurfaceVariant)
                         }
-                        if (choice == options) MomentumIcon(MomentumGlyph.Check, "已选中", tint = MaterialTheme.colorScheme.primary)
+                        if (checked) MomentumIcon(MomentumGlyph.Check, "已选中", Modifier.size(20.dp), tint)
                     }
                 }
             }
         }
+        if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+            title = { Text("启用完全访问？") },
+            text = { Text("此会话可以直接在电脑上执行命令、修改或删除文件。请确认你信任当前项目和任务。") },
+            confirmButton = { TextButton(enabled = canEdit, onClick = { confirm = false; choose(Permission.Full) }) {
+                Text("启用完全访问", color = colors.error)
+            } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
     }
 }

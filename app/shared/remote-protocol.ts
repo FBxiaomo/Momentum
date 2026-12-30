@@ -3,6 +3,8 @@ import { z } from "zod";
 export const REMOTE_PROTOCOL_VERSION = 1 as const;
 
 export const remotePermissionModeSchema = z.enum(["readonly", "standard", "full"]);
+// 仅已认证的 App 可选择自动审查。旧版及 Web 保持原有权限集合。
+export const remoteAppPermissionModeSchema = z.enum([...remotePermissionModeSchema.options, "auto-review"]);
 
 export const remoteCommandNameSchema = z.enum([
   "project.listOpen",

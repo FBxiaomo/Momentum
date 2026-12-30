@@ -64,10 +64,14 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     apiProviders: { current: "active", configs: {
       active: { id: "active", name: "Active", presetId: "custom", model: "qa",
         models: ["qa"], extraModels: [{ id: "qa", name: "QA Alias" }] },
-      hidden: { id: "hidden", name: "Not exposed", models: ["private-model"] },
+      hidden: { id: "hidden", name: "Other", apiKey: "synthetic-private-key", baseUrl: "synthetic-endpoint",
+        model: "private-model", models: ["private-model", "shared", "shared"] },
+      empty: { id: "empty", name: "Empty", models: [] as string[] },
     } },
   });
   const setup = () => {
+    const settings = getSettings();
+    const getChatStatus = vi.fn(() => "idle");
     const getModelThinkingSupport = vi.fn(async () => ["low", "high"]);
     const activateSession = vi.fn(async () => {});
     const setModel = vi.fn(async () => {});
@@ -75,10 +79,10 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     const requireSession = vi.fn(async () => ({ project: { path: "/tmp/project" } }));
     const router = new RemoteCommandRouter(
       { requireProject: () => ({ path: "/tmp/project" }), requireSession } as unknown as SessionCoordinator,
-      { getModelThinkingSupport, activateSession, setModel, sendMessage } as unknown as AgentService,
-      { getSettings } as unknown as Store,
+      { getModelThinkingSupport, activateSession, setModel, sendMessage, getChatStatus } as unknown as AgentService,
+      { getSettings: () => settings } as unknown as Store,
     );
-    return { router, getModelThinkingSupport, activateSession, setModel, sendMessage };
+    return { router, getModelThinkingSupport, activateSession, setModel, sendMessage, settings, getChatStatus, requireSession };
   };
   it("exposes only the active provider, real aliases and provider-specific thinking levels", async () => {
     const { router, getModelThinkingSupport } = setup();
@@ -91,10 +95,75 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
   });
   it("rejects an explicit stale or unauthorized provider without activating the session", async () => {
     const { router, activateSession, setModel } = setup();
-    await expect(router.handle("device-1", envelope("session.setModel", { model: "qa", provider: "hidden" })))
+    await expect(router.handle("device-1", envelope("session.setModel", { model: "qa", provider: "hidden" }), () => true))
       .rejects.toMatchObject({ code: "UNSUPPORTED_MODEL" });
     expect(activateSession).not.toHaveBeenCalled();
     expect(setModel).not.toHaveBeenCalled();
+  });
+  const configured = () => envelope("capability.models", { scope: "configured" });
+  const switchToOther = () => envelope("session.setModel", { model: "private-model", provider: "hidden" });
+  it("returns a strictly projected list for an authorized App only, skipping empty providers and duplicate IDs", async () => {
+    const { router, getModelThinkingSupport } = setup();
+    const app = await router.handle("phone", configured(), () => true);
+    expect(app).toMatchObject({ features: { sessionProviders: true, autoReview: true }, currentProvider: "active",
+      providers: [{ id: "active" }, { id: "hidden", name: "Other", currentModel: "private-model",
+        models: [{ id: "private-model" }, { id: "shared" }] }] });
+    expect(getModelThinkingSupport).toHaveBeenCalledWith("shared", "hidden");
+    expect(JSON.stringify(app)).not.toMatch(/synthetic-|apiKey|baseUrl|empty/);
+    for (const other of [await router.handle("web-desktop", configured(), () => true),
+      await router.handle("phone", configured()), await router.handle("phone", envelope("capability.models", {}), () => true)]) {
+      expect(JSON.stringify(other)).not.toContain("private-model");
+    }
+    await expect(router.handle("web-desktop", switchToOther(), () => true)).rejects.toMatchObject({ code: "UNSUPPORTED_MODEL" });
+    await expect(router.handle("phone", switchToOther())).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
+  });
+  it("accepts identical model IDs on different providers and leaves desktop defaults intact", async () => {
+    const { router, settings, setModel, requireSession } = setup();
+    settings.apiProviders.configs.active.models.push("shared");
+    const before = JSON.stringify(settings);
+    const choice = { model: "shared", provider: "hidden" };
+    await expect(router.handle("phone", envelope("session.setModel", choice), () => true)).resolves.toEqual({ ok: true, ...choice });
+    expect(requireSession).toHaveBeenCalledWith("project-1", "session-1");
+    expect(setModel).toHaveBeenCalledWith("session-1", "shared", "hidden", expect.any(Function));
+    expect(JSON.stringify(settings)).toBe(before);
+  });
+  it.each([{ model: "qa", provider: "empty" }, { model: "unknown" }, { model: "private-model", provider: "active" },
+    { model: "qa", provider: "missing" }, { model: "qa", provider: null }])("rejects mismatched model or provider %j", async pair => {
+    const { router, setModel, sendMessage } = setup();
+    await expect(router.handle("phone", envelope("session.setModel", pair), () => true)).rejects.toMatchObject({ code: "UNSUPPORTED_MODEL" });
+    const draft = envelope("session.send", { ...pair, text: "hello" });
+    delete draft.sessionId;
+    await expect(router.handle("phone", draft, () => true)).rejects.toMatchObject({ code: "UNSUPPORTED_MODEL" });
+    expect(setModel).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+  it("checks device and model availability again after async work, before applying or disclosing", async () => {
+    const { router, getModelThinkingSupport, activateSession, setModel, settings, getChatStatus } = setup();
+    let allowed = false;
+    const live = () => allowed;
+    await expect(router.handle("phone", switchToOther(), live)).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
+    allowed = true;
+    getModelThinkingSupport.mockImplementationOnce(async () => { allowed = false; return []; });
+    await expect(router.handle("phone", configured(), live)).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
+    allowed = true;
+    activateSession.mockImplementationOnce(async () => { allowed = false; });
+    await expect(router.handle("phone", switchToOther(), live)).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
+    allowed = true;
+    getChatStatus.mockReturnValueOnce("running");
+    await expect(router.handle("phone", switchToOther(), live)).rejects.toThrow("回复结束");
+    activateSession.mockImplementationOnce(async () => { settings.apiProviders.configs.hidden.models = []; });
+    await expect(router.handle("phone", switchToOther(), live)).rejects.toMatchObject({ code: "UNSUPPORTED_MODEL" });
+    expect(setModel).not.toHaveBeenCalled();
+  });
+  it("authorizes a pair on a new draft, never switches an existing session via send", async () => {
+    const { router, sendMessage } = setup();
+    const command = envelope("session.send", { text: "hello", model: "private-model", provider: "hidden", permissionMode: "auto-review" });
+    await expect(router.handle("phone", command, () => true)).rejects.toMatchObject({ code: "UNSUPPORTED_MODEL" });
+    delete command.sessionId;
+    await router.handle("phone", command, () => true);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendMessage).toHaveBeenCalledWith("/tmp/project", "hello", null, "auto-review", "mobile",
+      { model: "private-model", provider: "hidden" }, undefined, undefined, undefined, undefined);
   });
   it("preserves the provider and real thinking choice for a new draft send", async () => {
     const { router, sendMessage } = setup();

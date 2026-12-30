@@ -30,6 +30,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextRange
@@ -69,6 +73,7 @@ fun Composer(
     val controlsAlpha by animateFloatAsState(if (showControls) 1f else 0f,
         MomMotion.effects(), label = "工具栏显隐")
     val inset = (48 - 36 * progress.coerceIn(0f, 1f)).dp
+    val toolbarHeight = with(LocalDensity.current) { (34.sp.toDp() + 8.dp).coerceAtLeast(48.dp) }
     val edge by androidx.compose.animation.animateColorAsState(
         if (showControls) colors.primary.copy(.40f) else colors.outlineVariant.copy(.56f), label = "输入焦点")
     Surface(Modifier.fillMaxWidth(), shape = MomShape.panel, color = momentumFrostColor(), shadowElevation = 2.dp,
@@ -79,7 +84,7 @@ fun Composer(
                 if (!notice.isNullOrBlank()) Text(notice, Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 Box(Modifier.fillMaxWidth().padding(start = inset, end = inset,
-                    bottom = (44 * progress).coerceAtLeast(0f).dp).heightIn(min = 48.dp),
+                    bottom = toolbarHeight * progress.coerceIn(0f, 1f)).heightIn(min = 48.dp),
                     contentAlignment = Alignment.CenterStart) {
                     BasicTextField(
                         value = fieldValue,
@@ -106,15 +111,21 @@ fun Composer(
                     IconButton(onClick = { menu = true }, enabled = !reading) {
                         MomentumIcon(MomentumGlyph.Add, "添加附件", Modifier.size(28.dp))
                     }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("上传图片") }, onClick = {
+                    val area = LocalWindowInfo.current.containerSize
+                    val width = with(LocalDensity.current) { (area.width.toDp() - 32.dp).coerceIn(140.dp, 290.dp) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
+                        modifier = Modifier.width(width), shape = MomShape.panel, containerColor = colors.surface) {
+                        AttachmentAction(AttachmentKind.Image, "上传图片", "照片、截图或动图") {
                             menu = false
                             onPick?.invoke(AttachmentKind.Image)
-                        })
-                        DropdownMenuItem(text = { Text("上传文档") }, onClick = {
+                        }
+                        HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.outlineVariant.copy(.55f))
+                        AttachmentAction(AttachmentKind.Doc, "上传文档", "PDF、Word、表格或文本") {
                             menu = false
                             onPick?.invoke(AttachmentKind.Doc)
-                        })
+                        }
+                        Text("可多选，最多 $MAX_ATTACHMENT_COUNT 个，合计 ${MAX_ATTACHMENT_TOTAL_BYTES / 1024 / 1024} MB", Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+                            color = colors.onSurfaceVariant, fontSize = 12.sp)
                     }
                 }
                 Box(Modifier.weight(1f).graphicsLayer {
@@ -130,6 +141,25 @@ fun Composer(
             }
         }
     }
+}
+
+@Composable
+private fun AttachmentAction(kind: AttachmentKind, title: String, detail: String, select: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val photo = kind == AttachmentKind.Image
+    val tint = if (photo) colors.primary else colors.secondary
+    DropdownMenuItem(onClick = select, modifier = Modifier.heightIn(min = 64.dp),
+        leadingIcon = {
+            Box(Modifier.size(38.dp).background(tint.copy(.10f), RoundedCornerShape(12.dp)), Alignment.Center) {
+                Icon(painterResource(if (photo) R.drawable.ic_attachment_image else R.drawable.ic_attachment_doc),
+                    null, Modifier.size(22.dp), tint = tint)
+            }
+        }, text = {
+            Column(Modifier.padding(vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                Text(detail, fontSize = 12.sp, lineHeight = 17.sp, color = colors.onSurfaceVariant)
+            }
+        })
 }
 
 @Composable
@@ -261,6 +291,8 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     var picker by remember { mutableStateOf<Picker?>(null) }
     var modelClosing by remember { mutableStateOf(false) }
+    val imeVisible = WindowInsets.isImeVisible
+    var restoreIme by remember { mutableStateOf(false) }
     var attachmentNotice by remember { mutableStateOf<String?>(null) }
     var readingAttachments by remember { mutableStateOf(false) }
     var demoAttachments by remember { mutableStateOf(emptyList<DraftAttachment>()) }
@@ -351,16 +383,16 @@ fun ChatScreen(
             withFrameNanos { }
             ready = true
         }
-        if (ready) PermissionSheet(options, onOptions, pc == null) {
+        if (ready) PermissionSheet(options, onOptions, pc) {
             picker = null
-            scope.launch {
+            if (restoreIme) scope.launch {
                 withFrameNanos { }
                 editorFocus.requestFocus()
                 keyboard?.show()
             }
         }
     }
-    val showControls = WindowInsets.isImeVisible || picker != null || modelClosing
+    val showControls = pc != null || imeVisible || picker != null || modelClosing
     LaunchedEffect(pc?.online, pc?.unavailable) {
         if (pc != null && (!pc.online || pc.unavailable)) picker = null
     }
@@ -376,7 +408,7 @@ fun ChatScreen(
             }
         }
         if (pc?.busy == true && (!pc.loadingConversation || pc.lines.isNotEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             if (pc?.loadingConversation == true && pc.lines.isEmpty()) {
                 Column(Modifier.align(Alignment.Center).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -442,6 +474,27 @@ fun ChatScreen(
                 Box(contentAlignment = Alignment.Center) { MomentumIcon(MomentumGlyph.Latest, "回到最新消息") }
             }
         }
+        val feedback = pc?.settingNotice
+        if (feedback != null && picker != Picker.Permission) {
+            LaunchedEffect(feedback) {
+                if (!feedback.failed) {
+                    delay(2600)
+                    if (pc.settingNotice === feedback) pc.dismissSettingNotice()
+                }
+            }
+            val colors = MaterialTheme.colorScheme
+            val tint = if (feedback.failed) colors.error else colors.primary
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp)
+                .background(tint.copy(alpha = .09f), MomShape.item).padding(start = 12.dp, end = 4.dp)
+                .heightIn(min = 40.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MomentumIcon(if (feedback.failed) MomentumGlyph.Activity else MomentumGlyph.Check, null, Modifier.size(17.dp), tint)
+                Text(feedback.text, Modifier.weight(1f).padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
+                if (feedback.failed) IconButton(onClick = pc::dismissSettingNotice) {
+                    MomentumIcon(MomentumGlyph.Close, "关闭提示", Modifier.size(16.dp))
+                }
+            }
+        }
         val pending = pc?.question
         if (pending != null && pc.online && !pc.unavailable) {
             BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
@@ -475,10 +528,12 @@ fun ChatScreen(
                 editorFocus = editorFocus,
                 selection = selection, onSelection = { selection = it }, showControls = showControls,
                 actionEnabled = pc == null || (pc.online && !pc.unavailable && !pc.busy && !pc.sendUnconfirmed)) {
-                OptionBar(options, pc?.modelCatalog, pc?.thinkingLevels,
+                OptionBar(options, pc,
                     modelExpanded = picker == Picker.Model,
                     available = showControls && (pc == null || (pc.online && !pc.busy && !pc.unavailable)),
                     onPick = { next ->
+                        restoreIme = imeVisible
+                        pc?.dismissSettingNotice()
                         picker = if (picker == next) null else next
                         if (picker == Picker.Model) pc?.refreshModelCatalog()
                     },
@@ -491,8 +546,10 @@ fun ChatScreen(
                                 // Keep the anchor mounted for the exit animation even if the
                                 // focusable popup temporarily hid the editor's keyboard.
                                 delay(MomMotion.fadeMillis.toLong())
-                                editorFocus.requestFocus()
-                                keyboard?.show()
+                                if (restoreIme) {
+                                    editorFocus.requestFocus()
+                                    keyboard?.show()
+                                }
                                 modelClosing = false
                             }
                         }
