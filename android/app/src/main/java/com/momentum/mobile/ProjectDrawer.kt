@@ -49,6 +49,9 @@ fun ProjectDrawer(
     onProfile: () -> Unit, onRemote: (PcItem, PcItem) -> Unit, onProject: (String) -> Unit, content: @Composable (Modifier) -> Unit
 ) {
     val focus = LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
     val colors = MaterialTheme.colorScheme
     // 浏览和搜索各自保留滚动锚点，关闭搜索时不重定位到第一行。
     val browseList = rememberLazyListState()
@@ -56,8 +59,20 @@ fun ProjectDrawer(
     var search by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val listState = if (search) searchList else browseList
+    fun closeSearch() {
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+        query = ""
+        search = false
+    }
+    // 快速开合时，系统可能在输入框已经退出后才发来第一次 IME 显示通知。
+    LaunchedEffect(open, search) {
+        if (open && !search) snapshotFlow { ime.getBottom(density) > 0 }.collect { shown ->
+            if (shown) keyboard?.hide()
+        }
+    }
     LaunchedEffect(open) {
-        if (!open) { search = false; query = "" }
+        if (!open && search) closeSearch()
         desktop.setDrawerVisible(open)
     }
     LaunchedEffect(open, listState) {
@@ -107,7 +122,8 @@ fun ProjectDrawer(
             .then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) { content(openSwipe) }
         if (open || exposed) {
             // 全屏铺底，右侧留出独立的点击收起区域，不把正文、输入框和返回箭头推成一条。
-            val shade = androidx.compose.ui.graphics.lerp(colors.background, Color.Black, .29f)
+            val underlay = androidx.compose.ui.graphics.lerp(colors.background, colors.primary, .1f)
+            val shade = androidx.compose.ui.graphics.lerp(underlay, Color.Black, .24f)
             Box(Modifier.fillMaxSize().drawBehind { drawRect(shade.copy(alpha = progress())) }
                 .padding(start = width).semantics { contentDescription = "关闭项目侧栏" }
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
@@ -122,7 +138,7 @@ fun ProjectDrawer(
                 val term = query.trim()
                 val searching = search && term.isNotEmpty()
                 var searchFolders by remember(term) { mutableStateOf(emptyMap<String,Boolean>()) }
-                BackHandler(enabled = search && open) { focus.clearFocus(); query = ""; search = false }
+                BackHandler(enabled = search && open) { closeSearch() }
                 LaunchedEffect(search) { if (search) focusSearch.requestFocus() }
                 LaunchedEffect(open, searching, desktop.online) {
                     if (open && searching && desktop.online) desktop.fetchSearchTitles()
@@ -147,7 +163,7 @@ fun ProjectDrawer(
                             }
                         }
                     }
-                    IconButton(onClick = { if (search) focus.clearFocus(); search = !search; query = "" }) {
+                    IconButton(onClick = { if (search) closeSearch() else search = true }) {
                         MomentumIcon(if (search) MomentumGlyph.Close else MomentumGlyph.Search,
                             if (search) "结束搜索" else "搜索项目", Modifier.size(22.dp))
                     }
@@ -330,7 +346,7 @@ private fun DrawerSessionRow(item: PcItem, selected: Boolean, enabled: Boolean, 
     val colors = MaterialTheme.colorScheme
     val press = remember { MutableInteractionSource() }
     Surface(onClick = action, enabled = enabled, interactionSource = press,
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 2.dp, top = 2.dp, bottom = 2.dp).momPress(press)
+        modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 2.dp, top = 1.dp, bottom = 1.dp).momPress(press)
             .then(if (selected) Modifier.semantics { stateDescription = "当前会话" } else Modifier),
         shape = MomShape.item,
         color = if (selected) colors.primaryContainer else Color.Transparent,
