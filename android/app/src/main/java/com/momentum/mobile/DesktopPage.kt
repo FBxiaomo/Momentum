@@ -150,11 +150,11 @@ fun ConnectionNotice(pc: DesktopState) {
 }
 
 @Composable
-fun DesktopPage(pc: DesktopState, drawer: () -> Unit, back: () -> Unit) {
+fun DesktopPage(pc: DesktopState, drawer: () -> Unit, home: () -> Unit) {
     val selected = pc.session ?: return
     // The drawer is the only project/session list. The main surface hosts the selected chat.
     key(pc.chatViewGeneration) {
         ChatScreen(selected.name, emptyList(), pc.draft, { pc.draft = it }, pc.options, pc::configure,
-            pc::send, back, drawer, pc)
+            pc::send, home, drawer, pc)
     }
 }

@@ -227,7 +227,7 @@ def open_chat():
     tap("浏览项目")
     find("项目与会话")
     tap("Momentum")
-    header = find("返回")
+    header = find("浏览项目")
     # 小屏或三键导航时会话默认定位到最新消息，先滚回开头再核对标题与正文边界。
     if not has_label("帮我梳理一下手机聊天页的改进方案。"):
         w, h = expected_size
@@ -254,7 +254,7 @@ def center(label):
 
 def dock_interaction(mode):
     """长按后悬停、拖动、松手切换。只记录未配对的离线工作区。"""
-    x, y = center("项目")
+    x, y = center("首页")
     end, _ = center("我的")
     assert y < expected_size[1] - 45
     print("Dock gesture", mode, x, y, end, flush=True)
@@ -262,14 +262,14 @@ def dock_interaction(mode):
         shell("input", "draganddrop", x, y, end, y, 1400)
     find("我的电脑")
     assert not has_label("项目与会话"), "Dock gesture opened the project drawer"
-    tap("项目")
+    tap("首页")
     find("浏览项目")
-    x, y = center("项目")
+    x, y = center("首页")
     # 启动后与重复滑动分开测量，避免把录屏开销计入动画。
     with measure(shell, OUT, PACKAGE, f"dock-repeat-{mode}"):
         shell("input", "draganddrop", x, y, end, y, 1400)
     find("我的电脑")
-    tap("项目")
+    tap("首页")
     find("浏览项目")
     with record_synthetic(OUT, f"dock-{mode}", adb):
         shell("input", "draganddrop", x, y, end, y, 2350)
@@ -323,7 +323,7 @@ def experience_only():
         find("正式版和候选版" if mode == "no" else "正式版")
         capture(f"experience-profile-{mode}")
         shell("input", "keyevent", "BACK")
-        tap("项目")
+        tap("首页")
         open_chat()
         tap("android.widget.EditText")
         xy = center("选择模型")
@@ -354,7 +354,7 @@ def minimum_only():
     find("检查更新")
     capture("minimum-updates")
     shell("input", "keyevent", "BACK")
-    tap("项目")
+    tap("首页")
     open_chat()
     tap("android.widget.EditText")
     find("选择模型")
@@ -434,7 +434,7 @@ def assistant_only():
     find("连接电脑")
     assert not has_label("发送给 Mlin")
     capture("assistant-01-offline")
-    tap("项目")
+    tap("首页")
     shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity",
           "--es", "qaPairingUri", shlex.quote((tmp / "qa-uri").read_text()))
     tap("设备管理")
@@ -482,7 +482,7 @@ def real_tasks():
     tap("任务动态")
     find("有任务时通知你")
     assert not has_label("演示任务动态")
-    tap("项目")
+    tap("首页")
     shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity",
           "--es", "qaPairingUri", shlex.quote((tmp / "qa-uri").read_text()))
     tap("设备管理")
@@ -523,7 +523,7 @@ def real_tasks():
     find("已读取电脑端会话")
     capture("tasks-04-opened")
     assert (tmp / "qa-project-open-count").read_text() == "0"
-    tap("返回")
+    tap("浏览项目")
     tap("我的")
     tap("任务动态")
     find("跟踪运行进度和待确认事项")
@@ -608,7 +608,7 @@ def home_only():
         if has_label("选择项目"): break
         shell("input", "swipe", 600, 1600, 600, 600, 400)
     tap("选择项目")
-    find("项目与会话")
+    find("新建会话")
     find("桌面联调项目")
     shell("input", "keyevent", "BACK")
     start(720, 320, "yes")
@@ -677,7 +677,7 @@ try:
     if os.environ.get("QA_SESSION_ONLY") != "true":
         start(1080, 440, "no")
         capture("01-home")
-        left = find("项目")
+        left = find("首页")
         mid = find("Mlin")
         y = (left[1] + left[3]) // 2
         drag = subprocess.Popen(["adb", "-s", "emulator-5554", "shell", "input", "draganddrop",
@@ -717,7 +717,7 @@ try:
         capture("03c-scanner-return")
         (OUT / "scanner-orientation.txt").write_text("PASS: real camera CaptureActivity opened with portrait 1080x2340 pixels, user rotation locked portrait; Back returned to pairing sheet. Camera frame QR verified separately by camera-image fixture where supported.\n", encoding="utf-8")
         shell("input", "keyevent", "BACK")
-        tap("项目")
+        tap("首页")
         tap("浏览项目")
         find("示例工作区")
         edge = find("关闭项目侧栏")
@@ -824,7 +824,7 @@ try:
         find("扫码连接")
         capture("09d-dark-pair")
         shell("input", "keyevent", "BACK")
-        tap("项目")
+        tap("首页")
         open_chat()
         capture("09-dark-compact")
         message = find("帮我梳理一下手机聊天页的改进方案。")
@@ -895,6 +895,10 @@ try:
     capture("13-search-session")
     tap("结束搜索")
     wait_label("历史会话42", present=False)
+    tap("新建会话")
+    find("选择一个项目")
+    find("辅助项目")
+    shell("input", "keyevent", "BACK")
     tap("桌面联调项目")
     find("项目与会话")  # same sidebar, no second-level screen
     find("关闭项目侧栏")
@@ -923,11 +927,11 @@ try:
     find("辅助项目会话")
     tap("辅助项目：新建会话")
     find("新会话")
-    find("返回")
+    find("浏览项目")
     assert not has_label("项目与会话"), "Selecting new chat did not dismiss drawer"
     assert (tmp / "qa-project-open-count").read_text() == "0", "Creating a draft opened a desktop window"
     capture("13g-new-chat-direct")
-    tap("返回")
+    tap("浏览项目")
     find("项目与会话")
     find("跨端连接检查")
     find("辅助项目会话")
@@ -940,7 +944,7 @@ try:
     shell("input", "tap", *xy)
     wait_label("正在加载会话…", timeout=10)
     ui_bound_ms = round((time.monotonic() - observed)*1000)
-    find("返回")
+    find("浏览项目")
     assert not has_label("项目与会话"), "Slow snapshot must not keep the drawer open"
     assert not has_label("已读取电脑端会话"), "Old conversation leaked into selected chat"
     capture("13h1-loading-selected-chat")
@@ -960,7 +964,7 @@ try:
     assert not has_label("项目与会话"), "Selecting a chat did not directly open the main chat surface"
     assert (tmp / "qa-project-open-count").read_text() == "0", "Opening a conversation opened a desktop window"
     capture("13h-existing-chat-direct")
-    tap("返回")
+    tap("浏览项目")
     find("项目与会话")
     marker = tmp / "qa-secondary-entered"
     next_request = len(marker.read_text().splitlines()) + 1
@@ -979,7 +983,7 @@ try:
     assert not has_label("辅助项目的会话内容"), "Late snapshot overwrote newer selected conversation"
     find("已读取电脑端会话")
     capture("13h3-newer-selection-wins")
-    tap("返回")
+    tap("浏览项目")
     find("项目与会话")
     active = find("执行中任务")
     (tmp / "qa-task-complete").touch()
@@ -1029,7 +1033,7 @@ try:
         assert not has_label("历史正文64")
         swipe_to_history("历史正文01")
         capture("13l2-paged-history")
-        tap("返回")
+        tap("浏览项目")
         find("项目与会话")
     tap("跨端连接检查")
     find("已读取电脑端会话")
@@ -1086,7 +1090,7 @@ try:
     assert draft_text() == "draft"
     assert (tmp / "qa-send-count").read_text() == "1", "A send was replayed on reconnect"
     capture("14b-same-chat-restored")
-    tap("返回")
+    tap("浏览项目")
     find("项目与会话")
     find("跨端连接检查")
     find("辅助项目会话")

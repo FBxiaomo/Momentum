@@ -32,14 +32,17 @@ import top.yukonga.miuix.kmp.basic.Card as NativeCard
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 @Composable
-internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -> Unit, onMlin: () -> Unit) {
+internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -> Unit, projects: () -> Unit, onMlin: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var about by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.widthIn(max = 540.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("我的", modifier = Modifier.padding(top = 4.dp, start = 4.dp),
-                fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ProjectsButton(projects)
+            Text("我的", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Column(Modifier.widthIn(max = 580.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             NativeCard(onClick = devices, cornerRadius = 25.dp, modifier = Modifier.fillMaxWidth(),
                 pressFeedbackType = PressFeedbackType.Sink, showIndication = true) {
                 Row(Modifier.background(Brush.linearGradient(listOf(

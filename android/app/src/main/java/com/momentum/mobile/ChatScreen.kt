@@ -251,7 +251,7 @@ private fun ExampleReply() {
 fun ChatScreen(
     title: String, messages: List<String>, draft: String, onDraft: (String) -> Unit,
     options: ChatOptions, onOptions: (ChatOptions) -> Unit,
-    onSend: () -> Unit, onBack: () -> Unit, onProjects: () -> Unit, pc: DesktopState? = null
+    onSend: () -> Unit, onHome: () -> Unit, onProjects: () -> Unit, pc: DesktopState? = null
 ) {
     val state = rememberLazyListState()
     var selection by remember { mutableStateOf(TextRange(draft.length)) }
@@ -365,7 +365,7 @@ fun ChatScreen(
         if (pc != null && (!pc.online || pc.unavailable)) picker = null
     }
     Column(Modifier.fillMaxSize()) {
-        PageHeader(title, onBack, onProjects, pc)
+        PageHeader(title, onHome, onProjects, pc)
         if (pc != null && (!pc.online || pc.unavailable)) ConnectionNotice(pc)
         if (pc?.sendUnconfirmed == true) {
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),

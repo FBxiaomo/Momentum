@@ -45,14 +45,22 @@ import kotlinx.coroutines.flow.collect
 @Composable
 fun ProjectDrawer(
     open: Boolean, current: String?, desktop: DesktopState, onClose: () -> Unit,
-    enableHomeSwipe: Boolean, onOpen: () -> Unit, onConnect: () -> Unit, onHome: () -> Unit,
+    profileSelected: Boolean, onCreate: () -> Unit, enableHomeSwipe: Boolean, onOpen: () -> Unit, onConnect: () -> Unit, onHome: () -> Unit,
     onProfile: () -> Unit, onRemote: (PcItem, PcItem) -> Unit, onProject: (String) -> Unit, content: @Composable (Modifier) -> Unit
 ) {
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
-    val listState = rememberLazyListState()
+    // 浏览和搜索各自保留滚动锚点，关闭搜索时不重定位到第一行。
+    val browseList = rememberLazyListState()
+    val searchList = rememberLazyListState()
+    var search by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val listState = if (search) searchList else browseList
     LaunchedEffect(open) {
+        if (!open) { search = false; query = "" }
         desktop.setDrawerVisible(open)
+    }
+    LaunchedEffect(open, listState) {
         if (open) {
             snapshotFlow {
                 listState.layoutInfo.visibleItemsInfo.mapNotNull { folderIdFromKey(it.key) }.toSet()
@@ -77,7 +85,7 @@ fun ProjectDrawer(
         val pan = rememberDraggableState { delta ->
             drag = (progress() + delta / pixels.coerceAtLeast(1f)).coerceIn(0f, 1f)
         }
-        // 跟随手指时只移动两块图层，侧栏列表和聊天编辑器不参与逐帧重排。
+        // 拖动仅改变抽屉图层位置和遮罩透明度，不重排聊天内容。
         fun slideGesture(enabled: Boolean): Modifier = Modifier.draggable(
             state = pan, enabled = enabled, orientation = Orientation.Horizontal,
             onDragStarted = { drag = progress() },
@@ -95,14 +103,21 @@ fun ProjectDrawer(
             })
         val swipe = slideGesture(open)
         val openSwipe = slideGesture(enableHomeSwipe && !open)
+        Box(Modifier.fillMaxSize().background(colors.background)
+            .then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) { content(openSwipe) }
         if (open || exposed) {
-            Column(Modifier.width(width).fillMaxHeight().graphicsLayer {
-                translationX = pixels * (progress() - 1f)
-            }.clip(RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp)).then(swipe)
+            // 全屏铺底，右侧留出独立的点击收起区域，不把正文、输入框和返回箭头推成一条。
+            val shade = androidx.compose.ui.graphics.lerp(colors.background, Color.Black, .29f)
+            Box(Modifier.fillMaxSize().drawBehind { drawRect(shade.copy(alpha = progress())) }
+                .padding(start = width).semantics { contentDescription = "关闭项目侧栏" }
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    focus.clearFocus(); onClose()
+                }.then(swipe))
+            Column(Modifier.width(width).fillMaxHeight()
+                .graphicsLayer { translationX = pixels * (progress() - 1f) }
+                .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)).then(swipe)
                 .background(colors.surface).windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 14.dp)) {
-                var search by remember { mutableStateOf(false) }
-                var query by remember { mutableStateOf("") }
                 val focusSearch = remember { FocusRequester() }
                 val term = query.trim()
                 val searching = search && term.isNotEmpty()
@@ -112,18 +127,31 @@ fun ProjectDrawer(
                 LaunchedEffect(open, searching, desktop.online) {
                     if (open && searching && desktop.online) desktop.fetchSearchTitles()
                 }
-                LaunchedEffect(term) { if (search) listState.scrollToItem(0) }
-                Row(Modifier.fillMaxWidth().height(68.dp).padding(start = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("项目与会话", Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+                LaunchedEffect(search, term) { if (search) searchList.scrollToItem(0) }
+                Row(Modifier.fillMaxWidth().heightIn(min = 68.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (search) {
+                        OutlinedTextField(query, { query = it }, singleLine = true,
+                            modifier = Modifier.weight(1f).focusRequester(focusSearch),
+                            placeholder = { Text("搜索项目或会话", maxLines = 1, style = MaterialTheme.typography.bodyMedium) },
+                            trailingIcon = if (query.isEmpty()) null else ({
+                                IconButton(onClick = { query = "" }) {
+                                    MomentumIcon(MomentumGlyph.Close, "清空搜索", Modifier.size(17.dp))
+                                }
+                            }), shape = MomShape.item)
+                    } else {
+                        Text("项目与会话", Modifier.weight(1f).padding(start = 10.dp), fontSize = 19.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (desktop.online && desktop.projects.isNotEmpty()) {
+                            IconButton(onClick = onCreate, enabled = desktop.canNavigate) {
+                                MomentumIcon(MomentumGlyph.Compose, "新建会话", Modifier.size(22.dp))
+                            }
+                        }
+                    }
                     IconButton(onClick = { if (search) focus.clearFocus(); search = !search; query = "" }) {
                         MomentumIcon(if (search) MomentumGlyph.Close else MomentumGlyph.Search,
-                            if (search) "结束搜索" else "搜索项目")
+                            if (search) "结束搜索" else "搜索项目", Modifier.size(22.dp))
                     }
                 }
-                if (search) OutlinedTextField(query, { query = it }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().focusRequester(focusSearch), placeholder = { Text("搜索项目或会话") },
-                    shape = MomShape.item)
                 val projects = if (desktop.paired) desktop.projects else if (BuildConfig.QA_FIXTURES)
                     listOf("Momentum", "Motide", "数码图鉴").map { PcItem(it, it) } else emptyList()
                 val hits = if (!searching) emptyMap() else projects.associate { item ->
@@ -133,9 +161,15 @@ fun ProjectDrawer(
                     it.name.contains(term, ignoreCase = true) || !hits[it.id].isNullOrEmpty()
                 }
                 val indexing = searching && desktop.online && desktop.searchLoading
-                LazyColumn(Modifier.weight(1f), state = listState) {
+                // 搜索切换、筛选和异步补齐都按同一份布局绘制。不能让旧会话单独穿过已换位的项目行。
+                val reveal = remember { Animatable(1f) }
+                LaunchedEffect(search) {
+                    reveal.snapTo(.82f)
+                    reveal.animateTo(1f, MomMotion.effects(quick = true))
+                }
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = reveal.value }, state = listState) {
                     if (!search) {
-                        item("home") { DrawerItem("首页", current == null, { MomentumIcon(MomentumGlyph.Home, null) }, onHome) }
+                        item("home") { DrawerItem("首页", current == null && !profileSelected, { MomentumIcon(MomentumGlyph.Home, null) }, onHome) }
                         if (!desktop.online && !desktop.connecting) {
                             item("connect") { DrawerItem(if (desktop.paired) "重新连接" else "连接电脑", false,
                                 { MomentumIcon(MomentumGlyph.Devices, null) }, onConnect) }
@@ -148,13 +182,22 @@ fun ProjectDrawer(
                         item("section-divider") { HorizontalDivider(Modifier.padding(vertical = 10.dp)) }
                     }
                     if (desktop.paired || BuildConfig.QA_FIXTURES) item("workspace-label") {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+                        Row(Modifier.fillMaxWidth().clip(MomShape.item).clickable(onClick = onConnect)
+                            .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                             Box(Modifier.size(7.dp).background(if (desktop.online) Color(0xFF269871) else colors.outline, MomShape.capsule))
-                            Text(if (desktop.paired) desktop.name else "示例工作区", Modifier.weight(1f),
+                            Text(if (desktop.paired) desktop.name.ifBlank { "我的电脑" } else "示例工作区", Modifier.weight(1f),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                            if (indexing) RunningDots("正在搜索会话") else Text(results.size.toString(),
+                            val status = when {
+                                searching -> "匹配"
+                                desktop.online -> "在线"
+                                desktop.connecting -> "连接中"
+                                desktop.paired -> "离线"
+                                else -> ""
+                            }
+                            if (indexing) RunningDots("正在搜索会话") else Text(
+                                listOf(status, "${results.size} 个项目").filter { it.isNotEmpty() }.joinToString(" · "),
                                 style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                         }
                     }
@@ -208,8 +251,6 @@ fun ProjectDrawer(
                                 }
                                 items(entries.orEmpty(), key = { folderRowKey(project.id, "session|${Uri.encode(it.id)}") }) { session ->
                                     DrawerSessionRow(session, selectedProject && desktop.session?.id == session.id,
-                                        modifier = Modifier.animateItem(fadeInSpec = tween(MomMotion.fadeMillis),
-                                            placementSpec = MomMotion.track(), fadeOutSpec = tween(MomMotionTokens.exitMillis)),
                                         enabled = desktop.canNavigate, opening = desktop.isOpening(project.id, session.id),
                                         running = desktop.online && session.running) {
                                         focus.clearFocus()
@@ -230,21 +271,7 @@ fun ProjectDrawer(
                     }
                 }
                 HorizontalDivider()
-                DrawerItem("我的", false, { MomentumIcon(MomentumGlyph.Profile, null) }, onProfile)
-            }
-        }
-        // Keep the original page at its full width and retain its editor and list state.
-        Box(Modifier.fillMaxSize().graphicsLayer { translationX = (pixels + 7.dp.toPx()) * progress() }) {
-            Surface(modifier = Modifier.fillMaxSize(),
-                shape = if (exposed) RoundedCornerShape(topStart = 27.dp, bottomStart = 27.dp)
-                    else androidx.compose.ui.graphics.RectangleShape,
-                shadowElevation = 0.dp, color = colors.background) {
-                Box(Modifier.fillMaxSize().then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) { content(openSwipe) }
-                if (open || exposed) {
-                    Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = .30f * progress())) }
-                        .semantics { contentDescription = "关闭项目侧栏" }
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { focus.clearFocus(); onClose() }.then(swipe))
-                }
+                DrawerItem("我的", profileSelected, { MomentumIcon(MomentumGlyph.Profile, null) }, onProfile)
             }
         }
     }
@@ -273,13 +300,15 @@ private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canO
         Surface(onClick = toggle, interactionSource = press,
             modifier = Modifier.weight(1f).momPress(press).semantics { stateDescription = if (expanded) "已展开" else "已折叠" },
             shape = MomShape.item,
-            color = if (current) colors.primary.copy(alpha = .08f) else Color.Transparent,
+            color = Color.Transparent,
             contentColor = colors.onSurface) {
             Row(Modifier.fillMaxWidth().heightIn(min = 49.dp).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MomentumIcon(if (expanded) MomentumGlyph.FolderOpen else MomentumGlyph.Folder,
                     contentDescription = null, modifier = Modifier.size(23.dp), tint = tint)
-                Text(project.name, Modifier.weight(1f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(project.name, Modifier.weight(1f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (current || expanded) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (current) colors.primary else colors.onSurface)
                 val angle = animateFloatAsState(if (expanded) 90f else 0f, MomMotion.track(), label = "folder-chevron")
                 MomentumIcon(MomentumGlyph.Chevron, null,
                     Modifier.size(14.dp).graphicsLayer { rotationZ = angle.value }, colors.onSurfaceVariant)
@@ -297,11 +326,11 @@ private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canO
 }
 
 @Composable
-private fun DrawerSessionRow(item: PcItem, selected: Boolean, modifier: Modifier, enabled: Boolean, opening: Boolean, running: Boolean, action: () -> Unit) {
+private fun DrawerSessionRow(item: PcItem, selected: Boolean, enabled: Boolean, opening: Boolean, running: Boolean, action: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val press = remember { MutableInteractionSource() }
     Surface(onClick = action, enabled = enabled, interactionSource = press,
-        modifier = modifier.momPress(press).fillMaxWidth().padding(start = 24.dp, end = 4.dp)
+        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 2.dp, top = 2.dp, bottom = 2.dp).momPress(press)
             .then(if (selected) Modifier.semantics { stateDescription = "当前会话" } else Modifier),
         shape = MomShape.item,
         color = if (selected) colors.primaryContainer else Color.Transparent,
@@ -311,9 +340,14 @@ private fun DrawerSessionRow(item: PcItem, selected: Boolean, modifier: Modifier
             Box(Modifier.width(13.dp), Alignment.Center) {
                 if (opening) RunningDots("正在加载会话")
                 else if (item.awaitingInput && enabled) MomentumIcon(MomentumGlyph.Activity, "等待确认", Modifier.size(14.dp), colors.secondary)
-                else if (running) RunningDots("任务执行中")
+                else if (running) CircularProgressIndicator(
+                    modifier = Modifier.size(13.dp).semantics { contentDescription = "任务执行中" },
+                    color = colors.primary, strokeWidth = 1.8.dp)
+                else if (selected) Box(Modifier.size(6.dp).background(colors.primary, MomShape.capsule))
             }
-            Text(item.name, Modifier.weight(1f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.name, Modifier.weight(1f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant)
         }
     }
 }
@@ -324,10 +358,47 @@ private fun DrawerItem(title: String, selected: Boolean, icon: @Composable () ->
     Surface(onClick = action, shape = MomShape.item,
         color = if (selected) colors.primaryContainer else Color.Transparent,
         contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 12.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             icon()
-            Text(title, fontSize = 17.sp)
+            Text(title, fontSize = 16.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ProjectPicker(desktop: DesktopState, dismiss: () -> Unit, select: (PcItem, PcItem) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surface) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
+            Text("新建会话", fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (desktop.online) "选择一个项目" else "等待电脑重新连接", color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp), style = MaterialTheme.typography.bodyMedium)
+            var filter by remember { mutableStateOf("") }
+            if (desktop.projects.size > 6 || filter.isNotEmpty()) {
+                OutlinedTextField(filter, { filter = it }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    singleLine = true, shape = MomShape.item, placeholder = { Text("按名称搜索项目") },
+                    leadingIcon = { MomentumIcon(MomentumGlyph.Search, null, Modifier.size(20.dp)) })
+            }
+            val visible = desktop.projects.filter { it.name.contains(filter.trim(), ignoreCase = true) }
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                if (visible.isEmpty()) item {
+                    Text(if (filter.isBlank()) "电脑端暂无项目" else "没有匹配的项目", Modifier.padding(12.dp))
+                }
+                items(visible, key = { it.id }) { project ->
+                    Surface(onClick = { select(project, PcItem("", "新会话")) }, enabled = desktop.canNavigate,
+                        color = Color.Transparent, shape = MomShape.item) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            MomentumIcon(MomentumGlyph.Folder, null, Modifier.size(22.dp), colors.primary)
+                            Text(project.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(14.dp), colors.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
         }
     }
 }

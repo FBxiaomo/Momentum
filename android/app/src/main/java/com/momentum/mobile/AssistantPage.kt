@@ -38,9 +38,10 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
         confirmButton = { TextButton(onClick = { confirmClose = false; state.close() }) { Text("结束授权") } },
         dismissButton = { TextButton(onClick = { confirmClose = false }) { Text("返回") } })
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp).heightIn(min = 58.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = projects) { MomentumIcon(MomentumGlyph.Menu, "浏览项目") }
+            ProjectsButton(projects)
+            Spacer(Modifier.width(10.dp))
             Text("Mlin", modifier = Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
             if (pc.online) TextButton(onClick = { documents = true; state.documents() }) { Text("授权文档") }
             if (state.granted) IconButton(onClick = { confirmClose = true }) {

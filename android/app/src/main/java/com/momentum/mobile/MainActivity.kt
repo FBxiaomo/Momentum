@@ -143,7 +143,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val title: String) { Projects("项目"), Mlin("Mlin"), Profile("我的") }
+private enum class Tab(val title: String) { Projects("首页"), Mlin("Mlin"), Profile("我的") }
 
 class WorkspaceState : ViewModel() {
     private val options = mutableStateMapOf<String, ChatOptions>()
@@ -186,6 +186,8 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
     val active = conversation
     val homeVisible = tab == Tab.Projects && active == null && desktop.session == null
     var devices by rememberSaveable { mutableStateOf(false) }
+    var pickingProject by rememberSaveable { mutableStateOf(false) }
+    var fromDrawer by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(homeVisible, choosing, devices) { desktop.setHomeVisible(homeVisible && !choosing && !devices) }
     if (devices) DeviceSheet(desktop) { devices = false }
     desktop.error?.let { message ->
@@ -208,6 +210,8 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
             focus.clearFocus()
             choosing = false
             devices = false
+            pickingProject = false
+            fromDrawer = false
             tab = Tab.Projects
             conversation = null
         }
@@ -216,30 +220,38 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
         focus.clearFocus()
         choosing = true
     }
-    val backFromDesktop = {
+    val goHome = {
+        focus.clearFocus()
         desktop.leave()
-        choosing = true
+        conversation = null
+        choosing = false
         tab = Tab.Projects
     }
     BackHandler(enabled = desktop.session != null || active != null || choosing || tab != Tab.Projects) {
         when {
             choosing -> { choosing = false }
-            desktop.session != null -> backFromDesktop()
+            desktop.session != null -> { goHome(); choosing = fromDrawer }
             active != null -> conversation = null
             else -> tab = Tab.Projects
         }
     }
     val openRemote: (PcItem, PcItem) -> Unit = { target, item ->
         desktop.openFromFolder(target, item) {
+            focus.clearFocus()
+            pickingProject = false
+            fromDrawer = choosing
             choosing = false
             conversation = null
             tab = Tab.Projects
         }
     }
+    val newChat = { focus.clearFocus(); pickingProject = true }
+    if (pickingProject) ProjectPicker(desktop, { pickingProject = false }, openRemote)
     ProjectDrawer(choosing, desktop.project?.id ?: active ?: if (tab == Tab.Mlin) "Mlin" else null, desktop, onClose = { choosing = false },
-        enableHomeSwipe = homeVisible && !devices && desktop.error == null, onOpen = openDrawer,
+        profileSelected = tab == Tab.Profile, onCreate = newChat,
+        enableHomeSwipe = homeVisible && !devices && !pickingProject && desktop.error == null, onOpen = openDrawer,
         onConnect = { choosing = false; devices = true },
-        onHome = { desktop.leave(); conversation = null; tab = Tab.Projects; choosing = false },
+        onHome = goHome,
         onProfile = { desktop.leave(); conversation = null; tab = Tab.Profile; choosing = false },
         onRemote = openRemote,
         onProject = { name ->
@@ -258,7 +270,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
         Column(Modifier.fillMaxSize().then(if (homeVisible) Modifier.background(backdrop) else Modifier)
             .windowInsetsPadding(WindowInsets.safeDrawing), horizontalAlignment = Alignment.CenterHorizontally) {
             if (desktop.session != null) {
-                DesktopPage(desktop, openDrawer, backFromDesktop)
+                DesktopPage(desktop, openDrawer, goHome)
                 return@Column
             }
             if (active != null) {
@@ -268,7 +280,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
                         options = workspace.options(active), onOptions = { workspace.configure(active, it) },
                         draft = workspace.draft(active), onDraft = { workspace.edit(active, it) },
                         onSend = { workspace.send(active) },
-                        onBack = { conversation = null }, onProjects = openDrawer
+                        onHome = goHome, onProjects = openDrawer
                     )
                 }
                 return@Column
@@ -281,9 +293,9 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
                     translationY = (1f - entry.value) * 10.dp.toPx()
                 }) {
                     when (tab) {
-                        Tab.Projects -> Home(desktop, !choosing && !devices, openDrawer, { devices = true }, openRemote)
+                        Tab.Projects -> Home(desktop, !choosing && !devices && !pickingProject, openDrawer, { devices = true }, newChat, openRemote)
                         Tab.Mlin -> AssistantPage(desktop, { devices = true }, openDrawer)
-                        Tab.Profile -> Profile(desktop, updates, { devices = true }) { tab = Tab.Mlin }
+                        Tab.Profile -> Profile(desktop, updates, { devices = true }, openDrawer) { tab = Tab.Mlin }
                     }
                 }
             }
@@ -313,7 +325,8 @@ private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
         if (!holding) settled.animateTo(tab.ordinal.toFloat(), MomMotion.track())
     }
     // 读取逐帧位置只发生在底栏绘制阶段，页面只在用户松手时切换一次。
-    Row(Modifier.padding(horizontal = 19.dp).widthIn(max = 376.dp).fillMaxWidth().height(72.dp)
+    val labelRoom = with(LocalDensity.current) { (14.sp.toDp() - 14.dp).coerceAtLeast(0.dp) }
+    Row(Modifier.padding(horizontal = 14.dp).widthIn(max = 376.dp).fillMaxWidth().height(72.dp + labelRoom)
         .selectableGroup().pointerInput(inset) {
             val velocity = VelocityTracker()
             fun move(px: Float, time: Long) {
@@ -363,21 +376,25 @@ private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
         .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Tab.entries.forEach { item ->
-            val tint = animateColorAsState(if (item == preview) colors.primary else colors.onSurface, MomMotion.effects(quick = true),
+            val tint = animateColorAsState(if (item == preview) colors.primary else colors.onSurfaceVariant, MomMotion.effects(quick = true),
                 label = "底栏图标颜色")
-            val focusScale = animateFloatAsState(if (item != preview) 1f else if (holding) 1.13f else 1.04f,
+            val focusScale = animateFloatAsState(if (item != preview) 1f else if (holding) 1.09f else 1.02f,
                 MomMotion.press(), label = "底栏图标抬起")
             val interaction = remember(item) { MutableInteractionSource() }
-            Box(Modifier.weight(1f).height(52.dp).clip(MomShape.capsule).momPress(interaction)
+            Box(Modifier.weight(1f).fillMaxHeight().clip(MomShape.capsule).momPress(interaction)
                 .selectable(selected = item == tab, interactionSource = interaction,
                     indication = null, role = Role.Tab, onClick = { if (item != tab) onSelect(item) }),
                 contentAlignment = Alignment.Center) {
-                Box(Modifier.graphicsLayer { scaleX = focusScale.value; scaleY = focusScale.value }) {
+                Column(Modifier.graphicsLayer { scaleX = focusScale.value; scaleY = focusScale.value },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val icon = Modifier.size(21.dp)
                     when (item) {
-                        Tab.Mlin -> Icon(painterResource(R.drawable.ic_mai), item.title, Modifier.size(26.dp), tint.value)
-                        Tab.Projects -> MomentumIcon(MomentumGlyph.Folder, item.title, Modifier.size(26.dp), tint.value)
-                        Tab.Profile -> MomentumIcon(MomentumGlyph.Profile, item.title, Modifier.size(26.dp), tint.value)
+                        Tab.Mlin -> Icon(painterResource(R.drawable.ic_mai), null, icon, tint.value)
+                        Tab.Projects -> MomentumIcon(MomentumGlyph.Home, null, icon, tint.value)
+                        Tab.Profile -> MomentumIcon(MomentumGlyph.Profile, null, icon, tint.value)
                     }
+                    Text(item.title, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, color = tint.value,
+                        fontWeight = if (item == preview) FontWeight.SemiBold else FontWeight.Medium)
                 }
             }
         }
@@ -385,10 +402,19 @@ private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
 }
 
 @Composable
-fun PageHeader(title: String, onBack: () -> Unit, onProjects: () -> Unit, pc: DesktopState? = null) {
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp),
+internal fun ProjectsButton(open: () -> Unit) {
+    FilledIconButton(onClick = open, modifier = Modifier.size(48.dp),
+        colors = IconButtonDefaults.filledIconButtonColors(containerColor = momentumFrostColor())) {
+        MomentumIcon(MomentumGlyph.Menu, "浏览项目", Modifier.size(23.dp), MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
+fun PageHeader(title: String, onHome: () -> Unit, onProjects: () -> Unit, pc: DesktopState? = null) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { MomentumIcon(MomentumGlyph.Back, "返回") }
+        ProjectsButton(onProjects)
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (pc != null) {
@@ -412,6 +438,6 @@ fun PageHeader(title: String, onBack: () -> Unit, onProjects: () -> Unit, pc: De
                 confirmButton = { TextButton(onClick = { stopping = false; pc.stopReply() }) { Text("停止任务") } },
                 dismissButton = { TextButton(onClick = { stopping = false }) { Text("继续运行") } })
         }
-        IconButton(onClick = onProjects) { MomentumIcon(MomentumGlyph.Menu, "浏览项目") }
+        IconButton(onClick = onHome) { MomentumIcon(MomentumGlyph.Home, "回到首页", Modifier.size(22.dp)) }
     }
 }

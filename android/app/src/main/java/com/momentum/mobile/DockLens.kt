@@ -116,7 +116,7 @@ internal fun Modifier.dockLens(
             val center = Offset(10.dp.toPx() + cell * (x + .5f), size.height / 2f)
             val drift = abs(stretch()).coerceIn(0f, 1f)
             val half = cell / 2f + (5.dp.toPx() + drift * 5.dp.toPx()) * power
-            val radius = 24.dp.toPx() + (7f - drift * 2f).dp.toPx() * power
+            val radius = size.height / 2f - 12.dp.toPx() + (7f - drift * 2f).dp.toPx() * power
             renderEffect = glass.effect(center, radius, half, power)
         }
     }
@@ -128,12 +128,12 @@ internal fun Modifier.dockLens(
         val center = Offset(10.dp.toPx() + cell * (x + .5f), size.height / 2f)
         val drift = abs(stretch()).coerceIn(0f, 1f)
         val half = cell / 2f + (5.dp.toPx() + drift * 5.dp.toPx()) * power
-        val radius = 24.dp.toPx() + (7f - drift * 2f).dp.toPx() * power
+        val radius = size.height / 2f - 12.dp.toPx() + (7f - drift * 2f).dp.toPx() * power
         val lens = center - Offset(half, radius)
         val bounds = Size(half * 2f, radius * 2f)
         val rounding = CornerRadius(radius, radius)
-        val bar = Offset(6.dp.toPx(), (size.height - 56.dp.toPx()) / 2f)
-        val barSize = Size(size.width - bar.x * 2, 56.dp.toPx())
+        val bar = Offset(6.dp.toPx(), 8.dp.toPx())
+        val barSize = Size(size.width - bar.x * 2, size.height - bar.y * 2)
         val pill = CornerRadius(barSize.height / 2)
         drawRoundRect(Color.Black.copy(if (dark) .22f else .055f), bar + Offset(0f, 2.dp.toPx()), barSize, pill)
         drawRoundRect(plate, bar, barSize, pill)

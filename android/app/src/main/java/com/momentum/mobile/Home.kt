@@ -101,7 +101,7 @@ internal fun homeCards(work: HomeOverview, paired: Boolean, online: Boolean, has
 }
 
 @Composable
-internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, devices: () -> Unit, open: (PcItem, PcItem) -> Unit) {
+internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, devices: () -> Unit, newChat: () -> Unit, open: (PcItem, PcItem) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var showTasks by remember { mutableStateOf(false) }
@@ -132,19 +132,17 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
         homeCards(work, pc.paired, pc.online, pc.projects.isNotEmpty(), status)
     }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            val rotation = animateFloatAsState(if (expanded) 90f else 0f, MomMotion.track(), label = "卡片收起")
-            FilledIconButton(onClick = { if (expanded) move(false) else projects() }, modifier = Modifier.size(48.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = momentumFrostColor())) {
-                MomentumIcon(if (expanded) MomentumGlyph.Chevron else MomentumGlyph.Menu,
-                    if (expanded) "收起卡片" else "浏览项目",
-                    Modifier.size(23.dp).graphicsLayer { rotationZ = rotation.value }, colors.onSurface)
-            }
+            ProjectsButton(projects)
             AnimatedContent(targetState = expanded, modifier = Modifier.weight(1f), label = "工作总览",
                 transitionSpec = { fadeIn(tween(MomMotion.fadeMillis)) togetherWith fadeOut(tween(MomMotion.fadeMillis)) }) { show ->
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    if (show) Text("工作总览", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    if (show) TextButton(onClick = { move(false) }) {
+                        Text("工作总览", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                        Spacer(Modifier.width(5.dp))
+                        MomentumIcon(MomentumGlyph.Chevron, "收起卡片", Modifier.size(14.dp).graphicsLayer { rotationZ = 90f })
+                    }
                     else if (pc.paired) Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (pc.connecting || pc.homeSyncing) RunningDots()
@@ -189,6 +187,7 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
                         when {
                             card.target != null -> open(card.target.project, card.target.session)
                             card.kind == WorkKind.Computer -> devices()
+                            card.kind == WorkKind.Create && pc.projects.isNotEmpty() -> newChat()
                             else -> projects()
                         }
                     }
