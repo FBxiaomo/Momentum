@@ -20,7 +20,7 @@ import { ShellBar } from "./ShellBar";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { ProviderModelMenu, useProviderLabels, type ChooseModel } from "./ProviderModelMenu";
 import { formatTokenWindow } from "../lib/token-format";
-import { logPredictionUi, useComposerPrediction } from "../lib/use-composer-prediction";
+import { logPredictionUi, useComposerPrediction, type PredictionCache } from "../lib/use-composer-prediction";
 import { useComposerDraft } from "../lib/use-composer-draft";
 import { BlurMorphText } from "./ui/BlurMorphText";
 import { ThinkingEffortSlider } from "./ui/ThinkingEffortSlider";
@@ -33,6 +33,7 @@ interface AttachItem { name: string; path: string; dataUrl?: string; kind: "imag
 
 interface ChatInputProps {
   predictionId?: string;
+  predictionCache?: PredictionCache;
   projectPath: string;
   draftKey: string;
   newConversationDraftKey: string;
@@ -301,7 +302,7 @@ function useComposerLight(active: boolean) {
 }
 
 export const ChatInput = memo(function ChatInput({
-  predictionId, projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, phase, waiting = false, hasMessages = false, attaches, setAttaches, onSend, restoreQueuedDraft, onStop, onContinue, onPaste,
+  predictionId, predictionCache, projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, phase, waiting = false, hasMessages = false, attaches, setAttaches, onSend, restoreQueuedDraft, onStop, onContinue, onPaste,
   imgInputRef, docInputRef, onImgChange, onDocChange, onPreviewImage,
   permissionMode, onPermissionModeChange, chatModel, providerId, onModelChange,
   thinkingLevel, thinkingCapped, thinkingLevels, onThinkingLevelChange,
@@ -310,7 +311,7 @@ export const ChatInput = memo(function ChatInput({
   useUiLocale();
   const cardRef = useComposerLight(active);
   const busy = phase === "running" || phase === "resuming";
-  const [input, setInput, captureForSend] = useComposerDraft(draftKey, newConversationDraftKey);
+  const [input, setInput, captureForSend, draftReady] = useComposerDraft(draftKey, newConversationDraftKey);
   const hasDraft = input.length > 0;
   useIsomorphicLayoutEffect(() => { onDraftPresenceChange?.(hasDraft); }, [hasDraft, onDraftPresenceChange]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -386,8 +387,8 @@ export const ChatInput = memo(function ChatInput({
 
   const [composing, setComposing] = useState(false);
   const { text: suggestion, dismiss } = useComposerPrediction(predictionId, sessionId,
-    JSON.stringify([draftKey, providerId, chatModel]), !active || phase !== "idle" || waiting || compacting
-      || hasDraft || attaches.length > 0 || attachMenuOpen || optimizing || composing);
+    JSON.stringify([draftKey, providerId, chatModel]), phase !== "idle" || waiting || compacting
+      || hasDraft || attaches.length > 0 || attachMenuOpen || optimizing || composing, active, draftReady, predictionCache);
   const acceptSuggestion = useCallback(() => {
     if (!suggestion || textareaRef.current?.value !== "") return;
     logPredictionUi(sessionId, "accepted");

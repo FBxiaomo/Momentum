@@ -1196,7 +1196,7 @@
   "ui.ChatInput.contextWindowUsed": "Context window {{v0}} · {{v1}}% used",
   "ui.ChatInput.instructionPlaceholder": "What would you like to build?",
   "settings.composerPredictions": "Next message predictions",
-  "settings.composerPredictionsHint": "Suggest a follow-up after each reply. Press Tab to accept or Esc to dismiss. Additional model charges may apply.",
+  "settings.composerPredictionsHint": "Suggest a follow-up after a reply if the input is empty, even when you switch chats or apps. Additional model charges may apply. Press Tab to accept or Esc to dismiss.",
   "settings.predictionTest": "Test predictions",
   "settings.predictionTestButton": "Run test",
   "settings.predictionTesting": "Testing…",

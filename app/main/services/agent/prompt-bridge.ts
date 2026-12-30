@@ -65,8 +65,10 @@ export class PromptBridgeController {
       latest = { id: metrics.requestId, snapshot };
       if (chat?.session === session) chat.lastModelRequest = snapshot;
     };
-    if (chat) chat.prediction = undefined;
-    if (!systemPayload || systemPayload.customType === continuation.customType) cancelBackgroundPrediction();
+    if (chat) {
+      chat.prediction = undefined;
+      cancelBackgroundPrediction(sessionId);
+    }
     this.host.activePromptSessions.add(sessionId);
     // 新一轮开始：只清「连续审查拒绝」计数，跨轮窗口统计保留（与 Codex 的口径一致）。
     resetReviewStreak(sessionId);
@@ -275,7 +277,8 @@ export class PromptBridgeController {
           const id = metrics.turnId;
           if (leaf && id) {
             record("prediction.eligible", traceFor(sessionId)?.trace);
-            chat.prediction = { id, expires: Date.now() + 5000, leaf, model: session.model.id, provider: session.model.provider };
+            // 后台窗口恢复会话、加载草稿可能较慢。领取期限不影响实际模型请求的超时。
+            chat.prediction = { id, expires: Date.now() + 30_000, leaf, model: session.model.id, provider: session.model.provider };
             desktop = { ...completed, details: { ...completed.details, predictionId: id } };
           }
         }

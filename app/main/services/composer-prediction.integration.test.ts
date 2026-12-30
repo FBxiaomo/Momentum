@@ -12,6 +12,7 @@ import type { PiChatEvent } from "./event-bridge";
 import { predictionModelKey, type PredictionModel } from "../../shared/composer-prediction";
 import { requestScope } from "./request-scheduler";
 import { registerPredictionIpc } from "./composer-prediction-ipc";
+import { runPrediction } from "./composer-prediction";
 
 const wire = vi.hoisted(() => ({
   native: vi.fn(),
@@ -67,7 +68,7 @@ it.each(["session", "fixed"])("%s 模式独立预测，不切换聊天模型、�
       getSessionBackend, findActiveChat: () => chat, isSessionRunning: () => activePromptSessions.has(sessionId),
       getChatQueue: () => [],
     } as never, { getSettings: () => ({ composerPredictions: true, composerPredictionModel: choice }) } as never);
-    const sender = Object.assign(new EventEmitter(), { id: 1, mainFrame: {}, isFocused: () => true, isDestroyed: () => false });
+    const sender = Object.assign(new EventEmitter(), { id: 1, mainFrame: {}, isFocused: () => false, isDestroyed: () => false });
     const invoke = (predictionId: unknown) => wire.handlers.get("agent:predict-next")!({ sender, senderFrame: sender.mainFrame },
       { sessionId, predictionId, requestId: randomUUID(), modelKey: predictionModelKey(choice) });
     const requestBodies: string[] = [];
@@ -100,8 +101,11 @@ it.each(["session", "fixed"])("%s 模式独立预测，不切换聊天模型、�
       expect(end).toBeDefined();
       return end?.details?.predictionId;
     };
+    const before = Date.now();
     const first = await turn("检查问题");
     expect(first).toBeTruthy();
+    expect(chat.prediction?.expires).toBeGreaterThanOrEqual(before + 30_000);
+    expect(chat.prediction?.expires).toBeLessThanOrEqual(Date.now() + 30_000);
     const result = await invoke(first);
     expect(requestBodies).toHaveLength(1);
     expect(requestBodies[0]).toContain("已定位原因");
@@ -121,7 +125,20 @@ it.each(["session", "fixed"])("%s 模式独立预测，不切换聊天模型、�
     expect(getSessionBackend).toHaveBeenCalledTimes(fixed ? 0 : 1);
     expect(await invoke(first)).toBe("");
     expect(JSON.stringify(manager.buildSessionProjection().messages)).not.toContain(result);
+
+    // 两个预测均已发出。当前会话开始新一轮，只应取消本会话的旧请求。
+    let finish!: () => void;
+    const hold = new Promise<void>(resolve => { finish = resolve; });
+    const completeSimple = vi.fn(async () => { await hold; return fauxAssistantMessage("那最后结果怎么样？"); });
+    const pending = (id: string) => runPrediction({ sessionId: id, readContext: () => "检查进展" },
+      async () => ({ model, runtime: { completeSimple }, isCurrent: () => true }), () => true, new AbortController());
+    const current = pending(sessionId);
+    const background = pending("other");
+    await vi.waitFor(() => expect(completeSimple).toHaveBeenCalledTimes(2));
     const second = await turn("运行测试");
+    finish();
+    expect((await current).outcome).toBe("cancelled");
+    expect((await background).outcome).toBe("ready");
     expect(followUpBodies).toHaveLength(1);
     expect(followUpBodies[0]).not.toContain("跑一下相关测试");
     expect(followUpBodies[0]).toContain("运行测试");

@@ -276,6 +276,79 @@ it("dismisses without taking over IME or resurrecting on empty input", async () 
   expect(window.electronAPI.predictNext).toHaveBeenCalledOnce();
 });
 
+it("切换标签和应用不中断在途预测，返回时才展示一次，忽略后不再出现", async () => {
+  let finish!: (text: string) => void;
+  const predictNext = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+  const cancelPrediction = vi.fn(async () => {});
+  const predictionUi = vi.fn(async () => {});
+  Object.assign(window.electronAPI, { predictNext, cancelPrediction, predictionUi });
+  let hidden = false;
+  const visibility = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  const show = (active: boolean) => render("session:one", "project:one", { predictionId: "turn", active });
+  try {
+    await show(true);
+    expect(predictNext).toHaveBeenCalledOnce();
+    await act(async () => {
+      window.dispatchEvent(new Event("blur"));
+      hidden = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await show(false);
+    await act(async () => finish("那接下来呢？"));
+    await show(true);
+    expect(host.querySelector(".chat-prediction")).toBeNull();
+    expect(predictionUi).not.toHaveBeenCalled();
+    await act(async () => {
+      hidden = false;
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(host.querySelector(".chat-prediction")?.textContent).toContain("那接下来呢？");
+    await show(false);
+    expect(host.querySelector(".chat-prediction")).toBeNull();
+    await show(true);
+    expect(host.querySelector(".chat-prediction")).not.toBeNull();
+    expect(predictionUi.mock.calls).toEqual([["session:one", "shown"]]);
+    await pressPredictionKey("Escape");
+    await show(false);
+    await show(true);
+    expect(host.querySelector(".chat-prediction")).toBeNull();
+    expect(cancelPrediction).not.toHaveBeenCalled();
+    expect(predictNext).toHaveBeenCalledOnce();
+    expect(storage.save).not.toHaveBeenCalled();
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+it("等待后台草稿读取完成，已有输入时不申请预测", async () => {
+  let finish!: (text: string) => void;
+  storage.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const predictNext = vi.fn(async () => "不应该出现");
+  Object.assign(window.electronAPI, { predictNext });
+  await render("session:one", "project:one", { predictionId: "turn", active: false });
+  expect(predictNext).not.toHaveBeenCalled();
+  await act(async () => finish("我在写"));
+  await render("session:one", "project:one", { predictionId: "turn" });
+  expect(input().value).toBe("我在写");
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  expect(predictNext).not.toHaveBeenCalled();
+});
+
+it("草稿读取失败时先跳过，之后本人输入并发送成功可正常预测下一轮", async () => {
+  storage.read.mockRejectedValueOnce(new Error("读取失败"));
+  const predictNext = vi.fn(async () => "那接下来呢？");
+  Object.assign(window.electronAPI, { predictNext });
+  await render("session:one", "project:one", { predictionId: "turn" });
+  expect(predictNext).not.toHaveBeenCalled();
+  await type("自己写");
+  await enter();
+  expect(input().value).toBe("");
+  await render("session:one", "project:one", { predictionId: "next" });
+  expect(predictNext).toHaveBeenCalledOnce();
+  expect(host.querySelector(".chat-prediction")?.textContent).toContain("那接下来呢？");
+});
+
 it("cancels the pending request on input and ignores its late reply across sessions", async () => {
   let finish!: (text: string) => void;
   const predictNext = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));

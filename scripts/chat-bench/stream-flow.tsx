@@ -1,6 +1,7 @@
 // Run via node scripts/chat-bench/run-stream-flow.mjs. The only simulated pieces
 // are I/O endpoints: SDK events, persistence and the Electron transport itself.
 import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
 import { WorkspaceChatPanel } from "@/components/ChatPanel";
 import { GeneralTab } from "@/components/settings/GeneralTab";
 import { predictionModelKey, type PredictionModel, type PredictionRequest } from "@shared/composer-prediction";
@@ -63,7 +64,9 @@ window.runBench = async () => {
     current: null, configs: Object.fromEntries(providers.map(p => [p.id, p])),
   } });
   const root = createRoot(document.querySelector("#root")!);
-  root.render(<WorkspaceChatPanel sessionId={sid} tabId="wire" projectPath="/fixture" active />);
+  const renderChat = (active: boolean) =>
+    root.render(<WorkspaceChatPanel sessionId={sid} tabId="wire" projectPath="/fixture" active={active} />);
+  renderChat(true);
   await until(() => busyReads > 0 && receive && exit && rows().length, "panel did not subscribe and load");
   const main = desktopCodec(), preload = desktopCodec();
   let packets = 0, deltas = 0;
@@ -157,8 +160,14 @@ window.runBench = async () => {
   await until(() => savedModel.mode === "fixed" && savedModel.target?.provider === "B", "provider selection was lost");
   check(useSettingsStore.getState().model === "测试模型", "selecting a predictor changed the chat model");
   const height = input.offsetHeight;
+  flushSync(() => renderChat(false));
   nextTurn("first");
-  await until(hint, "completed reply did not show a prediction");
+  await until(() => predictions.length, "inactive tab did not predict");
+  window.dispatchEvent(new Event("blur"));
+  await delay(50);
+  check(!hint() && !input.value && !savedDrafts.length, "background suggestion affected the input");
+  renderChat(true);
+  await until(hint, "returning to the chat lost its prediction");
   const button = hint()!.querySelector("button")!;
   const rect = button.getBoundingClientRect();
   check(rect.width > 0 && rect.height > 0 && document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button,
@@ -172,6 +181,9 @@ window.runBench = async () => {
   await until(() => savedModel.mode === "session", "did not restore follow mode");
   nextTurn("second");
   await until(hint, "second turn in the same chat did not predict");
+  window.dispatchEvent(new Event("blur"));
+  await delay(50);
+  check(hint() && predictions.length === 2, "blur lost or repeated a prediction");
   check(predictions[1]?.modelKey === "session", "follow mode used a previous override");
   input.focus(); press("Tab");
   await until(() => input.value === suggestion && !hint(), "Tab did not fill the draft");
@@ -185,6 +197,6 @@ window.runBench = async () => {
   settings.remove();
   root.unmount();
   return { packets, deltas, aborts: aborts.length, predictions: predictions.length, observed: ["live mixed-block text in DOM", "ordered tool output/result",
-    "General toggle", "configured provider and model", "follow chat without changing the session", "disabled, failed and drafted turns skipped", "Escape and Tab across turns", "caret and saved draft",
+    "General toggle", "background turn, tab return and window blur", "configured provider and model", "follow chat without changing the session", "disabled, failed and drafted turns skipped", "Escape and Tab across turns", "caret and saved draft",
     "stop button reached abort", "cancelled first turn", "second turn visible and completed"] };
 };

@@ -3,7 +3,7 @@ import { record } from "./diagnostic-log";
 import type { SessionProjection } from "@earendil-works/pi-coding-agent";
 import { IMAGE_PARTIAL_PATH_NOTE, IMAGE_PATH_ONLY_NOTE } from "../../shared/image-context";
 import { cancellable } from "./form-assist-service";
-import { requestScope } from "./request-scheduler";
+import { pause, requestScope } from "./request-scheduler";
 import type { TitleBackend } from "./session-title";
 
 function completionPrompt(context: string) {
@@ -170,10 +170,18 @@ export function cleanPrediction(raw: string, context = ""): string {
   return text;
 }
 
-let pending: AbortController | undefined;
-export function cancelBackgroundPrediction(): void {
-  pending?.abort();
+// 每个会话只保留本轮的请求。手动测试使用独立的槽位，切换设置时一并停止。
+const pending = new Map<string | undefined, AbortController>();
+export function cancelBackgroundPrediction(sessionId?: string): void {
+  if (sessionId !== undefined) pending.get(sessionId)?.abort();
+  else for (const controller of pending.values()) controller.abort();
 }
+
+export type PredictionInput = string | {
+  sessionId: string;
+  promptDone?: Promise<void>;
+  readContext(): string | undefined;
+};
 
 // NVIDIA 的 Qwen 接口通过模板参数控制思考。只处理本次请求，保留其他模型的 SDK 适配。
 export function predictionPayload(payload: unknown, model: NonNullable<TitleBackend["model"]>) {
@@ -188,7 +196,7 @@ export function predictionPayload(payload: unknown, model: NonNullable<TitleBack
   return result;
 }
 
-export async function runPrediction(content: string, backend: () => Promise<TitleBackend>,
+export async function runPrediction(input: PredictionInput, backend: () => Promise<TitleBackend>,
   current: (model: NonNullable<TitleBackend["model"]>) => boolean, controller: AbortController,
   reserveForegroundRpm = true, trace?: number): Promise<PredictionResult> {
   const started = performance.now();
@@ -198,14 +206,28 @@ export async function runPrediction(content: string, backend: () => Promise<Titl
     record(`prediction.${outcome}`, trace, elapsedMs);
     return { outcome, text, elapsedMs, ...details };
   }
-  if (!content) return finish("skipped");
-  if (pending) return finish("busy");
-  pending = controller;
-  const timeout = AbortSignal.timeout(PREDICTION_TIMEOUT_MS);
-  const signal = AbortSignal.any([controller.signal, timeout]);
+  if (!input) return finish("skipped");
+  if (controller.signal.aborted) return finish("cancelled");
+  const sessionId = typeof input === "string" ? undefined : input.sessionId;
+  const previous = pending.get(sessionId);
+  if (previous && !previous.signal.aborted) return finish("busy");
+  pending.set(sessionId, controller);
+  let timeout = AbortSignal.timeout(PREDICTION_TIMEOUT_MS);
+  let signal = AbortSignal.any([controller.signal, timeout]);
   let stale = false;
-  record("prediction.start", trace);
   try {
+    if (typeof input !== "string") {
+      // turn_end 可以早于主请求收尾。主进程计时不受窗口隐藏影响，等待期间也可取消。
+      await Promise.all([pause(300, signal), input.promptDone && cancellable(input.promptDone, signal)]);
+      signal.throwIfAborted();
+      // 防抖和收尾不占用预测请求的 10 秒预算。
+      timeout = AbortSignal.timeout(PREDICTION_TIMEOUT_MS);
+      signal = AbortSignal.any([controller.signal, timeout]);
+    }
+    const content = typeof input === "string" ? input : input.readContext();
+    if (content === undefined) return finish("stale");
+    if (!content) return finish("skipped");
+    record("prediction.start", trace);
     const { runtime, model, isCurrent } = await cancellable(backend(), signal);
     if (!model) return finish("unavailable");
     details.model = model.id;
@@ -246,7 +268,7 @@ export async function runPrediction(content: string, backend: () => Promise<Titl
     if (signal.aborted) return finish(timeout.aborted && signal.reason === timeout.reason ? "timeout" : "cancelled");
     return finish(stale ? "stale" : "failed");
   } finally {
-    pending = undefined;
+    if (pending.get(sessionId) === controller) pending.delete(sessionId);
   }
 }
 
