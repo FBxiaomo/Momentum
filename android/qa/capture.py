@@ -223,6 +223,7 @@ def check_runner(prefix):
     marker, rows = runner_region()
     frames = []
     for _ in range(9):
+        frames.append(runner_pixels(marker))
         if len(frames) >= 3 and any(max(track) - min(track) >= 1.0 for track in zip(*frames)):
             break
         time.sleep(.16)
