@@ -648,6 +648,8 @@ def home_only():
     await_marker(tmp / "qa-home-requested", 1)
     # 最后一个项目仍在途中，既不露出前两个项目的一半结果，也不提前展示随后会移动的操作。
     find("正在同步项目")
+    pending_center = center("展开工作卡片")
+    capture("home-02a-compact-sync")
     tap("展开工作卡片")
     find("工作总览")
     assert not has_label("新任务") and not has_label("等待确认 · 1")
@@ -660,7 +662,10 @@ def home_only():
     find("3 个项目")
     capture("home-03-paired-compact")
     # 在有真实摘要的卡片组上单独记录连续拖动的帧时间。
-    start_y = center("展开工作卡片")[1]
+    settled_center = center("展开工作卡片")
+    (OUT / "home-anchors.txt").write_text(f"pending {pending_center}, complete {settled_center}\n")
+    assert abs(pending_center[1] - settled_center[1]) <= 2, (pending_center, settled_center)
+    start_y = settled_center[1]
     with measure(shell, OUT, PACKAGE, "deck-live-drag"):
         shell("input", "swipe", 520, start_y, 520, start_y - 460, 820)
     find("工作总览")
@@ -745,9 +750,22 @@ def home_only():
     await_marker(tmp / "qa-stopped", 1)
     wait_label("停止", present=False)
     assert (tmp / "qa-stopped").read_text().strip() == "1"
+    tap("更多")
+    tap("回到首页")
+    wait_label("新建会话")
+    assert not has_label("查看全部任务 · 2")
+    if has_label("收起卡片"):
+        shell("input", "keyevent", "BACK")
+    find("展开工作卡片")
+    capture("home-10-direct")
+    tap("新建会话")
+    find("选择一个项目")
+    find("辅助项目")
+    shell("input", "keyevent", "BACK")
+    find("展开工作卡片")
     (OUT / "home-ui.txt").write_text(
         "PASS: no homepage composer, collapsed/expanded cards, small/right/vertical gestures, light/dark handheld view, "
-        "authorized real home summaries w/no project opens and no archives, pending/running/recent, new-task picker, "
+        "authorized real home summaries w/no project opens and no archives, pending/running/recent, stable stack anchor, new-task picker and quick action, "
         "actual relay cut/recover and real chat card navigation.\n", encoding="utf-8")
 
 

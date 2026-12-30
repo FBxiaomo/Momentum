@@ -83,7 +83,8 @@ fun ProjectDrawer(
             }.collect { desktop.setVisibleFolders(it) }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().background(colors.surfaceVariant)) {
+    // Activity 已经提供主题底色。侧栏合拢时无需再把全屏背景涂两遍。
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val leftEdge = with(LocalDensity.current) { WindowInsets.safeDrawing.getLeft(this, androidx.compose.ui.unit.LayoutDirection.Ltr).toDp() }
         val width = ((maxWidth - leftEdge) * .84f).coerceAtMost(380.dp) + leftEdge
         val pixels = with(LocalDensity.current) { width.toPx() }
@@ -123,7 +124,7 @@ fun ProjectDrawer(
             })
         val swipe = slideGesture(open)
         val openSwipe = slideGesture(enableChatSwipe && !open)
-        Box(Modifier.fillMaxSize().background(colors.background)
+        Box(Modifier.fillMaxSize()
             .then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) { content(openSwipe) }
         if (open || exposed) {
             // 全屏铺底，右侧留出独立的点击收起区域，不把正文、输入框和返回箭头推成一条。

@@ -173,14 +173,29 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
             }
         }
         val count = work.waiting.size + work.running.size
-        if (pc.online && pc.homePartial && snapshot != null) {
-            TextButton(onClick = pc::retryHome, enabled = !pc.homeSyncing) { Text("部分项目未同步 · 重试") }
-        }
-        if (pc.online && count > 1) {
-            TextButton(onClick = { showTasks = true }) {
-                Text("查看全部任务 · $count")
-                Spacer(Modifier.width(4.dp))
-                MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(14.dp))
+        // 从首份摘要到齐前就预留同一行。不让任务按钮的出现改变卡组的拖动距离。
+        if (pc.online) {
+            Row(Modifier.widthIn(max = 572.dp).fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                if (pc.homePartial && snapshot != null) {
+                    TextButton(onClick = pc::retryHome, enabled = !pc.homeSyncing,
+                        modifier = Modifier.weight(1f, fill = false)) {
+                        Text(if (count > 1) "重试同步" else "部分项目未同步 · 重试", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (count > 1) {
+                    TextButton(onClick = { showTasks = true }, modifier = Modifier.weight(2f, fill = false)) {
+                        Text("查看全部任务 · $count", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(4.dp))
+                        MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(14.dp))
+                    }
+                } else if (snapshot != null && !pc.homePartial && pc.projects.isNotEmpty()) {
+                    TextButton(onClick = newChat, enabled = pc.canNavigate) {
+                        MomentumIcon(MomentumGlyph.Compose, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("新建会话", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
     }

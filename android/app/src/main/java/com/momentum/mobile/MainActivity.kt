@@ -285,9 +285,9 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
         val colors = MaterialTheme.colorScheme
         val backdrop = remember(colors) { Brush.verticalGradient(listOf(
             androidx.compose.ui.graphics.lerp(colors.background, colors.primaryContainer, .36f),
-            colors.background, colors.background)) }
-        // 只为可操作内容保留安全区，背景与抽屉都穿过状态栏和底部手势区。
-        if (!chatVisible) Spacer(Modifier.fillMaxSize().graphicsLayer {
+            colors.background)) }
+        // 原渐变的下半屏是纯底色，直接复用最外层 Surface。仍从状态栏起绘制。
+        if (!chatVisible) Spacer(Modifier.fillMaxWidth().fillMaxHeight(.5f).graphicsLayer {
             compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
             alpha = homeTint(pager.currentPage, pager.currentPageOffsetFraction)
         }.background(backdrop))
