@@ -337,6 +337,76 @@ def center(label):
     return (x + r) // 2, (y + b) // 2
 
 
+def connection_log():
+    return shell("logcat", "-d", "-v", "raw", "-s", "MomentumLink:I").splitlines()
+
+
+def pause_activity():
+    # 只等 onStop，避免 UIAutomator 等待桌面动画的时间把快速切回变成缓存冻结。
+    prior = set(connection_log())
+    shell("input", "keyevent", "HOME")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        for line in connection_log():
+            if line not in prior and line.endswith("service=false visibility") and "foreground=false" in line:
+                return int(line.split()[0].split("=")[1])
+        time.sleep(.1)
+    raise AssertionError("Expected activity to enter background without an ongoing task")
+
+
+def foreground_again(paused_at):
+    shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        for line in reversed(connection_log()):
+            if line.startswith("ms=") and "foreground=true" in line and line.endswith(" visibility"):
+                duration = int(line.split()[0][3:]) - paused_at
+                if duration > 0:
+                    return duration
+        time.sleep(.1)
+    raise AssertionError("Expected to resume the same activity")
+
+
+def freezer_events():
+    # 只读隔离模拟器中的本应用进程事件，落盘时只保留计数。
+    rows = shell("logcat", "-d", "-b", "events", "-s", "am_freeze:I", "am_unfreeze:I").splitlines()
+    return [line for line in rows if PACKAGE in line and "am_freeze" in line]
+
+
+def check_cached_return(tmp, quick_ms):
+    tap("浏览项目")
+    tap("跨端连接检查")
+    find("电脑只收到首条消息")
+    assert draft_text() == "next"
+    before = set(freezer_events())
+    paused = pause_activity()
+    time.sleep(17)
+    frozen = len(set(freezer_events()) - before)
+    frozen_list = shell("dumpsys", "activity", "processes").partition("Apps frozen:")[2]
+    listed = PACKAGE in frozen_list.split("\n\n", 1)[0]
+    # 下次前台状态读取必须得到电脑的确认，光看缓存无法证明连接恢复。
+    (tmp / "qa-resume-read").touch()
+    duration = foreground_again(paused)
+    await_marker(tmp / "qa-resume-ok", 1, timeout=30)
+    find("电脑只收到首条消息")
+    assert draft_text() == "next"
+    assert (tmp / "qa-first-queued").read_text().splitlines() == ["one"]
+    records = [s for s in connection_log() if s.startswith("ms=") and int(s.split()[0][3:]) >= paused]
+    opened = [s for s in records if s.endswith(" opening")]
+    lost = [s for s in records if " closed reason=" in s]
+    count = len((tmp / "qa-connections").read_text().splitlines())
+    (OUT / "background.txt").write_text(
+        f"quick_ms={quick_ms} cached_ms={duration} system_freezes={frozen} frozen_list={listed} "
+        f"closed={len(lost)} opens_after_pause={len(opened)} authenticated_total={count}\n")
+    assert all("foreground=true" in s for s in opened), "Redialed in background without a task"
+    if lost:
+        assert (frozen or listed) and len(lost) == 1 and "socket-aborted" in lost[0], "Unexplained transport loss"
+        assert len(opened) == 1 and count == 2, "Expected a single recovery after system freeze"
+    else:
+        assert not opened and count == 1, "Healthy transport replaced"
+    capture("continuity-05-resumed")
+
+
 def dock_interaction(mode):
     """长按后悬停、拖动、松手切换。只记录未配对的离线工作区。"""
     x, y = center("首页")
@@ -1069,9 +1139,8 @@ try:
                 shell("input", "swipe", 820, 590, 190, 590, 400)
                 wait_label(label, timeout=15)
                 assert not has_label("项目与会话"), label
-        shell("input", "keyevent", "HOME")
-        wait_label("展开工作卡片", present=False)
-        shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity")
+        assert (tmp / "qa-connections").read_text().splitlines() == ["connected"]
+        quick_ms = foreground_again(pause_activity())
         find("展开工作卡片")
         tap("浏览项目")
         tap("桌面联调项目")
@@ -1117,7 +1186,8 @@ try:
         assert x < 180 and y > 30 and has_label("更多") and has_label("选择模型")
         assert (tmp / "qa-first-queued").read_text().splitlines() == ["one"]
         assert (tmp / "qa-connections").read_text().splitlines() == ["connected"]
-        (OUT / "continuity.txt").write_text("PASS six online tab swipes, verified desktop heartbeat, foreground return, in-code horizontal scroll, IME drawer, stable draft and one send on a single authenticated connection.")
+        check_cached_return(tmp, quick_ms)
+        (OUT / "continuity.txt").write_text("PASS six online tab swipes, verified desktop heartbeat, quick return, in-code horizontal scroll, IME drawer and one send on one connection. Long background separately checked for system freeze, no redial while stopped, retained draft and one submission.")
         sys.exit(0)
 
     if os.environ.get("QA_UPLOAD_ONLY") == "true":
@@ -1849,7 +1919,7 @@ except Exception:
 finally:
     # 不导出原始 logcat、桌面地址、配对信息或请求载荷。
     try:
-        events = shell("logcat", "-d", "-v", "raw", "-s", "MomentumLink:I").splitlines()
+        events = connection_log()
         safe = [s for s in events if re.fullmatch(
             r"desktop reply verified|ms=\d+ attempt=\d+ foreground=(?:true|false) stateMs=\d+ service=(?:true|false) "
             r"(?:visibility|opening|authenticated|closed reason=[a-z-]+|retry delayMs=\d+)", s)]
