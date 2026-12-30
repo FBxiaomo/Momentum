@@ -772,6 +772,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.on("agent:model-changed", handler);
       return () => ipcRenderer.removeListener("agent:model-changed", handler);
     },
+    onRemoteSettingsChanged: (callback: (data: { sessionId: string; revision?: number; thinkingLevel?: string; model?: string; provider?: string }) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, data: Parameters<typeof callback>[0]) => callback(data);
+      ipcRenderer.on("agent:remote-settings-changed", handler);
+      return () => ipcRenderer.removeListener("agent:remote-settings-changed", handler);
+    },
     // 模型切换/思考等级被模型能力 clamp 后，主进程回传实际生效等级（界面按真实值显示）
     onThinkingLevelChanged: (callback: (data: { sessionId: string; level: string; available?: string[] }) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, data: { sessionId: string; level: string; available?: string[] }) => callback(data);

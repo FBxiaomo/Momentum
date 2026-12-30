@@ -35,8 +35,20 @@ import androidx.compose.ui.unit.sp
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ExecutionProgress(summary: ExecutionSummary, modifier: Modifier = Modifier) {
-    if (summary.count == 0) return
     val colors = MaterialTheme.colorScheme
+    if (summary.count == 0) {
+        val failed = summary.phase == ExecutionPhase.Failed
+        if (failed || summary.phase == ExecutionPhase.Stopped) {
+            val tone = if (failed) colors.error else colors.onSurfaceVariant
+            Row(modifier.fillMaxWidth().background(tone.copy(.065f), MomShape.item).padding(13.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MomentumIcon(if (failed) MomentumGlyph.Activity else MomentumGlyph.Close, null, Modifier.size(18.dp), tone)
+                Text(if (failed) "回复未完成，请检查电脑端的模型和网络后重试。" else "这次回复已停止。",
+                    style = MaterialTheme.typography.bodySmall, color = tone)
+            }
+        }
+        return
+    }
     val accent by animateColorAsState(when (summary.phase) {
         ExecutionPhase.Running -> colors.primary
         ExecutionPhase.Waiting -> colors.secondary

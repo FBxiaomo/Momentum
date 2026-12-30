@@ -12,7 +12,7 @@ import { ToastHost } from "./ui/Toast";
 
 
 
-it.each(["queue", "continue", "switch settled", "cross provider", "late run events", "resume tool", "resume in background", "stop before dispatch", "resume task", "new message", "switch tabs", "reload", "restart", "switch failure", "task checkpoint", "draft model switch"] as const)(
+it.each(["queue", "continue", "switch settled", "cross provider", "late run events", "resume tool", "resume in background", "stop before dispatch", "resume task", "new message", "switch tabs", "reload", "restart", "switch failure", "task checkpoint", "draft model switch", "mobile thinking", "mobile then desktop thinking", "mobile model receipt"] as const)(
   "keeps the chat timeline consistent on %s", async scenario => {
   const sessionId = "queued-timeline-session";
   const chatId = "queued-timeline-chat";
@@ -48,15 +48,24 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
   const crossProvider = scenario === "cross provider";
   const targetProvider = crossProvider ? "other" : "provider";
   const settled = scenario === "switch settled" || crossProvider || scenario === "late run events";
-  const initialSend = scenario === "continue" || scenario === "restart" || scenario === "draft model switch" || settled;
+  const mobile = scenario.startsWith("mobile ");
+  const initialSend = mobile || scenario === "continue" || scenario === "restart" || scenario === "draft model switch" || settled;
   const initialEntry = { type: "user", uuid: "first", message: { content: "Initial prompt", timestamp: baseTime + 1 } };
   let restartHistory: Array<{ type: string; uuid?: string; message: unknown; hidden?: boolean }> | undefined;
   let modelChanged!: (event: { sessionId: string; provider: string; model: string }) => void;
   let levelChanged!: (event: { sessionId: string; level: string; available: string[] }) => void;
+  let remoteChanged: ((event: { sessionId: string; thinkingLevel?: string; model?: string; provider?: string; revision: number }) => void) | undefined;
+  const levels = ["low", "medium", "high"];
+  let storedLevel = "low";
+  const readCache = vi.fn(async () => mobile
+    ? { permissionMode: "standard", thinkingLevel: storedLevel, updatedAt: baseTime + 5, contextUsage: null,
+        ...(scenario === "mobile model receipt" && storedLevel === "high" ? { provider: "other", model: "b" } : {}) }
+    : null);
   let usageChanged!: (event: { chatId: string; percentage: number; maxTokens: number }) => void;
   const writeCache = vi.fn(async (_sid: string, _data: unknown) => {});
   const agent = new Proxy({
     onModelChanged: (callback: typeof modelChanged) => { modelChanged = callback; return noOp; },
+    onRemoteSettingsChanged: (callback: typeof remoteChanged) => { remoteChanged = callback; return noOp; },
     onThinkingLevelChanged: (callback: typeof levelChanged) => { levelChanged = callback; return noOp; },
     onContextUsage: (callback: typeof usageChanged) => { usageChanged = callback; return noOp; },
     onExit: (callback: typeof exit) => { exit = callback; return noOp; },
@@ -66,7 +75,7 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
     getBufferedStream: async () => [],
     getDelegations: async () => [],
     getThinkingLevels: async () => null,
-    getModelThinkingSupport: async () => null,
+    getModelThinkingSupport: async () => mobile ? levels : null,
     getModelInfo: async () => null,
     contextImageStats: async () => ({ ok: true, encodedBytes: 0 }),
     readChatQueue: async () => [],
@@ -85,7 +94,7 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
     platform: "win32", agent,
     project: { hasGit: async () => false, interrupted: async () => checkpointAvailable ? [{ id: checkpoint, updated: Date.now(), title: "Checkpoint task", phase: "build" }] : [] },
     provider: {},
-    sessionCache: { read: async () => null, write: writeCache },
+    sessionCache: { read: readCache, write: writeCache },
     conv: { messages: async () => restartHistory ?? (reloaded ? [
       { type: "user", message: { content: "Initial prompt", timestamp: baseTime + 1 } },
       { type: "assistant", uuid: "old", message: { model: "a", content: withSteps
@@ -136,6 +145,54 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
   try {
     await act(async () => root.render(createElement(Fragment, null,
       createElement(ChatPanel, { projectPath: "D:\\example", projectId: "example", sessionId }), createElement(ToastHost))));
+    if (mobile) {
+      const receive = (sid: string) => remoteChanged?.({ sessionId: sid, thinkingLevel: "high", revision: baseTime + 5 });
+      await click(".model-thinking-trigger");
+      const slider = () => document.querySelector('[role="slider"]')!;
+      expect(slider().getAttribute("aria-valuenow")).toBe("0");
+      for (const key of ["ArrowRight", "Home"]) {
+        await act(async () => { slider().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+      }
+      expect(writeCache).toHaveBeenCalledWith(sessionId, { thinkingLevel: "low" });
+      writeCache.mockClear();
+      storedLevel = "high";
+      await act(async () => receive("another-session"));
+      expect(slider().getAttribute("aria-valuenow")).toBe("0");
+      await act(async () => {
+        levelChanged({ sessionId, level: "high", available: levels });
+        if (scenario !== "mobile model receipt") receive(sessionId);
+      });
+      expect(slider().getAttribute("aria-valuenow")).toBe("2");
+      expect(writeCache).not.toHaveBeenCalledWith(sessionId, { thinkingLevel: "high" });
+      if (scenario === "mobile then desktop thinking") {
+        let finish!: () => void;
+        readCache.mockImplementationOnce(() => new Promise(resolve => {
+          finish = () => resolve({ permissionMode: "standard", thinkingLevel: "high", updatedAt: baseTime + 5, contextUsage: null });
+        }));
+        await act(async () => receive(sessionId));
+        await act(async () => { slider().dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })); });
+        storedLevel = "low";
+        expect(writeCache).toHaveBeenCalledWith(sessionId, { thinkingLevel: "low" });
+        await act(async () => finish()); // 读取旧回执期间桌面又做了选择
+        expect(slider().getAttribute("aria-valuenow")).toBe("0");
+        await act(async () => receive(sessionId)); // 已被桌面新选择替代的旧回执
+        expect(slider().getAttribute("aria-valuenow")).toBe("0");
+      }
+      await click(".model-thinking-trigger");
+      await act(async () => {
+        modelChanged({ sessionId, model: "b", provider: "other" });
+        levelChanged({ sessionId, level: storedLevel, available: levels });
+        if (scenario === "mobile model receipt") {
+          // 上下文用量紧接着更新缓存，因此读取时 updatedAt 可晚于已确认的模型切换。
+          remoteChanged?.({ sessionId, model: "b", provider: "other", revision: baseTime + 4 });
+        }
+      });
+      await type("New prompt");
+      await click(".composer-send-group .send-btn");
+      expect(sendMessage.mock.calls[0]?.[2]).toMatchObject({ sessionId, model: "b", provider: "other", thinkingLevel: storedLevel });
+      expect(useSettingsStore.getState().chatThinkingLevel).toBe("medium");
+      return;
+    }
     if (scenario === "draft model switch") {
       let confirm!: () => void;
       setModel.mockImplementationOnce(() => new Promise<void>(resolve => { confirm = resolve; }));

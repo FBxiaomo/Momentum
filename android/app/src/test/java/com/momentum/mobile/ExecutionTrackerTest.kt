@@ -7,6 +7,16 @@ class ExecutionTrackerTest {
     private fun update(id: String, state: ExecutionState, kind: ExecutionKind = ExecutionKind.Command, duration: Long? = null) =
         ExecutionSummary(ExecutionPhase.Running, listOf(ExecutionStep(id, kind, state, duration)))
 
+    @Test fun errorWithoutAToolRemainsVisibleUntilANewTurn() {
+        val tracker = ExecutionTracker()
+        tracker.apply("error")
+        tracker.apply("turn_end")
+        assertEquals(ExecutionPhase.Failed, tracker.live?.phase)
+        assertEquals(0, tracker.live?.count)
+        tracker.apply("turn_start")
+        assertNull(tracker.live)
+    }
+
     @Test fun oneCallSurvivesSeveralUpdatesAndResultWins() {
         val tracker = ExecutionTracker()
         repeat(5) { tracker.apply("execution", update("a", ExecutionState.Running)) }

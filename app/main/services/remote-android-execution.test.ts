@@ -16,6 +16,13 @@ const result = row("toolResult", "t", {
 const answer = row("assistant", "b", { content: [{ type: "text", text: "已检查" }], details: { input: hidden } });
 
 describe("Android 公开执行进度", () => {
+  it("首步前失败只显示结果，不凭空添加操作或泄露 SDK 错误", () => {
+    const failed = row("assistant", "err", { content: [], stopReason: "error", errorMessage: hidden });
+    const history = androidConversation([user, failed], false, false, []);
+    expect(history.visible).toHaveLength(1);
+    expect(history.visible[0]?.execution).toEqual({ phase: "failed", steps: [] });
+    expect(JSON.stringify(history)).not.toContain(hidden);
+  });
   it("聚合工具开始、结束与实际结果，保留可见的中间文字，绝不回传工具输入或输出", () => {
     const events = [
       { type: "tool_progress", toolCallId: command.id, toolName: command.name, toolArgs: command.input },

@@ -153,7 +153,8 @@ fun ProjectDrawer(
                 var searchFolders by remember(term) { mutableStateOf(emptyMap<String,Boolean>()) }
                 BackHandler(enabled = search && open) { closeSearch() }
                 LaunchedEffect(search) { if (search) focusSearch.requestFocus() }
-                LaunchedEffect(open, searching, desktop.online) {
+                var searchRetry by remember { mutableIntStateOf(0) }
+                LaunchedEffect(open, searching, desktop.online, searchRetry) {
                     if (open && searching && desktop.online) desktop.fetchSearchTitles()
                 }
                 LaunchedEffect(search, term) { if (search) searchList.scrollToItem(0) }
@@ -195,7 +196,9 @@ fun ProjectDrawer(
                 val results = if (!searching) projects else projects.filter {
                     it.name.contains(term, ignoreCase = true) || !hits[it.id].isNullOrEmpty()
                 }
-                val indexing = searching && desktop.online && desktop.searchLoading
+                val indexing = searching && desktop.online && (desktop.searchLoading ||
+                    projects.any { desktop.isFolderLoading(it.id) && desktop.folderItems(it.id) == null })
+                val incomplete = searching && desktop.online && desktop.searchPartial
                 // 搜索切换、筛选和异步补齐都按同一份布局绘制。不能让旧会话单独穿过已换位的项目行。
                 val reveal = remember { Animatable(1f) }
                 LaunchedEffect(search) {
@@ -302,13 +305,17 @@ fun ProjectDrawer(
                             }
                         }
                     }
-                    if (searching && desktop.searchPartial) item("partial-search") {
-                        Text("部分会话同步失败，已显示可用结果。", Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    // 失败的项目可能恰好被关键词滤掉，仍要允许只重试缺失的摘要。
+                    if (incomplete && !indexing) item("partial-search") {
+                        Row(Modifier.fillMaxWidth().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("部分会话尚未同步", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant)
+                            TextButton(onClick = { searchRetry++ }) { Text("重新搜索") }
+                        }
                     }
                     if (!desktop.paired && !BuildConfig.QA_FIXTURES) item("unpaired") {
                         Text("连接电脑后，这里会显示你的项目。", Modifier.padding(12.dp))
-                    } else if (!indexing && results.isEmpty() && (!desktop.paired || desktop.online)) item("no-results") {
+                    } else if (!incomplete && !indexing && results.isEmpty() && (!desktop.paired || desktop.online)) item("no-results") {
                         Text(if (searching) "没有匹配的项目或会话" else "在电脑端打开一个项目后，就能从这里继续。", Modifier.padding(12.dp))
                     }
                 }

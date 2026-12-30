@@ -438,6 +438,7 @@ interface ElectronAPI {
     onSessionRenamed: (callback: (data: { sessionId: string; title: string }) => void) => () => void;
     onSessionNaming: (callback: (data: { sessionId: string; active: boolean }) => void) => () => void;
     onModelChanged: (callback: (data: { sessionId: string; model: string; provider?: string }) => void) => () => void;
+    onRemoteSettingsChanged: (callback: (data: { sessionId: string; revision?: number; thinkingLevel?: string; model?: string; provider?: string }) => void) => () => void;
     onThinkingLevelChanged: (callback: (data: { sessionId: string; level: string; available?: string[] }) => void) => () => void;
     onPermissionModeChanged: (callback: (data: { sessionId: string; mode: "readonly" | "standard" | "auto-review" | "full" }) => void) => () => void;
   };

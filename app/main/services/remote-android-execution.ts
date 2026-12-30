@@ -85,7 +85,10 @@ function merge(target: Map<string, Step>, next: Step) {
 
 // 活跃轮次保留逐项 ID，续接增量时不能重复计数。已结束的长轮次只下发近期明细，保留全部分类计数。
 function summarize(items: Map<string, Step>, phase: Phase): AndroidExecution | undefined {
-  if (!items.size) return;
+  if (!items.size) {
+    // 模型在首个工具前失败时，同样让当前用户消息带上可见的结果，绝不转发底层错误字符串。
+    return phase === "failed" || phase === "stopped" ? { phase, steps: [] } : undefined;
+  }
   const steps = Array.from(items.values());
   const history = phase !== "running" && phase !== "waiting";
   if (!history || steps.length <= 24) return { phase, steps };

@@ -118,6 +118,9 @@ async function main() {
           {sessionId:'secondary-session',title:'辅助项目会话',status:'idle',updatedAt:2000},
           {sessionId:'secondary-archive',title:'辅助项目已归档',archivedAt:Date.now(),status:'idle'},
         ]
+        if (projectId === 'bulk-project' && flag('qa-search-interrupted')) {
+          throw Object.assign(Error('Unavailable summary'), {code:'QA_SUMMARY_FAILED'})
+        }
         if (projectId === 'bulk-project' && flag('qa-home-hold')) {
           fs.appendFileSync(path.join(tmp,'qa-home-requested'),'1\n')
           const deadline = Date.now() + 35000

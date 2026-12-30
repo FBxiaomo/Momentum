@@ -949,6 +949,8 @@ try:
         shell("input", "keyevent", "BACK")
     start(1080, 440, "no")
     tmp = Path(os.environ["RUNNER_TEMP"])
+    if os.environ.get("QA_SEARCH_ONLY") == "true":
+        (tmp / "qa-search-interrupted").touch()
     # Supply the disposable QR payload through the debug-only scan-result entry point.
     shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity",
           "--es", "qaPairingUri", shlex.quote((tmp / "qa-uri").read_text()))
@@ -1114,7 +1116,13 @@ try:
             find("命令 2 条")
             assert not (tmp / "qa-reconnected").exists(), "A burst caused reconnection"
             capture("progress-03-finished")
-            (OUT / "progress.txt").write_text("PASS 320 consecutive messages and four tools, duplicate done events counted once, recovered history, no reconnect.")
+            (tmp / "qa-fail-next").touch()
+            wait_label("这次回复还没开始执行")
+            find("回复未完成，请检查电脑端的模型和网络后重试。")
+            assert not has_label("不发送的底层错误")
+            capture("progress-04-early-failure")
+            assert not (tmp / "qa-reconnected").exists()
+            (OUT / "progress.txt").write_text("PASS 320 consecutive messages and four tools, duplicate done events counted once, recovered history, early failure without tools, no reconnect.")
             sys.exit(0)
         capture("transfer-01-chat")
         tap("打开本地文档")
@@ -1395,6 +1403,21 @@ try:
         find("辅助项目会话")
         previous_rows = check_runner("light")
         capture("expanded")
+        # The one missing project is collapsed and does not itself match the query.
+        tap("搜索项目")
+        tap("android.widget.EditText")
+        shell("input", "text", "42")
+        wait_label("重新搜索")
+        assert not has_label("没有匹配的项目或会话")
+        capture("partial-search")
+        (tmp / "qa-search-interrupted").unlink()
+        tap("重新搜索")
+        wait_label("历史会话42")
+        assert not has_label("重新搜索") and not has_label("历史会话41")
+        capture("retried-search")
+        tap("结束搜索")
+        wait_label("辅助项目会话")
+        assert not has_label("历史会话42")
         for scale in ("1", "4"):
             shell("settings", "put", "global", "animator_duration_scale", scale)
             x, y = center("搜索项目")

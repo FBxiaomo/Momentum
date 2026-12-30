@@ -20,7 +20,7 @@ module.exports = function transferPeer(tmp) {
     {id:"r3",kind:"read",state:"done",durationMs:130},
     {id:"e4",kind:"edit",state:"done",durationMs:721}
   ]
-  let firstConnection, running = false, done = false, sequence = 11
+  let firstConnection, running = false, done = false, failed = false, sequence = 11
   return {
     observe(id) {
       if (firstConnection && firstConnection !== id) fs.writeFileSync(path.join(tmp, "qa-reconnected"),"1")
@@ -31,6 +31,8 @@ module.exports = function transferPeer(tmp) {
       const messages = [result]
       if (done) messages.push({ type:"assistant",uuid:"end", message:{content:"本轮任务已结束"},
         execution:{phase:"done",steps} })
+      if (failed) messages.push({type:"user",uuid:"early-failure",message:{content:"这次回复还没开始执行"},
+        execution:{phase:"failed",steps:[]}})
       return {messages, status:running ? "running" : "idle", eventSequence:sequence,
         ...(running ? {execution:{phase:"running",steps:[...steps.slice(0,3),{...steps[3],state:"running"}]}} : {}),
         cache:{permissionMode:"readonly",provider:"qa-provider",model:"QA",thinkingLevel:"medium"} }
@@ -68,6 +70,12 @@ module.exports = function transferPeer(tmp) {
           done=true
           send({type:"tool_done",toolCallId:"e4",toolName:"edit",durationMs:721})
           send({type:"turn_end",outcome:"completed"})
+        }
+        if (done && !failed && flag("qa-fail-next")) {
+          failed = true
+          send({type:"turn_start",runId:"batch-2"})
+          send({type:"error",runId:"batch-2",message:"不发送的底层错误"})
+          send({type:"turn_end",outcome:"failed",runId:"batch-2"})
           clearInterval(timer)
         }
       },150)

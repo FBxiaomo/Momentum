@@ -437,14 +437,12 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
 
     var searchLoading by mutableStateOf(false)
         private set
-    var searchPartial by mutableStateOf(false)
-        private set
+    val searchPartial: Boolean get() = folderErrors.isNotEmpty()
 
     // 输入后优先搜索已同步的标题。仅补齐缺失项目，不请求正文、归档或打开电脑窗口。
     suspend fun fetchSearchTitles() {
         val desktop = client ?: return
         searchLoading = true
-        searchPartial = false
         try {
             delay(180)
             for (p in projects) {
@@ -457,10 +455,13 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                     currentCoroutineContext().ensureActive()
                     if (client === desktop && projects.any { it.id == p.id } && drawerVisible) {
                         updateFolder(p.id, rows)
-                        folderErrors.remove(p.id)
                     }
                 } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { searchPartial = true }
+                catch (_: Exception) {
+                    if (client === desktop && drawerVisible) {
+                        folderErrors[p.id] = true
+                    }
+                }
             }
         } finally { searchLoading = false }
     }
@@ -565,9 +566,26 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     fun retryFolder(target: PcItem) {
-        if (!online || target.id !in expandedProjects) return
-        folderErrors.remove(target.id)
-        queueFolders(setOf(target.id))
+        val link = client ?: return
+        if (!online || !drawerVisible || isFolderLoading(target.id)) return
+        val id = target.id
+        folderErrors.remove(id)
+        if (id in expandedProjects) {
+            queueFolders(setOf(id))
+            return
+        }
+        // 搜索中的展开状态与普通列表独立，重试不改变浏览时的折叠状态。
+        folderLoading[id] = true
+        viewModelScope.launch {
+            try {
+                val rows = readSessions(link, id)
+                if (client === link && online && drawerVisible && projects.any { it.id == id }) updateFolder(id, rows)
+            } catch (_: Exception) {
+                if (isActive && client === link) folderErrors[id] = true
+            } finally {
+                if (client === link) folderLoading.remove(id)
+            }
+        }
     }
 
     private fun cancelOperations() {
@@ -875,6 +893,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     private fun updateFolder(id: String, rows: List<PcItem>) {
+        folderErrors.remove(id)
         val wasIdle = notifications.watchedProjects.isEmpty()
         notifications.refresh(id, rows)
         recentConversations.sync(id, rows)
@@ -915,7 +934,6 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         val rows = readSessions(link, id)
                         if (client === link && online && projects.any { it.id == id }) {
                             updateFolder(id, rows)
-                            folderErrors.remove(id)
                         }
                     } catch (_: Exception) {
                         if (!isActive) break

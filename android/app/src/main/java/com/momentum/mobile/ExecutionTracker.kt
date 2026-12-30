@@ -93,7 +93,7 @@ internal fun executionSummary(host: JSONObject): ExecutionSummary? {
             add(ExecutionStep(id, kind, state, entry.optLong("durationMs", -1).takeIf { it >= 0 }))
         }
     }
-    if (steps.isEmpty()) return null
+    if (steps.isEmpty() && phase != ExecutionPhase.Failed && phase != ExecutionPhase.Stopped) return null
     val prior = data.optJSONObject("earlier")
     val earlier = ExecutionKind.entries.mapNotNull { kind ->
         prior?.optInt(kind.wire)?.takeIf { it > 0 }?.let { kind to it }
@@ -132,12 +132,17 @@ internal class ExecutionTracker {
                     previous.copy(phase = phase, steps = mergeSteps(previous.steps, items))
                 } else change.copy(steps = mergeSteps(emptyList(), change.steps))
             }
-            "turn_end", "error" -> if (previous != null) {
+            "turn_end", "error" -> {
                 val phase = when {
                     type == "error" || outcome == "failed" -> ExecutionPhase.Failed
                     outcome == "cancelled" -> ExecutionPhase.Stopped
                     else -> ExecutionPhase.Done
                 }
+                if (previous == null) {
+                    if (phase != ExecutionPhase.Done) live = ExecutionSummary(phase, emptyList())
+                    return
+                }
+                if (previous.phase == ExecutionPhase.Failed && phase == ExecutionPhase.Done) return
                 live = previous.copy(phase = phase, steps = previous.steps.map {
                     if (it.state == ExecutionState.Running) it.copy(state = ExecutionState.Unconfirmed) else it
                 })

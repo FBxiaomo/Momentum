@@ -635,6 +635,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcom
   const userChangedThinkingRef = useRef(false);
   // 用户选的等级(用于与模型实际生效值比对——不一致说明被模型能力裁剪)
   const desiredThinkingRef = useRef<string | null>(null);
+  const thinkingSelectionVersion = useRef(0);
   // 当前等级(订阅回调在 [] 依赖的 effect 里,闭包拿不到最新值,用 ref 读)
   const thinkingLevelRef = useRef(thinkingLevel);
   useEffect(() => { thinkingLevelRef.current = thinkingLevel; }, [thinkingLevel]);
@@ -849,6 +850,7 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcom
   }, []);
 
   const handleThinkingLevelChange = useCallback((level: string) => {
+    thinkingSelectionVersion.current++;
     sessionThinkingOwnedRef.current = true;
     userChangedThinkingRef.current = true;
     manualThinkingSidRef.current = sidRef.current;
@@ -2505,6 +2507,24 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcom
       setCappedThinkingLevel(level === desired ? null : level);
       setThinkingLevel((prev) => (prev === level ? prev : level));
     });
+    // 常规 SDK 广播只报告实际生效值。只有远程操作明确写入本会话后，才更新下次发送的选择。
+    const unsubRemote = window.electronAPI.agent.onRemoteSettingsChanged?.(({ sessionId, revision, thinkingLevel: level, model, provider }) => {
+      if (!sessionId || sidRef.current !== sessionId || !revision || (!level && !model)) return;
+      const version = ++thinkingSelectionVersion.current;
+      void window.electronAPI.sessionCache.read(sessionId).then(cache => {
+        if (sidRef.current !== sessionId || version !== thinkingSelectionVersion.current || !cache?.thinkingLevel) return;
+        // 后到的旧回执不得覆盖桌面手选。模型切换还要核对供应商，避免同名模型混淆。
+        // contextUsage 等非档位字段也会推进缓存版本，因此校验下限与具体值。
+        if (cache.updatedAt < revision || (level && cache.thinkingLevel !== level)) return;
+        if (model && (cache.model !== model || cache.provider !== provider)) return;
+        sessionThinkingOwnedRef.current = true;
+        userChangedThinkingRef.current = true;
+        manualThinkingSidRef.current = sessionId;
+        desiredThinkingRef.current = thinkingLevelRef.current = cache.thinkingLevel;
+        setCappedThinkingLevel(null);
+        setThinkingLevel(cache.thinkingLevel);
+      }).catch(() => {});
+    });
     const unsubPermission = window.electronAPI.agent.onPermissionModeChanged(({ sessionId: permissionSid, mode }) => {
       if (sidRef.current && sidRef.current !== permissionSid) return;
       if (!sidRef.current && existingSid && permissionSid !== existingSid) return;
@@ -2526,7 +2546,8 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcom
       }
     });
     return () => {
-      sandboxSubscribed = false; unsub(); unsubExit(); unsubSid(); unsubClosed?.(); unsubSandbox(); unsubModel(); unsubLevel(); unsubPermission(); unsubCtxUsage();
+      thinkingSelectionVersion.current++;
+      sandboxSubscribed = false; unsub(); unsubExit(); unsubSid(); unsubClosed?.(); unsubSandbox(); unsubModel(); unsubLevel(); unsubRemote?.(); unsubPermission(); unsubCtxUsage();
       // 仅清理临时会话或已空闲会话的运行态标记；若会话仍在主进程后台执行，不得卸载时误标为已停止
       if (sidRef.current && (sidRef.current.startsWith("__new_") || !busyRef.current)) {
         useTabStore.getState().setSessionRunning(sidRef.current, false);
