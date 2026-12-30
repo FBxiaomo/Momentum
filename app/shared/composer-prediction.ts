@@ -16,6 +16,24 @@ export interface PredictionSettings {
   composerPredictions: boolean;
   composerPredictionModel: PredictionModel;
 }
+export const PREDICTION_TIMEOUT_MS = 10_000;
+export const predictionUiEvents = ["draft", "queued", "waiting", "attachment", "disabled", "shown", "accepted", "dismissed", "background", "blocked", "hidden", "changed", "ipcFailed"] as const;
+export type PredictionUiEvent = typeof predictionUiEvents[number];
+export type PredictionOutcome = "ready" | "timeout" | "cancelled" | "filtered" | "empty" | "unavailable" | "busy" | "failed" | "stale" | "limit" | "skipped";
+export interface PredictionResult {
+  outcome: PredictionOutcome;
+  text: string;
+  elapsedMs: number;
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  thinkingTokens?: number;
+}
+export interface PredictionTestRequest {
+  requestId: string;
+  modelKey: string;
+  sessionId?: string;
+}
 export interface PredictionRequest {
   requestId: string;
   sessionId: string;

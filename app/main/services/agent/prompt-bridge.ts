@@ -1,4 +1,5 @@
 import { continuation, type ContinuationPayload } from "../../../shared/continuation";
+import { record, traceFor } from "../diagnostic-log";
 import { cancelBackgroundPrediction } from "../composer-prediction";
 import { requestScope } from "../request-scheduler";
 import { createTurnMetrics, modelError, writeMetric } from "../performance-metrics";
@@ -273,6 +274,7 @@ export class PromptBridgeController {
           const leaf = session.sessionManager.getLeafId?.();
           const id = metrics.turnId;
           if (leaf && id) {
+            record("prediction.eligible", traceFor(sessionId)?.trace);
             chat.prediction = { id, expires: Date.now() + 5000, leaf, model: session.model.id, provider: session.model.provider };
             desktop = { ...completed, details: { ...completed.details, predictionId: id } };
           }

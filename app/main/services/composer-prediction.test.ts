@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { Api, Context, Model } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxText, fauxThinking } from "@earendil-works/pi-ai/providers/faux";
-import { cancelBackgroundPrediction, cleanPrediction, predictionContext, predictNext } from "./composer-prediction";
+import { cancelBackgroundPrediction, cleanPrediction, predictionContext, predictionPayload, predictNext, runPrediction } from "./composer-prediction";
 import { requestScope } from "./request-scheduler";
 import { IMAGE_PATH_ONLY_NOTE } from "../../shared/image-context";
 
@@ -57,11 +57,15 @@ it.each(["foreground", "timeout"])("请求实际派发后遇到 %s 时中止、�
     return new Promise<never>(() => {});
   });
   const backend = async () => ({ model, runtime: { completeSimple }, isCurrent: () => true });
-  const run = predictNext("context", backend, () => true, new AbortController());
+  const start = performance.now();
+  const run = runPrediction("context", backend, () => true, new AbortController());
   await vi.waitFor(() => expect(signal?.aborted).toBe(false));
   expect(await predictNext("other", backend, () => true, new AbortController())).toBe("");
   if (reason === "foreground") cancelBackgroundPrediction();
-  expect(await run).toBe("");
+  const report = await run;
+  expect(report.outcome).toBe(reason === "timeout" ? "timeout" : "cancelled");
+  if (reason === "timeout") expect(performance.now() - start).toBeGreaterThanOrEqual(9900);
+  expect(report.text).toBe("");
   expect(signal?.aborted).toBe(true);
   if (reason === "timeout") expect(signal?.reason.name).toBe("TimeoutError");
   expect(completeSimple).toHaveBeenCalledOnce();
@@ -204,4 +208,27 @@ it("保留用户关心的具体结果和自然问法，不限制动词开头或�
   const english = "Can you test that composite cursor fix and share the results so we can confirm entries don't get skipped?";
   expect(cleanPrediction(english, content)).toBe(english);
   expect(cleanPrediction("那这个修复之后能稳定不出现双文件了吗？", content)).toBe("那这个修复之后能稳定不出现双文件了吗？");
+});
+
+it("仅对 NVIDIA Qwen 的兼容接口关闭思考，不改变主请求对象", () => {
+  const selected = { api: "openai-completions", baseUrl: "https://integrate.api.nvidia.com/v1", id: "qwen/qwen4-35b-a3b" } as Model<Api>;
+  const body = { reasoning_effort: "high", chat_template_kwargs: { enable_thinking: true, key: 1 } };
+  expect(predictionPayload(body, selected)).toEqual({ chat_template_kwargs: { enable_thinking: false, key: 1 } });
+  expect(body.chat_template_kwargs.enable_thinking).toBe(true);
+  expect(body.reasoning_effort).toBe("high");
+  expect(predictionPayload(body, { ...selected, id: "other" })).toBe(body);
+  expect(predictionPayload(body, { ...selected, baseUrl: "https://example.invalid" })).toBe(body);
+});
+
+it("超过 2.5 秒的正常预测仍然成功，返回用量且不重复计算推理 Token", async () => {
+  const completeSimple = vi.fn(async () => {
+    await new Promise(resolve => setTimeout(resolve, 2650));
+    const reply = fauxAssistantMessage("能再试试重复点击吗？");
+    Object.assign(reply.usage, { input: 42, output: 12, reasoning: 3, cacheRead: 4, cacheWrite: 0, totalTokens: 58 });
+    return reply;
+  });
+  const report = await runPrediction("context", async () => ({ model, runtime: { completeSimple }, isCurrent: () => true }),
+    () => true, new AbortController());
+  expect(report).toMatchObject({ outcome: "ready", inputTokens: 46, outputTokens: 12, thinkingTokens: 3 });
+  expect(report.elapsedMs).toBeGreaterThanOrEqual(2500);
 });

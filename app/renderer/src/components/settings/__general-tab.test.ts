@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 globalThis.window = { electronAPI: { platform: "darwin" } } as never;
 
 // 只 mock 这两个：settings-store（否则要把 zustand 与 @shared 别名一起拖进来）与确认弹窗
+vi.mock("../../stores/tab-store", () => ({ useTabStore: () => undefined }));
 vi.mock("../../stores/settings-store", () => {
   const state = {
     sandboxDisabled: false,

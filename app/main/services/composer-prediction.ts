@@ -1,3 +1,5 @@
+import { PREDICTION_TIMEOUT_MS, type PredictionResult, type PredictionOutcome } from "../../shared/composer-prediction";
+import { record } from "./diagnostic-log";
 import type { SessionProjection } from "@earendil-works/pi-coding-agent";
 import { IMAGE_PARTIAL_PATH_NOTE, IMAGE_PATH_ONLY_NOTE } from "../../shared/image-context";
 import { cancellable } from "./form-assist-service";
@@ -173,29 +175,81 @@ export function cancelBackgroundPrediction(): void {
   pending?.abort();
 }
 
-export async function predictNext(content: string, backend: () => Promise<TitleBackend>,
+// NVIDIA 的 Qwen 接口通过模板参数控制思考。只处理本次请求，保留其他模型的 SDK 适配。
+export function predictionPayload(payload: unknown, model: NonNullable<TitleBackend["model"]>) {
+  if (model.api !== "openai-completions" || URL.parse(model.baseUrl)?.hostname !== "integrate.api.nvidia.com"
+    || !/^qwen\/qwen[34]/iu.test(model.id) || !payload || typeof payload !== "object") return payload;
+  const body = payload as Record<string, unknown>;
+  const template = body.chat_template_kwargs;
+  const result = { ...body, chat_template_kwargs: {
+    ...(template && typeof template === "object" ? template : {}), enable_thinking: false,
+  } };
+  Reflect.deleteProperty(result, "reasoning_effort");
+  return result;
+}
+
+export async function runPrediction(content: string, backend: () => Promise<TitleBackend>,
   current: (model: NonNullable<TitleBackend["model"]>) => boolean, controller: AbortController,
-  reserveForegroundRpm = true): Promise<string> {
-  if (!content || pending) return "";
+  reserveForegroundRpm = true, trace?: number): Promise<PredictionResult> {
+  const started = performance.now();
+  const details: Partial<Pick<PredictionResult, "model" | "inputTokens" | "outputTokens" | "thinkingTokens">> = {};
+  function finish(outcome: PredictionOutcome, text = ""): PredictionResult {
+    const elapsedMs = Math.round(performance.now() - started);
+    record(`prediction.${outcome}`, trace, elapsedMs);
+    return { outcome, text, elapsedMs, ...details };
+  }
+  if (!content) return finish("skipped");
+  if (pending) return finish("busy");
   pending = controller;
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(2500)]);
+  const timeout = AbortSignal.timeout(PREDICTION_TIMEOUT_MS);
+  const signal = AbortSignal.any([controller.signal, timeout]);
+  let stale = false;
+  record("prediction.start", trace);
   try {
     const { runtime, model, isCurrent } = await cancellable(backend(), signal);
-    if (!model) return "";
+    if (!model) return finish("unavailable");
+    details.model = model.id;
     const beforeDispatch = () => {
       signal.throwIfAborted();
-      if (!current(model) || !isCurrent(true)) throw new Error("Stale prediction");
+      if (!current(model) || !isCurrent(true)) {
+        stale = true;
+        throw new Error("Stale prediction");
+      }
     };
     beforeDispatch();
-    const reply = await cancellable(requestScope.run({ priority: 3, signal, singleAttempt: true, retryLimit: 0, reserveForegroundRpm, beforeDispatch },
+    const reply = await cancellable(requestScope.run({ priority: 3, signal, singleAttempt: true, retryLimit: 0, reserveForegroundRpm,
+      beforeDispatch: () => { beforeDispatch(); record("prediction.dispatch", trace); } },
       () => runtime.completeSimple(model, completionPrompt(content), {
-        signal, maxTokens: 128, maxRetries: 0, disableContinuation: true, cacheRetention: "none",
+        signal, reasoning: undefined, onPayload: predictionPayload, maxTokens: 128, maxRetries: 0,
+        disableContinuation: true, cacheRetention: "none",
       })), signal);
-    if (signal.aborted || reply.stopReason !== "stop" || !current(model) || !isCurrent(false)) return "";
-    return cleanPrediction(reply.content.flatMap(part => part.type === "text" ? [part.text] : []).join(""), content);
+    if (reply.usage?.totalTokens) {
+      details.inputTokens = reply.usage.input + reply.usage.cacheRead + reply.usage.cacheWrite;
+      details.outputTokens = reply.usage.output;
+      record("prediction.inputTokens", trace, details.inputTokens);
+      record("prediction.outputTokens", trace, details.outputTokens);
+      if (reply.usage.reasoning !== undefined) {
+        details.thinkingTokens = reply.usage.reasoning;
+        record("prediction.thinkingTokens", trace, details.thinkingTokens);
+      }
+    }
+    signal.throwIfAborted();
+    if (stale || !current(model) || !isCurrent(false)) return finish("stale");
+    if (reply.stopReason === "length") return finish("limit");
+    if (reply.stopReason === "aborted") return finish("cancelled");
+    if (reply.stopReason !== "stop") return finish("failed");
+    const raw = reply.content.flatMap(part => part.type === "text" ? [part.text] : []).join("").trim();
+    if (!raw || /^NONE[.。]?$/iu.test(raw)) return finish("empty");
+    const text = cleanPrediction(raw, content);
+    return text ? finish("ready", text) : finish("filtered");
   } catch {
-    return "";
+    if (signal.aborted) return finish(timeout.aborted && signal.reason === timeout.reason ? "timeout" : "cancelled");
+    return finish(stale ? "stale" : "failed");
   } finally {
     pending = undefined;
   }
+}
+
+export async function predictNext(...args: Parameters<typeof runPrediction>): Promise<string> {
+  return (await runPrediction(...args)).text;
 }

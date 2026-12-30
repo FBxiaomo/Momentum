@@ -250,6 +250,8 @@ interface ElectronAPI {
     reportRenderer(summary: Record<string, unknown>): void;
   };
   squad: import("../shared/squad").SquadApi;
+  testPrediction(request: import("@shared/composer-prediction").PredictionTestRequest): Promise<import("@shared/composer-prediction").PredictionResult>;
+  predictionUi(sessionId: string, state: import("@shared/composer-prediction").PredictionUiEvent): Promise<void>;
   predictNext(request: import("@shared/composer-prediction").PredictionRequest): Promise<string>;
   cancelPrediction(requestId: string): Promise<void>;
   optimizePrompt(request: import("../shared/prompt-optimization").PromptOptimizationRequest): Promise<string>;

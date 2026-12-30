@@ -1,6 +1,7 @@
 import type { WorkspaceChoice } from "../../../shared/workspace-choice";
 import { useHistoryHighlight } from "./use-history-highlight";
 import { SubagentIcon } from "./ui/SubagentIcon";
+import { logPredictionUi } from "../lib/use-composer-prediction";
 import { subscribeChatStream } from "../lib/chat-stream";
 import { measureChatMarkdown, monitorChatRendering, recordChatCommit, sampleChatPaint } from "../lib/render-metrics";
 import { ProjectWorktreeAction, useInterruptedTask } from "./TaskRecovery";
@@ -2051,6 +2052,11 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcom
       if (event.type === "turn_end" && event.outcome) settleTurn(event.outcome, event.timestamp);
       if (event.type === "turn_start" || event.type === "turn_end" || event.type === "error") {
         const id = event.details?.predictionId;
+        if (typeof id === "string" && activeRef.current && !useSettingsStore.getState().composerPredictions) {
+          logPredictionUi(sidRef.current, "disabled");
+        } else if (typeof id === "string" && !activeRef.current && useSettingsStore.getState().composerPredictions) {
+          logPredictionUi(sidRef.current, "background");
+        }
         setPrediction(event.type === "turn_end" && event.outcome === "completed" && typeof id === "string"
           && activeRef.current && !stoppedRef.current && useSettingsStore.getState().composerPredictions
           ? { sid: sidRef.current, id } : undefined);
@@ -3159,9 +3165,21 @@ export function ChatPanel({ onIdleEvict, restoringHistory, historyAction, welcom
   const predictionsEnabled = useSettingsStore(s => s.composerPredictions);
   const predictionAllowed = predictionsEnabled && active && !isMlinChat && !hasUnfinishedInput
     && !sessionLoading && !historyFailed && !preparingWorkspace && phase !== "interrupted";
+  const offeredPrediction = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (prediction && (!predictionAllowed || prediction.sid !== sid)) setPrediction(undefined);
-  }, [prediction, predictionAllowed, sid]);
+    if (!prediction) return;
+    if (predictionAllowed && prediction.sid === sid) {
+      if (!busy) offeredPrediction.current = prediction.id;
+      return;
+    }
+    // 只记录最初未交给输入框的原因。接受建议产生的草稿不算跳过。
+    if (offeredPrediction.current !== prediction.id) {
+      logPredictionUi(prediction.sid, prediction.sid !== sid ? "changed" : !active ? "background"
+        : hasDraft || editingMsg ? "draft" : pendingQueue.length ? "queued" : pendingAsk ? "waiting"
+        : attaches.length || uploading ? "attachment" : "blocked");
+    }
+    setPrediction(undefined);
+  }, [prediction, predictionAllowed, sid, busy, active, hasDraft, editingMsg, pendingQueue.length, pendingAsk, attaches.length, uploading]);
   const hasPreview = useCallback(() => !!contentRef.current?.querySelector("iframe, webview, video, audio"), []);
   useLayoutEffect(() => {
     if (!tabId || !onIdleEvict) return;

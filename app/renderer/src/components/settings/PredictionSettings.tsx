@@ -1,10 +1,12 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { predictionModelKey, type PredictionModel } from "@shared/composer-prediction";
 import type { ModelReference } from "@shared/native-ai";
 import { modelDisplay } from "../../lib/provider-brands";
 import { useSettingsStore } from "../../stores/settings-store";
 import { Select } from "../Select";
+import { useTabStore } from "../../stores/tab-store";
+import type { PredictionResult } from "@shared/composer-prediction";
 import { Toggle } from "../ui/Toggle";
 
 type Entry = ModelReference & { name: string };
@@ -49,6 +51,41 @@ export function PredictionSettings() {
   const key = predictionModelKey(choice);
   const selected = options.find(option => option.value === key);
   const missing = fixed && choice.target && catalog && !selected;
+  const sessionId = useTabStore(state => {
+    const tab = state.tabs.find(tab => tab.id === state.activeTabId);
+    return tab?.type === "chat" && !tab.isMlin ? tab.sessionId : undefined;
+  });
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState<PredictionResult>();
+  const pending = useRef<string | undefined>(undefined);
+  const testSession = fixed ? undefined : sessionId;
+  useEffect(() => {
+    setResult(undefined);
+    setTesting(false);
+    return () => {
+      const requestId = pending.current;
+      pending.current = undefined;
+      if (requestId) void window.electronAPI.cancelPrediction(requestId).catch(() => undefined);
+    };
+  }, [key, enabled, testSession]);
+  const runTest = async () => {
+    if (pending.current) return;
+    const requestId = crypto.randomUUID();
+    pending.current = requestId;
+    setResult(undefined);
+    setTesting(true);
+    try {
+      const report = await window.electronAPI.testPrediction({ requestId, sessionId: testSession, modelKey: key });
+      if (pending.current === requestId) setResult(report);
+    } catch {
+      if (pending.current === requestId) setResult({ outcome: "failed", text: "", elapsedMs: 0 });
+    } finally {
+      if (pending.current === requestId) {
+        pending.current = undefined;
+        setTesting(false);
+      }
+    }
+  };
 
   return <>
     <div className="settings-row">
@@ -96,6 +133,26 @@ export function PredictionSettings() {
           {t("ui.ErrorBoundary.reload")}
         </button>}
       </div>
+    </div>}
+    {enabled && <div className="settings-row">
+      <div className="settings-row-copy">
+        <p className="settings-row-label">{t("settings.predictionTest")}</p>
+        <p className="settings-row-description">{t(!fixed && !testSession ? "settings.predictionNeedChat" : "settings.predictionTestHint")}</p>
+        <div role="status" className="text-xs mt-1">
+          {result && <>
+            <p>{result.text || t("settings.predictionResult." + result.outcome)}</p>
+            <p className="settings-row-description">
+              {result.model && result.model + " · "}{result.elapsedMs} ms
+              {result.inputTokens !== undefined && <> · {t("settings.predictionUsage", { input: result.inputTokens, output: result.outputTokens })}</>}
+              {result.thinkingTokens !== undefined && <> · {t("settings.predictionThinking", { count: result.thinkingTokens })}</>}
+            </p>
+          </>}
+        </div>
+      </div>
+      <button type="button" className="settings-action" onClick={() => void runTest()}
+        disabled={testing || saving || (fixed ? !selected : !testSession)}>
+        {t(testing ? "settings.predictionTesting" : "settings.predictionTestButton")}
+      </button>
     </div>}
   </>;
 }

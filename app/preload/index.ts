@@ -263,6 +263,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
       return () => { ipcRenderer.removeListener("env:changed", handler); };
     },
   },
+  testPrediction: (request: import("../shared/composer-prediction").PredictionTestRequest): Promise<import("../shared/composer-prediction").PredictionResult> =>
+    ipcRenderer.invoke("agent:test-prediction", request),
+  predictionUi: (sessionId: string, state: import("../shared/composer-prediction").PredictionUiEvent): Promise<void> =>
+    ipcRenderer.invoke("agent:prediction-ui", sessionId, state),
   predictNext: (request: import("../shared/composer-prediction").PredictionRequest): Promise<string> =>
     ipcRenderer.invoke("agent:predict-next", request),
   cancelPrediction: (requestId: string): Promise<void> => ipcRenderer.invoke("agent:cancel-prediction", requestId),

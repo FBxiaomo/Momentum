@@ -107,3 +107,23 @@ it("指定模型缺失、未授权、回退或切换时不向会话模型重发�
   expect(getSessionBackend).not.toHaveBeenCalled();
   expect(chat.session.model).toEqual({ provider: "chat", id: "big" });
 });
+
+
+it("手动测试仅发送内置示例，不读取会话正文，不消耗自动预测机会", async () => {
+  const sender = Object.assign(new EventEmitter(), { mainFrame: {}, id: 22, isFocused: () => true, isDestroyed: () => false });
+  const completeSimple = vi.fn(async (_model: unknown, _context: unknown) => fauxAssistantMessage("回归测试结果怎么样？"));
+  const agent = {
+    findActiveChat: vi.fn(),
+    getSessionBackend: vi.fn(async () => ({ model: { provider: "demo", id: "tiny" }, runtime: { completeSimple }, isCurrent: () => true })),
+  };
+  registerPredictionIpc(agent as never, { getSettings: () => ({ composerPredictions: true }) } as never);
+  const event = { sender, senderFrame: sender.mainFrame };
+  const sample = { sessionId: "chat-one", requestId: randomUUID(), modelKey: "session" };
+  const test = handlers.get("agent:test-prediction")!;
+  expect(await test(event, sample)).toMatchObject({ outcome: "ready", model: "tiny", text: "回归测试结果怎么样？" });
+  expect(agent.getSessionBackend).toHaveBeenCalledWith("chat-one");
+  expect(agent.findActiveChat).not.toHaveBeenCalled();
+  expect(JSON.stringify(completeSimple.mock.calls[0]![1])).toContain("点一次保存");
+  expect(() => test(event, { ...sample, prompt: "not allowed" })).toThrow();
+  expect(completeSimple).toHaveBeenCalledOnce();
+});

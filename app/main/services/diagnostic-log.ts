@@ -16,6 +16,13 @@ const kinds = [
   "check.rc", "check.stable", "check.mirror", "update.found", "update.current", "check.failed",
   "download.github", "download.proxy", "download.verified", "transport.failed", "download.failed",
   "request.connectMs", "request.headersMs", "request.queueMs", "request.inputTokens", "request.firstTokenMs", "request.outputTokens", "request.start", "request.response", "request.failed", "request.retry", "mcp.connect", "mcp.failed",
+  "prediction.eligible", "prediction.test", "prediction.start", "prediction.dispatch", "prediction.ready",
+  "prediction.inputTokens", "prediction.outputTokens", "prediction.thinkingTokens", "prediction.timeout",
+  "prediction.cancelled", "prediction.filtered", "prediction.empty", "prediction.unavailable", "prediction.busy",
+  "prediction.failed", "prediction.stale", "prediction.limit", "prediction.skipped", "prediction.disabled",
+  "prediction.draft", "prediction.queued", "prediction.waiting", "prediction.attachment",
+  "prediction.shown", "prediction.accepted", "prediction.dismissed", "prediction.background",
+  "prediction.blocked", "prediction.hidden", "prediction.changed", "prediction.ipcFailed",
   "project.open", "git.status", "permission.allow", "permission.deny", "history.load", "history.failed",
   "storage.failed", "navigation", "diagnostic.marker", "dropped",
 ] as const;

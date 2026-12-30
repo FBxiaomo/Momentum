@@ -113,6 +113,7 @@ it.each(["session", "fixed"])("%s 模式独立预测，不切换聊天模型、�
     expect(payload.messages).toHaveLength(1);
     expect(payload.messages[0]?.role).toBe("user");
     expect(options?.sessionId).toBeUndefined();
+    expect(options?.reasoning).toBeUndefined();
     expect(options).toMatchObject({ disableContinuation: true, maxRetries: 0, cacheRetention: "none" });
     expect(reserved).toBe(!fixed);
     expect(session.model?.provider).toBe("prediction-fixture");

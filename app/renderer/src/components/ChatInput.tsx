@@ -20,7 +20,7 @@ import { ShellBar } from "./ShellBar";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { ProviderModelMenu, useProviderLabels, type ChooseModel } from "./ProviderModelMenu";
 import { formatTokenWindow } from "../lib/token-format";
-import { useComposerPrediction } from "../lib/use-composer-prediction";
+import { logPredictionUi, useComposerPrediction } from "../lib/use-composer-prediction";
 import { useComposerDraft } from "../lib/use-composer-draft";
 import { BlurMorphText } from "./ui/BlurMorphText";
 import { ThinkingEffortSlider } from "./ui/ThinkingEffortSlider";
@@ -390,10 +390,11 @@ export const ChatInput = memo(function ChatInput({
       || hasDraft || attaches.length > 0 || attachMenuOpen || optimizing || composing);
   const acceptSuggestion = useCallback(() => {
     if (!suggestion || textareaRef.current?.value !== "") return;
+    logPredictionUi(sessionId, "accepted");
     dismiss();
     setInput(current => current || suggestion);
     textareaRef.current.focus({ preventScroll: true });
-  }, [suggestion, dismiss, setInput]);
+  }, [suggestion, dismiss, setInput, sessionId]);
 
   const running = active && busy && !waiting && !compacting;
   // 忙碌且无输入时显示停止按钮。有消息待发时，点击与回车共用发送入口。
@@ -455,7 +456,7 @@ export const ChatInput = memo(function ChatInput({
       e.preventDefault();
       e.stopPropagation();
       if (e.key === "Tab") acceptSuggestion();
-      else dismiss();
+      else { logPredictionUi(sessionId, "dismissed"); dismiss(); }
       return;
     }
     // ↑↓ 历史导航
@@ -483,7 +484,7 @@ export const ChatInput = memo(function ChatInput({
       e.preventDefault();
       submit();
     }
-  }, [input, setInput, submit, inputHistory, composing, suggestion, acceptSuggestion, dismiss]);
+  }, [input, setInput, submit, inputHistory, composing, suggestion, acceptSuggestion, dismiss, sessionId]);
 
   return (
     <div ref={cardRef} className="input-card" data-turn-phase={phase}>

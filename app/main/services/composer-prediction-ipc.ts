@@ -1,13 +1,15 @@
 import { ipcMain } from "electron";
 import { z } from "zod";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import { predictionModelKey } from "../../shared/composer-prediction";
+import { record, traceFor } from "./diagnostic-log";
+import { isSafeSessionId } from "../../shared/session-id";
+import { predictionUiEvents, type PredictionResult, predictionModelKey } from "../../shared/composer-prediction";
 import type { ModelReference } from "../../shared/native-ai";
 import { getNativeConfig } from "./native-config";
 import type { TitleBackend } from "./session-title";
 import type { AgentService } from "./agent-service";
 import type { Store } from "./store";
-import { predictionContext, predictNext } from "./composer-prediction";
+import { predictionContext, runPrediction } from "./composer-prediction";
 
 // 自动命名、标签和用量条目也会移动叶节点。只有沿原分支追加的元数据可以忽略。
 function sameConversation(manager: SessionManager, leaf: string): boolean {
@@ -41,46 +43,86 @@ export function registerPredictionIpc(agent: AgentService, store: Store): void {
       job.controller.abort();
     }
   });
-  ipcMain.handle("agent:predict-next", async (event, input: unknown) => {
+  const session = z.string().refine(isSafeSessionId);
+  ipcMain.handle("agent:prediction-ui", (event, id: unknown, state: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame) return;
+    const parsed = z.enum(predictionUiEvents).safeParse(state);
+    if (parsed.success && session.safeParse(id).success) {
+      record(`prediction.${parsed.data}`, traceFor(String(id))?.trace);
+    }
+  });
+
+  const common = z.object({ requestId: z.uuid(), modelKey: z.string().max(2048) });
+  const auto = common.extend({ sessionId: session, predictionId: z.uuid() }).strict();
+  const test = common.extend({ sessionId: session.optional() }).strict();
+  async function predict(event: Electron.IpcMainInvokeEvent, request: z.infer<typeof auto> | z.infer<typeof test>): Promise<PredictionResult> {
+    const { sessionId, requestId, modelKey } = request;
+    const trace = sessionId ? traceFor(sessionId)?.trace : undefined;
+    const skip = (outcome: PredictionResult["outcome"]): PredictionResult => {
+      record(`prediction.${outcome}`, trace, 0);
+      return { outcome, elapsedMs: 0, text: "" };
+    };
     const sender = event.sender;
-    if (event.senderFrame !== sender.mainFrame || job || !sender.isFocused()) return "";
+    if (!event.senderFrame || event.senderFrame !== sender.mainFrame) return skip("skipped");
+    if (!sender.isFocused()) {
+      record("prediction.background", trace);
+      return { outcome: "skipped", text: "", elapsedMs: 0 };
+    }
+    if (job) return skip("busy");
     const settings = store.getSettings();
-    if (!settings.composerPredictions) return "";
-    const { sessionId, predictionId, requestId, modelKey } = z.object({
-      sessionId: z.string().min(1).max(256), predictionId: z.uuid(), requestId: z.uuid(), modelKey: z.string(),
-    }).strict().parse(input);
+    if (!settings.composerPredictions) {
+      record("prediction.disabled", trace);
+      return skip("skipped");
+    }
     const choice = settings.composerPredictionModel;
-    if (!modelKey || modelKey !== predictionModelKey(choice)) return "";
+    if (!modelKey || modelKey !== predictionModelKey(choice)) return skip("unavailable");
     const fixed = choice?.mode === "fixed" ? choice.target : undefined;
-    const chat = agent.findActiveChat(sessionId);
-    const ticket = chat?.prediction;
-    if (!chat?.session || chat.sessionId !== sessionId || ticket?.id !== predictionId || ticket.expires < Date.now()) return "";
-    chat.prediction = undefined;
-    const session = chat.session;
-    const turn = chat.abortController;
-    const manager = session.sessionManager;
-    const current = () => !sender.isDestroyed() && sender.isFocused() && agent.findActiveChat(sessionId) === chat
-      && chat.session === session && chat.abortController === turn && !turn.signal.aborted
-      && !chat.waitingForUser && !session.isCompacting && !agent.isSessionRunning(sessionId)
-      && !agent.getChatQueue(sessionId).length && sameConversation(manager, ticket.leaf)
-      && session.model?.id === ticket.model && session.model.provider === ticket.provider;
-    if (!current()) return "";
     const controller = new AbortController();
     const abort = () => controller.abort();
     job = { owner: sender.id, id: requestId, controller };
     sender.once("destroyed", abort);
     try {
-      const content = predictionContext(manager.buildSessionProjection().messages);
-      const target = fixed ?? ticket;
-      const backend = () => fixed ? fixedBackend(store, fixed) : agent.getSessionBackend(sessionId);
-      return await predictNext(content, backend, model => {
-        if (!current() || model.id !== target.model || model.provider !== target.provider) return false;
+      let content: string;
+      let target: ModelReference | undefined = fixed;
+      let sameTurn = () => true;
+      let reserve = true;
+      if ("predictionId" in request) {
+        const id = request.sessionId;
+        const chat = agent.findActiveChat(id);
+        const ticket = chat?.prediction;
+        if (!chat?.session || chat.sessionId !== id || ticket?.id !== request.predictionId || ticket.expires < Date.now()) return skip("stale");
+        chat.prediction = undefined;
+        const live = chat.session;
+        const turn = chat.abortController;
+        const manager = live.sessionManager;
+        sameTurn = () => agent.findActiveChat(id) === chat && chat.session === live && chat.abortController === turn && !turn.signal.aborted
+          && !chat.waitingForUser && !live.isCompacting && !agent.isSessionRunning(id)
+          && !agent.getChatQueue(id).length && sameConversation(manager, ticket.leaf)
+          && live.model?.id === ticket.model && live.model.provider === ticket.provider;
+        if (!sameTurn()) return skip("stale");
+        target = fixed ?? ticket;
+        reserve = target.provider === ticket.provider;
+        content = predictionContext(manager.buildSessionProjection().messages);
+      } else {
+        record("prediction.test", trace);
+        if (!fixed && !sessionId) return skip("unavailable");
+        // 手动测试不读取会话正文，也不占用该轮预测标识。
+        content = "user: 帮我看看为什么点一次保存会生成两份文件。\nassistant: 已经修复了重复写入，还没跑回归测试。";
+      }
+      const backend = () => fixed ? fixedBackend(store, fixed) : agent.getSessionBackend(sessionId!);
+      return await runPrediction(content, backend, model => {
+        if (sender.isDestroyed() || !sender.isFocused() || !sameTurn()) return false;
+        if (target && (model.id !== target.model || model.provider !== target.provider)) return false;
         const latest = store.getSettings();
         return latest.composerPredictions === true && predictionModelKey(latest.composerPredictionModel) === modelKey;
-      }, controller, target.provider === ticket.provider);
+      }, controller, reserve, trace);
+    } catch {
+      return skip("failed");
     } finally {
       sender.removeListener("destroyed", abort);
       job = undefined;
     }
-  });
+  }
+  ipcMain.handle("agent:predict-next", async (event, input: unknown) => (await predict(event, auto.parse(input))).text);
+  ipcMain.handle("agent:test-prediction", (event, input: unknown) => predict(event, test.parse(input)));
 }

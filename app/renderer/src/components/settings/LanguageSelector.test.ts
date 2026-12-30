@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   defaultProjectDir: "/projects",
   setDefaultProjectDir: vi.fn(),
 }));
+vi.mock("../../stores/tab-store", () => ({ useTabStore: () => undefined }));
 vi.mock("../../stores/settings-store", () => ({
   useSettingsStore: (selector?: (value: typeof state) => unknown) => selector ? selector(state) : state,
 }));
