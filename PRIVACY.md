@@ -100,9 +100,9 @@ is revoked. The Android app clears displayed document text when it goes into the
 
 #### 2.6 Sandboxed commands
 
-Commands run in the sandbox use your real toolchain (npm, pip, cargo, git, …) and therefore reach
-whatever package registries your project needs. Outbound network access is restricted by a
-domain allow-list in the standard permission mode.
+Development tools such as npm, pip, cargo and Git may contact package registries and code hosts.
+In Standard mode, the sandbox limits outbound requests to allowed domains. This limit applies to
+sandboxed commands only.
 
 #### 2.7 Squad group chat
 
@@ -116,7 +116,7 @@ A single recipient can use tools directly. With multiple recipients, participant
 
 During a reply, Enter sends a correction to the current participants, or to the participants you mention. The model receives the update on its next request. The clock button queues a follow-up. Questions, revisions and steering may trigger additional paid requests. Corrections, queued messages and their receipt status are stored locally. A directed message can be reflected in a public reply. Stopping cancels pending delivery and does not undo operations already started.
 
-Read-only mode provides file inspection tools. Other modes permit edits and commands subject to the permission rules below. Stopping prevents further steps but cannot undo completed operations, retract data already sent or reverse charges. Group chat does not send assignment notifications to Mlin or WeChat.
+Group chat follows the permission rules below. Stopping prevents further steps but cannot undo completed operations, retract data already sent or reverse charges. Group chat does not send assignment notifications to Mlin or WeChat.
 
 ### 3. What Momentum does NOT do
 
@@ -126,20 +126,24 @@ Read-only mode provides file inspection tools. Other modes permit edits and comm
 
 ### 4. Agent capabilities and permission modes
 
-The agent can **read and modify files in your project** and **execute shell commands** — that is what
-makes it a coding agent. Scope is controlled by a three-tier permission mode, switchable per session
-in the chat input:
+Choose a mode in each session's chat input. All three allow file edits and commands.
 
-| Mode | File access | Command execution | Network |
-| --- | --- | --- | --- |
-| **Read-only** | Read most project content; highly sensitive credentials are refused even to read | Not allowed | Not allowed |
-| **Standard** (default) | Writes confined to the project workspace, its dedicated runtime area and the system temp dir; OS-level kernel sandbox (macOS Seatbelt / Linux bubblewrap / Windows sandbox account) | Allowed, inside the kernel sandbox, with environment redirection | Domain allow-list |
-| **Full access** | No restriction | Allowed, unsandboxed, in your real environment | Unrestricted |
+| Mode | File access and commands | Review and network access |
+| --- | --- | --- |
+| **Standard** (default) | File tools limit writes to the workspace, development runtime and permitted temporary directories. Commands run in a sandbox by default. | File tools reject out-of-scope writes without asking for approval. Sandboxed commands use a domain allow-list. |
+| **Auto** | Runs without a sandbox. Sensitive actions such as writing outside the workspace can proceed after approval. | AI reviews sensitive actions. Unapproved actions are blocked. Commands can access the network without the sandbox allow-list. |
+| **Full** | Runs without a sandbox and can access files outside the workspace, including sensitive credentials. | The desktop menu asks for confirmation when switching to Full. Commands run without automatic permission review or the sandbox allow-list. |
 
-System-critical locations, privilege escalation (`sudo`/`doas`), system-service changes and
-persistence mechanisms that execute code automatically are refused in all three modes. Full access
-relies on pre-execution checks only and is not a hard isolation boundary; switching to it requires a
-one-time risk confirmation. See the "Permissions & security" section of the README for details.
+In Auto mode, review requests to your default model provider can include your current goal, recent tool
+activity, the workspace path and proposed tool arguments, including commands.
+
+Some browser and container commands can run outside the sandbox in Standard mode. Linux users can
+also disable the sandbox. In every mode, Momentum checks for known dangerous operations such as
+privilege escalation and changes to system files before execution. These checks alone cannot isolate a process.
+
+Existing read-only sessions retain their tool restrictions until you switch modes. If your default was
+read-only, switching one session leaves that default in place. You can change it in Settings.
+Model requests can still send context to your provider.
 
 ### 5. Credential storage
 
@@ -152,16 +156,16 @@ one-time risk confirmation. See the "Permissions & security" section of the READ
   Linux libsecret) in `~/.momentum/mcp-oauth.json`. On the rare Linux setups without an available
   keyring, storage falls back to plain text and a warning is logged.
 
-Practical implication: **keep `~/.momentum/` private.** Anyone who can read that directory can read
-your provider credentials, and agent-read credentials end up in the model context — which is why the
-read-only and standard modes refuse to read well-known credential files at all.
+**Keep `~/.momentum/` private.** Anyone who can read that directory can read your provider credentials.
+Credentials the agent reads may enter the model context. In Standard mode, file tools block direct
+reads of protected credential paths.
 
 ### 6. Your controls
 
 - Choose the provider, endpoint and model — or use a local/self-hosted OpenAI-compatible endpoint so
   that no data leaves your machine.
 - Clear an API key to disable the corresponding ability (web search, vision) entirely.
-- Switch to read-only mode to keep the agent from writing, executing or reaching the network.
+- You can ask the agent to only read files or avoid network access. A prompt does not enforce these restrictions or change tool permissions.
 - Delete `~/.momentum/` and `<project>/.momentum/` to remove all local application data.
 - Momentum is licensed under GPL-3.0-or-later — the network behaviour described here can be verified in the source.
 
@@ -254,8 +258,7 @@ Android 进入后台时清除已展示的文档正文。
 
 #### 2.6 沙盒内执行的命令
 
-沙盒里的命令用的是你真实的工具链（npm、pip、cargo、git……），因而会访问项目所需的软件源；
-标准模式下的出网按**域名白名单**放行。
+npm、pip、cargo 和 Git 等开发工具可能访问软件源或代码托管服务。标准模式下，沙盒对外部请求按域名白名单放行。该限制仅适用于沙盒内的命令。
 
 #### 2.7 Squad 群聊
 
@@ -269,7 +272,7 @@ Android 进入后台时清除已展示的文档正文。
 
 回复中按 Enter 可向本轮参与者补充要求，使用 @ 时仅向点名的参与者发送原文。模型在下一次请求时接收更新。时钟按钮可将消息排到本轮之后。提问、返工和插话可能增加付费请求。插话、排队消息及接收状态保存在本机。定向插话的内容可能出现在成员的公开回复中。停止会取消待发送的消息，无法撤销已开始的操作。
 
-只读模式只提供文件查看与搜索工具。其他档位按下文权限规则允许编辑文件和运行命令。停止回复可以阻止后续步骤，但无法撤销已完成的操作、已发送的数据或已发生的费用。群聊不会向 Mlin 或微信发送委派提醒。
+群聊遵循下文的权限规则。停止回复可以阻止后续步骤，但无法撤销已完成的操作、已发送的数据或已发生的费用。群聊不会向 Mlin 或微信发送委派提醒。
 
 ### 3. Momentum 不做的事
 
@@ -279,17 +282,19 @@ Android 进入后台时清除已展示的文档正文。
 
 ### 4. Agent 能力与权限模式
 
-Agent 能**读写你项目里的文件**、能**执行 shell 命令**——这是它作为编程 Agent 的基本能力。范围由
-**三档权限模式**约束，可在聊天输入区按会话切换：
+聊天输入区提供三种权限模式，可按会话切换。三种模式都允许编辑文件和运行命令。
 
-| 模式 | 文件访问 | 命令执行 | 网络 |
-| --- | --- | --- | --- |
-| **只读** | 可读普通项目内容；高敏凭据连读都被拒 | 不允许 | 不允许 |
-| **标准**（默认） | 写入限定在项目工作区、项目专属运行区与系统临时目录；叠加内核沙盒（macOS Seatbelt / Linux bubblewrap / Windows 沙盒账户） | 允许，在沙盒内执行，环境被重定向 | 域名白名单 |
-| **完全访问** | 不限定 | 允许，不套沙盒，用你的真实环境 | 不限定 |
+| 模式 | 文件与命令 | 审批与网络访问 |
+| --- | --- | --- |
+| **标准**（默认） | 文件工具的写入范围限于工作区、开发运行区和允许使用的临时目录。命令默认在沙盒内运行。 | 文件工具直接拒绝超范围写入。沙盒内命令按域名白名单联网。 |
+| **自动** | 不启用系统沙盒。写入工作区外等敏感操作可在获批后执行。 | AI 审查敏感操作，未获批的操作会被阻止。命令联网不受沙盒域名白名单限制。 |
+| **完全** | 不启用系统沙盒。命令可访问工作区外的文件，包括敏感凭据。 | 在桌面端菜单切换到此档前需确认。命令不经过自动权限审查，联网不受沙盒域名白名单限制。 |
 
-系统核心位置、提权（`sudo`/`doas`）、系统服务变更，以及会自动执行代码的持久化配置，**三档一律拒绝**。
-完全访问只靠执行前判定兜底、不是强隔离边界，切换前有一次风险确认。细节见 README「权限与安全」一节。
+在「自动」模式下，默认模型供应商收到的审查请求可能包含当前目标、近期工具调用、工作区路径以及待审的命令等工具参数。
+
+在「标准」模式下，部分浏览器和容器命令可能在沙盒外运行。Linux 用户还可以手动关闭沙盒。所有模式都会在执行前检查已知的提权、修改系统文件等危险操作。单靠这些检查无法隔离进程。
+
+已设为只读的旧会话在切换模式前仍保留原有工具限制。若全局默认值为只读，切换单个会话不会更改该默认值。你可以在设置页单独修改它。模型请求仍可能把上下文发送给供应商。
 
 ### 5. 凭据存储
 
@@ -300,14 +305,13 @@ Agent 能**读写你项目里的文件**、能**执行 shell 命令**——这�
 - **MCP 的 OAuth 凭据**——用 Electron `safeStorage`（Windows DPAPI / macOS 钥匙串 / Linux libsecret）
   加密后存于 `~/.momentum/mcp-oauth.json`；极少数没有可用钥匙串的 Linux 环境会降级为明文并打印告警。
 
-实际含义：**请把 `~/.momentum/` 当成私密目录。** 能读该目录的人就能读走你的供应商凭据；而 Agent 读到的
-凭据会进入模型上下文——这正是只读与标准模式**直接拒绝读取**已知凭据文件的原因。
+**请把 `~/.momentum/` 当成私密目录。** 能读该目录的人就能读走你的供应商凭据。Agent 读到的凭据可能进入模型上下文。在「标准」模式下，文件工具会拦截对受保护凭据路径的直接读取。
 
 ### 6. 你可以怎么控制
 
 - 自选供应商、端点与模型；也可以填本地 / 自建 OpenAI 兼容端点，让数据不出本机。
 - 清空某个 Key 即彻底停用对应能力（联网搜索、视觉识图）。
-- 切到只读模式，Agent 就无法写文件、执行命令或联网。
+- 可以在对话中要求 Agent「只读」或「不联网」。提示词不会强制执行这些限制，也不会改变工具权限。
 - 删除 `~/.momentum/` 与 `<项目>/.momentum/` 即清除全部本地应用数据。
 - 本项目以 GPL-3.0-or-later（第 3 版或更高版本）协议开源——上面描述的联网行为都可以在源码里核对。
 

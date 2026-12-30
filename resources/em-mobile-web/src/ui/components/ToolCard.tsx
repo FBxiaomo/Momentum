@@ -72,7 +72,7 @@ function NestedRow({ call, pending }: { call: DisplayNestedCall; pending: boolea
 /**
  * 工具调用卡。形态按工具分叉，与 App ToolCard.tsx 逐项对齐：
  * read 一行到底；edit 展开堆叠 diff；write 展开带行号内容；bash 命令与输出都进展开区；
- * permission_denied 只在标题追加「需要完全访问」；子 Agent 调用挂在卡下方缩进。
+ * permission_denied 只在标题追加阻止提示；子 Agent 调用挂在卡下方缩进。
  */
 export function ToolCard({ tool, live = true }: { tool: DisplayToolBlock; live?: boolean }): React.ReactElement {
   const [open, setOpen] = useState(false);
@@ -123,7 +123,7 @@ export function ToolCard({ tool, live = true }: { tool: DisplayToolBlock; live?:
           <ToolIcon name={tool.name} />
           <span className="tool-label">{label}</span>
           {!!detail && <span className="tool-detail">{detail}</span>}
-          {!!permission && <span className="tool-permission">· 需要完全访问</span>}
+          {!!permission && <span className="tool-permission">· 操作被阻止</span>}
           {!!stats && (stats.added > 0 || stats.removed > 0) && (
             <span className="tool-stats">
               {stats.added > 0 && <span className="stat-add">+{stats.added}</span>}

@@ -16,7 +16,6 @@ export type ComposerProps = {
   compacting: boolean;
   hasSession: boolean;
   permission: PermissionMode;
-  permissionLabel: string;
   thinking: string;
   thinkingOptions: string[];
   model: string;
@@ -35,7 +34,11 @@ export type ComposerProps = {
   onRemoveAttachment: (id: string) => void;
 };
 
-const PERMISSION_OPTIONS = [['readonly', '只读'], ['standard', '标准'], ['full', '完全访问']] as const;
+const PERMISSION_OPTIONS = [
+  ['standard', '标准', '可编辑项目、运行命令，工作区外的写入受限。'],
+  ['auto-review', '自动', '不启用沙盒，敏感操作由 AI 审查，获批后才能执行。'],
+  ['full', '完全', '不启用沙盒，可读写工作区外的文件，仍有安全检查。'],
+] as const;
 const ATTACHMENT_OPTIONS = [['image', '图片'], ['doc', '文档']] as const;
 
 // 上下文使用率环：与 App Composer 同一几何（20×20 / r=8 / stroke 2.5 / 12 点起画）
@@ -66,6 +69,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
     onSelectThinking, onPickAttachments, onRemoveAttachment,
   } = props;
   const [showContextTip, setShowContextTip] = useState(false);
+  const permissionLabel = PERMISSION_OPTIONS.find(([value]) => value === permission)?.[1] ?? '只读（旧配置）';
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const hasContent = draft.trim().length > 0 || attachments.length > 0;
   const showStop = !compacting && running && hasSession && !hasContent;
@@ -141,7 +145,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
           <span className="composer-spacer" />
           <button type="button"
             className={`composer-tool composer-tool-control${permission === 'full' ? ' is-danger' : ''}${control === 'permission' ? ' is-active' : ''}`}
-            aria-label={`选择权限，当前 ${props.permissionLabel}`} aria-expanded={control === 'permission'} onClick={() => toggle('permission')}>
+            aria-label={`选择权限，当前 ${permissionLabel}`} aria-expanded={control === 'permission'} onClick={() => toggle('permission')}>
             <ComposerIcon kind="permission" permission={permission} />
           </button>
           <button type="button"
@@ -199,10 +203,12 @@ export function Composer(props: ComposerProps): React.ReactElement {
 
         {control === 'permission' && (
           <div className="md-menu composer-menu">
-            {PERMISSION_OPTIONS.map(([value, label]) => (
+            {permission === 'readonly' && <div className="composer-menu-title">当前为{permissionLabel}</div>}
+            {PERMISSION_OPTIONS.map(([value, label, detail]) => (
               <button key={value} type="button" className="md-menu-item composer-option" aria-pressed={permission === value}
+                aria-label={label} aria-description={detail}
                 onClick={() => { onSelectPermission(value); onControlChange(null); }}>
-                <span>{label}</span>
+                <span>{label}<small className="composer-permission-detail">{detail}</small></span>
                 {permission === value && <Icon name="check" size={iconSize.nav} className="composer-check" />}
               </button>
             ))}

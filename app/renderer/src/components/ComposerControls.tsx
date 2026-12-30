@@ -1,6 +1,8 @@
 import { useCallback, useLayoutEffect, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { uiText, useUiLocale } from "../lib/i18n";
+import { permissionChoices, permissionDescription, permissionLabel, type PermissionChoice, type PermissionMode } from "../lib/chat-permissions";
+export type { PermissionMode } from "../lib/chat-permissions";
 import { ComposerPopover } from "./ui/ComposerPopover";
 import { navigateMenu } from "./ui/menu";
 import { useSettingsStore } from "../stores/settings-store";
@@ -52,31 +54,6 @@ export function useComposerHeight(textareaRef: RefObject<HTMLTextAreaElement | n
   }, [syncTextareaHeight, textareaRef, showingPrediction]);
 }
 
-/** 权限四档（主进程 PermissionMode 在渲染层的副本；档位定义见 permission/execution-context.ts） */
-export type PermissionMode = "readonly" | "standard" | "auto-review" | "full";
-
-/** 档位文案：菜单只展示名称，完整说明在悬浮窗口中展示。 */
-const PERMISSION_LABEL: Record<PermissionMode, { text: string; description: string }> = {
-  readonly: {
-    get text() { return uiText("ui.ChatInput.readOnly"); },
-    get description() { return uiText("ui.ChatInput.readOnlyInspectOrdinaryProjectContentExcluding"); },
-  },
-  standard: {
-    get text() { return uiText("ui.ChatInput.standard"); },
-    get description() { return uiText(window.electronAPI?.platform === "win32" ? "permission.windowsStandardExecution" : "ui.ChatInput.standardRunInTheOsSandboxWrites"); },
-  },
-  full: {
-    get text() { return uiText("ui.ChatInput.fullAccess"); },
-    get description() { return uiText("ui.ChatInput.fullAccessNoSandboxOrWorkspaceRestriction"); },
-  },
-  "auto-review": {
-    get text() { return uiText("ui.ChatInput.autoReview"); },
-    get description() { return uiText("ui.ChatInput.autoReviewTip"); },
-  },
-};
-
-// 菜单按“放宽顺序”排列：只读 → 标准 → 自动审查 → 完全访问。
-const PERMISSION_MODES: PermissionMode[] = ["readonly", "standard", "auto-review", "full"];
 const PERMISSION_DESCRIPTION_DELAY_MS = 400;
 
 function PermissionShieldIcon({ mode, className }: { mode: PermissionMode; className?: string }): JSX.Element {
@@ -100,7 +77,7 @@ function PermissionShieldIcon({ mode, className }: { mode: PermissionMode; class
 }
 
 /** 输入栏权限选择器：菜单只列档位名称，完整说明以悬浮窗口显示在当前项右侧。 */
-export function PermissionModePicker({ value, onChange, disabled }: { value: PermissionMode; disabled?: boolean; onChange: (mode: PermissionMode) => void }): JSX.Element {
+export function PermissionModePicker({ value, onChange, disabled }: { value: PermissionMode; disabled?: boolean; onChange: (mode: PermissionChoice) => void }): JSX.Element {
   useUiLocale();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -108,13 +85,14 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
   const hoverTimerRef = useRef<number | null>(null);
   const keyboardIntentRef = useRef(false);
   const [open, setOpen] = useState(false);
-  const [activeMode, setActiveMode] = useState<PermissionMode | null>(null);
+  const [activeMode, setActiveMode] = useState<PermissionChoice | null>(null);
   const panelId = useId();
   const tooltipId = useId();
-  const activeDescription = open && !disabled && activeMode ? PERMISSION_LABEL[activeMode].description : null;
+  const activeDescription = open && !disabled && activeMode ? permissionDescription(activeMode) : null;
 
   useEffect(() => {
-    if (open) panelRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
+    const panel = panelRef.current;
+    if (open && panel) (panel.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? panel.querySelector("button"))?.focus();
   }, [open]);
 
   useEffect(() => () => {
@@ -157,7 +135,7 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
     };
   }, [activeDescription, activeMode, open]);
 
-  const current = PERMISSION_LABEL[value];
+  const current = permissionLabel(value);
   const color = value === "full" ? "text-[var(--color-permission-on)]" : "text-text-secondary";
   const clearHoverTimer = () => {
     if (hoverTimerRef.current === null) return;
@@ -168,7 +146,7 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
     clearHoverTimer();
     setActiveMode(null);
   };
-  const scheduleHover = (mode: PermissionMode) => {
+  const scheduleHover = (mode: PermissionChoice) => {
     clearHoverTimer();
     setActiveMode(null);
     hoverTimerRef.current = window.setTimeout(() => {
@@ -195,12 +173,13 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
           }
         }}
         className={`permission-mode-trigger ${color}`}
-        aria-label={uiText("ui.ChatInput.permissionMode", { v0: current.text })}
+        aria-label={uiText("ui.ChatInput.permissionMode", { v0: current })}
+        aria-description={value === "readonly" ? permissionDescription(value) : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
       >
         <PermissionShieldIcon mode={value} />
-        <span className="permission-mode-trigger-label">{current.text}</span>
+        <span className="permission-mode-trigger-label">{current}</span>
       </button>
       {open && !disabled && (
         <ComposerPopover
@@ -224,8 +203,8 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
             navigateMenu(event);
           }}
         >
-          {PERMISSION_MODES.map(mode => {
-            const item = PERMISSION_LABEL[mode];
+          {value === "readonly" && <p role="note" className="max-w-52 px-2 py-1.5 text-xs text-text-secondary">{permissionDescription(value)}</p>}
+          {permissionChoices.map(mode => {
             const selected = mode === value;
             return (
               <button
@@ -253,7 +232,7 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
                 onClick={() => { onChange(mode); setOpen(false); resetActive(); triggerRef.current?.focus(); }}
               >
                 <span className={`permission-mode-option-icon ${mode === "full" ? "text-[var(--color-permission-on)]" : "text-text-secondary"}`}><PermissionShieldIcon mode={mode} /></span>
-                <span className="permission-mode-option-title">{item.text}</span>
+                <span className="permission-mode-option-title">{permissionLabel(mode)}</span>
                 {selected && <svg className="permission-mode-option-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-label={uiText("ui.ChatInput.selected")}><path d="m5 12 4 4L19 6" /></svg>}
               </button>
             );

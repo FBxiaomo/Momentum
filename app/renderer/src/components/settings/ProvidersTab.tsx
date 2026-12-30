@@ -2,6 +2,7 @@ import { VoiceInputSettingsSection } from "./VoiceInputSettings";
 import { NativeAiSettings } from "./NativeAiSettings";
 import { thinkingLevelLabel, thinkingLevelOptions } from "../../lib/thinking-options";
 import { uiText, useUiLocale } from "../../lib/i18n";
+import { permissionChoices, permissionDescription, permissionLabel } from "../../lib/chat-permissions";
 import { useEffect, useId, useState } from "react";
 import { useSettingsStore } from "../../stores/settings-store";
 import { ProvidersManager } from "./ProviderSettings";
@@ -51,7 +52,8 @@ function ChatPermissionModeSection(): JSX.Element {
   const chatPermissionMode = useSettingsStore((s) => s.chatPermissionMode);
   const setChatPermissionMode = useSettingsStore((s) => s.setChatPermissionMode);
   const handleChange = async (value: string): Promise<void> => {
-    const mode = value as "readonly" | "standard" | "auto-review" | "full";
+    const mode = permissionChoices.find(choice => choice === value);
+    if (!mode || mode === chatPermissionMode) return;
     if (mode === "full" && chatPermissionMode !== "full" && !(await confirmFullAccess())) return;
     setChatPermissionMode(mode);
   };
@@ -60,7 +62,9 @@ function ChatPermissionModeSection(): JSX.Element {
     <div className="settings-row">
       <div className="settings-row-copy">
         <label htmlFor={id} className="settings-row-label">{uiText("ui.ProvidersTab.defaultPermissionModeChat")}</label>
-        <p id={`${id}-hint`} className="settings-row-description">{uiText("ui.ProvidersTab.readOnlyAllowsOrdinaryProjectReadsExcluding")}</p>
+        <p id={`${id}-hint`} className="settings-row-description">
+          {permissionDescription(chatPermissionMode)} {uiText("permission.promptHint")}
+        </p>
       </div>
       <div className="settings-row-control">
         <Select
@@ -68,13 +72,9 @@ function ChatPermissionModeSection(): JSX.Element {
           aria-describedby={`${id}-hint`}
           block
           value={chatPermissionMode}
+          placeholder={permissionLabel(chatPermissionMode)}
           onChange={(v) => { void handleChange(v); }}
-          options={[
-            { value: "readonly", label: uiText("ui.ProvidersTab.readOnlyOrdinaryProjectContentExcludingCredentials") },
-            { value: "standard", label: uiText("ui.ProvidersTab.standardOsSandboxWorkspaceWritesAllowed") },
-            { value: "auto-review", label: uiText("ui.ProvidersTab.autoReview") },
-            { value: "full", label: uiText("ui.ProvidersTab.fullAccessUnrestrictedOrdinaryFiles") },
-          ]}
+          options={permissionChoices.map(value => ({ value, label: permissionLabel(value) }))}
         />
       </div>
     </div>
