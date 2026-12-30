@@ -31,6 +31,14 @@ test('common surfaces use shared motion rather than private tuning',()=>{
   assert.match(src(name),/MomMotion\./)
  }
 })
+test('drawer search and project headings use the same layout during filtering',()=>{
+ const drawer=src('ProjectDrawer')
+ assert.match(drawer,/if \(search\) searchList else browseList/)
+ assert.doesNotMatch(drawer,/\.animateItem\(/)
+ assert.match(drawer,/closeSearch\(\)/)
+ assert.match(drawer,/结束搜索/)
+ assert.match(drawer,/清空搜索/)
+})
 test('gesture tracking is unsmoothed during drag, click targets remain available',()=>{
  const drawer=src('ProjectDrawer'),shell=src('MainActivity')
  assert.match(drawer,/fun progress\(\) = \(drag \?: slide\.value\)/)

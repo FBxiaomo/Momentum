@@ -163,9 +163,13 @@ fun ProjectDrawer(
                             }
                         }
                     }
-                    IconButton(onClick = { if (search) closeSearch() else search = true }) {
-                        MomentumIcon(if (search) MomentumGlyph.Close else MomentumGlyph.Search,
-                            if (search) "结束搜索" else "搜索项目", Modifier.size(22.dp))
+                    if (search) {
+                        TextButton(onClick = { closeSearch() }, contentPadding = PaddingValues(horizontal = 6.dp),
+                            modifier = Modifier.widthIn(min = 48.dp).semantics { contentDescription = "结束搜索" }) {
+                            Text("取消", maxLines = 1)
+                        }
+                    } else IconButton(onClick = { search = true }) {
+                        MomentumIcon(MomentumGlyph.Search, "搜索项目", Modifier.size(22.dp))
                     }
                 }
                 val projects = if (desktop.paired) desktop.projects else if (BuildConfig.QA_FIXTURES)

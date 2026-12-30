@@ -1062,7 +1062,15 @@ try:
     tap("浏览项目")
     find("项目与会话")
     marker = tmp / "qa-secondary-entered"
-    next_request = len(marker.read_text().splitlines()) + 1
+    previous = marker.read_text()
+    tap("辅助项目会话")
+    find("辅助项目的会话内容")
+    assert marker.read_text() == previous, "Choosing the visible chat needlessly reloaded it"
+    tap("回到首页")
+    find("展开工作卡片")
+    tap("浏览项目")
+    find("项目与会话")
+    next_request = len(previous.splitlines()) + 1
     (tmp / "qa-hold-secondary").touch()
     tap("辅助项目会话")
     await_marker(tmp / "qa-secondary-entered", count=next_request)
