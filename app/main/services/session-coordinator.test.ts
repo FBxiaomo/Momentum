@@ -93,14 +93,25 @@ describe("远程快照 usage", () => {
       {getListed: () => ({id:"p",path:"/tmp/p",exists:true})} as unknown as ProjectService,
       {getChatStatus: () => "running", getThinkingInfo: () => null, peekBufferedStream: () => buffer} as unknown as AgentService);
     const first = await c.getSessionSnapshot("p","s",true,48);
-    expect(first.history).toEqual({hasEarlier:true});
+    expect(first.history).toEqual({hasEarlier:true, pageable:true});
     expect(first.messages.map(m=>m.uuid)).toEqual(all.slice(-48).map(m=>m.uuid));
     expect(first.bufferedEvents).toEqual([{type:"message",partial:true,eventSequence:34,blocks:[{type:"text",text:"current public reply"}]}]);
     const next = await c.getSessionSnapshot("p","s",true,96);
     expect(next.messages.map(m=>m.uuid)).toEqual(all.slice(-96).map(m=>m.uuid));
     const anchored = await c.getSessionSnapshot("p","s",true,48,next.messages[0].uuid);
     expect(anchored.messages.map(m=>m.uuid)).toEqual(next.messages.map(m=>m.uuid));
-    expect((await c.getSessionSnapshot("p","s",true,144)).history).toEqual({hasEarlier:false});
+    expect((await c.getSessionSnapshot("p","s",true,144)).history).toEqual({hasEarlier:false, pageable:true});
+    const earlier = await c.getSessionSnapshot("p", "s", true, 48, "0", true, { beforeId: "53", size: 48 });
+    expect(earlier.history).toEqual({ hasEarlier: true, beforeId: "53", pageable: true });
+    expect(earlier.messages.map(row => row.uuid)).toEqual(all.slice(5, 53).map(row => row.uuid));
+    const oldest = await c.getSessionSnapshot("p", "s", true, undefined, undefined, true, { beforeId: "5", size: 48 });
+    expect(oldest.history).toEqual({ hasEarlier: false, beforeId: "5", pageable: true });
+    expect(oldest.messages.map(row => row.uuid)).toEqual(["0", "1", "2", "3", "4"]);
+    const start = await c.getSessionSnapshot("p", "s", true, undefined, undefined, true, { beforeId: "0", size: 3 });
+    expect(start.messages).toEqual([]);
+    expect(start.history?.hasEarlier).toBe(false);
+    await expect(c.getSessionSnapshot("p", "s", true, undefined, undefined, true, { beforeId: "deleted", size: 1 }))
+      .rejects.toMatchObject({ code: "HISTORY_ANCHOR_MISSING" });
     const full = await c.getSessionSnapshot("p","s");
     expect(full.messages).toHaveLength(158);
     expect(full.history).toBeUndefined();

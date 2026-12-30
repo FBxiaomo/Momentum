@@ -146,47 +146,57 @@ internal fun thumbnailSampleSize(width: Int, height: Int, maxEdge: Int = 512): I
 /** Attachment shown in a sent user bubble. [data] is present when the snapshot kept the image pixels. */
 data class PcAttachment(
     val name: String, val kind: String, val mimeType: String? = null, val data: String? = null,
+    val fileId: String? = null,
 )
 
 internal data class DeclaredAttachment(val name: String, val kind: String)
 
 private val attachmentMarker = Regex("""\[(Image|File)\s+#\d+:\s*([^\]]+)]""")
 
-/**
- * Rebuilds a user bubble from a desktop snapshot without leaking desktop paths. Mirrors the mobile
- * web snapshotAttachments order: image blocks carry pixels, details carry original names, and text
- * markers are only a fallback (their basename is the stored file name).
- */
-internal fun userLine(rawText: String, images: List<Pair<String, String>>, declared: List<DeclaredAttachment>): PcLine? {
+private val SessionFileRef.attachmentKind get() = if (mime.startsWith("image/")) "image" else "doc"
+
+private fun PcAttachment.matchesLegacyName(ref: SessionFileRef) =
+    !ref.attachment.isNullOrBlank() && kind == ref.attachmentKind && (ref.attachment == name || ref.name == name)
+
+// 新消息严格按文件 ID 定位。旧消息只有名称唯一、种类一致时才可以回退，避免误开另一份同名文件。
+internal fun PcAttachment.resolveFile(files: List<SessionFileRef>): SessionFileRef? =
+    if (fileId != null) files.singleOrNull { it.id == fileId && !it.attachment.isNullOrBlank() && it.attachmentKind == kind }
+    else files.singleOrNull { matchesLegacyName(it) }
+
+internal fun userLine(rawText: String, images: List<Pair<String, String>>, declared: List<DeclaredAttachment>,
+                      files: List<SessionFileRef> = emptyList()): PcLine? {
+    // 文件引用按桌面顺序展示。兼容旧版正文中的像素块、附件名称和路径标记，但不重复创建同一引用。
+    val refs = files.filter { !it.attachment.isNullOrBlank() }.distinctBy { it.id }
+    val attachments = refs.mapTo(mutableListOf()) { PcAttachment(it.name, it.attachmentKind, it.mime, fileId = it.id) }
+    val legacy = legacyAttachments(rawText, images, declared)
+    legacy.filterTo(attachments) { item -> refs.none { item.matchesLegacyName(it) } }
+    val text = rawText.replace(attachmentMarker, "").trim()
+    if (text.isEmpty() && attachments.isEmpty()) return null
+    return PcLine(true, text, attachments, files = files)
+}
+
+private fun legacyAttachments(rawText: String, images: List<Pair<String, String>>,
+                              declared: List<DeclaredAttachment>): List<PcAttachment> {
     val markers = attachmentMarker.findAll(rawText).map { match ->
         PcAttachment(match.groupValues[2].substringAfterLast('/').substringAfterLast('\\'),
             if (match.groupValues[1] == "Image") "image" else "doc")
     }.toList()
-    val text = rawText.replace(attachmentMarker, "").trim()
     val markerImages = markers.filter { it.kind == "image" }
     val markerFiles = markers.filter { it.kind != "image" }
     val declaredImages = declared.filter { it.kind == "image" }
     val declaredFiles = declared.filter { it.kind != "image" }
-    val attachments = mutableListOf<PcAttachment>()
-    images.forEachIndexed { index, image ->
-        val name = declaredImages.getOrNull(index)?.name?.takeIf { it.isNotBlank() }
-            ?: markerImages.getOrNull(index)?.name?.takeIf { it.isNotBlank() } ?: "图片 ${index + 1}"
-        attachments += PcAttachment(name, "image", image.first, image.second)
+    // 没有文件 ID 的旧快照按种类和序号还原。展示名可以重复，不能据此吞掉不同的附件。
+    return buildList {
+        repeat(maxOf(images.size, declaredImages.size, markerImages.size)) { index ->
+            val name = declaredImages.getOrNull(index)?.name?.takeIf { it.isNotBlank() }
+                ?: markerImages.getOrNull(index)?.name?.takeIf { it.isNotBlank() } ?: "图片 ${index + 1}"
+            val pixels = images.getOrNull(index)
+            add(PcAttachment(name, "image", pixels?.first, pixels?.second))
+        }
+        repeat(maxOf(declaredFiles.size, markerFiles.size)) { index ->
+            val name = declaredFiles.getOrNull(index)?.name?.takeIf { it.isNotBlank() }
+                ?: markerFiles.getOrNull(index)?.name?.takeIf { it.isNotBlank() } ?: "文件 ${index + 1}"
+            add(PcAttachment(name, "doc"))
+        }
     }
-    declaredImages.drop(images.size).forEachIndexed { index, item ->
-        val name = item.name.ifBlank { "图片 ${images.size + index + 1}" }
-        if (attachments.none { it.name == name }) attachments += PcAttachment(name, "image")
-    }
-    declaredFiles.forEachIndexed { index, item ->
-        val name = item.name.ifBlank { "文件 ${index + 1}" }
-        if (attachments.none { it.name == name }) attachments += PcAttachment(name, "doc")
-    }
-    if (images.isEmpty() && declaredImages.isEmpty()) markerImages.forEach { marker ->
-        if (attachments.none { it.name == marker.name }) attachments += marker
-    }
-    markerFiles.drop(declaredFiles.size).forEach { marker ->
-        if (attachments.none { it.name == marker.name }) attachments += marker
-    }
-    if (text.isEmpty() && attachments.isEmpty()) return null
-    return PcLine(true, text, attachments)
 }

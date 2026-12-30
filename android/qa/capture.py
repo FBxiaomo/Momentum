@@ -962,6 +962,37 @@ try:
     find("项目与会话")
     find("桌面联调项目")
     assert not has_label("跨端连接检查"), "Initially collapsed folder leaked its children"
+    if os.environ.get("QA_RECOVERY_ONLY") == "true":
+        tap("桌面联调项目")
+        (tmp / "qa-hold-create").touch()
+        tap("桌面联调项目：新建会话")
+        await_marker(tmp / "qa-create-read", 1)
+        find("正在加载会话…")
+        (tmp / "qa-cut-relay").touch()
+        wait_label("连接中断，正在自动重连…")
+        (tmp / "qa-hold-create").unlink()
+        focus_editor()
+        shell("input", "text", "kept")
+        assert draft_text() == "kept"
+        capture("draft-01-interrupted")
+        (tmp / "qa-hold-catalog").touch()
+        (tmp / "qa-restore-relay").touch()
+        wait_label("会话权限，只读", timeout=80)
+        await_marker(tmp / "qa-create-read", 2)
+        await_marker(tmp / "qa-catalog-read", 1)
+        assert draft_text() == "kept"
+        tap("发送")
+        await_marker(tmp / "qa-draft-first", 1)
+        await_marker(tmp / "qa-catalog-read", 2)
+        wait_label("草稿恢复后发送成功")
+        find("联调供应商")
+        (tmp / "qa-hold-catalog").unlink()
+        assert (tmp / "qa-draft-first").read_text().splitlines() == ["sent"]
+        tap("选择模型")
+        find("QA Beta")
+        capture("draft-02-catalog-recovered")
+        (OUT / "draft-recovery.txt").write_text("PASS disconnect before session.create reply, recovered draft text and permission, successful first send while directory response deferred, released new menu.")
+        sys.exit(0)
     if os.environ.get("QA_CONTINUITY_ONLY") == "true":
         tap("关闭项目侧栏")
         find("展开工作卡片")
@@ -1544,6 +1575,7 @@ try:
         prev = find("历史正文17")
         tap("加载更早消息")
         await_marker(tmp / "qa-long-expanded", count=1)
+        assert (tmp / "qa-page-sizes").read_text().splitlines() == ["48", "24"], "History was re-downloaded or not retried by bytes"
         wait_label("加载更早消息", present=False)
         # The pre-load anchor should remain on screen, not jump to turn 64 or the top.
         new = find("历史正文17")

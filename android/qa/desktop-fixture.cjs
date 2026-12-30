@@ -56,6 +56,11 @@ async function main() {
     ].join('\n')
   }
   const continuity = process.env.QA_CONTINUITY_ONLY === "true"
+  const recovery = process.env.QA_RECOVERY_ONLY === "true"
+  async function gate(name) {
+    const deadline = Date.now() + 45000
+    while (flag(name) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
+  }
   if (continuity) messages[0].message.content = [
     "会话手势检查", "", "```text", "0123456789".repeat(13), "```", "", "滚动代码后，仍然留在本页。",
   ].join("\n")
@@ -132,6 +137,10 @@ async function main() {
           {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle',updatedAt:1500},
         ]
       case 'capability.models': {
+        if (recovery && payload.data?.scope === 'configured') {
+          fs.appendFileSync(path.join(tmp, 'qa-catalog-read'), 'catalog\n')
+          if (flag('qa-hold-catalog') && !flag('qa-draft-first')) await gate('qa-hold-catalog')
+        }
         const list = payload.data?.scope === 'configured' && authorized()
         const providers = [{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
           {id:'QA',name:'QA',thinkingLevels:['low','medium','high']},
@@ -166,6 +175,10 @@ async function main() {
         if(projectId !== 'pc-project' || payload.data.paths[0] !== 'notes.md') throw Error('Wrong document')
         return [{path:'notes.md',text:'限时授权文档内容',truncated:false}]
       case 'session.create':
+        if (recovery) {
+          fs.appendFileSync(path.join(tmp, 'qa-create-read'), 'defaults\n')
+          await gate('qa-hold-create')
+        }
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {draftId:'qa-draft',permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
       case 'session.archive': {
@@ -192,6 +205,10 @@ async function main() {
           messages:[{type:'assistant', message:{content:'草稿首条消息已确认'}}],
           status:'idle',cache:{permissionMode:'readonly',provider:'qa-second',model:'QA',thinkingLevel:'high'}}
         if (sessionId === 'long' && projectId === 'pc-project') {
+          if (payload.data.historyBeforeId != null) {
+            fs.appendFileSync(path.join(tmp,'qa-page-sizes'),payload.data.historyPageSize + '\n')
+            if (payload.data.historyPageSize > 24) throw Object.assign(Error('Select a smaller page'), {code:'HISTORY_TOO_LARGE'})
+          }
           const {messages, history} = require('./history-page.cjs')(payload.data)
           if (!history.hasEarlier) fs.appendFileSync(path.join(tmp,'qa-long-expanded'),'expanded\n')
           return {messages, history, status:'idle'}
@@ -270,6 +287,13 @@ async function main() {
           messages.push(
             {type:'user',message:{content:[{type:'text',text:marker},{type:'image',data:item.data,mimeType:item.mimeType}],details:{attachments:[{name:item.name,kind:'image'}]}}},
             {type:'assistant',message:{content:'电脑端已收到图片'}})
+          return {sessionId:'pc-session'}
+        }
+        if (recovery) {
+          if (sessionId || data.text !== 'kept' || data.permissionMode !== 'readonly' || data.model !== 'QA' ||
+              data.provider !== 'qa-provider') throw Error('Wrong recovered draft settings')
+          fs.appendFileSync(path.join(tmp, 'qa-draft-first'), 'sent\n')
+          messages.push({type:'assistant',message:{content:'草稿恢复后发送成功'}})
           return {sessionId:'pc-session'}
         }
         if (continuity) {

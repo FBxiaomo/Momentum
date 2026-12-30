@@ -204,10 +204,14 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         private set
 
     fun dismissSettingNotice() { settingNotice = null }
-    private fun resetSettingUi() {
+    private fun cancelCatalog() {
         modelRefresh?.cancel()
         modelRefresh = null
         catalogLoading = false
+    }
+
+    private fun resetSettingUi() {
+        cancelCatalog()
         catalogFailed = false
         savingSetting = false
         settingNotice = null
@@ -220,7 +224,11 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private var opening by mutableStateOf<Pair<String, String>?>(null)
     val canNavigate get() = online && (!busy || opening != null)
     val navigating get() = opening != null
-    private var historyLimit = 48
+    private var historyLimit = INITIAL_HISTORY
+    private var confirmedHistoryLimit = INITIAL_HISTORY
+    private var pagedHistory = false
+    private var hasPrefix = false
+    private var olderRead: Job? = null
     private var historyAnchor: String? = null
     var hasEarlierMessages by mutableStateOf(false)
         private set
@@ -228,20 +236,96 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         private set
     var olderPageError by mutableStateOf<String?>(null)
         private set
-    private fun historyOptions() = obj("view" to "android", "sessionFiles" to true, "historyLimit" to historyLimit, "historyAnchor" to historyAnchor)
+    private fun cancelOlderRead() {
+        olderRead?.cancel()
+        olderRead = null
+        loadingEarlierMessages = false
+    }
+
     private fun resetHistoryWindow() {
-        historyLimit = 48; historyAnchor = null
-        hasEarlierMessages = false; loadingEarlierMessages = false; olderPageError = null
+        cancelOlderRead()
+        historyLimit = INITIAL_HISTORY
+        confirmedHistoryLimit = INITIAL_HISTORY
+        historyAnchor = null
+        pagedHistory = false
+        hasPrefix = false
+        hasEarlierMessages = false
+        olderPageError = null
         question = null
     }
+
+    private suspend fun readLatest(link: DesktopLink, projectId: String, sid: String): JSONObject {
+        val requested = historyLimit
+        val (actual, response) = readHistoryWithinBudget(requested) { count ->
+            link.command("session.snapshot", projectId, sid, obj("view" to "android", "sessionFiles" to true,
+                "historyLimit" to count, "historyAnchor" to historyAnchor?.takeIf { count == requested })) as JSONObject
+        }
+        currentCoroutineContext().ensureActive()
+        if (client === link && key == (projectId to sid)) {
+            confirmedHistoryLimit = actual
+            if (historyLimit == requested) {
+                historyLimit = actual
+                if (actual < requested) historyAnchor = null
+            }
+        }
+        return response
+    }
+
     fun loadEarlierMessages() {
         if (!foreground || !online || busy || unavailable || !hasEarlierMessages || loadingEarlierMessages) return
-        historyAnchor = lines.firstOrNull()?.stableKey
-        if (olderPageError == null) historyLimit = (maxOf(historyLimit, lines.size).toLong() + 48).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val link = client ?: return
+        val p = project?.id ?: return
+        val sid = session?.id?.takeIf(String::isNotBlank) ?: return
+        val before = lines.firstOrNull()?.stableKey ?: return
         olderPageError = null
         loadingEarlierMessages = true
-        scheduleRefresh()
+        if (!pagedHistory || before.startsWith("legacy:")) {
+            historyAnchor = before
+            historyLimit = (maxOf(confirmedHistoryLimit, lines.size).toLong() + INITIAL_HISTORY).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            scheduleRefresh()
+            return
+        }
+        val generation = fileAccessGeneration
+        olderRead = viewModelScope.launch {
+            fun current() = isActive && client === link && key == (p to sid) && generation == fileAccessGeneration
+            try {
+                val (_, page) = readHistoryWithinBudget(INITIAL_HISTORY) { count ->
+                    link.command("session.snapshot", p, sid, obj("view" to "android", "sessionFiles" to true,
+                        "historyBeforeId" to before, "historyPageSize" to count)) as JSONObject
+                }
+                val meta = page.optJSONObject("history")
+                if (meta?.textOrNull("beforeId") != before) throw LinkError("历史定位已改变", "HISTORY_ANCHOR_MISSING")
+                val entries = page.getJSONArray("messages")
+                val segment = withContext(Dispatchers.Default) { parseSnapshotLines(entries) }
+                if (!current()) return@launch
+                val combined = prependHistoryPage(lines, before, segment)
+                if (combined == null || segment.isEmpty() && meta.optBoolean("hasEarlier")) {
+                    throw LinkError("历史定位已改变", "HISTORY_ANCHOR_MISSING")
+                }
+                lines = combined
+                hasEarlierMessages = meta.optBoolean("hasEarlier")
+                hasPrefix = true
+            } catch (e: Exception) {
+                if (!current()) return@launch
+                when {
+                    e is LinkError && e.unavailable -> accessLost(e.detail)
+                    e is LinkError && e.code == "HISTORY_ANCHOR_MISSING" -> {
+                        hasPrefix = false
+                        settingNotice = SettingNotice("会话历史有变动，正在刷新最新消息")
+                        scheduleRefresh()
+                    }
+                    e is LinkError && e.code == "HISTORY_TOO_LARGE" -> olderPageError = "单条消息过大，请在电脑上查看"
+                    else -> olderPageError = "更早消息未加载，点此重试"
+                }
+            } finally {
+                if (current()) {
+                    loadingEarlierMessages = false
+                    olderRead = null
+                }
+            }
+        }
     }
+
     val loadingConversation get() = opening != null && project?.id == opening?.first && session?.id == opening?.second
     fun isOpening(projectId: String, sessionId: String) = opening == (projectId to sessionId)
     private var catalogLoaded = false
@@ -507,6 +591,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         listPoll = null
         homePoll?.cancel(); homePoll = null
         homeSnapshot = null; homeSyncing = false; homePartial = false
+        cancelOlderRead()
+        // 连接中断后不重复申请失败的大窗口，兼容不支持独立分页的旧电脑。
+        historyLimit = minOf(confirmedHistoryLimit, INITIAL_HISTORY)
+        historyAnchor = null
         folderLoading.clear()
         sendingKey?.let { uncertain[it] = true }
         sendingKey = null
@@ -721,14 +809,29 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             return
         }
         project = current
-        if (!sid.isNullOrBlank()) {
-            val snapshot = link.command("session.snapshot", p, sid, historyOptions()) as JSONObject
-            if (key != (p to sid) || client !== link) return
-            applySnapshot(snapshot)
-        }
+        if (sid != null) readConversation(link, p, sid)
+    }
+
+    // 重新连接与首次打开复用同一条只读路径。session.create 只获取默认设置，不提交消息。
+    private suspend fun readConversation(link: DesktopLink, p: String, sid: String) {
+        val generation = fileAccessGeneration
+        fun stillCurrent() = client === link && key == (p to sid) && generation == fileAccessGeneration
+        val data = if (sid.isEmpty()) link.command(conversationReadCommand(sid), p) as JSONObject
+            else readLatest(link, p, sid)
+        currentCoroutineContext().ensureActive()
+        if (!stillCurrent()) return
+        val cache = data.optJSONObject("cache") ?: data
+        val mode = cache.textOrNull("permissionMode")
+        val defaults = modelCatalog.resolveDefaults(ChatOptions(cache.textOrNull("model") ?: "默认模型",
+            if (mode == null) Permission.Standard else Permission.fromWire(mode),
+            cache.textOrNull("thinkingLevel"), cache.textOrNull("provider")))
+        options = if (sid.isEmpty()) draftOptions[p] ?: defaults else defaults
+        if (sid.isNotEmpty()) applySnapshot(data)
+        currentCoroutineContext().ensureActive()
+        if (!stillCurrent()) return
         unavailableReason = null
-        updatePresence()
-        refreshModelCatalog()
+        if (sid.isEmpty()) releaseSubscription() else updatePresence()
+        if (!catalogLoaded) refreshModelCatalog()
     }
 
     fun retryAccess() {
@@ -828,6 +931,14 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
 
     private fun accessLost(reason: String) {
         fileAccessGeneration++
+        if (opening != null) {
+            operation?.cancel()
+            opening = null
+            busy = false
+        }
+        cancelOlderRead()
+        presence?.cancel()
+        cancelCatalog()
         project?.id?.let { p -> session?.id?.let { sid ->
             recentConversations.remove(WorkRef(p, sid))
         } }
@@ -923,34 +1034,17 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         lines = recentConversations.read(target.id, item).orEmpty()
         chatViewGeneration++
         session = item
-        load(target.id to item.id) { link ->
-            val data = link.command(conversationReadCommand(item.id), target.id, item.id.takeIf { it.isNotEmpty() },
-                if (item.id.isNotEmpty()) historyOptions() else null) as JSONObject
-            currentCoroutineContext().ensureActive()
-            if (client !== link || key != (target.id to item.id)) return@load
-            val cache = data.optJSONObject("cache") ?: data
-            val mode = cache.textOrNull("permissionMode")
-            val defaults = modelCatalog.resolveDefaults(ChatOptions(cache.textOrNull("model") ?: "默认模型",
-                if (mode == null) Permission.Standard else Permission.fromWire(mode),
-                cache.textOrNull("thinkingLevel"), cache.textOrNull("provider")))
-            options = if (item.id.isEmpty()) draftOptions[target.id] ?: defaults else defaults
-            if (item.id.isNotEmpty()) applySnapshot(data)
-            currentCoroutineContext().ensureActive()
-            if (client !== link || key != (target.id to item.id)) return@load
-            unavailableReason = null
-            if (item.id.isEmpty()) releaseSubscription()
-            else updatePresence()
-            if (!catalogLoaded) refreshModelCatalog()
-        }
+        load(target.id to item.id) { link -> readConversation(link, target.id, item.id) }
         opened()
     }
 
     private suspend fun applySnapshot(data: JSONObject) {
         val current = key
+        val generation = fileAccessGeneration
         val entries = data.optJSONArray("messages")
         val parsed = entries?.let { withContext(Dispatchers.Default) { parseSnapshotLines(it) } }
         currentCoroutineContext().ensureActive()
-        if (key != current) return
+        if (key != current || generation != fileAccessGeneration) return
         val item = session ?: return
         question = pendingQuestion(data, item.id)
         if (data.has("status")) {
@@ -992,12 +1086,19 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             }
         }
         if (parsed != null) {
-            lines = parsed
+            val meta = data.optJSONObject("history")
+            val earlier = meta?.optBoolean("hasEarlier") == true
+            pagedHistory = meta?.optBoolean("pageable") == true
+            val merged = if (pagedHistory && hasPrefix && earlier) mergeHistoryWindow(lines, parsed) else null
+            if (merged == null) {
+                hasPrefix = false
+                hasEarlierMessages = earlier
+            }
+            lines = merged ?: parsed
             val owner = project?.id
             if (owner != null) recentConversations.store(owner, session ?: item, parsed)
             olderPageError = null
-            hasEarlierMessages = data.optJSONObject("history")?.optBoolean("hasEarlier") == true
-            if (historyLimit > 48) historyAnchor = parsed.firstOrNull()?.stableKey ?: historyAnchor
+            historyAnchor = if (!pagedHistory && historyLimit > INITIAL_HISTORY) parsed.firstOrNull()?.stableKey else null
         }
         if (data.optBoolean("executionRefresh")) scheduleRefresh()
     }
@@ -1024,7 +1125,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             val declared = details?.optJSONArray("attachments")?.rows().orEmpty().map {
                 DeclaredAttachment(it.optString("name"), if (it.optString("kind") == "image") "image" else "doc")
             }
-            userLine(text, images, declared)?.copy(stableKey = stableKey, execution = progress, files = files)
+            userLine(text, images, declared, files)?.copy(stableKey = stableKey, execution = progress, files = files)
         }
     private fun onEvent(pid: String?, sid: String?, payload: JSONObject) {
         if (!online || sid.isNullOrBlank()) return
@@ -1084,6 +1185,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         updates = viewModelScope.launch {
             while (dirty) {
                 if (!loadingEarlierMessages) delay(350)
+                olderRead?.join()
                 while (busy) operation?.join() ?: return@launch
                 if (!foreground) { loadingEarlierMessages = false; return@launch }
                 dirty = false
@@ -1092,7 +1194,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 val link = client ?: return@launch
                 val requestedLimit = historyLimit
                 try {
-                    val data = link.command("session.snapshot", p, sid, historyOptions()) as JSONObject
+                    val data = readLatest(link, p, sid)
                     if (client === link && key == (p to sid)) applySnapshot(data)
                 } catch (e: LinkError) {
                     if (isActive && client === link && key == (p to sid)) {
@@ -1104,7 +1206,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         olderPageError = "更早消息未加载，点此重试"
                 }
                 finally {
-                    if (isActive && key == (p to sid) && historyLimit == requestedLimit) loadingEarlierMessages = false
+                    if (isActive && key == (p to sid) && olderRead == null &&
+                        (historyLimit == requestedLimit || historyLimit == confirmedHistoryLimit)) loadingEarlierMessages = false
                 }
             }
         }
@@ -1154,6 +1257,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         settingNotice = null
         val text = draft
         val previous = key
+        val generation = fileAccessGeneration
         load { link ->
             val p = requireNotNull(project).id
             val sid = session?.id?.takeIf { it.isNotBlank() }
@@ -1168,7 +1272,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 }
                 val newId = response.getString("sessionId")
                 currentCoroutineContext().ensureActive()
-                if (key != previous || client !== link) return@load
+                if (key != previous || client !== link || fileAccessGeneration != generation) return@load
                 val extra = remainingDraft(text, draft)
                 val submitted = outgoing.mapTo(hashSetOf()) { it.id }
                 val retained = attachments.filterNot { it.id in submitted }
@@ -1177,6 +1281,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 uncertain.remove(previous)
                 val shown = listOf(text, outgoing.joinToString(" ") { attachmentLabel(it) })
                     .filter { it.isNotBlank() }.joinToString("\n")
+                // 新会话 ID 回填后，旧草稿的目录回执不能阻止新会话获取模型列表。
+                if (sid == null) cancelCatalog()
                 session = if (sid == null) PcItem(newId, text.ifBlank { outgoing.firstOrNull()?.name.orEmpty() }.take(32).ifBlank { "附件" },
                         running = true, updatedAt = System.currentTimeMillis())
                     else session?.copy(running = true, updatedAt = System.currentTimeMillis())
@@ -1271,9 +1377,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         // 让写操作先于新的快照；在途旧读取不能覆盖较新的选择。
         updates?.cancel()
         updates = null
-        loadingEarlierMessages = false
+        cancelOlderRead()
         settingNotice = null
         savingSetting = true
+        val generation = fileAccessGeneration
         load { link ->
             try {
                 val result = when {
@@ -1282,7 +1389,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                     else -> link.command("session.setPermission", p, sid, obj("mode" to next.permission.wire))
                 } as JSONObject
                 currentCoroutineContext().ensureActive()
-                if (client !== link || key != (p to sid)) return@load
+                if (client !== link || key != (p to sid) || fileAccessGeneration != generation) return@load
                 val accepted = result.optBoolean("ok")
                 val verified = when {
                     modelChanged -> acknowledgedModel(next, modelCatalog, accepted, result.textOrNull("model"), result.textOrNull("provider"))

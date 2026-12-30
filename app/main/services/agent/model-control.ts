@@ -7,6 +7,7 @@ import { getActiveModel } from "../pi-init";
 import { readCache, writeCache } from "../session-cache";
 import type { Store } from "../store";
 import type { ActiveChat } from "./session-types";
+import type { AgentSession } from "../pi-sdk";
 
 export interface AgentModelHost {
   findActiveChat(sessionId: string): ActiveChat | undefined;
@@ -60,11 +61,16 @@ export class ModelController {
     const session = chat.session!;
     const original = session.model;
     const thinking = session.thinkingLevel;
+    // 手机直接打开历史后切模型时，最小会话没有上轮 chat.thinkingLevel。
+    // 在 SDK 用默认档位重置之前保留会话选择；桌面手动切换维持原来的行为。
+    const retained = guard ? chat.thinkingLevel ?? readCache(chat.sessionId)?.thinkingLevel ?? thinking : undefined;
     try {
       await session.setModel(model);
       // SDK 切换异步完成时，设备可能已撤销。缓存写入前最后核对，失败沿用原有回滚。
       guard?.();
-      writeCache(chat.sessionId, { model: modelName, provider: model.provider });
+      if (guard) this.restoreMobileThinking(session, retained);
+      writeCache(chat.sessionId, { model: modelName, provider: model.provider,
+        ...(guard ? { thinkingLevel: session.thinkingLevel } : {}) });
     } catch (error) {
       if (original && session.model !== original) {
         try {
@@ -81,7 +87,10 @@ export class ModelController {
     this.host.frontActivity();
     broadcast("agent:model-changed", { sessionId: chat.sessionId, model: modelName, provider: model.provider });
     // SDK 切模型时已按全局默认推导过等级；用本会话用户选过的等级恢复，并回传实际生效值
-    if (chat.thinkingLevel) this.applyThinkingLevel(chat, chat.thinkingLevel);
+    if (guard) {
+      chat.thinkingLevel = session.thinkingLevel;
+      this.broadcastThinkingLevel(chat);
+    } else if (chat.thinkingLevel) this.applyThinkingLevel(chat, chat.thinkingLevel);
     else this.broadcastThinkingLevel(chat);
     this.broadcastContextUsage(chat, model.contextWindow);
   }
@@ -150,10 +159,17 @@ export class ModelController {
     }
   }
 
-  private resolveEffectiveLevel(session: import("../pi-sdk").AgentSession | null, requested: string): string {
+  private resolveEffectiveLevel(session: AgentSession | null, requested: string): string {
     let available: string[] = [];
     try { available = (session as any)?.getAvailableThinkingLevels?.() ?? []; } catch { available = []; }
     return resolveThinkingLevel(requested, available);
+  }
+
+  /** 在模型与权限落盘之前应用手机选择，保存时读取 SDK 的实际档位。 */
+  restoreMobileThinking(session: AgentSession, requested?: string): void {
+    if (!requested) return;
+    const effective = this.resolveEffectiveLevel(session, requested);
+    if (session.thinkingLevel !== effective) session.setThinkingLevel(effective as AgentSession["thinkingLevel"]);
   }
 
   /** 应用思考等级并回传实际生效值与该模型支持的档位。 */

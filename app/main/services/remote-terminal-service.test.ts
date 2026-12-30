@@ -16,7 +16,7 @@ import {
   pairingCode,
   remoteProof,
 } from "./remote-crypto";
-import { RemoteTerminalService, unpackPairingPayload, type MobilePairRequest } from "./remote-terminal-service";
+import { androidHistoryWireBytes, RemoteTerminalService, unpackPairingPayload, type MobilePairRequest } from "./remote-terminal-service";
 import { appEventBus } from "./app-event-bus";
 
 const cleanup: Array<() => void> = [];
@@ -142,6 +142,45 @@ function receiveNothing(connection: PhoneConnection, ms: number): Promise<void> 
 }
 
 describe("RemoteTerminalService", () => {
+  it("Android 快照预算与现有协议帧逐字节一致，包括转义、多字节文字和 Base64 尾部填充", () => {
+    for (const sequence of [1, 103, 100000]) {
+      for (const text of ["a", "aa", "aaa", JSON.stringify({ value: "中文引号 \" 与换行\n 😀" })]) {
+        const sealed = encryptRemoteMessage(Buffer.alloc(32), "s2c", "local-fixture", sequence, text);
+        const actual = Buffer.byteLength(JSON.stringify({ type: "mobile-encrypted", ...sealed }));
+        expect(androidHistoryWireBytes(text, sequence)).toBe(actual);
+      }
+    }
+  });
+
+  it("超 32 MiB 的 Android 快照发送可读错误且连接不变，前一页不替换订阅", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-oversize-"));
+    const service = new RemoteTerminalService(async (_, command) => {
+      if (command.sessionId === "huge") {
+        // 单条 UTF-8 恰好 24 MiB，再加结果信封和外层数据已超过中继上限。
+        return { messages: [{ type: "assistant", message: { content: "测".repeat(8 * 1024 * 1024) } }] };
+      }
+      return { messages: [{ uuid: "earlier", message: { content: "原文未截断" } }] };
+    }, { port: 0, pairedFile: path.join(dir, "paired.json") });
+    service.on("error", () => {});
+    cleanup.push(() => { service.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    const connection = await connectPhone(service, await service.createPairingOffer());
+    const snapshot = (sequence: number, sessionId: string, historyBeforeId?: string) =>
+      sendCommand(connection, sequence, { version: 1, kind: "command", sentAt: Date.now(), requestId: String(sequence),
+        projectId: "p", sessionId, payload: { command: "session.snapshot", data: { view: "android", historyBeforeId } } });
+    expect((await snapshot(1, "selected")).payload).toMatchObject({ ok: true });
+    expect(await snapshot(2, "huge")).toMatchObject({ sequence: 2,
+      payload: { ok: false, error: { code: "HISTORY_TOO_LARGE", message: expect.stringContaining("分段") } } });
+    expect(await snapshot(3, "other", "anchor")).toMatchObject({ sequence: 3,
+      payload: { ok: true, data: { messages: [{ uuid: "earlier", message: { content: "原文未截断" } }] } } });
+    const pending = receiveEvent(connection);
+    for (const sessionId of ["other", "huge", "selected"]) {
+      service.forwardAppEvent({ channel: "agent:stream", sequence: 5, emittedAt: Date.now(),
+        data: { type: "turn_start", projectId: "p", sessionId } });
+    }
+    expect((await pending).payload.data.sessionId).toBe("selected");
+    connection.socket.close();
+  });
+
   it.each(["revoke", "disable", "disconnect"])("分块协商只在 App 中生效，%s 会回收本次连接暂存", async action => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-inbox-"));
     const owner = { deviceId: "phone-1", connectionId: "connection-1", root: dir, projectId: "p", sessionId: "s" };

@@ -38,7 +38,7 @@ internal fun ChromeButton(description: String, action: () -> Unit, enabled: Bool
     val colors = MaterialTheme.colorScheme
     Surface(onClick = action, enabled = enabled, modifier = Modifier.size(48.dp)
         .semantics { contentDescription = description }, shape = CircleShape,
-        color = momentumFrostColor(), contentColor = colors.onSurface,
+        color = colors.surface, contentColor = colors.onSurface,
         border = BorderStroke(1.dp, colors.outlineVariant.copy(.38f)), shadowElevation = 3.dp) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
     }
@@ -68,7 +68,7 @@ internal fun PageHeader(title: String, onHome: () -> Unit, onProjects: () -> Uni
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ChromeButton("浏览项目", onProjects) { MomentumIcon(MomentumGlyph.Back, null, Modifier.size(22.dp)) }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            Surface(onClick = { details = true }, shape = MomShape.floating, color = momentumFrostColor(),
+            Surface(onClick = { details = true }, shape = MomShape.floating, color = colors.surface,
                 shadowElevation = 3.dp, border = BorderStroke(1.dp, colors.outlineVariant.copy(.38f))) {
                 Column(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {

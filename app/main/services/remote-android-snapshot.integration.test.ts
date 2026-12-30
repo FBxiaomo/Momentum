@@ -72,6 +72,21 @@ it("reads the actual persisted conversation via the remote router without requir
     expect(callSummary.execution.steps.every(item => (item as { kind: string }).kind === "read")).toBe(true);
     expect(lean).not.toMatch(/sample-\d+\.txt|fixture-\d+|x{256}/);
     expect(lean.length).toBeLessThan(raw.length);
+    const before = (compact.messages.at(-1) as unknown as { uuid: string }).uuid;
+    const now = request("android");
+    now.payload.data = { view: "android", sessionFiles: true, historyBeforeId: before };
+    const older = await router.handle("device", now, () => true) as { messages: unknown[]; history: unknown };
+    expect(Object.keys(older).sort()).toEqual(["history", "messages"]);
+    expect(older.messages).toEqual(compact.messages.slice(0, -1));
+    expect(older.history).toEqual({ hasEarlier: false, pageable: true, beforeId: before });
+    now.payload.data = { view: "android", historyBeforeId: before, historyPageSize: 0 };
+    await expect(router.handle("device", now, () => true)).rejects.toMatchObject({ code: "INVALID_HISTORY_PAGE" });
+    now.payload.data = { view: "android", historyBeforeId: "unknown" };
+    await expect(router.handle("device", now, () => true)).rejects.toMatchObject({ code: "HISTORY_ANCHOR_MISSING" });
+    // 旧 Web 端继续取完整的原有快照，分页参数只对原生 App 生效。
+    now.payload.data = { historyBeforeId: before, historyPageSize: 1 };
+    const web = await router.handle("web-client", now, () => true) as typeof full;
+    expect(web.messages).toEqual(full.messages);
     expect(coordinator.listOpenProjects()).toEqual([]);
     console.log(JSON.stringify({ fullBytes: Buffer.byteLength(raw), compactBytes: Buffer.byteLength(lean), fullMs, compactMs }));
   } finally {

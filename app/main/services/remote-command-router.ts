@@ -177,12 +177,23 @@ export class RemoteCommandRouter {
       const data = dataObject(command);
       const projectId = requireProjectId(command);
       const sessionId = requireSessionId(command);
+      let page: { beforeId: string; size: number } | undefined;
+      if (access.app && data.view === "android" && data.historyBeforeId !== undefined) {
+        const size = data.historyPageSize === undefined ? 48 : data.historyPageSize;
+        if (typeof data.historyBeforeId !== "string" || !data.historyBeforeId.trim() ||
+            typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) {
+          throw Object.assign(new Error("无效的历史分页参数"), { code: "INVALID_HISTORY_PAGE" });
+        }
+        page = { beforeId: data.historyBeforeId, size };
+      }
       const snapshot = await this.coordinator.getSessionSnapshot(projectId, sessionId,
-        data.view === "android", data.historyLimit, data.historyAnchor, access.app);
+        data.view === "android", data.historyLimit, data.historyAnchor, access.app, page);
       access.check();
       if (!access.app || data.view !== "android") return snapshot;
       const { path: root } = this.coordinator.requireProject(projectId);
-      return { ...snapshot, messages: projectSessionFiles({ projectId, sessionId, root }, snapshot.messages, data.sessionFiles === true) };
+      const messages = projectSessionFiles({ projectId, sessionId, root }, snapshot.messages, data.sessionFiles === true);
+      // 向前翻页只回传这一页及滚动边界，不覆盖当前运行状态、模型或增量流游标。
+      return page ? { messages, history: snapshot.history } : { ...snapshot, messages };
     }
     if (name === "session.upload.chunk" || name === "session.upload.cancel") {
       if (!access.app || !uploads) unsupportedUpload();

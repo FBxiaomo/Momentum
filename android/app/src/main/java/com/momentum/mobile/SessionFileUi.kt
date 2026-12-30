@@ -127,10 +127,18 @@ internal fun copySessionPath(context: Context, target: String) {
 
 @Composable
 internal fun SentFileItem(item: PcAttachment, files: List<SessionFileRef>, viewer: SessionFileViewer?) {
-    val file = files.firstOrNull { it.attachment == item.name }
-        ?: files.firstOrNull { it.attachment != null && it.name == item.name }
+    val file = item.resolveFile(files)
     if (file != null && viewer != null) {
-        SessionFileItem(file, viewer, sent = true)
+        val sameName = remember(files, file.name) { files.filter { it.attachment != null && it.name == file.name } }
+        key(file.id) {
+            if (sameName.size > 1) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("同名附件 ${sameName.indexOfFirst { it.id == file.id } + 1} / ${sameName.size}",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SessionFileItem(file, viewer, sent = true)
+                }
+            } else SessionFileItem(file, viewer, sent = true)
+        }
     } else {
         Surface(shape = MomShape.item, color = MaterialTheme.colorScheme.surface) {
             Text(item.name, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 13.sp,

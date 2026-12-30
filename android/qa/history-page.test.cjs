@@ -11,3 +11,12 @@ test('first window omits 16 turns; expansion retains the old stable key and expo
   assert.throws(() => page({view:'android',historyLimit:96}),/anchor/)
   assert.throws(() => page({}),/Expected/)
 })
+test('a preceding page never retransmits the anchor or the newer half of the conversation', () => {
+  const first = page({view:'android',historyLimit:48})
+  const before = first.messages[0].uuid
+  const older = page({view:'android',historyBeforeId:before,historyPageSize:24})
+  assert.equal(older.history.beforeId,before)
+  assert.equal(older.messages.length,16)
+  assert.equal(older.messages.at(-1).uuid,'qa-row-16')
+  assert.equal(new Set([...older.messages,...first.messages].map(m=>m.uuid)).size,64)
+})

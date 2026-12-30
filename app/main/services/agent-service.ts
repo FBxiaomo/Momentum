@@ -895,6 +895,12 @@ export class AgentService {
         });
         if(this.shuttingDown){await session.abort();await disposePiSession(session);this.assertAcceptingWork();}
 
+        // 手机没有桌面 tab 的首条消息缓存回填。先让 SDK 对齐档位，再和真实会话一起保存。
+        if (origin === "mobile") {
+          try { this.modelControl.restoreMobileThinking(session, thinkingLevel ?? cached?.thinkingLevel); }
+          catch (error) { await disposePiSession(session); throw error; }
+        }
+
         // 注册临时 ID → 真实 ID 映射：task 委派创建时解析,按真实 ID 建子会话目录
         if (!resumeSessionId) {
           registerSessionIdMapping(newSessionId, session.sessionId);
@@ -903,7 +909,8 @@ export class AgentService {
           const tmp = readCreationCache();
           const migrate: Record<string, unknown> = {};
           if (tmp?.permissionMode !== undefined) migrate.permissionMode = tmp.permissionMode;
-          if (tmp?.thinkingLevel !== undefined) migrate.thinkingLevel = tmp.thinkingLevel;
+          if (origin === "mobile") migrate.thinkingLevel = session.thinkingLevel;
+          else if (tmp?.thinkingLevel !== undefined) migrate.thinkingLevel = tmp.thinkingLevel;
           if (tmp?.memoryMode !== undefined) migrate.memoryMode = tmp.memoryMode;
           const selected = session.model ?? piModel;
           writeCache(session.sessionId, { ...migrate, model: selected.id, provider: selected.provider });
@@ -928,6 +935,7 @@ export class AgentService {
           // 会话绑定供应商（缺省用全局当前），供「按模型思考等级」查表
           provider: session.model?.provider,
           currentModel: session.model?.id,
+          ...(origin === "mobile" ? { thinkingLevel: session.thinkingLevel } : {}),
         };
 
         if(firstWorkspaceKey) {
@@ -980,8 +988,10 @@ export class AgentService {
         });
       }
 
-      // 设置思考级别（在 prompt 前同步设置，避免竞态）
-      if (thinkingLevel) {
+      // 手机已在首次登记前同步；恢复会话也已在上方广播实际值。
+      if (origin === "mobile") {
+        if (!resumeSessionId) this.broadcastThinkingLevel(chat);
+      } else if (thinkingLevel) {
         this.applyThinkingLevel(chat, thinkingLevel);
       }
 

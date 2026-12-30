@@ -23,7 +23,7 @@ export class RemoteAccessError extends Error {
 
 export interface RemoteSessionSnapshot {
   execution?: AndroidExecution;
-  history?: { hasEarlier: boolean };
+  history?: { hasEarlier: boolean; pageable: true; beforeId?: string };
   session: Awaited<ReturnType<typeof getSessionInfo>>;
   messages: Awaited<ReturnType<typeof getSessionMessages>>;
   cache: ReturnType<typeof readCache>;
@@ -91,7 +91,8 @@ export class SessionCoordinator {
       .map(({ sessionId, title }) => ({ sessionId, title }));
   }
 
-  async getSessionSnapshot(projectId: string, sessionId: string, androidView = false, historyLimit?: unknown, historyAnchor?: unknown, restrictArchived = androidView): Promise<RemoteSessionSnapshot> {
+  async getSessionSnapshot(projectId: string, sessionId: string, androidView = false, historyLimit?: unknown,
+    historyAnchor?: unknown, restrictArchived = androidView, page?: { beforeId: string; size: number }): Promise<RemoteSessionSnapshot> {
     const { project, session } = await this.requireSession(projectId, sessionId, !androidView && !restrictArchived);
     if ((androidView || restrictArchived) && session.archivedAt) throw new RemoteAccessError("SESSION_ARCHIVED", "此会话已归档，请先恢复");
     const fullMessages = androidView
@@ -102,17 +103,23 @@ export class SessionCoordinator {
     const pendingAsks = getPendingAskSnapshots(sessionId);
     const android = androidView ? androidConversation(fullMessages, status === "running", pendingAsks.length > 0, buffer) : null;
     const visible = android?.visible ?? fullMessages;
+    const before = androidView ? page : undefined;
+    // 游标是第一条已显示消息的 UUID。只向前取整条可见消息，新追加的内容不会挤动旧页。
+    const end = before ? visible.findIndex(entry => entry.uuid === before.beforeId) : visible.length;
+    if (end < 0) {
+      throw Object.assign(new Error("会话历史已变化，请重新打开后加载更早消息"), { code: "HISTORY_ANCHOR_MISSING" });
+    }
     const windowed = androidView && typeof historyLimit === "number" && Number.isSafeInteger(historyLimit) && historyLimit > 0;
-    let start = windowed ? Math.max(0, visible.length - (historyLimit as number)) : 0;
-    if (start && typeof historyAnchor === "string" && historyAnchor) {
+    let start = before ? Math.max(0, end - before.size) : windowed ? Math.max(0, end - (historyLimit as number)) : 0;
+    if (!before && start && typeof historyAnchor === "string" && historyAnchor) {
       const index = visible.findIndex(entry => entry.uuid === historyAnchor);
       if (index >= 0) start = Math.min(start, index);
     }
-    const messages = start ? visible.slice(start) : visible;
+    const messages = start || before ? visible.slice(start, end) : visible;
     return {
       session,
       ...(android?.execution ? { execution: android.execution } : {}),
-      ...(windowed ? { history: { hasEarlier: start > 0 } } : {}),
+      ...(androidView ? { history: { hasEarlier: start > 0, pageable: true, ...(before ? { beforeId: before.beforeId } : {}) } } : {}),
       // 手机快照与流式 message_end 使用同一套字段；桌面历史读取仍保留 Pi 原生形状。
       messages: messages.map((entry) => {
         if (entry.type !== "assistant" || !entry.message || typeof entry.message !== "object") return entry;

@@ -80,7 +80,7 @@ fun Composer(
     val toolbarHeight = with(LocalDensity.current) { (34.sp.toDp() + 8.dp).coerceAtLeast(48.dp) }
     val edge by androidx.compose.animation.animateColorAsState(
         if (editorFocused) colors.primary.copy(.40f) else colors.outlineVariant.copy(.56f), label = "输入焦点")
-    Surface(Modifier.fillMaxWidth(), shape = MomShape.floating, color = momentumFrostColor(), shadowElevation = 5.dp,
+    Surface(Modifier.fillMaxWidth(), shape = MomShape.floating, color = colors.surface, shadowElevation = 5.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, edge)) {
         Box(Modifier.padding(4.dp)) {
             Column {
@@ -303,6 +303,7 @@ fun ChatScreen(
     var modelClosing by remember { mutableStateOf(false) }
     val imeVisible = WindowInsets.isImeVisible
     var restoreIme by remember { mutableStateOf(false) }
+    var imeRequested by remember { mutableStateOf(false) }
     var attachmentNotice by remember { mutableStateOf<String?>(null) }
     var readingAttachments by remember { mutableStateOf(false) }
     var demoAttachments by remember { mutableStateOf(emptyList<DraftAttachment>()) }
@@ -395,16 +396,18 @@ fun ChatScreen(
         }
         if (ready) PermissionSheet(options, onOptions, pc) {
             picker = null
-            if (restoreIme) scope.launch {
-                withFrameNanos { }
-                editorFocus.requestFocus()
-                keyboard?.show()
-            }
+            imeRequested = restoreIme
         }
     }
     val showControls = pc != null || imeVisible || picker != null || modelClosing
-    LaunchedEffect(pc?.online, pc?.unavailable) {
-        if (pc != null && (!pc.online || pc.unavailable)) picker = null
+    val awaitingAnswer = pc?.question != null && pc.online && !pc.unavailable
+    LaunchedEffect(pc?.online, pc?.unavailable, awaitingAnswer) {
+        if (pc != null && (!pc.online || pc.unavailable || awaitingAnswer)) {
+            restoreIme = false
+            imeRequested = false
+            modelClosing = false
+            picker = null
+        }
     }
     val density = LocalDensity.current
     var headerPx by remember { mutableIntStateOf(0) }
@@ -515,6 +518,18 @@ fun ChatScreen(
                 QuestionCard(pc, pending, Modifier.heightIn(max = minOf(340.dp, maxHeight * .72f)))
             }
         } else Box(footer.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            // 等待回答时输入框会被问题卡替换。仅在编辑器仍挂载时恢复此前的输入焦点。
+            LaunchedEffect(modelClosing, imeRequested, picker) {
+                if (picker != null) return@LaunchedEffect
+                if (modelClosing) delay(MomMotion.fadeMillis.toLong())
+                if (imeRequested && (pc == null || pc.online && !pc.unavailable && pc.question == null)) {
+                    withFrameNanos { }
+                    editorFocus.requestFocus()
+                    keyboard?.show()
+                }
+                imeRequested = false
+                modelClosing = false
+            }
             Composer(draft, onDraft, "输入消息", "发送", onAction = {
                 selection = TextRange.Zero
                 if (pc == null && attachments.isNotEmpty()) {
@@ -557,16 +572,7 @@ fun ChatScreen(
                         if (picker == Picker.Model) {
                             modelClosing = true
                             picker = null
-                            scope.launch {
-                                // Keep the anchor mounted for the exit animation even if the
-                                // focusable popup temporarily hid the editor's keyboard.
-                                delay(MomMotion.fadeMillis.toLong())
-                                if (restoreIme) {
-                                    editorFocus.requestFocus()
-                                    keyboard?.show()
-                                }
-                                modelClosing = false
-                            }
+                            imeRequested = restoreIme
                         }
                     })
             }

@@ -43,6 +43,26 @@ const PAIR_REQUEST_TTL_MS = 60_000;
 const MAX_CONNECTIONS = 8;
 // 附件命令经历「文件 base64 → 加密包再次 base64」，15 MB 原始附件最终约 27 MB。
 const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024;
+
+/** 以实际 UTF-8 JSON 字节核算外层 mobile-encrypted 帧，含 Base64 填充、固定字段和序号。 */
+export function androidHistoryWireBytes(text: string, sequence: number): number {
+  const header = JSON.stringify({ type: "mobile-encrypted", sequence, iv: "A".repeat(16), tag: "A".repeat(24), data: "" });
+  return Buffer.byteLength(header) + 4 * Math.ceil(Buffer.byteLength(text, "utf8") / 3);
+}
+
+function prepareAndroidHistory(envelope: RemoteEnvelope): string {
+  try {
+    const serialized = JSON.stringify(envelope);
+    if (androidHistoryWireBytes(serialized, envelope.sequence) <= MAX_PAYLOAD_BYTES) return serialized;
+  } catch (error) {
+    // 极端历史可能先达到 V8 的单字符串长度限制。
+    if (!(error instanceof RangeError)) throw error;
+  }
+  envelope.payload = { ok: false, error: { code: "HISTORY_TOO_LARGE",
+    message: "这段历史超过单次传输上限，请分段加载。单条消息过大时请在电脑端查看。" } };
+  return JSON.stringify(envelope);
+}
+
 const PAIRED_MOBILE_FILE = path.join(emHome(), "paired-mobile-devices.json");
 
 interface StoredMobileDevice {
@@ -919,7 +939,10 @@ export class RemoteTerminalService extends EventEmitter {
     // Presence heartbeats (and a hidden Web tab) must not change subscriptions.
     const release = name === "session.view" && !command.sessionId &&
       (command.payload.data as { releaseSubscription?: boolean } | undefined)?.releaseSubscription === true;
-    const navigation = name === "session.snapshot" || name === "session.send" || name === "session.create" || release;
+    const snapshotData = command.payload.data as { view?: string; historyBeforeId?: unknown } | undefined;
+    const androidHistory = name === "session.snapshot" && !connection.deviceId.startsWith("web-") && snapshotData?.view === "android";
+    const olderPage = androidHistory && snapshotData.historyBeforeId !== undefined;
+    const navigation = name === "session.snapshot" && !olderPage || name === "session.send" || name === "session.create" || release;
     // 同一会话的状态刷新不会中断下载。改看其他会话、结束订阅或归档时立即抹除暂存。
     const download = connection.download;
     const same = download && download.projectId === command.projectId && download.sessionId === command.sessionId;
@@ -937,7 +960,7 @@ export class RemoteTerminalService extends EventEmitter {
     // Never serve a stale snapshot or project from the mutation deduplication cache.
     // Recheck project access and avoid retaining chat histories on every refresh.
     const summaryRead = isSessionSummaryRequest(command);
-    const transfer = name === "session.file.read" || name.startsWith("session.upload.");
+    const transfer = olderPage || name === "session.file.read" || name.startsWith("session.upload.");
     const cacheable = !transfer && !privateMlin && !name.startsWith("project.") && name !== "session.list"
       && name !== "session.snapshot" && name !== "session.view" && name !== "capability.models";
     let cached = cacheable ? this.commandResults.get(cacheKey) : undefined;
@@ -947,7 +970,7 @@ export class RemoteTerminalService extends EventEmitter {
         const handled = await this.commandHandler(connection.deviceId, command, isAuthorized, connection.uploads, downloadSignal);
         if (downloadSignal?.aborted) throw Object.assign(new Error("文件读取已取消"), { code: "TRANSFER_CANCELLED" });
         // 快照生成与订阅正式生效之间的帧从应用事件环形缓冲补齐；之后的新帧走实时订阅。
-        const data = command.payload.command === "session.snapshot" && command.sessionId
+        const data = !olderPage && command.payload.command === "session.snapshot" && command.sessionId
           ? this.catchUpSnapshot(handled, command.sessionId, (command.payload.data as { view?: string } | undefined)?.view === "android")
           : handled;
         cached = {
@@ -969,7 +992,20 @@ export class RemoteTerminalService extends EventEmitter {
       if (cacheable) this.commandResults.set(cacheKey, cached);
     }
     if (!isAuthorized()) return;
-    const result = cached.payload as { ok?: boolean; data?: unknown };
+    const response: RemoteEnvelope = {
+      version: REMOTE_PROTOCOL_VERSION,
+      connectionId: connection.connectionId,
+      sequence: connection.sentSequence + 1,
+      sentAt: Date.now(),
+      kind: "result",
+      requestId: command.requestId,
+      projectId: cached.projectId,
+      sessionId: cached.sessionId,
+      payload: cached.payload,
+    };
+    // 包含文件投影、实时补帧和请求标识。先判断是否能发出，再切换订阅。
+    const serialized = androidHistory ? prepareAndroidHistory(response) : undefined;
+    const result = response.payload as { ok?: boolean; data?: unknown };
     if (result.ok && !transfer && !summaryRead && (subscriptionVersion === undefined || subscriptionVersion === this.subscriptionVersions.get(connection.deviceId))) {
       if (release || name === "session.create") {
         this.sessionSubscriptions.delete(connection.deviceId);
@@ -978,20 +1014,10 @@ export class RemoteTerminalService extends EventEmitter {
         else this.projectSubscriptions.delete(connection.deviceId);
       } else this.updateSubscriptions(connection.deviceId, command, result.data);
     }
-    this.sendEncrypted(connection, {
-      version: REMOTE_PROTOCOL_VERSION,
-      connectionId: connection.connectionId,
-      sequence: 0,
-      sentAt: Date.now(),
-      kind: "result",
-      requestId: command.requestId,
-      projectId: cached.projectId,
-      sessionId: cached.sessionId,
-      payload: cached.payload,
-    });
+    this.sendEncrypted(connection, response, serialized);
   }
 
-  private sendEncrypted(connection: AuthenticatedConnection, envelope: RemoteEnvelope): void {
+  private sendEncrypted(connection: AuthenticatedConnection, envelope: RemoteEnvelope, serialized?: string): void {
     if (connection.socket.readyState !== WebSocket.OPEN) return;
     const sequence = ++connection.sentSequence;
     const normalized = { ...envelope, sequence, connectionId: connection.connectionId };
@@ -1000,7 +1026,7 @@ export class RemoteTerminalService extends EventEmitter {
       "s2c",
       connection.connectionId,
       sequence,
-      JSON.stringify(normalized),
+      serialized ?? JSON.stringify(normalized),
     );
     connection.socket.send(JSON.stringify({ type: "mobile-encrypted", ...encrypted }));
   }
