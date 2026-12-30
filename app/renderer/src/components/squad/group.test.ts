@@ -4,7 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SquadApi, SquadChange, SquadMessage } from "@shared/squad";
 import { groupRoster, type GroupMember, type SquadModel, type SquadSettings } from "@shared/squad-team";
+import type { VoiceInputResult } from "@shared/voice-input";
 import { uiI18n, uiText } from "../../lib/i18n";
+import * as voiceCapture from "../../lib/voice-capture";
 import { useSettingsStore } from "../../stores/settings-store";
 import { useTabStore } from "../../stores/tab-store";
 import { ConfirmHost } from "../ui/ConfirmDialog";
@@ -106,6 +108,53 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+it.each([
+  { gapWidth: 24, target: ".voice-input-trigger" },
+  { gapWidth: 144, target: ".inp-gap" },
+])("shows voice feedback in $target with a $gapWidth px gap and keeps the latest recipient", async ({ gapWidth, target }) => {
+  await act(async () => root.render(render(false)));
+  let finish!: (result: VoiceInputResult) => void;
+  const transcribe = vi.fn(() => new Promise<VoiceInputResult>(resolve => { finish = resolve; }));
+  Object.assign(window.electronAPI, { voiceInput: { configured: async () => true, onConfigured: () => () => {}, transcribe } });
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn() } });
+  vi.spyOn(voiceCapture, "startVoiceCapture").mockResolvedValueOnce({ level: () => 0, stop: async () => new ArrayBuffer(64) });
+  await act(async () => root.render(render()));
+  await act(async () => roster([lead, second]));
+  const initialPlaceholder = input().placeholder;
+  Object.defineProperty(get(".chat-input-field"), "clientWidth", { value: 480 });
+  Object.defineProperty(get(".inp-gap"), "clientWidth", { value: gapWidth });
+  const wave = (container: string, phase: "recording" | "transcribing") =>
+    screen.querySelector(`${container} .voice-waveform[data-phase="${phase}"] ${phase === "recording" ? ".voice-live-wave" : ".voice-transcription"}`);
+  await type("原草稿");
+  await click(".voice-input-trigger");
+  expect(wave(target, "recording")).not.toBeNull();
+  expect(input().placeholder).toBe(initialPlaceholder);
+  expect(input().value).toBe("原草稿");
+  expect(screen.querySelector(".voice-input-settings, .voice-input-status, .chat-input-placeholder")).toBeNull();
+  expect(get(".input-top").childElementCount).toBe(1);
+  await click(".voice-input-trigger");
+  expect(transcribe).toHaveBeenCalledOnce();
+  expect(wave(target, "transcribing")).not.toBeNull();
+  await type("");
+  expect(wave(".chat-input-field", "transcribing")).not.toBeNull();
+  expect(input().placeholder).toBe(initialPlaceholder);
+  expect(get(".chat-input-field").textContent).not.toContain(uiText("voiceInput.transcribing"));
+  await type("@GLM 请核对");
+  expect(wave(target, "transcribing")).not.toBeNull();
+  expect(screen.querySelectorAll(".voice-waveform")).toHaveLength(1);
+  await act(async () => finish({ ok: true, text: "第二段" }));
+  expect(screen.querySelector(".voice-waveform")).toBeNull();
+  expect(transcribe).toHaveBeenCalledOnce();
+  expect(api.commit).not.toHaveBeenCalled();
+  expect(input().value).toBe("@GLM 请核对\n第二段");
+  expect(get(menu).title).toContain("GLM 5.3 Flash");
+  await key("Enter", { ctrlKey: true, altKey: true });
+  expect(api.commit).not.toHaveBeenCalled();
+  await key("Enter");
+  expect(api.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "chat", text: "@GLM 请核对\n第二段" }));
+  expect(get(".composer-send-group .voice-input-trigger").compareDocumentPosition(get(send))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 it("opens straight into chat, uses the configured default, keeps IME and multiline edits, and never offers tasks or budgets", async () => {
