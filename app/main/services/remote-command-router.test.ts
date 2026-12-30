@@ -220,36 +220,36 @@ describe("RemoteCommandRouter · chat permissions", () => {
 
   it.each(["standard", "auto-review", "full", "readonly"])("passes %s unchanged to the session transition and send paths", async mode => {
     const { router, transition, sendMessage } = setup(mode);
-    await router.handle("device-1", envelope("session.setPermission", { mode }));
+    await router.handle("device-1", envelope("session.setPermission", { mode }), () => true);
     expect(transition).toHaveBeenCalledExactlyOnceWith("session-1", { permissionMode: mode }, expect.anything());
-    await router.handle("device-1", envelope("session.send", { text: "test", permissionMode: mode }));
+    await router.handle("device-1", envelope("session.send", { text: "test", permissionMode: mode }), () => true);
     expect(sendMessage.mock.calls[0]?.[3]).toBe(mode);
   });
 
   it.each(["readonly", "sandbox", "restricted"])("does not silently replace legacy %s on sends", async saved => {
     const { router, sendMessage } = setup(saved);
-    await router.handle("device-1", envelope("session.send", { text: "test", permissionMode: "standard" }));
+    await router.handle("device-1", envelope("session.send", { text: "test", permissionMode: "standard" }), () => true);
     const draft = envelope("session.send", { text: "test" });
     delete draft.sessionId;
-    await router.handle("device-1", draft);
+    await router.handle("device-1", draft, () => true);
     expect(sendMessage.mock.calls.map(args => args[3])).toEqual(["readonly", "readonly"]);
   });
 
   it("respects a read-only default for sessions with no override and accepts an explicit new draft choice", async () => {
     const { router, sendMessage } = setup("readonly");
     vi.mocked(sessionCache.readCache).mockReturnValue(null);
-    await expect(router.handle("device-1", envelope("session.snapshot", {}))).resolves.toMatchObject({ cache: { permissionMode: "readonly" } });
+    await expect(router.handle("device-1", envelope("session.snapshot", {}), () => true)).resolves.toMatchObject({ cache: { permissionMode: "readonly" } });
     const command = envelope("session.send", { text: "test", permissionMode: "standard" });
-    await router.handle("device-1", command);
+    await router.handle("device-1", command, () => true);
     delete command.sessionId;
-    await router.handle("device-1", command);
+    await router.handle("device-1", command, () => true);
     expect(sendMessage.mock.calls.map(args => args[3])).toEqual(["readonly", "standard"]);
   });
 
   it("rejects unknown values without sending or transitioning", async () => {
     const { router, transition, sendMessage } = setup();
-    await expect(router.handle("device-1", envelope("session.setPermission", { mode: "auto" }))).rejects.toThrow();
-    await expect(router.handle("device-1", envelope("session.send", { text: "test", permissionMode: "auto" }))).rejects.toThrow();
+    await expect(router.handle("device-1", envelope("session.setPermission", { mode: "auto" }), () => true)).rejects.toThrow();
+    await expect(router.handle("device-1", envelope("session.send", { text: "test", permissionMode: "auto" }), () => true)).rejects.toThrow();
     expect(transition).not.toHaveBeenCalled();
     expect(sendMessage).not.toHaveBeenCalled();
   });
