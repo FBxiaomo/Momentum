@@ -5,13 +5,14 @@ enum class Picker { Model, Permission }
 enum class Permission(val label: String, val detail: String, val wire: String) {
     ReadOnly("只读", "查看文件、分析和回答问题", "readonly"),
     Standard("标准", "在受限环境中修改项目，敏感操作需确认", "standard"),
-    AutoReview("自动审查", "直接在电脑上工作，由 AI 审查敏感操作", "auto-review"),
+    AutoReview("自动", "直接在电脑上工作，由 AI 审查敏感操作", "auto-review"),
     Full("完全访问", "直接执行命令、修改文件，无需逐次确认", "full"),
     Unknown("权限待确认", "请在电脑端确认此会话的权限", "");
 
     companion object {
         val choices = listOf(Standard, AutoReview, Full)
-        fun fromWire(raw: String?, fallback: Permission = Standard): Permission = when (raw) {
+        fun fromWire(raw: String?, fallback: Permission = Unknown): Permission = when (raw) {
+            null -> Standard
             "restricted", "sandbox" -> ReadOnly
             "auto_review" -> AutoReview
             "bypassPermissions" -> Full
