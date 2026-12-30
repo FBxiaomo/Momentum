@@ -106,20 +106,20 @@ private fun formatReply(text: String, accent: Color, code: Color, listener: Link
 }
 
 @Composable
-internal fun AssistantReply(text: String, streaming: Boolean = false) {
+internal fun AssistantReply(text: String, streaming: Boolean = false,
+                            files: List<SessionFileRef> = emptyList(), viewer: SessionFileViewer? = null) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val handler = androidx.compose.ui.platform.LocalUriHandler.current
-    val listener = remember(handler, context) { LinkInteractionListener { link ->
+    val listener = remember(handler, context, files, viewer) { LinkInteractionListener { link ->
         when (link) {
             is LinkAnnotation.Url -> runCatching { handler.openUri(link.url) }.onFailure {
                 android.widget.Toast.makeText(context, "无法打开链接，请检查浏览器", android.widget.Toast.LENGTH_SHORT).show()
             }
             is LinkAnnotation.Clickable -> {
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("电脑路径", link.tag))
-                if (android.os.Build.VERSION.SDK_INT < 33)
-                    android.widget.Toast.makeText(context, "已复制电脑路径", android.widget.Toast.LENGTH_SHORT).show()
+                val file = files.firstOrNull { it.target == link.tag }
+                if (viewer != null && file != null) viewer.open(file)
+                else copySessionPath(context, link.tag)
             }
         }
     } }
@@ -146,7 +146,10 @@ internal fun AssistantReply(text: String, streaming: Boolean = false) {
             formatted.rows.forEach { row ->
                 val part = row.part
                 if (row.inline == null) CodePanel(part)
-                else ReplyParagraphText(part, row.inline)
+                else if (row.inline.isNotEmpty()) ReplyParagraphText(part, row.inline)
+            }
+            if (viewer != null) files.filter { it.inline }.forEach { file ->
+                key(file.id) { SessionFileItem(file, viewer) }
             }
         }
     }

@@ -19,6 +19,11 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -143,8 +148,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val title: String) { Projects("首页"), Mlin("Mlin"), Profile("我的") }
-
 class WorkspaceState : ViewModel() {
     private val options = mutableStateMapOf<String, ChatOptions>()
 
@@ -179,15 +182,25 @@ class WorkspaceState : ViewModel() {
 @Composable
 private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: () -> Unit, desktop: DesktopState,
                       updates: UpdateCenter) {
-    var tab by rememberSaveable { mutableStateOf(Tab.Projects) }
-    val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val pager = rememberPagerState(initialPage = canonicalPage(Tab.Projects), pageCount = { tabPageCount })
+    val tab by remember(pager) { derivedStateOf { pageTab(pager.settledPage) } }
+    val scope = rememberCoroutineScope()
+    // 跨首尾切换时共用逻辑页的滚动位置和卡片展开程度。
+    val profileScroll = rememberScrollState()
+    val deck = rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<DeckMotion, Boolean>(
+        save = { it.targetOpen }, restore = { DeckMotion(it) })) { DeckMotion() }
+    var viewingDocuments by remember { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var conversation by rememberSaveable { mutableStateOf<String?>(null) }
     val active = conversation
     val homeVisible = tab == Tab.Projects && active == null && desktop.session == null
     var devices by rememberSaveable { mutableStateOf(false) }
     var pickingProject by rememberSaveable { mutableStateOf(false) }
-    var fromDrawer by rememberSaveable { mutableStateOf(false) }
+    val chatVisible = active != null || desktop.session != null
+    val pageInteractive = !choosing && !devices && !pickingProject && desktop.error == null
+    val canSlide = pageInteractive && !WindowInsets.isImeVisible
+    LaunchedEffect(tab, chatVisible) { if (tab != Tab.Mlin || chatVisible) viewingDocuments = false }
+    LaunchedEffect(homeVisible) { if (!homeVisible) deck.leavePage() }
     LaunchedEffect(homeVisible, choosing, devices) { desktop.setHomeVisible(homeVisible && !choosing && !devices) }
     if (devices) DeviceSheet(desktop) { devices = false }
     desktop.error?.let { message ->
@@ -195,6 +208,15 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
             text = { Text(message) }, confirmButton = { TextButton(onClick = { desktop.error = null }) { Text("知道了") } })
     }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    fun selectTab(next: Tab, animate: Boolean = true) {
+        focus.clearFocus()
+        if (!animate) {
+            pager.requestScrollToPage(canonicalPage(next))
+            return
+        }
+        val page = nearestPage(pager.currentPage, next)
+        scope.launch { pager.animateScrollToPage(page, animationSpec = MomMotion.track()) }
+    }
     LaunchedEffect(noticeRoute, desktop.deviceReady, desktop.online, desktop.paired, desktop.busy) {
         val ticket = noticeRoute ?: return@LaunchedEffect
         if (!desktop.deviceReady) return@LaunchedEffect
@@ -207,12 +229,10 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
         if (target == null) { desktop.error = "该项目当前不可访问"; return@LaunchedEffect }
         val item = desktop.folderItems(target.id)?.find { it.id == route.sessionId } ?: PcItem(route.sessionId, "任务会话")
         desktop.openFromFolder(target, item) {
-            focus.clearFocus()
             choosing = false
             devices = false
             pickingProject = false
-            fromDrawer = false
-            tab = Tab.Projects
+            selectTab(Tab.Projects, animate = false)
             conversation = null
         }
     }
@@ -221,44 +241,44 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
         choosing = true
     }
     val goHome = {
-        focus.clearFocus()
         desktop.leave()
         conversation = null
         choosing = false
-        tab = Tab.Projects
+        selectTab(Tab.Projects, animate = false)
     }
     BackHandler(enabled = desktop.session != null || active != null || choosing || tab != Tab.Projects) {
         when {
             choosing -> { choosing = false }
-            desktop.session != null -> { goHome(); choosing = fromDrawer }
-            active != null -> conversation = null
-            else -> tab = Tab.Projects
+            chatVisible -> {
+                desktop.rememberDrawerProject()
+                goHome()
+                choosing = true
+            }
+            else -> selectTab(Tab.Projects)
         }
     }
     val openRemote: (PcItem, PcItem) -> Unit = { target, item ->
         desktop.openFromFolder(target, item) {
-            focus.clearFocus()
             pickingProject = false
-            fromDrawer = choosing
             choosing = false
             conversation = null
-            tab = Tab.Projects
+            selectTab(Tab.Projects, animate = false)
         }
     }
     val newChat = { focus.clearFocus(); pickingProject = true }
     if (pickingProject) ProjectPicker(desktop, { pickingProject = false }, openRemote)
     ProjectDrawer(choosing, desktop.project?.id ?: active ?: if (tab == Tab.Mlin) "Mlin" else null, desktop, onClose = { choosing = false },
         profileSelected = tab == Tab.Profile, onCreate = newChat,
-        enableHomeSwipe = homeVisible && !devices && !pickingProject && desktop.error == null, onOpen = openDrawer,
+        enableChatSwipe = chatVisible && pageInteractive, onOpen = openDrawer,
         onConnect = { choosing = false; devices = true },
         onHome = goHome,
-        onProfile = { desktop.leave(); conversation = null; tab = Tab.Profile; choosing = false },
+        onProfile = { desktop.leave(); conversation = null; selectTab(Tab.Profile, animate = false); choosing = false },
         onRemote = openRemote,
         onProject = { name ->
             desktop.leave()
             if (name == "Mlin") {
                 conversation = null
-                tab = Tab.Mlin
+                selectTab(Tab.Mlin, animate = false)
             } else if (BuildConfig.QA_FIXTURES) conversation = name
             choosing = false
         }) { drawerGesture ->
@@ -267,10 +287,14 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
             androidx.compose.ui.graphics.lerp(colors.background, colors.primaryContainer, .36f),
             colors.background, colors.background)) }
         // 只为可操作内容保留安全区，背景与抽屉都穿过状态栏和底部手势区。
-        Column(Modifier.fillMaxSize().then(if (homeVisible) Modifier.background(backdrop) else Modifier)
-            .windowInsetsPadding(WindowInsets.safeDrawing), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (!chatVisible) Spacer(Modifier.fillMaxSize().graphicsLayer {
+            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+            alpha = homeTint(pager.currentPage, pager.currentPageOffsetFraction)
+        }.background(backdrop))
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            horizontalAlignment = Alignment.CenterHorizontally) {
             if (desktop.session != null) {
-                DesktopPage(desktop, openDrawer, goHome)
+                DesktopPage(desktop, openDrawer, goHome, drawerGesture)
                 return@Column
             }
             if (active != null) {
@@ -280,49 +304,54 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
                         options = workspace.options(active), onOptions = { workspace.configure(active, it) },
                         draft = workspace.draft(active), onDraft = { workspace.edit(active, it) },
                         onSend = { workspace.send(active) },
-                        onHome = goHome, onProjects = openDrawer
+                        onHome = goHome, onProjects = openDrawer, drawerGesture = drawerGesture
                     )
                 }
                 return@Column
             }
-            pages.SaveableStateProvider(tab.name) {
-                val entry = remember { Animatable(0f) }
-                LaunchedEffect(Unit) { entry.animateTo(1f, MomMotion.track()) }
-                // 水平抽屉手势只覆盖正文，避免在慢帧或长按边界截获底栏指针。
-                Box(Modifier.weight(1f).fillMaxWidth().then(drawerGesture).graphicsLayer {
-                    translationY = (1f - entry.value) * 10.dp.toPx()
-                }) {
-                    when (tab) {
-                        Tab.Projects -> Home(desktop, !choosing && !devices && !pickingProject, openDrawer, { devices = true }, newChat, openRemote)
-                        Tab.Mlin -> AssistantPage(desktop, { devices = true }, openDrawer)
-                        Tab.Profile -> Profile(desktop, updates, { devices = true }, openDrawer) { tab = Tab.Mlin }
+            MainTabs(pager, canSlide && !viewingDocuments, Modifier.weight(1f).fillMaxWidth()) { page, selected ->
+                when (page) {
+                    Tab.Projects -> Home(desktop, selected && !choosing && !devices && !pickingProject,
+                        openDrawer, { devices = true }, newChat, openRemote, deck)
+                    Tab.Mlin -> AssistantPage(desktop, { devices = true }, openDrawer,
+                        selected, viewingDocuments) { viewingDocuments = it }
+                    Tab.Profile -> Profile(desktop, updates, { devices = true }, openDrawer, profileScroll) {
+                        selectTab(Tab.Mlin)
                     }
                 }
             }
-            if (!WindowInsets.isImeVisible) Navigation(tab) { desktop.cancelOpening(); tab = it }
+            if (!WindowInsets.isImeVisible) Navigation(tab, pager) { desktop.cancelOpening(); selectTab(it) }
         }
     }
 }
 
 @Composable
-private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
+private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val feedback = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val settled = remember { Animatable(tab.ordinal.toFloat()) }
     var finger by remember { mutableStateOf<Float?>(null) }
+    var drop by remember { mutableStateOf<Tab?>(null) }
+    val swiping by pager.interactionSource.collectIsDraggedAsState()
     var drift by remember { mutableFloatStateOf(0f) }
     val holding by remember { derivedStateOf { finger != null } }
     val selected by rememberUpdatedState(tab)
     val action by rememberUpdatedState(onSelect)
-    val preview by remember { derivedStateOf {
-        finger?.let { Tab.entries[it.roundToInt().coerceIn(0, 2)] } ?: selected
+    val preview by remember(pager) { derivedStateOf {
+        finger?.let { Tab.entries[it.roundToInt().coerceIn(0, 2)] } ?: drop ?: pageTab(pager.currentPage)
     } }
     val lift = animateFloatAsState(if (holding) 1f else 0f, MomMotion.press(), label = "底栏玻璃抬起")
     val stretch = animateFloatAsState(drift, MomMotion.track(), label = "底栏玻璃形变")
     val inset = with(LocalDensity.current) { 10.dp.toPx() }
-    LaunchedEffect(tab, holding) {
-        if (!holding) settled.animateTo(tab.ordinal.toFloat(), MomMotion.track())
+    // 按住底栏时以手指为准；松手从当前位置吸附，避免从首尾页反向跳回原来的选中项。
+    LaunchedEffect(drop, holding, swiping) {
+        val target = drop ?: return@LaunchedEffect
+        if (!holding && !swiping) {
+            settled.animateTo(target.ordinal.toFloat(), MomMotion.track())
+            snapshotFlow { pager.isScrollInProgress }.first { !it }
+        }
+        drop = null
     }
     // 读取逐帧位置只发生在底栏绘制阶段，页面只在用户松手时切换一次。
     val labelRoom = with(LocalDensity.current) { (14.sp.toDp() - 14.dp).coerceAtLeast(0.dp) }
@@ -343,6 +372,7 @@ private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
                 val destination = dockDestination(current, velocity.calculateVelocity().x)
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     settled.snapTo(current)
+                    drop = if (commit) Tab.entries[destination] else selected
                     if (commit && destination != selected.ordinal) action(Tab.entries[destination])
                     drift = 0f
                     finger = null
@@ -372,7 +402,9 @@ private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
             }
         }
         .dockLens(isSystemInDarkTheme(), colors.surface, colors.primaryContainer, colors.outline, colors.primary,
-            holding = holding, position = { finger ?: settled.value }, lift = { lift.value }, stretch = { stretch.value })
+            holding = holding,
+            position = { finger ?: if (drop != null) settled.value else dockPagePosition(pager.currentPage, pager.currentPageOffsetFraction) },
+            lift = { lift.value }, stretch = { stretch.value })
         .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Tab.entries.forEach { item ->
@@ -383,7 +415,7 @@ private fun Navigation(tab: Tab, onSelect: (Tab) -> Unit) {
             val interaction = remember(item) { MutableInteractionSource() }
             Box(Modifier.weight(1f).fillMaxHeight().clip(MomShape.capsule).momPress(interaction)
                 .selectable(selected = item == tab, interactionSource = interaction,
-                    indication = null, role = Role.Tab, onClick = { if (item != tab) onSelect(item) }),
+                    indication = null, role = Role.Tab, onClick = { if (item != tab || pager.isScrollInProgress) { drop = null; onSelect(item) } }),
                 contentAlignment = Alignment.Center) {
                 Column(Modifier.graphicsLayer { scaleX = focusScale.value; scaleY = focusScale.value },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -406,38 +438,5 @@ internal fun ProjectsButton(open: () -> Unit) {
     FilledIconButton(onClick = open, modifier = Modifier.size(48.dp),
         colors = IconButtonDefaults.filledIconButtonColors(containerColor = momentumFrostColor())) {
         MomentumIcon(MomentumGlyph.Menu, "浏览项目", Modifier.size(23.dp), MaterialTheme.colorScheme.onSurface)
-    }
-}
-
-@Composable
-fun PageHeader(title: String, onHome: () -> Unit, onProjects: () -> Unit, pc: DesktopState? = null) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        ProjectsButton(onProjects)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (pc != null) {
-                val projectName = pc.project?.name.orEmpty()
-                val state = when {
-                    pc.loadingConversation && pc.lines.isNotEmpty() -> "正在刷新"
-                    !pc.online -> "连接中断"
-                    pc.question != null -> "待回答"
-                    pc.session?.running == true -> "执行中"
-                    else -> null
-                }
-                Text(listOfNotNull(projectName, state).joinToString(" · "), style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (pc != null && pc.session?.running == true && pc.online && !pc.unavailable) {
-            var stopping by remember { mutableStateOf(false) }
-            TextButton(onClick = { stopping = true }, enabled = !pc.busy) { Text("停止") }
-            if (stopping) AlertDialog(onDismissRequest = { stopping = false }, title = { Text("停止这次任务？") },
-                text = { Text("电脑将中断当前回复并清空该会话的待发送队列。") },
-                confirmButton = { TextButton(onClick = { stopping = false; pc.stopReply() }) { Text("停止任务") } },
-                dismissButton = { TextButton(onClick = { stopping = false }) { Text("继续运行") } })
-        }
-        IconButton(onClick = onHome) { MomentumIcon(MomentumGlyph.Home, "回到首页", Modifier.size(22.dp)) }
     }
 }

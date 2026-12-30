@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -18,20 +19,19 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDark
 import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLight
 
-// One continuously-curved corner per quadrant. The cubic starts and ends at zero curvature
-// where it meets the straight edge. No path measurement, bitmap blur, or frame allocations
-// during an ordinary press: Compose caches outlines by shape and size.
+// 共享圆角，路径只在尺寸变化时重建。浮动控件使用系统圆角以复用原生阴影。
 private data class SoftCorner(val radius: Dp) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val w = size.width; val h = size.height
         val r = with(density) { radius.toPx() }.coerceIn(0f, minOf(w, h) / 2f)
-        // Both controls land on the corner: curvature is zero at both joins.
+        // 保留连续轮廓，让转角有足够的圆弧长度。
+        val c = .34f * r
         return Outline.Generic(Path().apply {
             moveTo(r, 0f); lineTo(w-r, 0f)
-            cubicTo(w, 0f, w, 0f, w, r); lineTo(w, h-r)
-            cubicTo(w, h, w, h, w-r, h); lineTo(r, h)
-            cubicTo(0f, h, 0f, h, 0f, h-r); lineTo(0f, r)
-            cubicTo(0f, 0f, 0f, 0f, r, 0f); close()
+            cubicTo(w-c, 0f, w, c, w, r); lineTo(w, h-r)
+            cubicTo(w, h-c, w-c, h, w-r, h); lineTo(r, h)
+            cubicTo(c, h, 0f, h-c, 0f, h-r); lineTo(0f, r)
+            cubicTo(0f, c, c, 0f, r, 0f); close()
         })
     }
 }
@@ -39,6 +39,7 @@ private data class SoftCorner(val radius: Dp) : Shape {
 internal object MomShape {
     val panel: Shape = SoftCorner(28.dp)
     val item: Shape = SoftCorner(15.dp)
+    val floating: Shape = RoundedCornerShape(28.dp)
     val capsule: Shape = CircleShape
 }
 

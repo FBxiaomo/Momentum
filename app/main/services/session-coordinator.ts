@@ -1,3 +1,4 @@
+import { androidConversation, type AndroidExecution } from "./remote-android-execution";
 import { androidReplyTail } from "./remote-android-reply-tail";
 import type { AgentService } from "./agent-service";
 import { getPendingAskSnapshots } from "./agent-service";
@@ -12,7 +13,7 @@ import type { RemoteOpenProject, RemoteProject, RemoteThinkingInfo } from "../..
 
 export class RemoteAccessError extends Error {
   constructor(
-    public readonly code: "PROJECT_NOT_FOUND" | "SESSION_NOT_FOUND",
+    public readonly code: "PROJECT_NOT_FOUND" | "SESSION_NOT_FOUND" | "SESSION_ARCHIVED",
     message: string,
   ) {
     super(message);
@@ -20,28 +21,8 @@ export class RemoteAccessError extends Error {
   }
 }
 
-// Native Android renders conversation text and user attachment metadata only.
-// Avoid transmitting potentially megabytes of tool output and invisible blocks.
-// The Web/Desktop clients still receive the original full snapshot.
-function androidMessages(messages: Awaited<ReturnType<typeof getSessionMessages>>) {
-  return messages.flatMap((entry) => {
-    if (entry.type !== "user" && entry.type !== "assistant") return [];
-    if (!entry.message || typeof entry.message !== "object") return [entry];
-    const message = entry.message as Record<string, unknown>;
-    const content = message.content;
-    if (!Array.isArray(content)) return [entry];
-    const visible = content.filter((block: unknown) => {
-      if (!block || typeof block !== "object") return false;
-      const type = (block as { type?: string }).type;
-      return type === "text" || (entry.type === "user" && type === "image");
-    });
-    // Tool-only assistant steps have no bubble; don't let them consume the history window.
-    if (entry.type === "assistant" && !visible.some((b) => typeof b.text === "string" && b.text.trim())) return [];
-    return [{ ...entry, message: { ...message, content: visible } }];
-  });
-}
-
 export interface RemoteSessionSnapshot {
+  execution?: AndroidExecution;
   history?: { hasEarlier: boolean };
   session: Awaited<ReturnType<typeof getSessionInfo>>;
   messages: Awaited<ReturnType<typeof getSessionMessages>>;
@@ -101,12 +82,26 @@ export class SessionCoordinator {
     }));
   }
 
-  async getSessionSnapshot(projectId: string, sessionId: string, androidView = false, historyLimit?: unknown, historyAnchor?: unknown): Promise<RemoteSessionSnapshot> {
-    const { project, session } = await this.requireSession(projectId, sessionId);
+  /** 归档摘要只在主动展开时读取，绝不把消息预览或文件路径送到手机。 */
+  async listArchivedTitles(projectId: string) {
+    const project = this.requireProject(projectId);
+    const rows = await listSessions(project.path, { includePreview: false });
+    return rows.filter(row => !!row.archivedAt)
+      .sort((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0))
+      .map(({ sessionId, title }) => ({ sessionId, title }));
+  }
+
+  async getSessionSnapshot(projectId: string, sessionId: string, androidView = false, historyLimit?: unknown, historyAnchor?: unknown, restrictArchived = androidView): Promise<RemoteSessionSnapshot> {
+    const { project, session } = await this.requireSession(projectId, sessionId, !androidView && !restrictArchived);
+    if ((androidView || restrictArchived) && session.archivedAt) throw new RemoteAccessError("SESSION_ARCHIVED", "此会话已归档，请先恢复");
     const fullMessages = androidView
-      ? await getSessionMessages(sessionId, project.path, false)
+      ? await getSessionMessages(sessionId, project.path, "activity")
       : await getSessionMessages(sessionId, project.path);
-    const visible = androidView ? androidMessages(fullMessages) : fullMessages;
+    const buffer = this.agentService.peekBufferedStream(sessionId);
+    const status = this.agentService.getChatStatus(sessionId);
+    const pendingAsks = getPendingAskSnapshots(sessionId);
+    const android = androidView ? androidConversation(fullMessages, status === "running", pendingAsks.length > 0, buffer) : null;
+    const visible = android?.visible ?? fullMessages;
     const windowed = androidView && typeof historyLimit === "number" && Number.isSafeInteger(historyLimit) && historyLimit > 0;
     let start = windowed ? Math.max(0, visible.length - (historyLimit as number)) : 0;
     if (start && typeof historyAnchor === "string" && historyAnchor) {
@@ -114,9 +109,9 @@ export class SessionCoordinator {
       if (index >= 0) start = Math.min(start, index);
     }
     const messages = start ? visible.slice(start) : visible;
-    const buffer = this.agentService.peekBufferedStream(sessionId);
     return {
       session,
+      ...(android?.execution ? { execution: android.execution } : {}),
       ...(windowed ? { history: { hasEarlier: start > 0 } } : {}),
       // 手机快照与流式 message_end 使用同一套字段；桌面历史读取仍保留 Pi 原生形状。
       messages: messages.map((entry) => {
@@ -139,9 +134,9 @@ export class SessionCoordinator {
         };
       }),
       cache: readCache(sessionId),
-      status: this.agentService.getChatStatus(sessionId),
+      status,
       thinking: this.agentService.getThinkingInfo(sessionId),
-      pendingAsks: getPendingAskSnapshots(sessionId),
+      pendingAsks,
       bufferedEvents: androidView ? androidReplyTail(buffer) : buffer,
       eventSequence: appEventBus.currentSequence(),
       background: androidView ? { shells: [], agents: [] } : {
@@ -163,9 +158,9 @@ export class SessionCoordinator {
     return project;
   }
 
-  async requireSession(projectId: string, sessionId: string) {
+  async requireSession(projectId: string, sessionId: string, includePreview = true) {
     const project = this.requireProject(projectId);
-    const session = await getSessionInfo(sessionId, project.path);
+    const session = await getSessionInfo(sessionId, project.path, includePreview);
     if (!session) throw new RemoteAccessError("SESSION_NOT_FOUND", "会话不存在或不属于当前项目");
     return { project, session };
   }

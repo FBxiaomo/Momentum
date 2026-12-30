@@ -22,6 +22,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.*
@@ -67,6 +68,12 @@ internal class DeckMotion(val initialOpen: Boolean = false) {
     var animation: Job? = null
     var targetOpen by mutableStateOf(initialOpen)
     val position get() = fraction * travel + scroll.coerceAtMost(maxScroll) + pull
+    // 横向离开时可能正处在纵向动画中。暂停在目标态，不把半展开或边缘拉伸保留到下次访问。
+    fun leavePage() {
+        animation?.cancel()
+        animation = null
+        moveTo(if (targetOpen) travel + scroll else 0f)
+    }
     fun moveTo(px: Float, elastic: Boolean = false) {
         val limit = travel + maxScroll
         val next = px.coerceIn(0f, limit)
@@ -145,14 +152,17 @@ internal fun WorkDeck(
         val width = constraints.maxWidth
         val height = constraints.maxHeight
         val child = Constraints.fixedWidth(width)
-        val title = children.first().measure(child)
         // 展开内容的尺寸由内层独立测量；拖动不改变文本宽度，不反复排版。
         val items = children.drop(1).map { it.measure(child) }
         val inset = 12.dp.roundToPx()
         val spacing = 12.dp.roundToPx()
         val lip = 8.dp.roundToPx()
+        // 横屏、分屏与大字号下先留出首卡的可点击区域，问候区按剩余高度自适应。
+        val compactCard = max(48.dp.roundToPx(), 22.sp.roundToPx() + 19.sp.roundToPx() + 3.dp.roundToPx()) + 26.dp.roundToPx()
+        val reserve = max(110.dp.roundToPx(), compactCard + 2 * lip + inset)
+        val title = children.first().measure(child.copy(maxHeight = (height - reserve - inset).coerceAtLeast(0)))
         val rest = ((height * .48f).roundToInt() - title.height).coerceIn(inset,
-            (height - title.height - 110.dp.roundToPx()).coerceAtLeast(inset))
+            (height - title.height - reserve).coerceAtLeast(inset))
         motion.travel = (rest - inset).coerceAtLeast(100.dp.roundToPx()).toFloat()
         val extent = inset + title.height + items.sumOf { it.height + spacing } + inset
         motion.maxScroll = (extent - height).coerceAtLeast(0).toFloat()

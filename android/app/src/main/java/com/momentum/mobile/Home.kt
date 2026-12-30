@@ -16,7 +16,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -25,11 +24,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Calendar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -42,37 +39,6 @@ internal fun homeOverview(items: List<HomeSession>): HomeOverview {
     return HomeOverview(sorted.filter { it.session.awaitingInput },
         sorted.filter { it.session.running && !it.session.awaitingInput },
         sorted.filter { !it.session.running && !it.session.awaitingInput && it.session.updatedAt > 0L })
-}
-
-// Gregorian dates match desktop's fixed holiday catalog. Lunar festivals use Android ICU
-// local Chinese-calendar dates rather than a hard-coded Gregorian table.
-internal fun homeGreeting(month: Int, day: Int, hour: Int, lunarMonth: Int = 0, lunarDay: Int = 0,
-                          leapMonth: Boolean = false): Pair<String, String> = when {
-    month == 12 && day == 24 -> "平安夜快乐" to "愿今天的每一份努力都有温暖的回响。"
-    month == 12 && day == 25 -> "Merry Christmas!" to "今天也给灵感留一份礼物。"
-    month == 12 && day == 31 -> "今年辛苦啦" to "明年的灵感，已经在路上。"
-    month == 1 && day == 1 -> "新年快乐！" to "新的一年，慢慢把想法变成现实。"
-    !leapMonth && lunarMonth == 1 && lunarDay in 1..5 -> "春节快乐！" to "愿新的计划都有好开头。"
-    !leapMonth && lunarMonth == 1 && lunarDay == 15 -> "元宵节快乐" to "把想法一点点点亮吧。"
-    !leapMonth && lunarMonth == 5 && lunarDay == 5 -> "端午安康" to "忙碌之余，记得给自己留点时间。"
-    !leapMonth && lunarMonth == 8 && lunarDay == 15 -> "中秋快乐" to "今天也别忘了抬头看看月亮。"
-    month == 5 && day == 1 -> "劳动节快乐" to "认真工作，也记得好好休息。"
-    month == 10 && day == 1 -> "国庆快乐" to "给今天的自己放一点松弛感。"
-    hour in 0..4 -> "嘿，夜行的灵感家" to "还有什么小宇宙没有关灯？"
-    hour in 5..10 -> "早上好，灵感已上线" to "今天想让哪个想法成真？"
-    hour in 11..13 -> "午间好" to "给忙碌的大脑补充一点能量吧。"
-    hour in 14..17 -> "下午好" to "再向前一小步，也很了不起。"
-    hour in 18..21 -> "晚上好" to "来看看今天又走了多远。"
-    else -> "夜深啦" to "不赶时间，慢慢来。"
-}
-
-private fun localGreeting(): Pair<String, String> {
-    val now = Calendar.getInstance()
-    val lunar = android.icu.util.ChineseCalendar(android.icu.util.TimeZone.getTimeZone(now.timeZone.id))
-    lunar.timeInMillis = now.timeInMillis
-    return homeGreeting(now.get(Calendar.MONTH) + 1, now.get(Calendar.DAY_OF_MONTH), now.get(Calendar.HOUR_OF_DAY),
-        lunar.get(android.icu.util.Calendar.MONTH) + 1, lunar.get(android.icu.util.Calendar.DAY_OF_MONTH),
-        lunar.get(android.icu.util.Calendar.IS_LEAP_MONTH) != 0)
 }
 
 internal data class HomeCard(val kind: WorkKind, val title: String, val subject: String, val detail: String,
@@ -112,12 +78,11 @@ internal fun homeCards(work: HomeOverview?, paired: Boolean, online: Boolean, ha
 }
 
 @Composable
-internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, devices: () -> Unit, newChat: () -> Unit, open: (PcItem, PcItem) -> Unit) {
+internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, devices: () -> Unit, newChat: () -> Unit, open: (PcItem, PcItem) -> Unit,
+                  motion: DeckMotion) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var showTasks by remember { mutableStateOf(false) }
-    val motion = rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<DeckMotion, Boolean>(
-        save = { it.targetOpen }, restore = { DeckMotion(it) })) { DeckMotion() }
     val expanded by remember(motion) { derivedStateOf { motion.fraction > .52f } }
     val settled by remember(motion) { derivedStateOf { motion.fraction > .985f } }
     fun move(expand: Boolean) {
@@ -125,7 +90,6 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
         motion.animation = scope.launch { motion.settle(expand) }
     }
     var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val greeting = remember(clock) { localGreeting() }
     LaunchedEffect(Unit) {
         while (true) { delay(60_000); clock = System.currentTimeMillis() }
     }
@@ -185,12 +149,8 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
                 }
             }, ::move,
             greeting = {
-                Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(greeting.first, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-.45f).sp, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(7.dp))
-                    Text(greeting.second, color = colors.onSurfaceVariant, fontSize = 15.sp, textAlign = TextAlign.Center)
-                }
+                val liveProjects = pc.projects.size.takeIf { snapshot != null && !pc.homePartial }
+                HomeGreeting(clock, liveProjects, snapshot)
             }) {
             cards.forEachIndexed { index, card ->
                 key(card.kind) {

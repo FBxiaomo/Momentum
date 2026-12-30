@@ -66,6 +66,11 @@ it("reads the actual persisted conversation via the remote router without requir
     expect(compact.messages.every(m => ["user", "assistant"].includes(m.type))).toBe(true);
     expect(lean).toContain(marker);
     expect(lean).toContain("final visible response");
+    const callSummary = compact.messages.at(-1) as unknown as { execution: { phase: string; steps: unknown[] } };
+    expect(callSummary.execution.phase).toBe("done");
+    expect(callSummary.execution.steps).toHaveLength(12);
+    expect(callSummary.execution.steps.every(item => (item as { kind: string }).kind === "read")).toBe(true);
+    expect(lean).not.toMatch(/sample-\d+\.txt|fixture-\d+|x{256}/);
     expect(lean.length).toBeLessThan(raw.length);
     expect(coordinator.listOpenProjects()).toEqual([]);
     console.log(JSON.stringify({ fullBytes: Buffer.byteLength(raw), compactBytes: Buffer.byteLength(lean), fullMs, compactMs }));

@@ -229,6 +229,70 @@ describe("RemoteTerminalService", () => {
     expect(live?.()).toBe(false);
     connection.socket.close();
   });
+  it("已授权 Android 设备的实时和快照补帧只携带公开执行类别，文件分块按次重新授权", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-phone-execution-"));
+    let chunks = 0;
+    const service = new RemoteTerminalService(async (_id, request, authorized) => {
+      if (request.payload.command === "session.file.read") {
+        if (!authorized()) throw Error("授权已过期");
+        return { chunk: ++chunks };
+      }
+      const eventSequence = appEventBus.currentSequence();
+      appEventBus.publish("agent:stream", { sessionId: "selected", type: "tool_progress", toolCallId: "private-call-id",
+        toolName: "bash", toolArgs: { command: "private-arguments" } });
+      appEventBus.publish("agent:stream", { sessionId: "another", type: "tool_progress", toolCallId: "s2", toolName: "read" });
+      appEventBus.publish("agent:stream", { sessionId: "selected", type: "message", partial: true,
+        blocks: [{ type: "text", text: "公开文本" }, { type: "thinking", text: "private-thoughts" }] });
+      return { eventSequence, messages: [], status: "running", bufferedEvents: [] };
+    }, { port: 0, pairedFile: path.join(dir, "paired.json") });
+    service.on("error", () => {});
+    cleanup.push(() => { service.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    const phone = await connectPhone(service, await service.createPairingOffer(), ["stream-delta", "android-execution"]);
+    expect(phone.ack.capabilities).toEqual(["stream-delta", "android-execution"]);
+    const base = { version: 1, sentAt: Date.now(), kind: "command", projectId: "p", sessionId: "selected" };
+    const initial = await sendCommand(phone, 1, { ...base, requestId: "snapshot", payload: {
+      command: "session.snapshot", data: { view: "android" },
+    } });
+    expect(initial.payload).toMatchObject({ ok: true, data: {
+      execution: { steps: [{ kind: "command", state: "running" }] },
+      bufferedEvents: [{ blocks: [{ type: "text", text: "公开文本" }] }],
+    } });
+    expect(JSON.stringify(initial)).not.toContain("private-");
+    const file = { ...base, sessionId: "another", requestId: "chunk", payload: { command: "session.file.read", data: {} } };
+    for (const i of [1, 2]) {
+      expect((await sendCommand(phone, 1 + i, file)).payload).toMatchObject({ ok: true, data: { chunk: i } });
+    }
+    const stream = (seq: number, data: Record<string, unknown>) => service.forwardAppEvent({
+      sequence: seq, channel: "agent:stream", data: { sessionId: "selected", ...data }, emittedAt: Date.now(),
+    });
+    const output = receiveEvent(phone);
+    stream(4, { sessionId: "another", type: "tool_progress", toolName: "edit", toolCallId: "other" });
+    stream(5, { type: "tool_progress", toolName: "bash", toolCallId: "private-call-id", deltaText: "private-delta" });
+    service.forwardAppEvent({ sequence: 6, channel: "agent:shell-output",
+      data: { sessionId: "selected", output: "private-log" }, emittedAt: Date.now() });
+    stream(7, { type: "tool_result", toolCallId: "private-call-id", toolName: "bash", content: "private-result",
+      isError: true, durationMs: 125 });
+    const event = await output;
+    const start = (initial.payload as { data: { execution: { steps: { id: string }[] } } }).data.execution.steps[0]!;
+    expect(event.payload.data).toMatchObject({ type: "execution", execution: {
+      steps: [{ id: start.id, kind: "command", state: "failed", durationMs: 125 }],
+    } });
+    expect(JSON.stringify(event)).not.toContain("private-");
+    const first = receiveEvent(phone);
+    stream(8, { type: "message", partial: true, blocks: [
+      { type: "text", text: "公开正文".repeat(50) }, { type: "tool_use", input: { path: "private-file" } },
+    ] });
+    expect(JSON.stringify(await first)).not.toContain("private-");
+    const next = receiveEvent(phone);
+    stream(9, { type: "message", partial: true, blocks: [
+      { type: "text", text: "公开正文".repeat(50) + "继续" }, { type: "thinking", text: "private-chain" },
+    ] });
+    const patch = await next;
+    expect(patch.payload.data).toMatchObject({ streamDelta: { a: "继续" } });
+    expect(JSON.stringify(patch)).not.toContain("private-");
+    phone.socket.close();
+  });
+
   it("catches up the Android view with its latest public partial only; raw tool frames stay off the phone", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-terminal-"));
     const service = new RemoteTerminalService(async () => {

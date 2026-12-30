@@ -1,3 +1,4 @@
+import { ANDROID_EXECUTION_CAPABILITY, androidStreamFrame, mergeAndroidExecution, type AndroidExecution } from "./remote-android-execution";
 import { androidReplyTail } from "./remote-android-reply-tail";
 import { EventEmitter } from "node:events";
 import * as crypto from "node:crypto";
@@ -150,6 +151,7 @@ interface AuthenticatedConnection {
   pairingBinding?: string;
   mlinPeer: { readonly name: string };
   /** 客户端在 mobile-hello 中声明支持增量流：只影响发往本连接的 agent:stream 编码 */
+  androidExecution: boolean;
   streamDelta: boolean;
   streamEncoder: StreamDeltaEncoder;
 }
@@ -493,7 +495,10 @@ export class RemoteTerminalService extends EventEmitter {
           return { ...raw, progress: safeProgress };
         })()
       : null;
+    // 先做订阅过滤，再给新版原生应用投影一次，不影响浏览器/旧版的增量基线。
+    let phoneFrame: Record<string, unknown> | null | undefined;
     for (const connection of this.connections.values()) {
+      if (connection.androidExecution && (event.channel.startsWith("agent:shell-") || event.channel.startsWith("agent:delegation-"))) continue;
       const subscribedSessions = this.sessionSubscriptions.get(connection.deviceId) ?? new Set<string>();
       let data = baseData;
       if (event.channel === "agent:shell-count") {
@@ -523,6 +528,11 @@ export class RemoteTerminalService extends EventEmitter {
       if (payloadHeavy
         ? !sessionAllowed
         : (!sessionAllowed && !projectAllowed && !globalEvent && !filteredTaskEvent)) continue;
+      if (connection.androidExecution && event.channel === "agent:stream") {
+        if (phoneFrame === undefined) phoneFrame = androidStreamFrame(raw);
+        if (!phoneFrame) continue;
+        data = phoneFrame;
+      }
       if (connection.streamDelta && event.channel === "agent:stream" && sessionAllowed
         && data && typeof data === "object" && !Array.isArray(data)) {
         data = connection.streamEncoder.encode(String(sessionId), data as Record<string, unknown>, event.sequence);
@@ -796,6 +806,12 @@ export class RemoteTerminalService extends EventEmitter {
     this.subscriptionVersions.delete(deviceId);
     const streamDelta = Array.isArray(message.capabilities)
       && (message.capabilities as unknown[]).includes(STREAM_DELTA_CAPABILITY);
+    const androidExecution = !deviceId.startsWith("web-") && Array.isArray(message.capabilities)
+      && message.capabilities.includes(ANDROID_EXECUTION_CAPABILITY);
+    const capabilities = [
+      ...(streamDelta ? [STREAM_DELTA_CAPABILITY] : []),
+      ...(androidExecution ? [ANDROID_EXECUTION_CAPABILITY] : []),
+    ];
     const connection: AuthenticatedConnection = {
       socket,
       deviceId,
@@ -805,6 +821,7 @@ export class RemoteTerminalService extends EventEmitter {
       sentSequence: 0,
       pairingBinding: this.mlinDeviceBinding(deviceId),
       mlinPeer: { name: device.name },
+      androidExecution,
       streamDelta,
       streamEncoder: new StreamDeltaEncoder(),
     };
@@ -815,7 +832,7 @@ export class RemoteTerminalService extends EventEmitter {
       type: "mobile-hello-ack",
       connectionId,
       proof: remoteProof(keys.auth, `hello-ack:${deviceId}:${connectionId}:${nonce}`),
-      ...(streamDelta ? { capabilities: [STREAM_DELTA_CAPABILITY] } : {}),
+      ...(capabilities.length ? { capabilities } : {}),
     }));
     this.emit("devices-changed");
   }
@@ -890,7 +907,7 @@ export class RemoteTerminalService extends EventEmitter {
     // Never serve a stale snapshot or project from the mutation deduplication cache.
     // Recheck project access and avoid retaining chat histories on every refresh.
     const summaryRead = isSessionSummaryRequest(command);
-    const cacheable = !privateMlin && !name.startsWith("project.") && name !== "session.list"
+    const cacheable = name !== "session.file.read" && !privateMlin && !name.startsWith("project.") && name !== "session.list"
       && name !== "session.snapshot" && name !== "session.view" && name !== "capability.models";
     let cached = cacheable ? this.commandResults.get(cacheKey) : undefined;
     if (!cached) {
@@ -920,7 +937,7 @@ export class RemoteTerminalService extends EventEmitter {
     }
     if (!isAuthorized()) return;
     const result = cached.payload as { ok?: boolean; data?: unknown };
-    if (result.ok && !summaryRead && (subscriptionVersion === undefined || subscriptionVersion === this.subscriptionVersions.get(connection.deviceId))) {
+    if (result.ok && name !== "session.file.read" && !summaryRead && (subscriptionVersion === undefined || subscriptionVersion === this.subscriptionVersions.get(connection.deviceId))) {
       if (release || name === "session.create") {
         this.sessionSubscriptions.delete(connection.deviceId);
         this.lastSessionSelection.set(connection.deviceId, { connectionId: command.connectionId, sequence });
@@ -969,7 +986,20 @@ export class RemoteTerminalService extends EventEmitter {
     if (!missed.length) return result;
     const frames = [...snapshot.bufferedEvents,
       ...missed.map((event) => ({ ...(event.data as Record<string, unknown>), eventSequence: event.sequence }))];
-    return { ...snapshot, bufferedEvents: androidView ? androidReplyTail(frames) : frames };
+    if (!androidView) return { ...snapshot, bufferedEvents: frames };
+    const previous = snapshot.execution as AndroidExecution | undefined;
+    const arrivals = missed.map(event => event.data as Record<string, unknown>);
+    const newRequest = arrivals.some(frame => frame.type === "user_message");
+    const execution = mergeAndroidExecution(newRequest ? undefined : previous, arrivals, !newRequest && previous?.phase === "waiting");
+    // 捕获在首次加载窗口结束前完成的回复；历史还未看到这条文本，需客户端随后再拉一次。
+    const refresh = arrivals.some(frame => frame.type === "turn_end" || frame.type === "error"
+      || frame.type === "user_message" || frame.type === "message" && frame.partial !== true);
+    return {
+      ...snapshot,
+      bufferedEvents: androidReplyTail(frames),
+      execution,
+      ...(refresh ? { executionRefresh: true } : {}),
+    };
   }
 
   private updateSubscriptions(deviceId: string, command: RemoteCommandEnvelope, result: unknown): void {

@@ -15,6 +15,8 @@ private val escapedPunctuation = Regex("""\\([\\()\[\]<>])""")
 private val markdownEscapes = "\\`*{}[]()#+-.!_>~|<"
 private val localFile = Regex("""^(?:[A-Za-z]:[/\\]|/(?!/)|\.{1,2}/)""")
 
+private val relativeFile = Regex("""^[^:/\\#?<>|\r\n]+(?:[/\\][^:/\\#?<>|\r\n]+)*\.[a-zA-Z0-9]{1,12}(?::\d+(?::\d+)?)?(?:#[^\s]*)?$""")
+
 internal fun webAddress(target: String): Boolean {
     if (!target.startsWith("https://", true) && !target.startsWith("http://", true)) return false
     return runCatching {
@@ -78,8 +80,8 @@ private class InlineReader(
         if (webAddress(target)) {
             out.addStyle(urlStyle, start, out.length)
             out.addLink(LinkAnnotation.Url(target, linkInteractionListener = listener), start, out.length)
-        } else if (listener != null && localFile.containsMatchIn(target)) {
-            // 手机上的文件系统不同；点按只复制电脑路径。
+        } else if (listener != null && (localFile.containsMatchIn(target) || relativeFile.matches(target))) {
+            // 打开电脑明确列出的本会话文件。没有对应标识时只能复制路径。
             out.addStyle(SpanStyle(color = accent, fontWeight = FontWeight.Medium), start, out.length)
             out.addLink(LinkAnnotation.Clickable(target, linkInteractionListener = listener), start, out.length)
         }
@@ -124,7 +126,7 @@ private class InlineReader(
                     flush()
                     spans++
                     val mark = out.length
-                    if (link.labelEnd == link.labelStart) out.append(link.target)
+                    if (link.labelEnd == link.labelStart) out.append(if (c == '!') "图片" else link.target)
                     else parse(link.labelStart, link.labelEnd, depth + 1, false)
                     addTarget(link.target, mark)
                     pos = link.next

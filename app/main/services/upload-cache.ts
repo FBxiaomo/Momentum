@@ -11,9 +11,16 @@ import { emHome } from "../utils/paths";
 
 // ── Types ──────────────────────────────────────────
 
+interface UploadOwner {
+  projectId: string;
+  sessionId: string;
+  displayName: string;
+}
+
 export interface FileMeta {
   size: number;
   created: number;
+  mobileOwner?: UploadOwner;
 }
 
 export interface UploadStatsItem {
@@ -62,6 +69,29 @@ export function trackUpload(filename: string, size: number): void {
 }
 
 // ── Scan ───────────────────────────────────────────
+
+/** 只在消息发送成功后登记归属。索引故障不能让手机误以为发送失败而重发。 */
+export function bindMobileUploads(projectId: string, sessionId: string, files: { path: string; name: string }[]): void {
+  if (!files.length) return;
+  try {
+    const meta = readMeta();
+    for (const file of files) {
+      const name = path.basename(file.path);
+      if (path.dirname(file.path) !== UPLOAD_DIR || !isSafeUploadName(name) || !Object.hasOwn(meta, name)) continue;
+      meta[name].mobileOwner = { projectId, sessionId, displayName: file.name };
+    }
+    writeMeta(meta);
+  } catch { /* 未登记的临时副本不向移动端提供下载。 */ }
+}
+
+export function mobileUploadName(filename: string, projectId: string, sessionId: string): string | undefined {
+  if (!isSafeUploadName(filename)) return;
+  try {
+    const owner = readMeta()[filename]?.mobileOwner;
+    if (owner && owner.projectId === projectId && owner.sessionId === sessionId) return owner.displayName;
+  } catch { /* 索引不可用时拒绝读取。 */ }
+  return;
+}
 
 /** Scan uploads with sorting */
 export function getUploadStats(sortBy: "time" | "size" = "time"): UploadStats {

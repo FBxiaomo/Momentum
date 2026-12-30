@@ -32,7 +32,8 @@ import top.yukonga.miuix.kmp.basic.Card as NativeCard
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 @Composable
-internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -> Unit, projects: () -> Unit, onMlin: () -> Unit) {
+internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -> Unit, projects: () -> Unit,
+                     scroll: ScrollState, onMlin: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.2f
     var about by rememberSaveable { mutableStateOf(false) }
@@ -42,7 +43,7 @@ internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -
             ProjectsButton(projects)
             Text("我的", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
         }
-        Column(Modifier.widthIn(max = 580.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+        Column(Modifier.widthIn(max = 580.dp).fillMaxWidth().verticalScroll(scroll)
             .padding(horizontal = if (largeText) 16.dp else 20.dp, vertical = if (largeText) 6.dp else 12.dp),
             verticalArrangement = Arrangement.spacedBy(if (largeText) 8.dp else 14.dp)) {
             NativeCard(onClick = devices, cornerRadius = 25.dp, modifier = Modifier.fillMaxWidth(),

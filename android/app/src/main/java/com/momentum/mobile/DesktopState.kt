@@ -11,7 +11,8 @@ import org.json.JSONObject
 
 data class PcItem(val id: String, val name: String, val running: Boolean = false,
     val updatedAt: Long = 0L, val awaitingInput: Boolean = false)
-data class PcLine(val user: Boolean, val text: String, val attachments: List<PcAttachment> = emptyList(), val stableKey: String = "")
+data class PcLine(val user: Boolean, val text: String, val attachments: List<PcAttachment> = emptyList(), val stableKey: String = "",
+                  val execution: ExecutionSummary? = null, val files: List<SessionFileRef> = emptyList())
 private fun JSONArray.rows() = (0 until length()).mapNotNull { optJSONObject(it) }
 private fun JSONArray.strings() = (0 until length()).mapNotNull { opt(it) as? String }
 private fun JSONObject.textOrNull(key: String) = (opt(key) as? String)?.takeIf { it.isNotBlank() }
@@ -54,6 +55,27 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private val vault = DesktopVault(app)
     private var connection: Job? = null
     private var client: DesktopLink? = null
+    internal fun fileLink(): DesktopLink? = client?.takeIf { online && !unavailable }
+    internal val execution = ExecutionTracker()
+    internal val archives = ProjectArchives(viewModelScope) { client?.takeIf { online } }
+    internal var drawerProjectId by mutableStateOf<String?>(null)
+        private set
+
+    fun rememberDrawerProject() {
+        val id = project?.id ?: return
+        drawerProjectId = id
+        expandedProjects = expandedProjects + id
+    }
+
+    internal fun afterRestore(target: PcItem, restored: ArchivedTitle, onRemote: (PcItem, PcItem) -> Unit) {
+        if (!online || !drawerVisible || projects.none { it.id == target.id }) return
+        recentConversations.remove(WorkRef(target.id, restored.id))
+        val item = PcItem(restored.id, restored.title)
+        val rows = folderSessions[target.id].orEmpty()
+        if (rows.none { it.id == restored.id }) folderSessions[target.id] = listOf(item) + rows
+        queueFolders(setOf(target.id))
+        if (canNavigate) onRemote(target, item)
+    }
     private var operation: Job? = null
     private var updates: Job? = null
     private var modelRefresh: Job? = null
@@ -404,8 +426,12 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
 
     fun setDrawerVisible(value: Boolean) {
         drawerVisible = value
-        if (value) queueFolders(visibleFolders)
-        else {
+        if (value) {
+            rememberDrawerProject()
+            queueFolders(visibleFolders)
+        } else {
+            drawerProjectId = null
+            archives.close()
             visibleFolders = emptySet()
             pendingFolders.clear()
         }
@@ -421,7 +447,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     fun toggleFolder(target: PcItem) {
         expandedProjects = toggleExpandedProject(expandedProjects, target.id)
         if (target.id in expandedProjects) queueFolders(setOf(target.id))
-        else pendingFolders.remove(target.id)
+        else {
+            if (archives.projectId == target.id) archives.close()
+            pendingFolders.remove(target.id)
+        }
     }
 
     fun retryFolder(target: PcItem) {
@@ -431,6 +460,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     private fun cancelOperations() {
+        execution.clear()
+        archives.close()
         taskPoll?.cancel()
         taskPoll = null
         projectsReadAt = 0L
@@ -473,6 +504,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         assistant.forget()
         leave()
         projects = emptyList()
+        drawerProjectId = null
         expandedProjects = emptySet()
         pendingFolders.clear()
         folderSessions.clear()
@@ -627,6 +659,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         }
         pendingFolders.retainAll(visibleIds)
         draftOptions.keys.retainAll(visibleIds)
+        if (archives.projectId !in visibleIds) archives.close()
+        if (drawerProjectId !in visibleIds) drawerProjectId = null
         if (drawerVisible) queueFolders(visibleFolders)
     }
 
@@ -803,6 +837,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         resetHistoryWindow()
         project = null
         session = null
+        execution.clear()
         resetReply()
         streamSequence = -1L
         lines = emptyList()
@@ -833,6 +868,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         expandedProjects = expandedProjects + target.id
         sessionThinking = null
         options = ChatOptions("默认模型", Permission.Unknown)
+        execution.clear()
         resetReply()
         streamSequence = -1L
         lines = recentConversations.read(target.id, item).orEmpty()
@@ -893,6 +929,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         if (cursor >= streamSequence) {
             streamSequence = cursor
             resetReply()
+            execution.restore(data)
             if (session?.running == true) {
                 // A running reply may not be on disk yet. Only the latest cumulative frame matters.
                 val last = data.optJSONArray("bufferedEvents")?.rows()?.lastOrNull {
@@ -912,6 +949,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             hasEarlierMessages = data.optJSONObject("history")?.optBoolean("hasEarlier") == true
             if (historyLimit > 48) historyAnchor = parsed.firstOrNull()?.stableKey ?: historyAnchor
         }
+        if (data.optBoolean("executionRefresh")) scheduleRefresh()
     }
 
     private fun parseSnapshotLines(entries: JSONArray): List<PcLine> = entries.rows().mapIndexedNotNull { index, row ->
@@ -925,7 +963,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 is String -> body
                 else -> ""
             }
-            if (role == "assistant") return@mapIndexedNotNull if (text.isBlank()) null else PcLine(false, text, stableKey = stableKey)
+            val files = sessionFiles(row)
+            val progress = executionSummary(row)
+            if (role == "assistant") return@mapIndexedNotNull if (text.isBlank() && files.isEmpty() && progress == null) null
+                else PcLine(false, text, stableKey = stableKey, execution = progress, files = files)
             val images = (body as? JSONArray)?.rows().orEmpty()
                 .filter { it.optString("type") == "image" && it.opt("data") is String }
                 .map { (it.optString("mimeType").ifBlank { "image/jpeg" }) to it.getString("data") }
@@ -933,7 +974,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             val declared = details?.optJSONArray("attachments")?.rows().orEmpty().map {
                 DeclaredAttachment(it.optString("name"), if (it.optString("kind") == "image") "image" else "doc")
             }
-            userLine(text, images, declared)?.copy(stableKey = stableKey)
+            userLine(text, images, declared)?.copy(stableKey = stableKey, execution = progress, files = files)
         }
     private fun onEvent(pid: String?, sid: String?, payload: JSONObject) {
         if (!online || sid.isNullOrBlank()) return
@@ -955,7 +996,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 val seq = payload.optLong("eventSequence", -1)
                 if (seq >= 0 && seq <= streamSequence) return
                 streamSequence = maxOf(streamSequence, seq)
+                execution.accept(frame)
                 when (frame.optString("type")) {
+                    "execution" -> return
                     "message" -> {
                         val text = frame.opt("mobileReply") as? String
                         if (text == null) { scheduleRefresh(); return }
@@ -1072,6 +1115,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         running = true, updatedAt = System.currentTimeMillis())
                     else session?.copy(running = true, updatedAt = System.currentTimeMillis())
                 draft = extra
+                execution.clear()
                 recentConversations.remove(WorkRef(p, newId))
                 trackCurrent()
                 lines = lines + PcLine(true, shown)

@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -74,11 +76,11 @@ fun Composer(
         MomMotion.spatial(), label = "输入框展开")
     val controlsAlpha by animateFloatAsState(if (showControls) 1f else 0f,
         MomMotion.effects(), label = "工具栏显隐")
-    val inset = (48 - 36 * progress.coerceIn(0f, 1f)).dp
+    val inset = (48 - 34 * progress.coerceIn(0f, 1f)).dp
     val toolbarHeight = with(LocalDensity.current) { (34.sp.toDp() + 8.dp).coerceAtLeast(48.dp) }
     val edge by androidx.compose.animation.animateColorAsState(
         if (editorFocused) colors.primary.copy(.40f) else colors.outlineVariant.copy(.56f), label = "输入焦点")
-    Surface(Modifier.fillMaxWidth(), shape = MomShape.panel, color = momentumFrostColor(), shadowElevation = 2.dp,
+    Surface(Modifier.fillMaxWidth(), shape = MomShape.floating, color = momentumFrostColor(), shadowElevation = 5.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, edge)) {
         Box(Modifier.padding(4.dp)) {
             Column {
@@ -197,7 +199,7 @@ private fun PendingAttachments(items: List<DraftAttachment>, onRemove: (String) 
 }
 
 @Composable
-private fun Base64Image(data: String, modifier: Modifier, description: String) {
+internal fun Base64Image(data: String, modifier: Modifier, description: String) {
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = data) {
         value = withContext(Dispatchers.Default) {
             runCatching {
@@ -226,7 +228,8 @@ private fun Base64Image(data: String, modifier: Modifier, description: String) {
 }
 
 @Composable
-internal fun SentMessage(text: String, attachments: List<PcAttachment> = emptyList()) {
+internal fun SentMessage(text: String, attachments: List<PcAttachment> = emptyList(),
+                         viewer: SessionFileViewer? = null, files: List<SessionFileRef> = emptyList()) {
     Row(Modifier.fillMaxWidth().padding(start = 32.dp), horizontalArrangement = Arrangement.End) {
         Surface(shape = RoundedCornerShape(20.dp, 20.dp, 10.dp, 20.dp),
             color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surfaceVariant,
@@ -238,16 +241,13 @@ internal fun SentMessage(text: String, attachments: List<PcAttachment> = emptyLi
                 if (images.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         images.forEach { item ->
-                            Base64Image(item.data.orEmpty(), Modifier.size(96.dp), "已发送图片 ${item.name}")
+                            Base64Image(item.data.orEmpty(), Modifier.size(96.dp).clip(MomShape.item)
+                                .then(if (viewer != null) Modifier.clickable { viewer.open(item) } else Modifier),
+                                "已发送图片 ${item.name}")
                         }
                     }
                 }
-                others.forEach { item ->
-                    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface) {
-                        Text(item.name, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 13.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+                others.forEach { item -> SentFileItem(item, files, viewer) }
                 if (text.isNotBlank()) SelectionContainer { Text(text, fontSize = 16.sp, lineHeight = 24.sp) }
             }
         }
@@ -284,9 +284,11 @@ private fun ExampleReply() {
 fun ChatScreen(
     title: String, messages: List<String>, draft: String, onDraft: (String) -> Unit,
     options: ChatOptions, onOptions: (ChatOptions) -> Unit,
-    onSend: () -> Unit, onHome: () -> Unit, onProjects: () -> Unit, pc: DesktopState? = null
+    onSend: () -> Unit, onHome: () -> Unit, onProjects: () -> Unit, pc: DesktopState? = null,
+    drawerGesture: Modifier = Modifier
 ) {
     val state = rememberLazyListState()
+    val fileViewer = rememberSessionFileViewer(pc)
     var selection by remember { mutableStateOf(TextRange(draft.length)) }
     val editorFocus = remember { FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -369,7 +371,7 @@ fun ChatScreen(
         // pending scrolls, jump ahead of measurement, or recompose the editor on every delta.
         snapshotFlow {
             val layout = state.layoutInfo
-            Triple(layout.totalItemsCount, layout.visibleItemsInfo.lastOrNull()?.size, layout.viewportEndOffset)
+            Triple(layout.totalItemsCount, layout.visibleItemsInfo.lastOrNull()?.size, layout.viewportEndOffset - layout.afterContentPadding)
         }.conflate().collect {
             if (followLatest && !state.isScrollInProgress && state.canScrollForward) jumpToEnd(animate = false)
         }
@@ -399,34 +401,24 @@ fun ChatScreen(
     LaunchedEffect(pc?.online, pc?.unavailable) {
         if (pc != null && (!pc.online || pc.unavailable)) picker = null
     }
-    Column(Modifier.fillMaxSize()) {
-        PageHeader(title, onHome, onProjects, pc)
-        if (pc != null && (!pc.online || pc.unavailable)) ConnectionNotice(pc)
-        if (pc?.sendUnconfirmed == true) {
-            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("上次发送未确认，草稿已保留。请先检查会话记录。", Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = pc::acknowledgeUnconfirmed, enabled = pc.online && !pc.busy) { Text("已检查") }
-            }
-        }
-        if (pc?.busy == true && (!pc.loadingConversation || pc.lines.isNotEmpty())) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+    val density = LocalDensity.current
+    var headerPx by remember { mutableIntStateOf(0) }
+    var footerPx by remember { mutableIntStateOf(0) }
+    val topPad = with(density) { if (headerPx == 0) 68.dp else headerPx.toDp() }
+    val bottomPad = with(density) { if (footerPx == 0) (if (showControls) 122.dp else 74.dp) else footerPx.toDp() }
+    val liveExecution by remember(pc) { derivedStateOf { pc?.execution?.live != null } }
+
+    // 列表占满整个安全区。额外留白属于可滚动的内容，顶栏与编辑器仅在各自的轮廓内绘制。
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().then(drawerGesture)) {
             if (pc?.loadingConversation == true && pc.lines.isEmpty()) {
-                Column(Modifier.align(Alignment.Center).padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    WorkArtwork(WorkKind.Recent, 48.dp)
-                    RunningDots()
-                    Text("正在加载会话…", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                ConversationLoader()
             } else LazyColumn(Modifier.fillMaxSize(), state = state,
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = topPad + 9.dp, bottom = bottomPad + 9.dp),
+                verticalArrangement = Arrangement.spacedBy(17.dp)) {
                 if (pc != null) {
                     val history = pc.lines
-                    if (!pc.loadingConversation && !pc.unavailable && history.isEmpty() && !hasLiveReply && pc.question == null) {
+                    if (!pc.loadingConversation && !pc.unavailable && history.isEmpty() && !hasLiveReply && !liveExecution && pc.question == null) {
                         item("empty") {
                             Column(Modifier.fillParentMaxWidth().padding(horizontal = 20.dp, vertical = 44.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -454,8 +446,16 @@ fun ChatScreen(
                     items(history.size, key = { i -> history[i].stableKey.takeIf { it.isNotEmpty() }?.let { "line:" + it } ?: "legacy:" + i },
                         contentType = { i -> if (history[i].user) "sent" else "reply" }) { index ->
                         val line = history[index]
-                        if (line.user) SentMessage(line.text, line.attachments)
-                        else AssistantReply(line.text)
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (line.user) SentMessage(line.text, line.attachments, fileViewer, line.files)
+                            line.execution?.let { ExecutionProgress(it) }
+                            if (!line.user && (line.text.isNotEmpty() || line.files.isNotEmpty())) {
+                                AssistantReply(line.text, files = line.files, viewer = fileViewer)
+                            }
+                        }
+                    }
+                    if (liveExecution) item("execution-live") {
+                        pc.execution.live?.let { ExecutionProgress(it) }
                     }
                     if (hasLiveReply) item("live-reply") {
                         AssistantReply(pc.liveText, streaming = true)
@@ -472,21 +472,44 @@ fun ChatScreen(
                 }
             }
             if (showJump && !followLatest) Surface(onClick = { scope.launch { jumpToEnd(); followLatest = true } },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = bottomPad + 5.dp).size(46.dp),
                 shape = CircleShape, shadowElevation = 4.dp) {
                 Box(contentAlignment = Alignment.Center) { MomentumIcon(MomentumGlyph.Latest, "回到最新消息") }
             }
             if (pc != null && picker != Picker.Permission) {
                 SettingFeedback(pc, Modifier.align(Alignment.BottomCenter)
-                    .padding(start = 14.dp, end = if (showJump && !followLatest) 70.dp else 14.dp, bottom = 6.dp))
+                    .padding(start = 14.dp, end = if (showJump && !followLatest) 70.dp else 14.dp, bottom = bottomPad + 6.dp))
+            }
+        }
+        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { headerPx = it.height }) {
+            PageHeader(title, onHome, onProjects, pc) {
+                restoreIme = imeVisible
+                pc?.dismissSettingNotice()
+                picker = Picker.Permission
+            }
+            if (pc != null && (!pc.online || pc.unavailable || pc.sendUnconfirmed)) {
+                Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), shape = MomShape.item,
+                    color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp) {
+                    Column {
+                        if (!pc.online || pc.unavailable) ConnectionNotice(pc)
+                        if (pc.sendUnconfirmed) Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("上次发送未确认，草稿已保留。请先检查会话记录。", Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = pc::acknowledgeUnconfirmed, enabled = pc.online && !pc.busy) { Text("已检查") }
+                        }
+                    }
+                }
             }
         }
         val pending = pc?.question
+        val footer = Modifier.align(Alignment.BottomCenter).widthIn(max = 760.dp).fillMaxWidth()
+            .onSizeChanged { footerPx = it.height }
         if (pending != null && pc.online && !pc.unavailable) {
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+            BoxWithConstraints(footer.padding(bottom = 10.dp)) {
                 QuestionCard(pc, pending, Modifier.heightIn(max = minOf(340.dp, maxHeight * .72f)))
             }
-        } else Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        } else Box(footer.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Composer(draft, onDraft, "输入消息", "发送", onAction = {
                 selection = TextRange.Zero
                 if (pc == null && attachments.isNotEmpty()) {

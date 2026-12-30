@@ -27,6 +27,11 @@
         <receiver android:name=".DismissTaskReceiver" android:exported="false" />
         <service android:name=".TaskMessageService" android:exported="false"
             android:foregroundServiceType="remoteMessaging" android:stopWithTask="true" />
+        <provider android:name=".SessionFileProvider"
+            android:authorities="${applicationId}.sessionfiles"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/session_files" />
+        </provider>
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.updates"
             android:exported="false" android:grantUriPermissions="true">

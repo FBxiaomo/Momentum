@@ -1,0 +1,391 @@
+package com.momentum.mobile
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal data class SessionFileRequest(val ref: SessionFileRef, val local: String? = null)
+
+@Stable
+internal class SessionFileViewer {
+    var current by mutableStateOf<SessionFileRequest?>(null)
+        private set
+    fun open(ref: SessionFileRef) { current = SessionFileRequest(ref) }
+    fun open(item: PcAttachment) {
+        val data = item.data ?: return
+        val mime = sniffImageMime(data) ?: "image/jpeg"
+        current = SessionFileRequest(SessionFileRef("local", item.name, mime), data)
+    }
+    fun close() { current = null }
+}
+
+@Composable
+internal fun rememberSessionFileViewer(pc: DesktopState?): SessionFileViewer? {
+    if (pc == null) return null
+    val project = pc.project?.id ?: return null
+    val session = pc.session?.id ?: return null
+    val link = pc.fileLink()
+    val viewer = remember(project, session, link) { SessionFileViewer() }
+    viewer.current?.let { request ->
+        key(viewer, request) { FilePreview(request, project, session, link, viewer::close) }
+    }
+    return viewer
+}
+
+internal fun copySessionPath(context: Context, target: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText("电脑路径", target))
+    if (android.os.Build.VERSION.SDK_INT < 33)
+        Toast.makeText(context, "已复制电脑路径", Toast.LENGTH_SHORT).show()
+}
+
+@Composable
+internal fun SentFileItem(item: PcAttachment, files: List<SessionFileRef>, viewer: SessionFileViewer?) {
+    val file = files.firstOrNull { it.attachment == item.name }
+        ?: files.firstOrNull { it.attachment != null && it.name == item.name }
+    if (file != null && viewer != null) {
+        SessionFileItem(file, viewer)
+    } else {
+        Surface(shape = MomShape.item, color = MaterialTheme.colorScheme.surface) {
+            Text(item.name, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+internal fun SessionFileItem(file: SessionFileRef, viewer: SessionFileViewer) {
+    val colors = MaterialTheme.colorScheme
+    val photo = file.mime.startsWith("image/")
+    val label = (if (photo) "查看图片 " else "查看文件 ") + file.name
+    Surface(onClick = { viewer.open(file) }, shape = MomShape.item, color = colors.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .52f)),
+        modifier = Modifier.widthIn(max = 340.dp).semantics { contentDescription = label }) {
+        if (file.preview != null && photo) {
+            Base64Image(file.preview, Modifier.size(180.dp), label)
+        } else {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(painterResource(if (photo) R.drawable.ic_attachment_image else R.drawable.ic_attachment_doc),
+                    null, Modifier.size(23.dp), tint = colors.primary)
+                Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium)
+                    Text(if (photo) "轻点查看大图" else "电脑端文件", style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant)
+                }
+                MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(15.dp), colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilePreview(request: SessionFileRequest, project: String, session: String, link: DesktopLink?, close: () -> Unit) {
+    val context = LocalContext.current
+    val ref = request.ref
+    val colors = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    var epoch by remember { mutableIntStateOf(0) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var file by remember { mutableStateOf<File?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var note by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    LaunchedEffect(epoch) {
+        val staged = StagedSessionFile(context, ref)
+        try {
+            progress = 0f
+            problem = null
+            staged.transfer(link, project, session, ref, request.local) { progress = it }
+            file = staged.file
+            awaitCancellation()
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            problem = when {
+                e is LinkError && e.code == "FILE_TOO_LARGE" -> "文件超过 15 MB，请在电脑上查看"
+                e is LinkError && e.code == "SESSION_ARCHIVED" -> "此会话已归档，请先恢复"
+                e is LinkError && e.code == "FILE_UNAVAILABLE" -> "文件已移除，或不在这段会话允许查看的范围内"
+                link == null || e is LinkInterrupted -> "连接中断，请在恢复连接后重新打开文件"
+                else -> "文件未能完整传输，请重试"
+            }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { staged.discard() }
+        }
+    }
+
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode != android.app.Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val uri = result.data?.data?.takeIf { it.scheme == "content" } ?: return@rememberLauncherForActivityResult
+        val source = file ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            saving = true
+            try {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri, "w")?.use { output ->
+                        source.inputStream().use { input -> input.copyTo(output) }
+                    } ?: error("无法写入")
+                }
+                note = "已保存到手机"
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { note = "保存失败，请选择其他位置" }
+            finally { saving = false }
+        }
+    }
+    fun openExternal(source: File) {
+        try {
+            val uri = FileProvider.getUriForFile(context, context.packageName + ".sessionfiles", source)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, ref.mime)
+                clipData = ClipData.newRawUri(ref.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) { note = "未能打开文件，请先保存到手机" }
+    }
+    Dialog(onDismissRequest = { if (!saving) close() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Surface(Modifier.fillMaxSize(), color = colors.background) {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 62.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = close, enabled = !saving) {
+                        MomentumIcon(MomentumGlyph.Back, "关闭预览", Modifier.size(22.dp))
+                    }
+                    Text(ref.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    if (ref.target != null) TextButton(onClick = { copySessionPath(context, ref.target) }) {
+                        Text("复制路径")
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    val source = file
+                    when {
+                        source != null -> PreviewContent(source, ref)
+                        problem != null -> Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Icon(painterResource(R.drawable.ic_attachment_doc), null, Modifier.size(36.dp), tint = colors.primary)
+                            Text(problem.orEmpty(), textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
+                            if (link != null || request.local != null) OutlinedButton(onClick = { epoch++ }) { Text("重新读取") }
+                        }
+                        else -> Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            RunningDots("正在读取文件", colors.primary)
+                            Text(if (request.local == null) "正在从电脑读取…" else "正在打开图片…",
+                                color = colors.onSurfaceVariant)
+                            if (progress > 0f) LinearProgressIndicator(progress = { progress }, modifier = Modifier.width(210.dp))
+                        }
+                    }
+                }
+                val current = file
+                if (current != null) {
+                    note?.let { Text(it, Modifier.padding(6.dp), style = MaterialTheme.typography.bodySmall) }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = { openExternal(current) }, enabled = !saving, modifier = Modifier.weight(1f)
+                            .heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+                            Text("其他应用打开", textAlign = TextAlign.Center)
+                        }
+                        Button(onClick = {
+                            try {
+                                save.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                    type = ref.mime
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    putExtra(Intent.EXTRA_TITLE, current.name)
+                                })
+                            } catch (_: Exception) { note = "未能打开系统文件选择器" }
+                        }, enabled = !saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+                            Text(if (saving) "正在保存…" else "保存到手机", textAlign = TextAlign.Center)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewContent(file: File, ref: SessionFileRef) {
+    val photo = ref.mime.startsWith("image/")
+    val pdf = ref.mime == "application/pdf"
+    val text = ref.mime.startsWith("text/") || ref.mime == "application/json"
+    var page by remember(file) { mutableIntStateOf(0) }
+    val preview by produceState<Preview?>(null, file, page) {
+        value = null
+        value = withContext(Dispatchers.IO) {
+            try {
+                when {
+                    photo -> decodePhoto(file)
+                    pdf -> decodePage(file, page)
+                    text -> textPreview(file)
+                    else -> Preview()
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { Preview() }
+            catch (_: OutOfMemoryError) { Preview() }
+        }
+    }
+    val value = preview
+    when {
+        value == null -> RunningDots("正在准备预览")
+        value.image != null -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.fillMaxWidth().weight(1f)) { ZoomableImage(value.image, ref.name) }
+            if (value.pages > 1) Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = page > 0, onClick = { page-- }) { Text("上一页") }
+                Text("${page + 1} / ${value.pages}", style = MaterialTheme.typography.labelMedium)
+                TextButton(enabled = page < value.pages - 1, onClick = { page++ }) { Text("下一页") }
+            }
+        }
+        value.text != null -> Surface(Modifier.fillMaxSize(), shape = MomShape.item) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (value.text.isBlank()) Text("文件内容为空")
+                else if (ref.mime == "text/markdown") AssistantReply(value.text)
+                else SelectionContainer { Text(value.text, style = MaterialTheme.typography.bodyMedium) }
+                if (value.truncated) Text("长文件仅预览开头，保存后可查看全文", color = MaterialTheme.colorScheme.primary)
+            }
+        }
+        else -> Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(painterResource(R.drawable.ic_attachment_doc), null, Modifier.size(46.dp), tint = MaterialTheme.colorScheme.primary)
+            Text("文件已就绪，可选择其他应用打开或保存到手机", textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private data class Preview(val image: ImageBitmap? = null, val pages: Int = 1,
+                           val text: String? = null, val truncated: Boolean = false)
+
+private fun textPreview(file: File): Preview {
+    val chars = CharArray(32_769)
+    var count = 0
+    file.bufferedReader().use { input ->
+        while (count < chars.size) {
+            val n = input.read(chars, count, chars.size - count)
+            if (n <= 0) break
+            count += n
+        }
+    }
+    return Preview(text = String(chars, 0, minOf(count, chars.size - 1)), truncated = count == chars.size)
+}
+
+private fun decodePhoto(file: File): Preview {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return Preview()
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = thumbnailSampleSize(bounds.outWidth, bounds.outHeight, maxEdge = 2048)
+    }
+    return Preview(image = BitmapFactory.decodeFile(file.absolutePath, options)?.asImageBitmap())
+}
+
+private fun decodePage(file: File, index: Int): Preview {
+    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+        PdfRenderer(fd).use { renderer ->
+            renderer.openPage(index).use { page ->
+                val ratio = 1800f / maxOf(page.width, page.height).coerceAtLeast(1)
+                val bitmap = Bitmap.createBitmap((page.width * ratio).toInt().coerceAtLeast(1),
+                    (page.height * ratio).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(android.graphics.Color.WHITE)
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                return Preview(image = bitmap.asImageBitmap(), pages = renderer.pageCount)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoomableImage(image: ImageBitmap, title: String) {
+    var scale by remember(image) { mutableFloatStateOf(1f) }
+    var offset by remember(image) { mutableStateOf(Offset.Zero) }
+    var size by remember(image) { mutableStateOf(IntSize.Zero) }
+    val scope = rememberCoroutineScope()
+    var transition by remember { mutableStateOf<Job?>(null) }
+    fun move(next: Float, delta: Offset, anchor: Offset) {
+        if (size == IntSize.Zero) return
+        val fit = minOf(size.width.toFloat() / image.width, size.height.toFloat() / image.height)
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val x = ((image.width * fit * next - size.width) / 2f).coerceAtLeast(0f)
+        val y = ((image.height * fit * next - size.height) / 2f).coerceAtLeast(0f)
+        val focus = anchor - center
+        val updated = focus + (offset - focus) * (next / scale) + delta
+        offset = Offset(updated.x.coerceIn(-x, x), updated.y.coerceIn(-y, y))
+        scale = next
+    }
+    val transform = rememberTransformableState { zoom, pan, _ ->
+        transition?.cancel()
+        move((scale * zoom).coerceIn(1f, 6f), pan, Offset(size.width / 2f, size.height / 2f))
+    }
+    Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { size = it }
+        .transformable(transform).pointerInput(image) {
+            detectTapGestures(onDoubleTap = { tap ->
+                transition?.cancel()
+                val target = if (scale > 1.1f) 1f else 2.5f
+                transition = scope.launch {
+                    animate(scale, target, animationSpec = MomMotion.track()) { value, _ ->
+                        move(value.coerceIn(1f, 6f), Offset.Zero, tap)
+                    }
+                }
+            })
+        }) {
+        Image(image, "图片预览 $title", Modifier.fillMaxSize().graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            translationX = offset.x
+            translationY = offset.y
+        }, contentScale = ContentScale.Fit)
+    }
+}

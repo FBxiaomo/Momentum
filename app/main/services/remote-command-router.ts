@@ -23,7 +23,8 @@ import { readCache, writeCache } from "./session-cache";
 import { readShellLogTail } from "./shell-log";
 import type { Store } from "./store";
 import type { SessionCoordinator } from "./session-coordinator";
-import { trackUpload } from "./upload-cache";
+import { bindMobileUploads, trackUpload } from "./upload-cache";
+import { projectSessionFiles, RemoteSessionFiles } from "./remote-session-files";
 import { emHome } from "../utils/paths";
 import { setMobileView } from "./session-visibility";
 
@@ -93,6 +94,7 @@ function requireSessionId(command: RemoteCommandEnvelope): string {
 }
 
 export class RemoteCommandRouter {
+  private readonly files = new RemoteSessionFiles();
   constructor(
     private readonly coordinator: SessionCoordinator,
     private readonly agentService: AgentService,
@@ -145,14 +147,41 @@ export class RemoteCommandRouter {
       return { ok: true, projectId };
     }
     if (name === "session.list") {
+      if (dataObject(command).archivedTitles === true) {
+        if (!access.app || !isSessionSummaryRequest(command)) {
+          throw Object.assign(new Error("请使用已配对的手机查看归档标题"), { code: "UNSUPPORTED_COMMAND" });
+        }
+        const archivedTitles = await this.coordinator.listArchivedTitles(requireProjectId(command));
+        access.check();
+        return { archivedTitles };
+      }
       return isSessionSummaryRequest(command)
         ? this.coordinator.listProjectSessions(requireProjectId(command), true)
         : this.coordinator.listProjectSessions(requireProjectId(command));
     }
     if (name === "session.snapshot") {
       const data = dataObject(command);
-      return this.coordinator.getSessionSnapshot(requireProjectId(command), requireSessionId(command),
-        data.view === "android", data.historyLimit, data.historyAnchor);
+      const projectId = requireProjectId(command);
+      const sessionId = requireSessionId(command);
+      const snapshot = await this.coordinator.getSessionSnapshot(projectId, sessionId,
+        data.view === "android", data.historyLimit, data.historyAnchor, access.app);
+      access.check();
+      if (!access.app || data.view !== "android") return snapshot;
+      const { path: root } = this.coordinator.requireProject(projectId);
+      return { ...snapshot, messages: projectSessionFiles({ projectId, sessionId, root }, snapshot.messages) };
+    }
+    if (name === "session.file.read") {
+      if (!access.app) throw Object.assign(new Error("请使用已授权的 App 查看文件"), { code: "UNSUPPORTED_COMMAND" });
+      const projectId = requireProjectId(command);
+      const sessionId = requireSessionId(command);
+      const { project, session } = await this.coordinator.requireSession(projectId, sessionId, false);
+      if (session.archivedAt) throw Object.assign(new Error("此会话已归档，请先恢复"), { code: "SESSION_ARCHIVED" });
+      const owner = { projectId, sessionId, root: project.path };
+      const chunk = await this.files.read(owner, deviceId, command.connectionId, command.payload.data, access.check);
+      access.check();
+      if (this.coordinator.requireProject(projectId).path !== owner.root)
+        throw Object.assign(new Error("此项目已变更，请重新选择"), { code: "PROJECT_NOT_FOUND" });
+      return chunk;
     }
     if (name === "session.create") {
       this.coordinator.requireProject(requireProjectId(command));
@@ -177,7 +206,7 @@ export class RemoteCommandRouter {
     if (name === "session.answerAsk") return this.answerAsk(command);
     if (name === "session.rename") return this.rename(command);
     if (name === "session.pin") return this.pin(command);
-    if (name === "session.archive") return this.archive(command);
+    if (name === "session.archive") return this.archive(command, access);
     if (name === "shell.stop") return this.stopShell(command);
     if (name === "shell.readLog") return this.readShellLog(command);
     if (name === "delegation.stop") return this.stopDelegation(command);
@@ -221,6 +250,7 @@ export class RemoteCommandRouter {
       undefined,
       undefined,
     );
+    bindMobileUploads(projectId, result.sessionId, attached.details);
     broadcast("agent:stream", {
       type: "user_message",
       sessionId: result.sessionId,
@@ -242,6 +272,7 @@ export class RemoteCommandRouter {
     if (!text && attached.markers.length === 0) throw Object.assign(new Error("消息或附件不能为空"), { code: "INVALID_COMMAND" });
     const agentText = [...attached.markers, ...(text ? [text] : [])].join("\n");
     await this.agentService.steer(sessionId, agentText, attached.images.length ? attached.images : undefined);
+    bindMobileUploads(projectId, sessionId, attached.details);
     broadcast("agent:stream", {
       type: "user_message",
       sessionId,
@@ -426,11 +457,15 @@ export class RemoteCommandRouter {
     return { ok: true };
   }
 
-  private async archive(command: RemoteCommandEnvelope): Promise<{ ok: true }> {
+  private async archive(command: RemoteCommandEnvelope, access: Access): Promise<{ ok: true }> {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    await this.coordinator.requireSession(projectId, sessionId);
+    await this.coordinator.requireSession(projectId, sessionId, false);
+    access.check();
     const archived = z.boolean().parse(dataObject(command).archived);
+    if (archived && access.app && this.agentService.getChatStatus(sessionId) === "running") {
+      throw Object.assign(new Error("执行中的会话暂不能归档"), { code: "SESSION_BUSY" });
+    }
     if (archived) archiveSession(sessionId); else unarchiveSession(sessionId);
     broadcast("session:list-changed", { projectId, sessionId, action: archived ? "archived" : "unarchived" });
     return { ok: true };
@@ -464,7 +499,7 @@ export class RemoteCommandRouter {
     access.check();
     return {
       features: { sessionView: true, projectBrowse: true, backgroundProjects: true, mlinChat: true,
-        sessionProviders: all, autoReview: access.app },
+        sessionProviders: all, sessionFiles: access.app, autoReview: access.app },
       currentProvider: current, providers,
     };
   }

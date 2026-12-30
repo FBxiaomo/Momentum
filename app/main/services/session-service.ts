@@ -215,7 +215,7 @@ export async function listDesignSessions(projectPath: string): Promise<SessionLi
 export async function getSessionMessages(
   sessionId: string,
   projectPath: string,
-  includeToolResult = true,
+  includeToolResult: boolean | "activity" = true,
 ): Promise<SessionMessage[]> {
   const resolved = path.resolve(resolveHome(projectPath));
   const file = await findPiSessionFile(resolved, sessionId);
@@ -358,8 +358,8 @@ function currentBranchEntries(mgr: { getEntries(): unknown[]; getLeafId(): strin
 }
 
 /** SessionManager entries → SessionMessage[](getSessionMessages / getSubagentMessages 共用)
-    includeToolResult: 子 Agent 过程读取需要 toolResult(工具输出),主会话历史不需要 */
-async function parseEntriesToMessages(mgr: { getEntries(): unknown[]; getLeafId(): string | null }, sessionId: string, includeToolResult = false): Promise<SessionMessage[]> {
+    activity 只取工具生命周期字段，不格式化或返回原始命令输出。 */
+async function parseEntriesToMessages(mgr: { getEntries(): unknown[]; getLeafId(): string | null }, sessionId: string, includeToolResult: boolean | "activity" = false): Promise<SessionMessage[]> {
   const entries = currentBranchEntries(mgr) as Array<{
     type: string;
     id: string;
@@ -389,7 +389,10 @@ async function parseEntriesToMessages(mgr: { getEntries(): unknown[]; getLeafId(
       // 磁盘块归一化(toolCall→tool_use)后再透传,前端只认归一化格式
       const outMsg = role === "assistant" && Array.isArray(msg.content)
         ? { ...msg, content: normalizeToolCallBlocks(msg.content) }
-        : role === "toolResult" ? toolMessageForUi(msg) : msg;
+        : role !== "toolResult" ? msg : includeToolResult === "activity"
+          ? { toolName: msg.toolName, toolCallId: msg.toolCallId, durationMs: msg.durationMs,
+              isError: msg.isError, nestedCalls: msg.nestedCalls }
+          : toolMessageForUi(msg);
 
       messages.push({
         type: role,
@@ -506,6 +509,7 @@ export async function getSubagentMessages(sessionFile: string, projectPath?: str
 export async function getSessionInfo(
   sessionId: string,
   projectPath: string,
+  includePreview = true,
 ): Promise<SessionListItem | null> {
   const resolved = path.resolve(resolveHome(projectPath));
   const sessions = await listPiSessions(resolved);
@@ -516,7 +520,7 @@ export async function getSessionInfo(
   const pinned = readPinned();
   const archived = readArchived();
   const titles = readTitles();
-  return toListItem(toSessionListMetadata(info), pinned, archived, titles, await readSessionPreview(info.path));
+  return toListItem(toSessionListMetadata(info), pinned, archived, titles, includePreview ? await readSessionPreview(info.path) : undefined);
 }
 
 /**

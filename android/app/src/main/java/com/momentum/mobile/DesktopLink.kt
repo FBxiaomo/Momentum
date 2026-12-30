@@ -102,9 +102,10 @@ internal class LinkError(message: String, val code: String? = null) : Exception(
         "PROJECT_NOT_OPEN" -> "请更新电脑端 Momentum，即可在手机访问未打开的项目"
         "PROJECT_NOT_FOUND" -> "项目已移除或目录暂不可用"
         "SESSION_NOT_FOUND" -> "此会话已无法访问，请重新选择会话"
+        "SESSION_ARCHIVED" -> "此会话已归档，请在项目中恢复"
         else -> message
     }
-    val unavailable get() = code in setOf("PROJECT_NOT_FOUND", "SESSION_NOT_FOUND", "PROJECT_NOT_OPEN")
+    val unavailable get() = code in setOf("PROJECT_NOT_FOUND", "SESSION_NOT_FOUND", "SESSION_ARCHIVED", "PROJECT_NOT_OPEN")
 }
 internal class Revoked : Exception()
 internal class LinkInterrupted : Exception()
@@ -262,7 +263,7 @@ internal class DesktopLink {
         val device = credential.getString("deviceId")
         val nonce = id()
         write(obj("type" to "mobile-hello", "deviceId" to device, "deviceName" to credential.getString("deviceName"),
-            "capabilities" to JSONArray(listOf("stream-delta")),
+            "capabilities" to JSONArray(listOf("stream-delta", "android-execution")),
             "connectionId" to cid, "nonce" to nonce, "proof" to keys.proof("hello:$device:$cid:$nonce").b64()))
         val ack = withTimeout(8000) { read() }
         require(ack.getString("type") == "mobile-hello-ack" && ack.getString("connectionId") == cid)

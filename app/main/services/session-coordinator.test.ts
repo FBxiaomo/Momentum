@@ -15,6 +15,28 @@ vi.mock("./session-cache", () => ({ readCache: () => null }));
 vi.mock("./background-shell/registry", () => ({ backgroundShellRegistry: { list: () => [] } }));
 vi.mock("./task/registry", () => ({ getRunningSummary: () => ({ tasks: [] }) }));
 
+describe("手机归档", () => {
+  it("只取归档标题，恢复前拒绝打开正文", async () => {
+    const coordinator = new SessionCoordinator(
+      { getListed: () => ({ id: "project", path: "/tmp/title-only" }) } as unknown as ProjectService,
+      {} as AgentService,
+    );
+    const archived = { sessionId: "archived", title: "旧会话", archivedAt: 50, lastMessage: "private content" };
+    vi.mocked(listSessions).mockResolvedValueOnce([
+      { sessionId: "active", title: "当前" }, archived,
+      { sessionId: "recent", title: "最近归档", archivedAt: 100, path: "private" },
+    ] as unknown as Awaited<ReturnType<typeof listSessions>>);
+    vi.mocked(getSessionMessages).mockClear();
+    await expect(coordinator.listArchivedTitles("project")).resolves.toEqual([
+      { sessionId: "recent", title: "最近归档" }, { sessionId: "archived", title: "旧会话" },
+    ]);
+    expect(listSessions).toHaveBeenLastCalledWith("/tmp/title-only", { includePreview: false });
+    vi.mocked(getSessionInfo).mockResolvedValueOnce(archived as Awaited<ReturnType<typeof getSessionInfo>>);
+    await expect(coordinator.getSessionSnapshot("project", "archived", true)).rejects.toMatchObject({ code: "SESSION_ARCHIVED" });
+    expect(getSessionMessages).not.toHaveBeenCalled();
+  });
+});
+
 describe("远程快照 usage", () => {
   it("assistant 历史消息与流式事件字段一致，不修改桌面读取到的原对象", async () => {
     const nativeMessage = { role: "assistant", content: [], usage: { input: 12, output: 8, cacheRead: 4, cacheWrite: 2 } };

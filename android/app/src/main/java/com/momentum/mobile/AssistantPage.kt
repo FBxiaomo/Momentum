@@ -18,21 +18,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -> Unit) {
+internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -> Unit,
+                           visible: Boolean, documents: Boolean, showDocuments: (Boolean) -> Unit) {
     val state = pc.assistant
     val colors = MaterialTheme.colorScheme
-    var documents by remember { mutableStateOf(false) }
     var confirmClose by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
-    DisposableEffect(state) {
-        state.show(true)
-        onDispose { state.show(false) }
+    DisposableEffect(state, visible) {
+        if (visible) state.show(true)
+        onDispose { if (visible) state.show(false) }
     }
-    if (documents) {
-        GrantedDocuments(state, { documents = false; state.clearDocs() })
+    if (documents && visible) {
+        GrantedDocuments(state, { showDocuments(false); state.clearDocs() })
         return
     }
-    if (confirmClose) AlertDialog(onDismissRequest = { confirmClose = false },
+    if (confirmClose && visible) AlertDialog(onDismissRequest = { confirmClose = false },
         title = { Text("结束手机授权？") },
         text = { Text("本机的 Mlin 消息和草稿会清空，电脑端已开始的任务将继续执行。") },
         confirmButton = { TextButton(onClick = { confirmClose = false; state.close() }) { Text("结束授权") } },
@@ -52,8 +52,8 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
                 }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
             }
-            if (pc.online) TextButton(onClick = { documents = true; state.documents() }) { Text("授权文档") }
-            if (state.granted) IconButton(onClick = { confirmClose = true }) {
+            if (pc.online) TextButton(enabled = visible, onClick = { showDocuments(true); state.documents() }) { Text("授权文档") }
+            if (state.granted) IconButton(enabled = visible, onClick = { confirmClose = true }) {
                 MomentumIcon(MomentumGlyph.Close, "结束授权", Modifier.size(19.dp))
             }
         }
@@ -77,7 +77,7 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
                     Spacer(Modifier.height(24.dp))
                     when {
                         !pc.online -> Button(onClick = devices) { Text(if (pc.paired) "设备管理" else "连接电脑") }
-                        !state.granted -> Button(onClick = state::authorize, enabled = !state.working) {
+                        !state.granted -> Button(onClick = state::authorize, enabled = visible && !state.working) {
                             Text(if (state.working) "正在连接…" else "请求电脑确认")
                         }
                     }
@@ -108,20 +108,20 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(notice, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant)
-                if (pc.online && state.granted && !state.working) TextButton(onClick = state::synchronize) { Text("刷新状态") }
+                if (pc.online && state.granted && !state.working) TextButton(enabled = visible, onClick = state::synchronize) { Text("刷新状态") }
             }
         }
         if (state.granted) {
             Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).widthIn(max = 600.dp),
                 shape = MomShape.panel, color = colors.surface, shadowElevation = 2.dp) {
                 Row(Modifier.padding(6.dp), verticalAlignment = Alignment.Bottom) {
-                    TextField(value = state.draft, onValueChange = { state.draft = it.take(12_000) },
+                    TextField(value = state.draft, enabled = visible, onValueChange = { state.draft = it.take(12_000) },
                         modifier = Modifier.weight(1f), maxLines = 5, placeholder = { Text("发消息给 Mlin") },
                         colors = TextFieldDefaults.colors(
                             focusedContainerColor = colors.surface, unfocusedContainerColor = colors.surface,
                             unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
                             focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent))
-                    FilledIconButton(onClick = state::send, enabled = state.draft.isNotBlank() &&
+                    FilledIconButton(onClick = state::send, enabled = visible && state.draft.isNotBlank() &&
                         !state.working && !state.uncertain && pc.online, modifier = Modifier.size(52.dp)) {
                         if (state.working) RunningDots("Mlin 正在回复")
                         else MomentumIcon(MomentumGlyph.Send, "发送给 Mlin")

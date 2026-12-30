@@ -14,6 +14,7 @@ export const remoteCommandNameSchema = z.enum([
   "session.list",
   "session.create",
   "session.snapshot",
+  "session.file.read",
   "session.view",
   "session.send",
   "session.steer",
@@ -38,6 +39,30 @@ export const remoteCommandNameSchema = z.enum([
 ]);
 
 export type RemoteCommandName = z.infer<typeof remoteCommandNameSchema>;
+
+/** 手机只能提交已出现于当前会话的标识，不能传入电脑端路径。 */
+export const remoteFileReadSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,256}\.[A-Za-z0-9_-]{43}$/),
+  offset: z.number().int().nonnegative().max(15 * 1024 * 1024),
+  revision: z.string().uuid().optional(),
+}).strict();
+
+export interface RemoteSessionFile {
+  id: string;
+  name: string;
+  mime: string;
+  /** 原 Markdown 链接的目标，仅供渲染已显示的链接。 */
+  target?: string;
+  /** 发出附件的标记文件名，不含目录。 */
+  attachment?: string;
+  inline?: boolean;
+  preview?: string;
+}
+
+export interface RemoteSessionFileChunk {
+  id: string; name: string; mime: string;
+  offset: number; size: number; revision: string; data: string;
+}
 
 const idSchema = z.string().min(1).max(128);
 

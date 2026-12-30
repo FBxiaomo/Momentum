@@ -78,6 +78,11 @@ async function main() {
       case 'session.view': return {ok:true}
       case 'session.list':
         if (payload.data?.summaryOnly !== true) throw Error('Expected lightweight mobile session list')
+        if (payload.data.archivedTitles === true) {
+          if (projectId !== 'pc-project' || !authorized()) throw Error('Archive outside fixture scope')
+          fs.appendFileSync(path.join(tmp,'qa-archive-list'),'titles\n')
+          return {archivedTitles:flag('qa-archive-restored')?[]:[{sessionId:'archived',title:'已归档历史'}]}
+        }
         if (projectId === 'secondary-project') return [
           ...(flag('qa-home-pending') ? [{sessionId:'pending',title:'等待用户确认的测试任务',status:'running',updatedAt:5000,awaitingInput:true}] : []),
           {sessionId:'secondary-session',title:'辅助项目会话',status:'idle',updatedAt:2000},
@@ -97,7 +102,8 @@ async function main() {
           {sessionId:'pc-task',title:'执行中任务',updatedAt:4000,status:flag('qa-task-complete') ? 'idle' : 'running',
             awaitingInput:flag('qa-task-waiting'),
             ...(flag('qa-archive-task') ? {archivedAt:Date.now()} : {})},
-          {sessionId:'archived',title:'已归档历史',archivedAt:Date.now(),status:'idle'},
+          ...(flag('qa-archive-restored') ? [{sessionId:'archived',title:'已归档历史',status:'idle',updatedAt:3500}]
+            : process.env.QA_WORKSPACE_ONLY === 'true' ? [] : [{sessionId:'archived',title:'已归档历史',archivedAt:Date.now(),status:'idle'}]),
           {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle',updatedAt:1500},
         ]
       case 'capability.models': {
@@ -137,7 +143,26 @@ async function main() {
       case 'session.create':
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {draftId:'qa-draft',permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
+      case 'session.archive': {
+        if (projectId !== 'pc-project' || sessionId !== 'archived' || payload.data.archived !== false || !authorized())
+          throw Error('Unexpected archive operation')
+        fs.appendFileSync(path.join(tmp,'qa-restore-request'),'restore\n')
+        const deadline = Date.now() + 35000
+        while (flag('qa-hold-restore') && Date.now()<deadline) await new Promise(resolve => setTimeout(resolve, 40))
+        if (!authorized()) throw Error('Disconnected while restoring')
+        fs.writeFileSync(path.join(tmp,'qa-archive-restored'),'1')
+        return {ok:true}
+      }
       case 'session.snapshot':
+        if (sessionId === 'archived') {
+          if (projectId !== 'pc-project' || !flag('qa-archive-restored')) {
+            fs.writeFileSync(path.join(tmp,'qa-early-snapshot'),'1')
+            throw Error('Premature history read')
+          }
+          fs.appendFileSync(path.join(tmp,'qa-archive-read'),'history\n')
+          return {messages:[{type:'assistant',message:{content:'恢复后才显示的会话正文'}}],status:'idle',
+            cache:{permissionMode:'readonly',provider:'qa-provider',model:'QA'}}
+        }
         if (sessionId === 'qa-created' && flag('qa-draft-sent')) return {
           messages:[{type:'assistant', message:{content:'草稿首条消息已确认'}}],
           status:'idle',cache:{permissionMode:'readonly',provider:'qa-second',model:'QA',thinkingLevel:'high'}}
