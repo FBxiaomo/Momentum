@@ -44,12 +44,13 @@ jobs:
       - name: Stage the public site only
         shell: bash
         run: |
-          mkdir -p _site/assets/providers
+          mkdir -p _site/assets/providers _site/assets/showcase
           cp docs/{index,download}.html _site/
           cp docs/assets/{site.css,site.js,chat-fields.js,hero-field.js} _site/assets/
           cp docs/assets/{mark,wordmark,prompt}.svg docs/assets/laptop.webp _site/assets/
-          cp docs/assets/{new-chat,new-chat-light,workspace,mlin,squad,models,theme}.png _site/assets/
+          cp docs/assets/og.jpg _site/assets/
           cp docs/assets/providers/* _site/assets/providers/
+          cp docs/assets/showcase/*.webp _site/assets/showcase/
       - uses: actions/setup-node@v6
         with:
           node-version: '22'

@@ -4,78 +4,176 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#181818">
+<meta name="theme-color" content="#101116">
 <title>下载 Momentum · Windows、macOS、Linux 与 Android</title>
-<meta name="description" content="下载 Momentum 最新稳定版，选择 Windows、macOS 或 Linux 的安装格式，查看 Android 伴侣应用的发布状态。">
+<meta name="description" content="下载 Momentum 最新正式版，提供 Windows、macOS、Linux 桌面安装包和 Android 客户端。">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Momentum">
 <meta property="og:title" content="下载 Momentum · Windows、macOS、Linux 与 Android">
-<meta property="og:description" content="下载 Momentum 最新稳定版，选择 Windows、macOS 或 Linux 的安装格式，查看 Android 伴侣应用的发布状态。">
-<meta property="og:image" content="https://fbxiaomo.github.io/Momentum/assets/new-chat.png">
+<meta property="og:description" content="下载 Momentum 最新正式版，提供 Windows、macOS、Linux 桌面安装包和 Android 客户端。">
+<meta property="og:image" content="https://fbxiaomo.github.io/Momentum/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Momentum 开源 AI 编程工作台与新聊天界面">
+<meta property="og:locale" content="zh_CN">
 <link rel="canonical" href="https://fbxiaomo.github.io/Momentum/download.html">
 <meta property="og:url" content="https://fbxiaomo.github.io/Momentum/download.html">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="assets/mark.svg?v=15">
-<link rel="stylesheet" href="assets/site.css?v=19">
+<meta name="twitter:image" content="https://fbxiaomo.github.io/Momentum/assets/og.jpg">
+<link rel="icon" href="assets/mark.svg">
+<link rel="stylesheet" href="assets/site.css?v=22">
 </head>
-<body>
+<body class="downloads-page">
 <a class="skip" href="#main">跳到正文</a>
-<header class="mast">
-  <a class="word" href="index.html"><img src="assets/mark.svg?v=15" alt=""><img src="assets/wordmark.svg" alt="Momentum"></a>
-  <button aria-controls="links" aria-expanded="false" class="menu" aria-label="导航菜单">☰</button>
+<header class="mast" id="top">
+  <a class="word" href="index.html" aria-label="Momentum 首页"><img src="assets/mark.svg" alt="" width="36" height="36"><img src="assets/wordmark.svg" alt="Momentum" width="150" height="23"></a>
+  <button type="button" aria-controls="links" aria-expanded="false" class="menu" aria-label="导航菜单"><span></span><span></span></button>
   <nav id="links" aria-label="主导航">
-    <a href="index.html">首页<sup>01</sup></a>
-    <a href="index.html#overview">概览<sup>02</sup></a>
-    <a href="index.html#tour">产品体验<sup>03</sup></a>
-    <a href="index.html#faq">常见问题<sup>04</sup></a>
-    <a aria-current="page" href="download.html">下载<sup>05</sup></a>
+    <a href="index.html"><span class="roll"><span>首页</span></span><sup aria-hidden="true">01</sup></a>
+    <a href="index.html#overview"><span class="roll"><span>概览</span></span><sup aria-hidden="true">02</sup></a>
+    <a href="index.html#tour"><span class="roll"><span>产品体验</span></span><sup aria-hidden="true">03</sup></a>
+    <a href="index.html#faq"><span class="roll"><span>常见问题</span></span><sup aria-hidden="true">04</sup></a>
+    <a href="download.html" aria-current="page"><span class="roll"><span>下载</span></span><sup aria-hidden="true">05</sup></a>
   </nav>
   <a class="pill" href="https://github.com/FBxiaomo/Momentum" target="_blank" rel="noopener"><i aria-hidden="true"><svg class="star" viewBox="0 0 32 32">
       <path class="star-core" d="M14.6 4.7Q16 1.8 17.4 4.7L20.3 10.9L27 11.8Q30.2 12.3 27.9 14.6L23 19.3L24.2 26Q24.7 29.2 21.9 27.6L16 24.4L10.1 27.6Q7.3 29.2 7.8 26L9 19.3L4.1 14.6Q1.8 12.3 5 11.8L11.7 10.9Z"/>
       <path class="rays" d="M16 1v3M1 11l3 1M31 11l-3 1M6 30l2-3M26 30l-2-3"/>
-    </svg></i> GitHub 点星 ↗</a>
+    </svg></i><span>GitHub 点星<svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></span></a>
 </header>
 <main id="main" class="downloads">
-<p class="edition">DESKTOP &nbsp; / &nbsp; <span data-version>最新稳定版</span></p>
-<h1>下载 Momentum<img class="prompt-mark" src="assets/prompt.svg" width="84" height="60" alt=""></h1>
-<p>选择设备和安装格式，直接下载最新公开版。桌面应用免费开源，模型费用由供应商收取。</p>
-<p class="runtime-note">Windows 版内置命令沙箱。Git 和 Node.js 优先使用本机工具，缺少时按需下载。原 Lite 用户请退出旧应用后安装对应平台的 Momentum。</p>
-<div class="packages">
-<section><h2><sup>01</sup>Windows</h2><div>
-<div class="build"><strong>x64</strong><a data-package="Momentum-windows-x64.exe" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-windows-x64.exe">安装版 EXE ↓</a><a data-package="Momentum-windows-x64.zip" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-windows-x64.zip">便携版 ZIP ↓</a></div>
-<div class="build"><strong>ARM64</strong><a data-package="Momentum-windows-arm64.exe" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-windows-arm64.exe">安装版 EXE ↓</a><a data-package="Momentum-windows-arm64.zip" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-windows-arm64.zip">便携版 ZIP ↓</a></div>
-</div></section>
-<section><h2><sup>02</sup>macOS</h2><div>
-<div class="build"><strong>Apple 芯片</strong><a data-package="Momentum-macOS-arm64.dmg" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-macOS-arm64.dmg">安装包 DMG ↓</a><a data-package="Momentum-macOS-arm64.zip" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-macOS-arm64.zip">压缩包 ZIP ↓</a></div>
-<div class="build"><strong>Intel</strong><a data-package="Momentum-macOS-x64.dmg" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-macOS-x64.dmg">安装包 DMG ↓</a><a data-package="Momentum-macOS-x64.zip" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-macOS-x64.zip">压缩包 ZIP ↓</a></div>
-</div></section>
-<section><h2><sup>03</sup>Linux</h2><div>
-<div class="build"><strong>x64</strong><a data-package="Momentum-linux-x86_64.AppImage" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-linux-x86_64.AppImage"> AppImage ↓</a><a data-package="Momentum-linux-amd64.deb" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-linux-amd64.deb"> deb ↓</a><a data-package="Momentum-linux-x64.tar.gz" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-linux-x64.tar.gz"> tar.gz ↓</a></div>
-<div class="build"><strong>ARM64</strong><a data-package="Momentum-linux-arm64.AppImage" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-linux-arm64.AppImage"> AppImage ↓</a><a data-package="Momentum-linux-arm64.deb" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-linux-arm64.deb"> deb ↓</a><a data-package="Momentum-linux-arm64.tar.gz" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-linux-arm64.tar.gz"> tar.gz ↓</a></div>
-</div></section>
-<section><h2><sup>04</sup>Android</h2><div class="build" id="android" aria-live="polite">安卓伴侣应用 · 正在查询 APK…</div></section>
-</div>
-<p>手机端用于连接桌面工作台。<a href="https://github.com/FBxiaomo/Momentum/releases">查看历史版本与全部附件 ↗</a></p>
-<details><summary>安装与首次使用</summary><p>Windows 可选择 EXE 安装版或解压 ZIP 直接运行。Mac 用户可从「关于本机」确认芯片类型。Linux 用户首次运行 AppImage 前需授予文件执行权限。启动后按引导连接模型账号或填写 API Key。</p></details>
+  <div class="download-top">
+    <div>
+      <a class="edition" href="https://github.com/FBxiaomo/Momentum/releases/latest"><span>正式版</span><span data-version>版本记录</span><svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+      <h1>下载 Momentum<img class="prompt-mark" src="assets/prompt.svg" width="84" height="60" alt=""></h1>
+      <p>应用免费开源，在线模型费用由供应商收取。</p>
+    </div>
+    <a class="select-help" href="#pick">怎么选安装包？ <svg aria-hidden="true" class="icon icon-down" viewBox="0 0 24 24"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></a>
+  </div>
+  <nav class="platform-links" aria-label="选择下载平台">
+    <a href="#windows">Windows</a>
+    <a href="#mac">macOS</a>
+    <a href="#linux">Linux</a>
+    <a href="#android">Android</a>
+  </nav>
+  <div class="packages">
+    <section id="windows" class="platform" aria-labelledby="windows-title">
+      <h2 id="windows-title"><svg class="os-icon" viewBox="0 0 40 40" fill="currentColor" aria-hidden="true"><path d="M3 5.4 18.5 3.3v15.2H3zm17.5-2.3L37 1v17.5H20.5zM3 20.5h15.5v15.2L3 33.6zm17.5 0H37V38l-16.5-2.1z"/></svg>Windows</h2>
+      <div class="builds">
+        <div class="build" data-arch="x64">
+          <div class="chip"><strong>x64</strong><span>Intel / AMD</span></div>
+          <div class="files">
+            <a class="file" data-package="Momentum-windows-x64.exe" aria-label="下载 Windows x64 EXE 安装版" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-windows-x64.exe"><span>EXE 安装版</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+            <a class="file" data-package="Momentum-windows-x64.zip" aria-label="下载 Windows x64 ZIP 便携版" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-windows-x64.zip"><span>ZIP 便携版</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+          </div>
+        </div>
+        <div class="build" data-arch="arm64">
+          <div class="chip"><strong>ARM64</strong><span>骁龙等 ARM 芯片</span></div>
+          <div class="files">
+            <a class="file" data-package="Momentum-windows-arm64.exe" aria-label="下载 Windows ARM64 EXE 安装版" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-windows-arm64.exe"><span>EXE 安装版</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+            <a class="file" data-package="Momentum-windows-arm64.zip" aria-label="下载 Windows ARM64 ZIP 便携版" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-windows-arm64.zip"><span>ZIP 便携版</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="mac" class="platform" aria-labelledby="mac-title">
+      <h2 id="mac-title"><svg class="os-icon" viewBox="0 0 40 40" fill="currentColor" aria-hidden="true"><path d="M25 1c.2 2.3-.8 4.8-2.3 6.5-1.5 1.8-3.7 3-6 2.9-.2-2.4.8-4.9 2.4-6.5A10.1 10.1 0 0 1 25 1Zm7.6 12.4A8.7 8.7 0 0 0 28.2 21a8.9 8.9 0 0 0 5.4 8.1c-.6 1.8-1.5 3.6-2.6 5.2-1.6 2.3-3.4 4.7-5.9 4.6-2.3 0-3.1-1.4-6.1-1.4-2.9 0-3.8 1.4-6.1 1.4-2.5.1-4.3-2.3-6-4.8C2.6 27.7 1.4 18.6 5 13.9a9 9 0 0 1 7.5-3.9c2.7 0 4.7 1.6 6.3 1.6 1.5 0 4-1.8 7-1.8 2.6 0 5 1.2 6.8 3.6Z"/></svg>macOS</h2>
+      <div class="builds">
+        <div class="build" data-arch="arm64">
+          <div class="chip"><strong>Apple 芯片</strong><span>M 系列</span></div>
+          <div class="files">
+            <a class="file" data-package="Momentum-macOS-arm64.dmg" aria-label="下载 macOS Apple 芯片 DMG 安装包" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-macOS-arm64.dmg"><span>DMG 安装包</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+            <a class="file" data-package="Momentum-macOS-arm64.zip" aria-label="下载 macOS Apple 芯片 ZIP 压缩包" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-macOS-arm64.zip"><span>ZIP 压缩包</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+          </div>
+        </div>
+        <div class="build" data-arch="x64">
+          <div class="chip"><strong>Intel</strong><span>Intel 处理器</span></div>
+          <div class="files">
+            <a class="file" data-package="Momentum-macOS-x64.dmg" aria-label="下载 macOS Intel DMG 安装包" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-macOS-x64.dmg"><span>DMG 安装包</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+            <a class="file" data-package="Momentum-macOS-x64.zip" aria-label="下载 macOS Intel ZIP 压缩包" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-macOS-x64.zip"><span>ZIP 压缩包</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="linux" class="platform" aria-labelledby="linux-title">
+      <h2 id="linux-title"><svg class="os-icon" viewBox="0 0 40 40" fill="currentColor" aria-hidden="true"><rect x="2" y="4" width="36" height="32" rx="6" stroke="currentColor" fill="none" stroke-width="2.6"/><path d="m10 14 6.5 6-6.5 6m10 0h10" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/></svg>Linux</h2>
+      <div class="builds">
+        <div class="build" data-arch="x64">
+          <div class="chip"><strong>x64</strong><span>Intel / AMD</span></div>
+          <div class="files">
+            <a class="file" data-package="Momentum-linux-x86_64.AppImage" aria-label="下载 Linux x64 AppImage" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-linux-x86_64.AppImage"><span>AppImage</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+            <a class="file" data-package="Momentum-linux-amd64.deb" aria-label="下载 Linux x64 DEB" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-linux-amd64.deb"><span>DEB</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+            <a class="file" data-package="Momentum-linux-x64.tar.gz" aria-label="下载 Linux x64 tar.gz" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-linux-x64.tar.gz"><span>tar.gz</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+          </div>
+        </div>
+        <div class="build" data-arch="arm64">
+          <div class="chip"><strong>ARM64</strong><span>64 位 ARM</span></div>
+          <div class="files">
+            <a class="file" data-package="Momentum-linux-arm64.AppImage" aria-label="下载 Linux ARM64 AppImage" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-linux-arm64.AppImage"><span>AppImage</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+            <a class="file" data-package="Momentum-linux-arm64.deb" aria-label="下载 Linux ARM64 DEB" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-linux-arm64.deb"><span>DEB</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+            <a class="file" data-package="Momentum-linux-arm64.tar.gz" aria-label="下载 Linux ARM64 tar.gz" href="https://github.com/FBxiaomo/Momentum/releases/latest/download/Momentum-linux-arm64.tar.gz"><span>tar.gz</span><small></small><svg aria-hidden="true" class="icon icon-action" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></a>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="android" class="platform" aria-labelledby="android-title">
+      <h2 id="android-title"><svg class="os-icon" viewBox="0 0 40 40" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M2 29C2.6 19 10.1 12.3 20 12.3S37.4 19 38 29Zm10-8.7a1.7 1.7 0 1 0 .01 3.4A1.7 1.7 0 0 0 12 20.3Zm16 0a1.7 1.7 0 1 0 .01 3.4A1.7 1.7 0 0 0 28 20.3Z"/><path d="m8.6 7 5 8.4M31.4 7l-5 8.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Android</h2>
+      <div class="builds">
+        <div class="build">
+          <div class="chip"><strong>手机客户端</strong><span>扫码连接电脑</span></div>
+          <div class="files" data-android aria-live="polite">
+            <a class="release-link" href="https://github.com/FBxiaomo/Momentum/releases/latest">在 GitHub 查看 APK <svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div class="release-source">
+    <p>安装包来自 GitHub Releases，默认下载最新正式版。</p>
+    <a href="https://github.com/FBxiaomo/Momentum/releases">历史版本与全部附件 <svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+  </div>
+  <section class="faq" id="pick" aria-labelledby="pick-title">
+    <div><p class="label">安装指南</p><h2 id="pick-title">怎么选？</h2></div>
+    <div class="questions" aria-label="安装说明">
+      <details>
+        <summary><span>怎么确认电脑的处理器类型？</span><svg aria-hidden="true" class="icon icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></summary>
+        <div class="answer"><p>Windows 打开「设置 → 系统 → 系统信息」，查看「系统类型」中的处理器信息。Mac 打开苹果菜单的「关于本机」，显示 M 系列就选 Apple 芯片。Linux 在终端输入 <code>uname -m</code>，x86_64 对应 x64，aarch64 对应 ARM64。</p></div>
+      </details>
+      <details>
+        <summary><span>同一系统的几种格式有什么区别？</span><svg aria-hidden="true" class="icon icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></summary>
+        <div class="answer"><p>Windows 通常选 EXE，想解压即用可以选 ZIP。macOS 通常选 DMG。Linux 的 Debian 或 Ubuntu 用户可以选 DEB，AppImage 需先授予执行权限，tar.gz 适合手动解压。</p></div>
+      </details>
+      <details>
+        <summary><span>原来装的是 Lite 版，怎么迁移？</span><svg aria-hidden="true" class="icon icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></summary>
+        <div class="answer"><p>先完全退出旧应用，再安装对应系统和处理器的 Momentum。打开新版确认项目和会话都能正常使用后，再卸载旧版。</p></div>
+      </details>
+      <details>
+        <summary><span>安装后如何开始？</span><svg aria-hidden="true" class="icon icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></summary>
+        <div class="answer"><p>根据引导接入模型供应商，再新建项目或选择本地文件夹。Windows 版内置命令沙箱，部分版本会在需要时下载本机缺少的 Git 和 Node.js。手机端需要连接一台正在运行 Momentum 的电脑。</p></div>
+      </details>
+    </div>
+  </section>
 </main>
 <footer>
   <div>
-    <a class="word" href="index.html"><img src="assets/mark.svg?v=15" alt=""><img src="assets/wordmark.svg" alt="Momentum"></a>
+    <a class="word" href="index.html" aria-label="Momentum 首页"><img src="assets/mark.svg" alt="" width="36" height="36"><img src="assets/wordmark.svg" alt="Momentum" width="150" height="23"></a>
     <p>开源 AI 编程工作台</p>
     <a class="pill" href="https://github.com/FBxiaomo/Momentum" target="_blank" rel="noopener"><i aria-hidden="true"><svg class="star" viewBox="0 0 32 32">
       <path class="star-core" d="M14.6 4.7Q16 1.8 17.4 4.7L20.3 10.9L27 11.8Q30.2 12.3 27.9 14.6L23 19.3L24.2 26Q24.7 29.2 21.9 27.6L16 24.4L10.1 27.6Q7.3 29.2 7.8 26L9 19.3L4.1 14.6Q1.8 12.3 5 11.8L11.7 10.9Z"/>
       <path class="rays" d="M16 1v3M1 11l3 1M31 11l-3 1M6 30l2-3M26 30l-2-3"/>
-    </svg></i> GitHub 点星 ↗</a>
+    </svg></i><span>GitHub 点星<svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></span></a>
   </div>
   <nav aria-label="相关链接">
-    <a href="index.html">首页</a>
-    <a href="index.html#tour">产品体验</a>
-    <a href="download.html">下载</a>
-    <a href="https://github.com/FBxiaomo/Momentum/releases">版本记录</a>
-    <a href="https://github.com/FBxiaomo/Momentum/blob/main/PRIVACY.md">隐私说明</a>
+    <a href="index.html">首页<svg aria-hidden="true" class="icon icon-right" viewBox="0 0 24 24"><path d="m9.5 5 7 7-7 7"/></svg></a>
+    <a href="index.html#tour">产品体验<svg aria-hidden="true" class="icon icon-right" viewBox="0 0 24 24"><path d="m9.5 5 7 7-7 7"/></svg></a>
+    <a href="download.html">下载<svg aria-hidden="true" class="icon icon-right" viewBox="0 0 24 24"><path d="m9.5 5 7 7-7 7"/></svg></a>
+    <a href="https://github.com/FBxiaomo/Momentum/releases">版本记录<svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+    <a href="https://github.com/FBxiaomo/Momentum/blob/main/PRIVACY.md">隐私说明<svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
   </nav>
-  <small>Momentum · GPL-3.0-or-later License</small>
+  <div class="footnote">
+    <a href="https://github.com/FBxiaomo/Momentum/blob/main/LICENSE">Momentum · GPL-3.0-or-later</a>
+    <a href="#top">回到顶部 <svg aria-hidden="true" class="icon icon-up" viewBox="0 0 24 24"><path d="M12 21V4m-7 7 7-7 7 7"/></svg></a>
+  </div>
 </footer>
-<script src="assets/site.js?v=20" defer></script>
+<script src="assets/site.js?v=21" defer></script>
 </body>
 </html>

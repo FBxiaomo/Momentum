@@ -4,7 +4,7 @@ import type { GroupMember, GroupWorkspace, SquadSettings, SquadTurn } from "@sha
 import { localGroupRequest } from "@shared/squad-intent";
 import { uiText } from "../../lib/i18n";
 import { modelDisplay } from "../../lib/provider-brands";
-import { appendVoiceTranscript } from "../../lib/voice-capture";
+import { useVoiceTranscript } from "../../lib/use-voice-transcript";
 import { useSettingsStore } from "../../stores/settings-store";
 import { ComposerSendButton, PermissionModePicker, useComposerHeight, type PermissionMode } from "../ComposerControls";
 import { VoiceInputButton } from "../VoiceInputButton";
@@ -47,6 +47,8 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
   const action = useSquadAction();
   const request = useRef<{ id: string; key: string } | undefined>(undefined);
   const trigger = useRef<HTMLButtonElement>(null);
+  const voiceField = useRef<HTMLDivElement>(null);
+  const voiceGap = useRef<HTMLSpanElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const listId = useId();
   const [picker, setPicker] = useState<"menu" | ReturnType<typeof mentionAt>>();
@@ -80,14 +82,17 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
   const index = Math.min(highlight, options.length - 1);
   const expanded = !!picker && (picker === "menu" || options.length > 0);
   useComposerHeight(input, draft.text);
+  const prepareTranscript = useVoiceTranscript(input, draft.text, "squad");
   useEffect(() => {
     if (expanded) popup.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
   }, [expanded, index]);
-  function edit(text: string, caret?: number) {
-    const next = text.slice(0, 24000);
-    setDraft(previous => ({ ...previous, text: next, audience: changed && next ? previous.audience : audienceKey(members, next, turn) }));
+  function edit(text: SetStateAction<string>, caret?: number) {
+    setDraft(previous => {
+      const next = (typeof text === "function" ? text(previous.text) : text).slice(0, 24000);
+      return { ...previous, text: next, audience: changed && next ? previous.audience : audienceKey(members, next, turn) };
+    });
     setHighlight(0);
-    setPicker(caret === undefined ? undefined : mentionAt(next, caret));
+    setPicker(caret === undefined || typeof text !== "string" ? undefined : mentionAt(text, caret));
   }
   async function select({ name, invite }: (typeof options)[number]) {
     const text = addressMember(draft.text, name, mention);
@@ -150,7 +155,7 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
     </div>}
     <div className="input-card">
       <div className="input-top">
-        <div className="chat-input-field">
+        <div className="chat-input-field" ref={voiceField}>
           <textarea ref={input} aria-label={uiText("squad.group")} className="chat-input" rows={1} maxLength={24000}
             placeholder={placeholder} value={draft.text}
             aria-controls={expanded && mention ? listId : undefined}
@@ -158,7 +163,7 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
             onChange={event => edit(event.target.value, event.target.selectionStart)}
             onClick={() => setPicker(undefined)}
             onKeyDown={event => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.nativeEvent.isComposing || event.keyCode === 229 || (event.ctrlKey && event.altKey)) return;
               if (expanded && mention) {
                 if (event.key === "Escape") { event.preventDefault(); setPicker(undefined); return; }
                 if (event.key === "ArrowUp" || event.key === "ArrowDown") {
@@ -186,9 +191,8 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
           options={workspaces} refresh={refreshWorkspaces}
           onChange={item => setDraft({ ...draft, workspace: item.key, mode: mode === "full" ? "standard" : mode, fullFor: undefined })}
           disabled={!!turn || action.busy} />
-        <VoiceInputButton active owner="squad" onText={text => edit(appendVoiceTranscript(draft.text, text))} />
         <PermissionModePicker value={turn?.mode ?? mode} onChange={next => void changeMode(next)} disabled={!!turn || action.busy} />
-        <span className="inp-gap" />
+        <span className="inp-gap" ref={voiceGap} />
         <div className="composer-send-group">
           <button ref={trigger} type="button" className="model-thinking-trigger group-recipients"
             aria-label={uiText("squad.address", { name: label })} aria-haspopup="dialog"
@@ -240,6 +244,7 @@ export function GroupComposer({ members, choices, workspaces, refreshWorkspaces,
               <RoundedIcon name="squad" size={15} />{uiText("squad.configure")}
             </button>}
           </ComposerPopover>}
+          <VoiceInputButton active owner="squad" waveformTarget={draft.text ? voiceGap : voiceField} onText={text => edit(prepareTranscript(text))} />
           {turn && <ComposerSendButton key="primary" stop waiting={!!turn.waiting} disabled={action.busy} label={uiText("ui.AgentBar.stop")}
             onClick={() => void action.commit({ kind: "stop", id: turn.id })} />}
           {turn && draft.text.trim() && <button type="button" className="inp-icon-btn" disabled={action.busy || disabled}

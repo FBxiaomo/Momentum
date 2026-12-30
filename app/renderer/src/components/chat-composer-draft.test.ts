@@ -4,8 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ChatQueueDraft } from "@shared/chat-message-queue";
 import { useSettingsStore } from "../stores/settings-store";
+import type { VoiceInputResult } from "@shared/voice-input";
 import { ChatInput } from "./ChatInput";
 import { uiText } from "../lib/i18n";
+import * as voiceCapture from "../lib/voice-capture";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -45,8 +47,8 @@ const type = (text: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input(), text);
   input().dispatchEvent(new Event("input", { bubbles: true }));
 });
-const enter = () => act(async () => {
-  input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+const enter = (options?: KeyboardEventInit) => act(async () => {
+  input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...options }));
 });
 
 beforeEach(() => {
@@ -71,6 +73,79 @@ afterEach(async () => {
   host.remove();
   Object.assign(window, { electronAPI: oldApi });
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("moves the voice animation with the draft and appends the transcript without sending", async ({ onTestFinished }) => {
+  let grant!: (capture: voiceCapture.VoiceCapture) => void;
+  let finish!: (result: VoiceInputResult) => void;
+  const transcribe = vi.fn(() => new Promise<VoiceInputResult>(resolve => { finish = resolve; }));
+  Object.assign(window.electronAPI, { voiceInput: { configured: async () => true, onConfigured: () => noop, transcribe } });
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn() } });
+  vi.spyOn(voiceCapture, "startVoiceCapture").mockReturnValueOnce(new Promise(resolve => { grant = resolve; }));
+  await render("session:voice");
+  const mic = host.querySelector<HTMLButtonElement>(".voice-input-trigger")!;
+  const field = host.querySelector(".chat-input-field")!;
+  const gap = host.querySelector(".inp-gap")!;
+  Object.defineProperty(field, "clientWidth", { value: 580 });
+  Object.defineProperty(gap, "clientWidth", { value: 122 });
+  // happy-dom 未提供 SVG 的布局宽度，按波形所在容器模拟实际测量。
+  if (!("clientWidth" in SVGSVGElement.prototype)) {
+    Object.defineProperty(SVGSVGElement.prototype, "clientWidth", {
+      configurable: true,
+      get(this: SVGSVGElement) { return this.closest(".chat-input-field, .inp-gap")?.clientWidth ?? 18; },
+    });
+    onTestFinished(() => { Reflect.deleteProperty(SVGSVGElement.prototype, "clientWidth"); });
+  }
+  const initialPlaceholder = input().placeholder;
+  function expectStatus(phase: "permission" | "recording" | "transcribing") {
+    const label = uiText(`voiceInput.${phase}`);
+    expect(input().placeholder).toBe(initialPlaceholder);
+    expect(field.textContent).not.toContain(label);
+    const status = document.getElementById(mic.getAttribute("aria-describedby")!);
+    expect(status?.matches('.sr-only[role="status"]')).toBe(true);
+    expect(status?.textContent).toContain(label);
+  }
+  function expectWave(target: Element, phase: "recording" | "transcribing") {
+    expectStatus(phase);
+    expect(host.querySelectorAll(".voice-waveform")).toHaveLength(1);
+    const animation = phase === "recording" ? ".voice-live-wave" : ".voice-transcription";
+    const svg = target.querySelector(`.voice-waveform[data-phase="${phase}"] ${animation}`);
+    expect(Array.from(svg?.querySelectorAll("path") ?? []).some(path => path.getAttribute("d")?.startsWith("M"))).toBe(true);
+  }
+  expect(host.querySelector(".voice-input-settings")).toBeNull();
+  await act(async () => mic.click());
+  expectStatus("permission");
+  expect(mic.querySelector(".voice-input-progress")).not.toBeNull();
+  await act(async () => grant({ level: () => 0.6, stop: async () => new ArrayBuffer(64) }));
+  expectWave(field, "recording");
+  expect(field.querySelector(".voice-waveform time")).not.toBeNull();
+  expect(host.querySelector(".input-top")?.childElementCount).toBe(1);
+  await type("开始");
+  expectWave(gap, "recording");
+  await act(async () => mic.click());
+  expectWave(gap, "transcribing");
+  expect(transcribe).toHaveBeenCalledOnce();
+  expect(input().value).toBe("开始");
+  expect(host.querySelector(".chat-input-placeholder, .voice-input-status")).toBeNull();
+  await type("");
+  expectWave(field, "transcribing");
+  await type("转写时修改的草稿");
+  expectWave(gap, "transcribing");
+  await act(async () => finish({ ok: true, text: "语音补充" }));
+  expect(host.querySelector(".voice-waveform")).toBeNull();
+  expect(mic.hasAttribute("aria-describedby")).toBe(false);
+  expect(transcribe).toHaveBeenCalledOnce();
+  expect(onSend).not.toHaveBeenCalled();
+  expect(input().placeholder).toBe(initialPlaceholder);
+  expect(input().value).toBe("转写时修改的草稿\n语音补充");
+  expect(drafts.get("session:voice")).toBe(input().value);
+  await enter({ ctrlKey: true, altKey: true });
+  expect(onSend).not.toHaveBeenCalled();
+  await enter();
+  expect(onSend).toHaveBeenCalledExactlyOnceWith("转写时修改的草稿\n语音补充", expect.any(Function));
+  expect(mic.closest(".composer-send-group")).not.toBeNull();
+  expect(mic.compareDocumentPosition(host.querySelector(".send-btn")!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 it("does not parse input history when typing or repainting; navigation loads it once and preserves the draft", async () => {
@@ -246,6 +321,32 @@ const showPrediction = async () => {
   await render("session:one", "project:one", { predictionId: "turn" });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
 };
+
+it("prevents accepting hidden predictions while recording or transcribing and restores them on Escape", async () => {
+  const cancel = vi.fn(async () => {});
+  Object.assign(window.electronAPI, { voiceInput: {
+    configured: async () => true, onConfigured: () => noop, cancel,
+    transcribe: () => new Promise<VoiceInputResult>(() => {}),
+  } });
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn() } });
+  vi.spyOn(voiceCapture, "startVoiceCapture").mockResolvedValueOnce({ level: () => 0.3, stop: async () => new ArrayBuffer(64) });
+  await showPrediction();
+  const mic = host.querySelector<HTMLButtonElement>(".voice-input-trigger")!;
+  expect(host.querySelector(".chat-prediction")).not.toBeNull();
+  for (const phase of ["recording", "transcribing"]) {
+    await act(async () => mic.click());
+    expect(mic.dataset.phase).toBe(phase);
+    expect(host.querySelector(".chat-prediction")).toBeNull();
+    await pressPredictionKey("Tab");
+    expect(input().value).toBe("");
+  }
+  await pressPredictionKey("Escape");
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(host.querySelector(".chat-prediction")).not.toBeNull();
+  await pressPredictionKey("Tab");
+  expect(input().value).toBe("再检查一下");
+  expect(onSend).not.toHaveBeenCalled();
+});
 
 it("keeps a suggestion out of drafts and Enter until accepted with Tab", async () => {
   await showPrediction();

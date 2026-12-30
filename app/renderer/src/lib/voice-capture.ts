@@ -85,7 +85,9 @@ export async function startVoiceCapture(signal: AbortSignal, onLimit: () => void
       count += data.length;
       let energy = 0;
       for (const sample of data) energy += sample * sample;
-      level = Math.min(1, Math.sqrt(energy / data.length) * 5);
+      // 仅对可视化电平压低底噪、突出轻声，录音样本保持原样。
+      const rms = Math.sqrt(energy / data.length);
+      level = Math.min(1, Math.sqrt(Math.max(0, rms - 0.003) * 4));
       if (count >= maxSamples) onLimit();
     };
     // Connect to keep the processor scheduled. Its output is silent.
