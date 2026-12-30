@@ -4,125 +4,259 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#181818">
+<meta name="theme-color" content="#101116">
 <title>Momentum · 开源 AI 编程工作台</title>
-<meta name="description" content="用 Momentum 打开本地项目，和 Mlin 聊想法、邀请 Squad 分工协作，在一个工作台里写代码、检查改动并运行项目。">
+<meta name="description" content="在 Momentum 里打开本地项目，和 AI 一起写代码、预览结果、检查改动。支持多模型协作和手机接续，免费开源。">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Momentum">
 <meta property="og:title" content="Momentum · 开源 AI 编程工作台">
-<meta property="og:description" content="用 Momentum 打开本地项目，和 Mlin 聊想法、邀请 Squad 分工协作，在一个工作台里写代码、检查改动并运行项目。">
-<meta property="og:image" content="https://fbxiaomo.github.io/Momentum/assets/new-chat.png">
+<meta property="og:description" content="在 Momentum 里打开本地项目，和 AI 一起写代码、预览结果、检查改动。支持多模型协作和手机接续，免费开源。">
+<meta property="og:image" content="https://fbxiaomo.github.io/Momentum/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Momentum 开源 AI 编程工作台与新聊天界面">
+<meta property="og:locale" content="zh_CN">
 <link rel="canonical" href="https://fbxiaomo.github.io/Momentum/">
 <meta property="og:url" content="https://fbxiaomo.github.io/Momentum/">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="assets/mark.svg?v=15">
-<link rel="stylesheet" href="assets/site.css?v=19">
+<meta name="twitter:image" content="https://fbxiaomo.github.io/Momentum/assets/og.jpg">
+<link rel="icon" href="assets/mark.svg">
+<link rel="stylesheet" href="assets/site.css?v=22">
 </head>
-<body>
+<body class="home">
 <a class="skip" href="#main">跳到正文</a>
-<header class="mast">
-  <a class="word" href="index.html"><img src="assets/mark.svg?v=15" alt=""><img src="assets/wordmark.svg" alt="Momentum"></a>
-  <button aria-controls="links" aria-expanded="false" class="menu" aria-label="导航菜单">☰</button>
+<header class="mast" id="top">
+  <a class="word" href="index.html" aria-label="Momentum 首页"><img src="assets/mark.svg" alt="" width="36" height="36"><img src="assets/wordmark.svg" alt="Momentum" width="150" height="23"></a>
+  <button type="button" aria-controls="links" aria-expanded="false" class="menu" aria-label="导航菜单"><span></span><span></span></button>
   <nav id="links" aria-label="主导航">
-    <a aria-current="page" href="index.html">首页<sup>01</sup></a>
-    <a href="#overview">概览<sup>02</sup></a>
-    <a href="#tour">产品体验<sup>03</sup></a>
-    <a href="#faq">常见问题<sup>04</sup></a>
-    <a href="download.html">下载<sup>05</sup></a>
+    <a href="index.html" aria-current="page"><span class="roll"><span>首页</span></span><sup aria-hidden="true">01</sup></a>
+    <a href="#overview"><span class="roll"><span>概览</span></span><sup aria-hidden="true">02</sup></a>
+    <a href="#tour"><span class="roll"><span>产品体验</span></span><sup aria-hidden="true">03</sup></a>
+    <a href="#faq"><span class="roll"><span>常见问题</span></span><sup aria-hidden="true">04</sup></a>
+    <a href="download.html"><span class="roll"><span>下载</span></span><sup aria-hidden="true">05</sup></a>
   </nav>
   <a class="pill" href="https://github.com/FBxiaomo/Momentum" target="_blank" rel="noopener"><i aria-hidden="true"><svg class="star" viewBox="0 0 32 32">
       <path class="star-core" d="M14.6 4.7Q16 1.8 17.4 4.7L20.3 10.9L27 11.8Q30.2 12.3 27.9 14.6L23 19.3L24.2 26Q24.7 29.2 21.9 27.6L16 24.4L10.1 27.6Q7.3 29.2 7.8 26L9 19.3L4.1 14.6Q1.8 12.3 5 11.8L11.7 10.9Z"/>
       <path class="rays" d="M16 1v3M1 11l3 1M31 11l-3 1M6 30l2-3M26 30l-2-3"/>
-    </svg></i> GitHub 点星 ↗</a>
+    </svg></i><span>GitHub 点星<svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></span></a>
 </header>
 <main id="main">
-<section class="intro">
+<section class="intro" aria-labelledby="hero-title">
   <canvas class="hero-field" aria-hidden="true"></canvas>
   <div class="machine">
-    <button class="screen" data-full="assets/new-chat.png" aria-label="放大查看新版新聊天">
-      <img src="assets/laptop.webp?v=neo2" fetchpriority="high" alt="靛蓝色 MacBook Neo 上展示的 Momentum 新聊天界面">
+    <button type="button" class="screen" data-full="assets/showcase/new-chat.webp?v=21" aria-label="放大查看新聊天界面" aria-haspopup="dialog">
+      <img src="assets/laptop.webp?v=neo4" width="2400" height="2229" fetchpriority="high" alt="在靛蓝色 MacBook Neo 上打开 Momentum 新聊天">
     </button>
   </div>
   <div class="lead">
-    <a class="pill" href="download.html"><i aria-hidden="true"><svg class="save" viewBox="0 0 32 32">
+    <div class="lead-actions">
+      <a class="pill" href="download.html"><i aria-hidden="true"><svg class="save" viewBox="0 0 32 32">
       <path class="stem" d="M16 4v15m-6-6 6 6 6-6"/>
       <path class="tray" d="M5 19v4a4 4 0 0 0 4 4h14a4 4 0 0 0 4-4v-4"/>
       <path class="pulse" d="M12 23h8"/>
-    </svg></i> 免费下载</a>
-    <a class="release" href="https://github.com/FBxiaomo/Momentum/releases/latest"><span data-version>最新版本</span> ↗</a>
-    <h1>Momentum<span>开源 AI 编程工作台<img class="prompt-mark" src="assets/prompt.svg" width="84" height="60" alt=""></span></h1>
+    </svg></i><span>免费下载</span></a>
+      <a class="release" href="https://github.com/FBxiaomo/Momentum/releases/latest"><span data-version>最新正式版</span><svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+    </div>
+    <h1 id="hero-title">
+      <span class="title-line">Momentum</span>
+      <span class="title-sub"><span class="title-line">开源 AI 编程工作台</span><img class="prompt-mark" src="assets/prompt.svg" width="84" height="60" alt=""></span>
+    </h1>
   </div>
-  <div class="aside">
-    <p>和 Mlin 聊想法，邀请 Squad 分工协作。写代码、看改动、运行项目，都在同一个工作台。</p>
+  <p class="aside"><span>接入你常用的 AI 模型，</span><span>写代码、跑测试。<br>在同一个窗口</span><span>预览效果，逐行核对改动。</span></p>
+  <div class="intro-tools">
+    <div class="field-controls" hidden>
+      <button type="button" class="cycle" title="切换光场">
+        <svg viewBox="0 0 24 24" class="icon waves" aria-hidden="true">
+          <path d="M2 8c3 0 5-4 10-4s6 4 10 4M2 13c3 0 5-4 10-4s6 4 10 4M2 18c3 0 5-4 10-4s6 4 10 4"/>
+        </svg>
+        <span class="field-name" aria-live="polite"></span>
+        <span class="field-index" aria-hidden="true"></span>
+      </button>
+      <button type="button" class="pause" aria-pressed="false" aria-label="暂停光场" title="暂停光场">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path class="bars" d="M8 5v14m8-14v14"/>
+          <path class="play" d="m7 5 12 7-12 7Z"/>
+        </svg>
+      </button>
+    </div>
+    <a class="scroll-cue" href="#overview" aria-label="向下探索"><svg aria-hidden="true" class="icon icon-down" viewBox="0 0 24 24"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></a>
   </div>
-  <a class="scroll-cue" href="#overview" aria-label="向下探索"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3"><path d="M16 3v25M5 17l11 11 11-11"/></svg></a>
 </section>
+
 <div class="paper" id="overview">
-  <div class="belt" aria-label="可接入的模型与服务"><div class="track"><span><img src="assets/providers/openai.png" alt="">OpenAI</span><span><img src="assets/providers/deepseek.png" alt="">DeepSeek</span><span><img src="assets/providers/gemini.png" alt="">Gemini</span><span><img src="assets/providers/claude.png" alt="">Claude</span><span><img src="assets/providers/qwen-color.svg" alt="">Qwen</span><span><img src="assets/providers/mistral-color.svg" alt="">Mistral</span><span><img src="assets/providers/ollama.svg" alt="">Ollama</span><span><img src="assets/providers/kimi.svg" alt="">Kimi</span></div></div>
-  <section class="overview contained">
+  <div class="belt" role="group" aria-label="可接入的模型与服务">
+    <div class="track">
+        <span><img src="assets/providers/openai.png" alt="">OpenAI</span>
+        <span><img src="assets/providers/deepseek.png" alt="">DeepSeek</span>
+        <span><img src="assets/providers/gemini.png" alt="">Gemini</span>
+        <span><img src="assets/providers/claude.png" alt="">Claude</span>
+        <span><img src="assets/providers/qwen-color.svg" alt="">Qwen</span>
+        <span><img src="assets/providers/mistral-color.svg" alt="">Mistral</span>
+        <span><img src="assets/providers/ollama.svg" alt="">Ollama</span>
+        <span><img src="assets/providers/kimi.svg?v=21" alt="">Kimi</span>
+    </div>
+  </div>
+
+  <section class="overview contained" aria-labelledby="overview-heading">
     <p class="label">关于 Momentum</p>
-    <h2 class="reveal">把项目交给 AI 之后，<br>你依然能看清每一步。<br>从第一行代码，到最后一次提交。</h2>
+    <div>
+      <h2 class="reveal" id="overview-heading">对话旁边，<br>就是正在修改的项目。</h2>
+      <p class="summary-text">打开本地代码库，边聊边看文件和运行结果。提交前，逐个文件核对 AI 做了哪些改动。</p>
+    </div>
     <div class="facts">
-      <article><strong data-count="3">3</strong><h3>桌面系统</h3><p>Windows、macOS 和 Linux。</p></article>
-      <article><strong data-count="4">4</strong><h3>权限模式</h3><p>从只读到完全访问，按会话设置。</p></article>
-      <article><strong>GPL</strong><h3>开源许可</h3><p>采用 GPL-3.0-or-later 协议自由使用、修改与分发。</p></article>
+      <article><strong data-count="3">3</strong><h3>桌面系统</h3><p>Windows、macOS 和 Linux</p></article>
+      <article><strong data-count="16">16</strong><h3>动态光场</h3><p>在新聊天里，随机点亮一款</p></article>
+      <article><strong>GPL</strong><h3>开源许可</h3><p><a href="https://github.com/FBxiaomo/Momentum/blob/main/LICENSE">GPL-3.0-or-later <svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></p></article>
     </div>
   </section>
-  <section class="contained showcase" id="tour">
-    <div class="rule"><span class="label">产品体验</span><span>Momentum Desktop</span><span>01 — 05</span></div>
-    <h2 class="reveal">走进工作台</h2>
-    <a class="pill" href="download.html"><i aria-hidden="true"><svg class="save" viewBox="0 0 32 32">
-      <path class="stem" d="M16 4v15m-6-6 6 6 6-6"/>
-      <path class="tray" d="M5 19v4a4 4 0 0 0 4 4h14a4 4 0 0 0 4-4v-4"/>
-      <path class="pulse" d="M12 23h8"/>
-    </svg></i> 下载 Momentum</a>
+
+  <section class="contained showcase" id="tour" aria-labelledby="tour-heading">
+    <div class="rule"><span class="label">产品体验</span><a href="https://github.com/FBxiaomo/Momentum#readme">使用指南 <svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></div>
+    <h2 class="reveal" id="tour-heading">走进工作台</h2>
+    <nav class="chapters" aria-label="跳到产品场景">
+      <a href="#tour-new" data-step="0">新聊天</a>
+      <a href="#tour-workspace" data-step="1">工作台</a>
+      <a href="#tour-mlin" data-step="2">Mlin</a>
+      <a href="#tour-squad" data-step="3">Squad</a>
+      <a href="#tour-preferences" data-step="4">偏好设置</a>
+    </nav>
     <div class="stack">
-      <article class="scene">
-        <div><small>01 &nbsp; / &nbsp; New Chat</small><h3>新聊天，从这里开始</h3>
-          <p>在「设置 → 实验室」开启「新版页面」。每次新建会话，流动的光场都会换一种色彩。写下你的想法，或打开一个本地项目。</p>
-          <div class="themes" role="group" aria-label="切换新聊天实拍">
-            <button aria-pressed="true" data-shot="new-chat">深色</button>
-            <button aria-pressed="false" data-shot="new-chat-light">浅色</button>
-            <button aria-pressed="false" data-shot="workspace">另一种光场</button>
+      <div class="scene-anchor" id="tour-new"></div>
+      <article class="scene scene-new" aria-labelledby="title-new">
+        <div class="scene-copy">
+          <small>01 <span>/</span> New Chat</small>
+          <h3 id="title-new">从一句话开始</h3>
+          <p>「我想做个旅行相册，能按城市找照片。」把想法发给 AI，先做一个可以点开的原型。</p>
+          <div class="themes" role="group" aria-label="切换新聊天示例">
+            <button type="button" aria-pressed="true" data-shot="assets/showcase/new-chat.webp?v=21" data-caption="新聊天 · 深色光场">深色</button>
+            <button type="button" aria-pressed="false" data-shot="assets/showcase/new-chat-light.webp?v=21" data-caption="新聊天 · 浅色光场">浅色</button>
+            <button type="button" aria-pressed="false" data-shot="assets/showcase/workspace.webp?v=21" data-caption="新聊天 · 双色光场">双色</button>
           </div>
         </div>
-        <button class="preview" aria-label="放大查看新版新聊天"><img loading="lazy" width="1440" height="880" src="assets/new-chat.png" alt="Momentum 新聊天 · 深色"><span aria-hidden="true">↗</span></button>
+        <button type="button" class="preview" aria-label="放大查看新聊天示例" aria-haspopup="dialog">
+          <img loading="lazy" decoding="async" width="1440" height="880" src="assets/showcase/new-chat.webp?v=21" alt="新聊天 · 深色光场">
+          <span><svg aria-hidden="true" class="icon icon-open" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></span>
+        </button>
       </article>
-      <article class="scene">
-        <div><small>02 &nbsp; / &nbsp; Mlin</small><h3>和 Mlin 单独聊聊</h3><p>把临时想法留在独立对话里。安排一次性定时任务，或连接微信，从手机继续聊。</p></div>
-        <button class="preview" aria-label="放大查看Mlin 独立对话"><img loading="lazy" width="1440" height="880" src="assets/mlin.png?v=15" alt="Mlin 独立对话"><span aria-hidden="true">↗</span></button>
+      <div class="scene-anchor" id="tour-workspace"></div>
+      <article class="scene scene-workspace" aria-labelledby="title-workspace">
+        <div class="scene-copy">
+          <small>02 <span>/</span> Workspace</small>
+          <h3 id="title-workspace">边改边看效果</h3>
+          <p>在对话旁预览西湖明信片。想看城市筛选怎么实现的？切到代码，直接查看改动。</p>
+          <div class="themes" role="group" aria-label="切换工作台示例">
+            <button type="button" aria-pressed="true" data-shot="assets/showcase/postcard.webp?v=21" data-caption="工作台 · 西湖明信片预览">预览</button>
+            <button type="button" aria-pressed="false" data-shot="assets/showcase/project.webp?v=21" data-caption="工作台 · 城市筛选代码">代码</button>
+          </div>
+        </div>
+        <button type="button" class="preview" aria-label="放大查看工作台示例" aria-haspopup="dialog">
+          <img loading="lazy" decoding="async" width="1440" height="880" src="assets/showcase/postcard.webp?v=21" alt="工作台 · 西湖明信片预览">
+          <span><svg aria-hidden="true" class="icon icon-open" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></span>
+        </button>
       </article>
-      <article class="scene">
-        <div><small>03 &nbsp; / &nbsp; Squad</small><h3>让模型一起协作</h3><p>在同一条消息里用 @ 邀请成员。让一个模型写代码，另一个复核改动，讨论过程留在群聊里。</p></div>
-        <button class="preview" aria-label="放大查看Squad 群聊与成员选择入口"><img loading="lazy" width="1440" height="880" src="assets/squad.png?v=15" alt="Squad 群聊与成员选择入口"><span aria-hidden="true">↗</span></button>
+      <div class="scene-anchor" id="tour-mlin"></div>
+      <article class="scene scene-mlin" aria-labelledby="title-mlin">
+        <div class="scene-copy">
+          <small>03 <span>/</span> Mlin</small>
+          <h3 id="title-mlin">让 Mlin 帮你规划</h3>
+          <p>想让朋友周末试试相册？和 Mlin 单独聊聊，请它整理试用计划，起草一封邀请。</p>
+        </div>
+        <button type="button" class="preview" aria-label="放大查看 Mlin 示例" aria-haspopup="dialog">
+          <img loading="lazy" decoding="async" width="1440" height="880" src="assets/showcase/mlin.webp?v=21" alt="Mlin · 独立对话">
+          <span><svg aria-hidden="true" class="icon icon-open" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></span>
+        </button>
       </article>
-      <article class="scene">
-        <div><small>04 &nbsp; / &nbsp; Providers</small><h3>接入常用模型</h3><p>配置模型供应商，为不同会话选择合适的模型。已有的兼容接口也可以接进来。</p></div>
-        <button class="preview" aria-label="放大查看Momentum 模型与服务商设置"><img loading="lazy" width="1440" height="880" src="assets/models.png?v=15" alt="Momentum 模型与服务商设置"><span aria-hidden="true">↗</span></button>
+      <div class="scene-anchor" id="tour-squad"></div>
+      <article class="scene scene-squad" aria-labelledby="title-squad">
+        <div class="scene-copy">
+          <small>04 <span>/</span> Squad</small>
+          <h3 id="title-squad">让模型分工协作</h3>
+          <p>输入 @，邀请模型加入 Squad。一个设计地图，一个实现筛选，再请另一个检查遗漏。</p>
+        </div>
+        <button type="button" class="preview" aria-label="放大查看 Squad 示例" aria-haspopup="dialog">
+          <img loading="lazy" decoding="async" width="1440" height="880" src="assets/showcase/squad.webp?v=21" alt="Squad · 多模型协作">
+          <span><svg aria-hidden="true" class="icon icon-open" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></span>
+        </button>
       </article>
-      <article class="scene">
-        <div><small>05 &nbsp; / &nbsp; Appearance</small><h3>按自己的习惯阅读</h3><p>调整界面字号、对话字号和行距。在浅色与深色之间切换，或者跟随系统。</p></div>
-        <button class="preview" aria-label="放大查看外观与阅读设置"><img loading="lazy" width="1440" height="880" src="assets/theme.png?v=15" alt="外观与阅读设置"><span aria-hidden="true">↗</span></button>
+      <div class="scene-anchor" id="tour-preferences"></div>
+      <article class="scene scene-preferences" aria-labelledby="title-preferences">
+        <div class="scene-copy">
+          <small>05 <span>/</span> Preferences</small>
+          <h3 id="title-preferences">按你的习惯设置</h3>
+          <p>按会话选择模型，接入自己的 API。界面和对话字号可以分开调，深浅主题也能跟随系统。</p>
+          <div class="themes" role="group" aria-label="切换偏好设置示例">
+            <button type="button" aria-pressed="true" data-shot="assets/showcase/models.webp?v=21" data-caption="设置 · 模型与服务商">模型</button>
+            <button type="button" aria-pressed="false" data-shot="assets/showcase/theme.webp?v=21" data-caption="设置 · 外观与阅读">外观</button>
+          </div>
+        </div>
+        <button type="button" class="preview" aria-label="放大查看偏好设置示例" aria-haspopup="dialog">
+          <img loading="lazy" decoding="async" width="1440" height="880" src="assets/showcase/models.webp?v=21" alt="设置 · 模型与服务商">
+          <span><svg aria-hidden="true" class="icon icon-open" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></span>
+        </button>
       </article>
     </div>
+    <p class="demo-note">以上为演示项目，界面随版本和设置而变化。</p>
   </section>
-  <section class="spotlight">
-    <img width="115" src="assets/mark.svg?v=15" alt="">
-    <h2 class="reveal">从这里，开始推进。</h2>
-    <p>项目留在本机，模型由你选择。</p>
-    <a class="pill" href="https://github.com/FBxiaomo/Momentum#readme"><i>↗</i> 查看使用指南</a>
+
+  <section class="spotlight" id="mobile" aria-labelledby="mobile-title">
+    <div class="contained phone-scene">
+      <div class="mobile-copy">
+        <p class="label">Momentum Mobile</p>
+        <h2 class="reveal" id="mobile-title">离开电脑，<br>也能接着聊。</h2>
+        <p>电脑继续运行项目。手机配对后，你可以查看进度、回答 AI 的问题，或补充新的要求。</p>
+        <a class="pill" href="download.html#android"><i aria-hidden="true"><svg class="save" viewBox="0 0 32 32">
+      <path class="stem" d="M16 4v15m-6-6 6 6 6-6"/>
+      <path class="tray" d="M5 19v4a4 4 0 0 0 4 4h14a4 4 0 0 0 4-4v-4"/>
+      <path class="pulse" d="M12 23h8"/>
+    </svg></i><span>获取 Android 版</span></a>
+        <a class="pair-link" href="#pairing">手机浏览器如何连接？<svg aria-hidden="true" class="icon icon-down" viewBox="0 0 24 24"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></a>
+      </div>
+      <div class="phones" role="group" aria-label="手机网页版示例">
+        <button type="button" class="phone back" aria-label="放大查看手机上的会话列表" aria-haspopup="dialog">
+          <img loading="lazy" decoding="async" width="780" height="1660" src="assets/showcase/phone-projects.webp" alt="手机网页版 · 会话列表">
+        </button>
+        <button type="button" class="phone front" aria-label="放大查看手机上的项目对话" aria-haspopup="dialog">
+          <img loading="lazy" decoding="async" width="780" height="1660" src="assets/showcase/phone-chat.webp" alt="手机网页版 · 项目对话">
+        </button>
+      </div>
+    </div>
   </section>
-  <section id="faq" class="contained faq">
-    <div><p class="label">FAQ</p><h2 class="reveal">常见问题</h2></div>
-    <div>
-      <details><summary>下载后怎样开始？</summary><p>按引导连接模型供应商，再打开本地目录或新建项目。先让 AI 阅读项目、说明结构，再决定要改什么。</p></details>
-      <details><summary>使用 Momentum 需要付费吗？</summary><p>桌面工作台免费开源。你可以接入自己的 API Key 或使用供应商支持的账号授权，模型费用由供应商收取。</p></details>
-      <details><summary>项目和对话保存在哪里？</summary><p>文件保存在项目目录，设置与会话默认保存在本机的 ~/.momentum/。模型服务会收到完成请求所需的消息与上下文。<a href="https://github.com/FBxiaomo/Momentum/blob/main/PRIVACY.md">查看隐私说明 ↗</a></p></details>
-      <details><summary>手机可以继续桌面的任务吗？</summary><p>打开桌面端工具箱的「连接手机」，在同一局域网用手机浏览器配对，即可查看项目进度、继续对话或回答问题。</p></details>
-      <details><summary>怎样获得最新版本？</summary><p>从设置里的「关于与更新」检查版本，也可以在下载页选择对应的安装包。每次下载都指向 GitHub 最新公开版。</p></details>
+
+  <section id="faq" class="contained faq" aria-labelledby="faq-title">
+    <div><p class="label">FAQ</p><h2 class="reveal" id="faq-title">常见问题</h2></div>
+    <div class="questions" aria-label="常见问题解答">
+      <details>
+        <summary><span>第一次打开，从哪里开始？</span><svg aria-hidden="true" class="icon icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></summary>
+        <div class="answer"><p>按引导连接模型供应商，打开本地文件夹或新建项目。可以先问「这个项目怎么运行？」再根据回答决定下一步。</p></div>
+      </details>
+      <details>
+        <summary><span>使用 Momentum 要付费吗？</span><svg aria-hidden="true" class="icon icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></summary>
+        <div class="answer"><p>Momentum 免费开源。使用在线模型时，费用由你选择的供应商按其规则收取。你也可以接入兼容接口的本地模型。</p></div>
+      </details>
+      <details>
+        <summary><span>我能控制 AI 的操作权限吗？</span><svg aria-hidden="true" class="icon icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></summary>
+        <div class="answer"><p>可以在聊天输入区为每个会话选择权限模式。如果想先了解项目，建议从标准模式开始，按需确认操作。</p></div>
+      </details>
+      <details>
+        <summary><span>代码和对话保存在哪里？</span><svg aria-hidden="true" class="icon icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></summary>
+        <div class="answer"><p>代码留在项目目录，会话和设置默认保存在本机的 <code>~/.momentum/</code> 下。使用在线模型时，供应商会收到处理请求所需的消息和上下文。<a href="https://github.com/FBxiaomo/Momentum/blob/main/PRIVACY.md">查看隐私说明 <svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a></p></div>
+      </details>
+      <details>
+        <summary><span>首页的光场在应用里也有吗？</span><svg aria-hidden="true" class="icon icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></summary>
+        <div class="answer"><p>有。首页和桌面端的新聊天共用 16 套光场。若新聊天里还没显示，可以在「设置 → 实验室」查看是否有「新版页面」开关。</p></div>
+      </details>
+      <details id="pairing">
+        <summary><span>如何用手机连接电脑？</span><svg aria-hidden="true" class="icon icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></summary>
+        <div class="answer"><p>在电脑的工具箱里打开「连接手机」。用 Android 客户端扫描二维码，或让手机和电脑连接同一局域网，在手机浏览器打开桌面端提供的链接并输入配对码。在电脑上确认后，保持桌面端运行。</p></div>
+      </details>
+      <details>
+        <summary><span>怎样获取更新？</span><svg aria-hidden="true" class="icon icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></summary>
+        <div class="answer"><p>从设置中的「关于与更新」检查新版本。官网提供最新正式版，使用便携版或 Linux 的用户也可以从<a href="download.html">下载页</a>手动更新。</p></div>
+      </details>
     </div>
   </section>
 </div>
+
 <section class="end" id="install">
   <svg class="launch-art" viewBox="0 0 1200 420" preserveAspectRatio="none" aria-hidden="true">
     <g class="swoop" fill="none" stroke-width="3" stroke-linecap="round">
@@ -136,35 +270,51 @@
     </g>
   </svg>
   <h2>准备好开始了吗？</h2>
-  <p>Windows &nbsp; / &nbsp; macOS &nbsp; / &nbsp; Linux</p>
+  <p>Windows &nbsp; / &nbsp; macOS &nbsp; / &nbsp; Linux &nbsp; / &nbsp; Android</p>
   <a class="pill" href="download.html"><i aria-hidden="true"><svg class="save" viewBox="0 0 32 32">
       <path class="stem" d="M16 4v15m-6-6 6 6 6-6"/>
       <path class="tray" d="M5 19v4a4 4 0 0 0 4 4h14a4 4 0 0 0 4-4v-4"/>
       <path class="pulse" d="M12 23h8"/>
-    </svg></i> 免费下载 Momentum</a>
+    </svg></i><span>免费下载 Momentum</span></a>
 </section>
 </main>
-<dialog aria-label="Momentum 界面大图"><button aria-label="关闭大图">×</button><img alt=""></dialog>
+
+<dialog class="viewer" aria-label="产品界面预览">
+  <div class="viewer-bar">
+    <span class="caption" aria-live="polite"></span>
+    <button type="button" class="zoom" aria-label="放大图片"><svg aria-hidden="true" class="icon icon-zoom" viewBox="0 0 24 24"><path d="M10 6v8m-4-4h8m2.2 6.2L21 21M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0Z"/></svg><svg aria-hidden="true" class="icon icon-fit" viewBox="0 0 24 24"><path d="M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM6 10h8m2.2 6.2L21 21"/></svg></button>
+    <button type="button" class="close" aria-label="关闭预览" autofocus><svg aria-hidden="true" class="icon icon-close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
+  </div>
+  <div class="viewport"><img alt="" draggable="false"></div>
+  <div class="viewer-controls">
+    <button type="button" class="prev" aria-label="上一张"><svg aria-hidden="true" class="icon icon-left" viewBox="0 0 24 24"><path d="M14.5 5 7.5 12l7 7"/></svg></button>
+    <span class="position"></span>
+    <button type="button" class="next" aria-label="下一张"><svg aria-hidden="true" class="icon icon-right" viewBox="0 0 24 24"><path d="m9.5 5 7 7-7 7"/></svg></button>
+  </div>
+</dialog>
 <footer>
   <div>
-    <a class="word" href="index.html"><img src="assets/mark.svg?v=15" alt=""><img src="assets/wordmark.svg" alt="Momentum"></a>
+    <a class="word" href="index.html" aria-label="Momentum 首页"><img src="assets/mark.svg" alt="" width="36" height="36"><img src="assets/wordmark.svg" alt="Momentum" width="150" height="23"></a>
     <p>开源 AI 编程工作台</p>
     <a class="pill" href="https://github.com/FBxiaomo/Momentum" target="_blank" rel="noopener"><i aria-hidden="true"><svg class="star" viewBox="0 0 32 32">
       <path class="star-core" d="M14.6 4.7Q16 1.8 17.4 4.7L20.3 10.9L27 11.8Q30.2 12.3 27.9 14.6L23 19.3L24.2 26Q24.7 29.2 21.9 27.6L16 24.4L10.1 27.6Q7.3 29.2 7.8 26L9 19.3L4.1 14.6Q1.8 12.3 5 11.8L11.7 10.9Z"/>
       <path class="rays" d="M16 1v3M1 11l3 1M31 11l-3 1M6 30l2-3M26 30l-2-3"/>
-    </svg></i> GitHub 点星 ↗</a>
+    </svg></i><span>GitHub 点星<svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></span></a>
   </div>
   <nav aria-label="相关链接">
-    <a href="index.html">首页</a>
-    <a href="index.html#tour">产品体验</a>
-    <a href="download.html">下载</a>
-    <a href="https://github.com/FBxiaomo/Momentum/releases">版本记录</a>
-    <a href="https://github.com/FBxiaomo/Momentum/blob/main/PRIVACY.md">隐私说明</a>
+    <a href="index.html">首页<svg aria-hidden="true" class="icon icon-right" viewBox="0 0 24 24"><path d="m9.5 5 7 7-7 7"/></svg></a>
+    <a href="index.html#tour">产品体验<svg aria-hidden="true" class="icon icon-right" viewBox="0 0 24 24"><path d="m9.5 5 7 7-7 7"/></svg></a>
+    <a href="download.html">下载<svg aria-hidden="true" class="icon icon-right" viewBox="0 0 24 24"><path d="m9.5 5 7 7-7 7"/></svg></a>
+    <a href="https://github.com/FBxiaomo/Momentum/releases">版本记录<svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+    <a href="https://github.com/FBxiaomo/Momentum/blob/main/PRIVACY.md">隐私说明<svg aria-hidden="true" class="icon icon-out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
   </nav>
-  <small>Momentum · GPL-3.0-or-later License</small>
+  <div class="footnote">
+    <a href="https://github.com/FBxiaomo/Momentum/blob/main/LICENSE">Momentum · GPL-3.0-or-later</a>
+    <a href="#top">回到顶部 <svg aria-hidden="true" class="icon icon-up" viewBox="0 0 24 24"><path d="M12 21V4m-7 7 7-7 7 7"/></svg></a>
+  </div>
 </footer>
-<script src="assets/site.js?v=20" defer></script>
+<script src="assets/site.js?v=21" defer></script>
 <script src="assets/chat-fields.js?v=18" defer></script>
-<script src="assets/hero-field.js?v=19" defer></script>
+<script src="assets/hero-field.js?v=21" defer></script>
 </body>
 </html>
