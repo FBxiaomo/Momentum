@@ -9,6 +9,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import android.net.Uri
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -29,19 +35,31 @@ fun DeviceSheet(pc: DesktopState, close: () -> Unit) {
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         result.contents?.let { pc.connect(it) }
     }
-    var manual by remember { mutableStateOf(false) }
-    var host by remember { mutableStateOf("") }
+    var manual by rememberSaveable { mutableStateOf(false) }
+    var host by rememberSaveable { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
-    var port by remember { mutableStateOf("47778") }
+    var port by rememberSaveable { mutableStateOf("47778") }
+    var confirmRemoval by remember { mutableStateOf(false) }
+    // Pair codes are ephemeral. Do not put the token into saved instance state or logs.
+    val validPort = port.toIntOrNull()?.let { it in 1..65535 } == true
+    val validToken = token.length == 6 && token.all { it in 'A'..'Z' || it in '2'..'9' }
+    if (confirmRemoval) AlertDialog(onDismissRequest = { confirmRemoval = false },
+        title = { Text("移除本机配对？") }, text = { Text("下次连接需要重新扫码。电脑上的项目与会话不会删除。") },
+        confirmButton = { TextButton(onClick = { confirmRemoval = false; pc.stop(true) }) { Text("移除配对") } },
+        dismissButton = { TextButton(onClick = { confirmRemoval = false }) { Text("保留") } })
     fun dismiss() { if (pc.pairingInProgress) pc.stop(); close() }
-    ModalBottomSheet(onDismissRequest = { dismiss() }, sheetState = rememberModalBottomSheetState(true)) {
+    ModalBottomSheet(onDismissRequest = { dismiss() }, sheetState = rememberModalBottomSheetState(true),
+        containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("我的电脑", style = MaterialTheme.typography.headlineSmall)
-            Text(pc.status, color = MaterialTheme.colorScheme.primary)
+            Text(pc.status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (pc.connecting) {
                 if (pc.code.isNotEmpty()) {
-                    Text(pc.code, style = MaterialTheme.typography.displaySmall)
+                    Surface(shape = MomShape.item, color = MaterialTheme.colorScheme.primaryContainer) {
+                        Text(pc.code, Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                            style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
                     Text("核对两端的 6 位数字，完全一致后再在电脑上确认。")
                 } else LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (pc.pairingInProgress) TextButton(onClick = { pc.stop() }) { Text("取消连接") }
@@ -52,7 +70,7 @@ fun DeviceSheet(pc: DesktopState, close: () -> Unit) {
             } else if (pc.paired) {
                 if (pc.online) Button(onClick = close) { Text("完成") }
                 else Button(onClick = { pc.connect() }) { Text("重新连接") }
-                TextButton(onClick = { pc.stop(true) }) { Text("在本机移除配对") }
+                TextButton(onClick = { confirmRemoval = true }) { Text("在本机移除配对") }
             } else {
                 Text("在电脑端打开「连接手机」，扫描 App 二维码。已配置中继时可直接使用手机流量。")
                 Button(onClick = { scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
@@ -65,11 +83,20 @@ fun DeviceSheet(pc: DesktopState, close: () -> Unit) {
                 TextButton(onClick = { manual = !manual }) { Text("手动配对") }
                 if (manual) {
                     Text("仅限同一局域网，公网中继请扫码。")
-                    OutlinedTextField(host, { host = it.trim() }, singleLine = true, label = { Text("电脑局域网 IP") })
-                    OutlinedTextField(port, { port = it.take(5) }, singleLine = true, label = { Text("端口") })
-                    OutlinedTextField(token, { token = it.trim().take(6) }, singleLine = true, label = { Text("配对码") })
-                    Button(onClick = { pc.connect("momentum://pair?h=$host&p=$port&c=$token") },
-                        enabled = token.length == 6 && host.isNotEmpty()) { Text("发起配对") }
+                    OutlinedTextField(host, { host = it.trim() }, Modifier.fillMaxWidth(), shape = MomShape.item,
+                        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                        label = { Text("电脑局域网 IP") })
+                    OutlinedTextField(port, { port = it.filter { ch -> ch in '0'..'9' }.take(5) }, Modifier.fillMaxWidth(),
+                        shape = MomShape.item, singleLine = true, isError = port.isNotEmpty() && !validPort,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                        label = { Text("端口") })
+                    OutlinedTextField(token, { token = it.trim().uppercase().take(6) }, Modifier.fillMaxWidth(),
+                        shape = MomShape.item, singleLine = true, isError = token.length == 6 && !validToken,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Done), label = { Text("配对码") })
+                    Button(onClick = { pc.connect(Uri.Builder().scheme("momentum").authority("pair")
+                        .appendQueryParameter("h", host).appendQueryParameter("p", port).appendQueryParameter("c", token).build().toString()) },
+                        modifier = Modifier.fillMaxWidth(), enabled = validToken && validPort && host.isNotBlank()) { Text("发起配对") }
                 }
             }
         }

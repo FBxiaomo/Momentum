@@ -248,6 +248,20 @@ describe("微信通道 Agent 回合事件桥", () => {
     await service.stop();
   });
 
+  it("手机请求在出队时核对本次授权，失败不会替换主会话或重新发起", async () => {
+    const agent = fakeAgentService();
+    const send = vi.spyOn(agent, "sendMessage").mockRejectedValue(new Error("工作区暂不可用"));
+    const bind = vi.fn();
+    const service = makeService(agent, { resolvePrimarySessionId: () => "mlin-primary", onPrimarySessionBound: bind });
+    await expect(service.runMobileTurn("/projects/demo", "手机请求", () => false)).rejects.toThrow("授权已结束");
+    expect(send).not.toHaveBeenCalled();
+    await expect(service.runMobileTurn("/projects/demo", "手机请求", () => true)).rejects.toThrow("工作区暂不可用");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.slice(0, 3)).toEqual(["/projects/demo", "手机请求", "mlin-primary"]);
+    expect(bind).not.toHaveBeenCalled();
+    await service.stop();
+  });
+
   it("指定项目会话的定时任务失败后保留 Mlin 主会话绑定", async () => {
     const scheduled = vi.fn(async () => { throw new Error("目标会话正在回复"); });
     const agent = Object.assign(fakeAgentService(), { sendScheduledMessage: scheduled });

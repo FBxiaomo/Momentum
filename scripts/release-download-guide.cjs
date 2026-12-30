@@ -46,6 +46,9 @@ const rows = [
 const guide = [
   "## 下载安装",
   "",
+  ...(fs.existsSync("android/release-version.txt") && fs.readFileSync("android/release-version.txt", "utf8").trim() === tag
+    ? [`**Android** [下载 Momentum ${tag.slice(1)} APK](https://github.com/${repository}/releases/download/${tag}/Momentum-${tag.slice(1)}.apk)`, ""]
+    : []),
   "Windows 版内置 MXC 沙箱。Git 和 Node.js 优先使用本机工具，缺少时按需下载。",
   "原 Lite 用户请退出旧应用，手动下载下表中对应平台的 Momentum。确认项目和会话可用后再卸载旧版。",
   "",

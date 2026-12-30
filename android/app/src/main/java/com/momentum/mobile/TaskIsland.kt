@@ -3,7 +3,7 @@ package com.momentum.mobile
 import android.app.Notification
 import android.content.Context
 import android.graphics.drawable.Icon
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -35,14 +35,14 @@ internal object XiaomiFocus {
             val version = Settings.System.getInt(resolver, "notification_focus_protocol", 0)
             if (version < 2) return 0
             val args = Bundle().apply { putString("package", context.packageName) }
-            val result = resolver.call(Uri.parse("content://miui.statusbar.notification.public"),
+            val result = resolver.call("content://miui.statusbar.notification.public".toUri(),
                 "canShowFocus", null, args)
             if (result?.getBoolean("canShowFocus") == true) version else 0
         } catch (_: RuntimeException) { 0 }
     }
 
-    fun attach(context: Context, notification: Notification, business: String, island: Boolean, percent: Int) {
-        val status = "进行中 $percent%"
+    fun attach(context: Context, notification: Notification, business: String, island: Boolean, active: Int) {
+        val status = if (active == 1) "任务进行中" else "${active} 项任务进行中"
         val body = JSONObject().put("protocol", 1).put("business", business)
             .put("updatable", true).put("timeout", 1).put("filterWhenNoPermission", false)
             .put("islandFirstFloat", false).put("enableFloat", false)
@@ -51,7 +51,7 @@ internal object XiaomiFocus {
         if (island) {
             val pic = JSONObject().put("type", 1).put("pic", PIC)
             val left = JSONObject().put("type", 1).put("picInfo", pic)
-                .put("textInfo", JSONObject().put("title", "$percent%"))
+                .put("textInfo", JSONObject().put("title", "进行中"))
             body.put("param_island", JSONObject().put("islandProperty", 1).put("islandTimeout", 30)
                 .put("bigIslandArea", JSONObject().put("imageTextInfoLeft", left).put("picInfo", pic))
                 .put("smallIslandArea", JSONObject().put("picInfo", pic)))

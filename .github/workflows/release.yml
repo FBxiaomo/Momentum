@@ -219,10 +219,15 @@ jobs:
             fi
           done
 
-      # Stable builds remain drafts until the independently signed Android APK and
-      # desktop assets have been checked together. RC retains its existing auto-publish flow.
+      # 联合发布的 RC 与正式版一样保留草稿，等签名 APK 和桌面附件一起核验。
       - name: Publish prerelease
         if: contains(needs.prepare-notes.outputs.tag, '-rc.')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+        run: |
+          set -euo pipefail
+          if [[ -f android/release-version.txt && "$(tr -d '[:space:]' < android/release-version.txt)" == "$RELEASE_TAG" ]]; then
+            echo "Desktop assets verified. Awaiting signed Momentum-${RELEASE_TAG#v}.apk and combined verification." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false

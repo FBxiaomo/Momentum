@@ -98,7 +98,7 @@ export interface WechatChannelDeps {
   /** 当首次创建会话、会话重建或用户发 /new 重置时，回写 Mlin 主会话绑定。 */
   onPrimarySessionBound?: (sessionId: string | null) => void;
   /** 用户消息派发给 Agent 后回调，用于向桌面端广播 `user_message` 实现双端实时同步。 */
-  onUserMessageDispatched?: (payload: { sessionId: string; chatId: string; text: string }) => void;
+  onUserMessageDispatched?: (payload: { sessionId: string; chatId: string; text: string; source?: "mobile" }) => void;
   /** 获取助理显示名（默认 Mlin）。 */
   resolveAssistantName?: () => string;
   /** 获取已启用的定时任务数量（供 /status 指令展示）。 */
@@ -418,10 +418,16 @@ export class WechatChannelService {
     return false;
   }
 
-  /**
-   * 供外部（如 Mlin 定时任务）在 Mlin 主会话中执行一轮对话并返回助手回复正文。
-   * 与微信入站共用同一条串行队列与事件收集器，确保不会与微信对话冲突。
-   */
+  /** 已授权手机的消息复用主会话队列，不创建额外的微信出站消息。 */
+  async runMobileTurn(projectPath: string, text: string, authorized: () => boolean): Promise<string> {
+    return this.enqueueTurn(() => {
+      // 排在微信或定时任务后面的手机请求，到实际执行时再核对本次授权。
+      if (!authorized()) throw new Error("手机授权已结束");
+      return this.executeTurnInWorkspace(projectPath, text, undefined, true);
+    });
+  }
+
+  /** 定时任务和微信入站共用同一条串行队列与事件收集器。 */
   async runAssistantTurn(projectPath: string, text: string, sessionId?: string): Promise<string> {
     return this.enqueueTurn(() => this.executeTurnInWorkspace(projectPath, text, sessionId));
   }
@@ -556,7 +562,7 @@ export class WechatChannelService {
     return this.handleMessage(message);
   }
 
-  private async executeTurnInWorkspace(projectPath: string, text: string, selectedSessionId?: string): Promise<string> {
+  private async executeTurnInWorkspace(projectPath: string, text: string, selectedSessionId?: string, mobile = false): Promise<string> {
     const agentService = this.deps.agentService;
     const permission = normalizePermissionMode(this.deps.resolvePermissionMode?.());
     const model = this.deps.resolveModel?.();
@@ -574,7 +580,7 @@ export class WechatChannelService {
         model,
       );
     } catch (error) {
-      if (!currentSessionId || selectedSessionId) throw error;
+      if (mobile || !currentSessionId || selectedSessionId) throw error;
       this.logError(`复用主会话 ${currentSessionId} 失败，自动新建 Mlin 主会话`, error);
       this.deps.onPrimarySessionBound?.(null);
       result = await agentService.sendMessage(
@@ -591,6 +597,7 @@ export class WechatChannelService {
       this.deps.onPrimarySessionBound?.(result.sessionId);
     }
     this.deps.onUserMessageDispatched?.({
+      ...(mobile ? { source: "mobile" as const } : {}),
       sessionId: result.sessionId,
       chatId: result.chatId,
       text,

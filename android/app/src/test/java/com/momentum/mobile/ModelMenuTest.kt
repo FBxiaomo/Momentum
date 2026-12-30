@@ -7,6 +7,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ModelMenuTest {
+    @Test fun menuMovesFromTriggerAboveBelowAndInNarrowWindows() {
+        val size = IntSize(280, 202)
+        val window = IntSize(390, 440)
+        val high = IntRect(250, 10, 352, 52)
+        val low = IntRect(250, 370, 352, 412)
+        fun origin(anchor: IntRect) = modelPopoverOrigin(anchor, modelPopoverPosition(anchor, window, size, 12, 8), size)
+        assertEquals(0f, origin(high).pivotFractionY, .001f)
+        assertEquals(1f, origin(low).pivotFractionY, .001f)
+        assertEquals(1f, origin(low).pivotFractionX, .001f)
+        assertEquals(0f, modelPopoverOrigin(IntRect(1, 2, 4, 8), IntOffset(12,12), size).pivotFractionX,.001f)
+    }
+
     @Test fun supportedThinkingShowsOnlyRealDesktopOptionsInOrder() {
         assertEquals(listOf("low", "high"), selectableThinking(listOf("high", "unknown", "off", "low", "minimal")))
         assertEquals(emptyList<String>(), selectableThinking(null))

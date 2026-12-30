@@ -81,14 +81,14 @@ export class WechatController {
         resolveProjectPath: deps.resolveProjectPath,
         resolvePrimarySessionId: deps.resolvePrimarySessionId,
         onPrimarySessionBound: deps.onPrimarySessionBound,
-        onUserMessageDispatched: ({ sessionId, chatId, text }) => {
+        onUserMessageDispatched: ({ sessionId, chatId, text, source }) => {
           broadcast("agent:stream", {
             type: "user_message",
             sessionId,
             chatId,
             text,
             timestamp: Date.now(),
-            details: { source: "wechat", messageId: randomUUID() },
+            details: { source: source ?? "wechat", messageId: randomUUID() },
           });
         },
         resolveAssistantName: deps.resolveAssistantName,
@@ -311,6 +311,14 @@ export class WechatController {
     this.loginState = { state: "idle" };
     this.broadcastStatus();
     return this.getStatus();
+  }
+
+  /** 仅复用 Mlin 主会话队列，不向微信联系人发送消息。 */
+  async runMobileAssistantTurn(text: string, authorized: () => boolean): Promise<string> {
+    const projectPath = this.deps?.resolveProjectPath();
+    if (!this.service || !projectPath) throw new Error("Mlin 助理工作区尚未就绪");
+    return this.service.runMobileTurn(projectPath, text,
+      () => authorized() && this.deps?.resolveProjectPath() === projectPath);
   }
 
   /** 供 Mlin 定时任务复用的主会话执行入口（串行排队，不与微信入站冲突）。 */

@@ -138,6 +138,27 @@ function receiveNothing(connection: PhoneConnection, ms: number): Promise<void> 
 }
 
 describe("RemoteTerminalService", () => {
+  it("catches up the Android view with its latest public partial only; raw tool frames stay off the phone", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-terminal-"));
+    const service = new RemoteTerminalService(async () => {
+      const eventSequence = appEventBus.currentSequence();
+      appEventBus.publish("agent:stream", { sessionId: "session-1", type: "message", partial:true,
+        blocks: [{type:"text",text:"visible"}, {type:"tool_use",input:{raw:"not rendered"}}] });
+      return { messages: [], bufferedEvents: [], eventSequence };
+    }, { port: 0, pairedFile: path.join(dir, "paired.json") });
+    service.on("error", () => {});
+    cleanup.push(() => { service.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    const connection = await connectPhone(service, await service.createPairingOffer());
+    const response = await sendCommand(connection, 1, {
+      version:1, sentAt:Date.now(), kind:"command", requestId:"native-catchup", projectId:"p", sessionId:"session-1",
+      payload:{command:"session.snapshot", data:{view:"android", historyLimit:48}},
+    });
+    expect(response.payload).toMatchObject({ok:true,data:{bufferedEvents:[{
+      type:"message", partial:true, blocks:[{type:"text",text:"visible"}], eventSequence:expect.any(Number),
+    }]}});
+    expect(JSON.stringify(response.payload)).not.toContain("not rendered");
+    connection.socket.close();
+  });
   it("快照生成后、订阅生效前的流式帧从事件游标补齐", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "em-mobile-terminal-"));
     const service = new RemoteTerminalService(async () => {

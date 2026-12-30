@@ -203,7 +203,8 @@ npm test             # Vitest
 
 Momentum 前端动效统一遵循 Google **Material Design 3 Expressive Motion Physics**，详细选型表与示例见 `design-assets/guides/motion-physics-system.md`。所有新增和修改的 UI 必须遵守以下红线（由 `npm run check:motion` 自动校验，已接入 `npm run lint`）：
 
-- **单一参数源**：弹簧参数统一定义在 `app/renderer/src/motion/specs.json`，通过 `npm run gen:motion` 生成 `app/renderer/src/motion/tokens.css`，禁止手改生成产物。
+- **单一参数源**：弹簧参数统一定义在 `app/renderer/src/motion/specs.json`，通过 `npm run gen:motion` 生成 `app/renderer/src/motion/tokens.css` 与 Android 原生 `MomMotionTokens.kt`，禁止手改生成产物。
+- **Android 原生应用**：遵循 `docs/mobile/design-system.md`。使用项目主题、统一圆角与动效原语，保留桌面同源图标、红紫品牌、系统导航/键盘及减少动画行为。不得为磨砂/模糊材质强制提高最低 Android 版本；旧设备提供不依赖高阶 GPU 效果的降级。改动原生动效或交互需运行 Kotlin token 检查、原生交互回归并验证录屏和帧耗时，不能以静态截图代替动态验收。
 - **Spatial 与 Effects 严格分离**：位移/缩放/尺寸/圆角等空间属性使用 `--md-spring-spatial-*`（或 `ease-spatial-*` / `motion-spatial-*`）；颜色/透明度/阴影等效果属性使用 `--md-spring-effects-*`（临界阻尼，零过冲）；禁止 `transition: all` 与 `transition-all`。
 - **禁止硬编码时长与原生曲线**：禁止在 CSS 过渡/动画和 TSX 类名中写字面量时长（如 `150ms`、`0.2s`、`duration-200`）或原生曲线（`ease-in`/`ease-out`/`ease-in-out`/`cubic-bezier(...)`/`linear`）；仅连续循环装饰动画等合法例外允许在同行或上一行标注 `motion-allow: <原因>` 后豁免。
 - **JS 动画与无障碍**：Web Animations API 必须经由 `app/renderer/src/lib/material-motion.ts` 的 `motionAllowed()`、`motionTiming()`、`animateSharedAxis()` 或 `useContainerTransform()` 驱动，尊重 `prefers-reduced-motion: reduce`。

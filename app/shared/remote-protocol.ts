@@ -29,6 +29,10 @@ export const remoteCommandNameSchema = z.enum([
   "capability.models",
   "mlin.documents.list",
   "mlin.documents.read",
+  "mlin.chat.status",
+  "mlin.chat.authorize",
+  "mlin.chat.send",
+  "mlin.chat.close",
 ]);
 
 export type RemoteCommandName = z.infer<typeof remoteCommandNameSchema>;

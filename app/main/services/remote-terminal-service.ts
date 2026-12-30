@@ -1,3 +1,4 @@
+import { androidReplyTail } from "./remote-android-reply-tail";
 import { EventEmitter } from "node:events";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -147,6 +148,7 @@ interface AuthenticatedConnection {
   receivedSequence: number;
   sentSequence: number;
   mlinBinding?: string;
+  mlinPeer: { readonly name: string };
   /** 客户端在 mobile-hello 中声明支持增量流：只影响发往本连接的 agent:stream 编码 */
   streamDelta: boolean;
   streamEncoder: StreamDeltaEncoder;
@@ -336,6 +338,15 @@ export class RemoteTerminalService extends EventEmitter {
       ...device,
       online: online.has(device.id),
     }));
+  }
+
+  // 连接级对象随断线销毁，旧的访问许可不带到重新配对或重连。
+  mlinChatPeer(deviceId: string, connectionId: string): Readonly<{ name: string }> | undefined {
+    if (deviceId.startsWith("web-") || !this.accessPolicy.allowApp) return;
+    const connection = [...this.connections.values()].find(c =>
+      c.deviceId === deviceId && c.connectionId === connectionId);
+    if (connection?.mlinBinding && connection.mlinBinding === this.mlinDeviceBinding(deviceId))
+      return connection.mlinPeer;
   }
 
   mlinDeviceBinding(deviceId: string): string | undefined {
@@ -792,6 +803,7 @@ export class RemoteTerminalService extends EventEmitter {
       receivedSequence: 0,
       sentSequence: 0,
       mlinBinding: this.mlinDeviceBinding(deviceId),
+      mlinPeer: { name: device.name },
       streamDelta,
       streamEncoder: new StreamDeltaEncoder(),
     };
@@ -866,23 +878,23 @@ export class RemoteTerminalService extends EventEmitter {
     const navigation = name === "session.snapshot" || name === "session.send" || name === "session.create" || release;
     const subscriptionVersion = navigation ? (this.subscriptionVersions.get(connection.deviceId) ?? 0) + 1 : undefined;
     if (subscriptionVersion !== undefined) this.subscriptionVersions.set(connection.deviceId, subscriptionVersion);
-    // Authorization for private documents must be checked afresh on every request.
-    const privateDocument = command.payload.command.startsWith("mlin.documents.");
+    // 文档和 Mlin 私人会话每次都要重新检查绑定，不在设备命令缓存中保留正文。
+    const privateMlin = name.startsWith("mlin.");
     // Never serve a stale snapshot or project from the mutation deduplication cache.
     // Recheck project access and avoid retaining chat histories on every refresh.
     const summaryRead = isSessionSummaryRequest(command);
-    const cacheable = !privateDocument && !name.startsWith("project.") && name !== "session.list"
+    const cacheable = !privateMlin && !name.startsWith("project.") && name !== "session.list"
       && name !== "session.snapshot" && name !== "session.view" && name !== "capability.models";
     let cached = cacheable ? this.commandResults.get(cacheKey) : undefined;
     if (!cached) {
       try {
-        if (privateDocument && (!connection.mlinBinding || connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) {
+        if (privateMlin && (!connection.mlinBinding || connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) {
           throw Error("Device pairing has changed");
         }
         const handled = await this.commandHandler(connection.deviceId, command);
         // 快照生成与订阅正式生效之间的帧从应用事件环形缓冲补齐；之后的新帧走实时订阅。
         const data = command.payload.command === "session.snapshot" && command.sessionId
-          ? this.catchUpSnapshot(handled, command.sessionId)
+          ? this.catchUpSnapshot(handled, command.sessionId, (command.payload.data as { view?: string } | undefined)?.view === "android")
           : handled;
         cached = {
           expiresAt: Date.now() + 10 * 60_000,
@@ -902,7 +914,7 @@ export class RemoteTerminalService extends EventEmitter {
       if (cacheable) this.commandResults.set(cacheKey, cached);
     }
     if (this.connections.get(connection.socket) !== connection ||
-      (privateDocument && connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) return;
+      (privateMlin && connection.mlinBinding !== this.mlinDeviceBinding(connection.deviceId))) return;
     const result = cached.payload as { ok?: boolean; data?: unknown };
     if (result.ok && !summaryRead && (subscriptionVersion === undefined || subscriptionVersion === this.subscriptionVersions.get(connection.deviceId))) {
       if (release || name === "session.create") {
@@ -939,7 +951,7 @@ export class RemoteTerminalService extends EventEmitter {
     connection.socket.send(JSON.stringify({ type: "mobile-encrypted", ...encrypted }));
   }
 
-  private catchUpSnapshot(result: unknown, sessionId: string): unknown {
+  private catchUpSnapshot(result: unknown, sessionId: string, androidView: boolean): unknown {
     if (!result || typeof result !== "object") return result;
     const snapshot = result as Record<string, unknown>;
     const cursor = snapshot.eventSequence;
@@ -950,8 +962,10 @@ export class RemoteTerminalService extends EventEmitter {
       return typeof data === "object" && data !== null && (data as { sessionId?: unknown }).sessionId === sessionId;
     });
     if (missed === null) throw new Error("快照期间事件缓冲已过期，请重新打开会话");
-    return { ...snapshot, bufferedEvents: [...snapshot.bufferedEvents,
-      ...missed.map((event) => ({ ...(event.data as Record<string, unknown>), eventSequence: event.sequence }))] };
+    if (!missed.length) return result;
+    const frames = [...snapshot.bufferedEvents,
+      ...missed.map((event) => ({ ...(event.data as Record<string, unknown>), eventSequence: event.sequence }))];
+    return { ...snapshot, bufferedEvents: androidView ? androidReplyTail(frames) : frames };
   }
 
   private updateSubscriptions(deviceId: string, command: RemoteCommandEnvelope, result: unknown): void {

@@ -71,23 +71,32 @@ if the draft still matches the submitted text.
 If you add Model Context Protocol servers, tool calls are sent to those servers, and their results
 enter the model context. Their parameters come from the conversation and may contain file contents.
 
-#### 2.4 Update check & downloads (automatic)
+#### 2.4 Update checks and downloads
 
-The packaged application periodically contacts GitHub Releases (via `electron-updater`) to check for
-a new version and, when one exists, downloads it. This is the only recurring outbound request that
-does not originate from the conversation. Installing a skill from a URL also fetches that repository
-from GitHub/GitLab/Gitee.
+The desktop app checks GitHub Releases for updates and can use the Momentum site as a fallback.
+Android checks when you request an update or enable checks on startup. The phone reads public
+release metadata from GitHub or the Momentum site. Downloads go to GitHub or, if selected, GH-Proxy.
+The chosen service receives the network request, including your IP address and the requested file.
+Android installation requires your confirmation. Installing a skill from a URL also fetches that
+repository from GitHub/GitLab/Gitee.
 
 When the agent's built-in file-search tools run on a machine without `ripgrep`/`fd`, those binaries
 are downloaded from GitHub Releases.
 
-#### 2.5 Local-network connections (optional)
+#### 2.5 Paired phones and device transfers
 
-The mobile client and the cross-device project transfer discover each other over the local network
-and communicate directly, peer to peer — no relay server. Payloads are encrypted with
-P-256 ECDH + AES-256-GCM; the desktop side does not send project absolute paths or API keys to the
-phone. When you grant a paired device access to Mlin documents, the device can request the
-selected document names and text until the grant expires or is revoked.
+Project transfer and local phone connections use the local network. The Android app can also use a
+configured relay. The relay forwards encrypted messages and observes connection addresses, timing
+and transfer sizes. A paired phone can view accessible projects, read conversations and send
+messages and attachments. Recent text is cached in memory per connection. When you turn on task
+notifications, the phone checks the state of active work and can keep the messaging connection
+active in the background. System notifications contain status but omit project names and messages.
+
+A separate desktop confirmation permits Mlin chat for up to 15 minutes on that connection.
+Phone messages go to the desktop Mlin primary conversation and its configured model provider.
+Replies may reflect earlier context. The phone does not request a transcript of other channels.
+A document grant lets the phone request the selected document names and text until it expires or
+is revoked. The Android app clears displayed document text when it goes into the background.
 
 #### 2.6 Sandboxed commands
 
@@ -222,18 +231,26 @@ OpenRouter，或你自己填的 OpenAI / Anthropic 兼容接口）。项目方�
 若你添加了 MCP 服务器，工具调用会发往这些服务器，其结果进入模型上下文；调用参数来自对话内容，
 可能包含文件正文。
 
-#### 2.4 版本更新检查与下载（自动）
+#### 2.4 版本更新检查与下载
 
-安装版会周期性访问 GitHub Releases（`electron-updater`）检查新版本并在有更新时下载——这是唯一
-**不来自对话**的周期性外部请求。从 URL 安装 skill 时，也会从 GitHub / GitLab / Gitee 拉取该仓库。
+电脑端通过 GitHub Releases 检查更新，可回退到 Momentum 官网。Android 默认由你手动检查，
+也可以开启启动时检查。版本信息来自 GitHub 或 Momentum 官网。下载安装包时，手机访问 GitHub
+或你选择的 GH-Proxy 镜像，服务方会收到网络请求中的 IP 地址与文件名。安装前需由你在系统界面确认。
+从 URL 安装 skill 时，也会从 GitHub / GitLab / Gitee 拉取该仓库。
 
 内置的文件搜索工具在缺少 `ripgrep`/`fd` 的机器上，会从 GitHub Releases 下载对应二进制。
 
-#### 2.5 局域网连接（可选）
+#### 2.5 连接手机与跨设备迁移（可选）
 
-手机端与跨设备迁移通过局域网互相发现、点对点直连，不经任何中转服务器；载荷用 P-256 ECDH +
-AES-256-GCM 加密，电脑不会把项目绝对路径或 API 密钥发给手机。给已配对设备授予 Mlin 文档访问权限后，
-该设备可请求所选文档的名称和正文，直至授权到期或被撤销。
+跨设备迁移和手机局域网连接在本地网络上进行。Android 还可使用已配置的公网中继。中继转发
+加密消息，可观察到连接地址、时间和传输量。配对后的手机可查看获准访问的项目与会话、发送消息和附件。
+最近的文字记录在本次连接内暂存于内存。开启任务动态后，手机会查询活动任务的状态，并可在后台维持
+跨设备消息连接。系统通知只显示状态，不展示项目名和消息正文。
+
+使用手机端 Mlin 对话需另行在电脑端确认，授权最长 15 分钟，仅在本次连接有效。手机消息会进入
+电脑端 Mlin 主会话，并交给已配置的模型服务商处理。回复可能引用之前的上下文，手机不会自动拉取
+其他渠道的对话记录。文档按电脑端单独授予的范围读取，授权到期或撤销后不能继续请求。
+Android 进入后台时清除已展示的文档正文。
 
 #### 2.6 沙盒内执行的命令
 

@@ -3,23 +3,33 @@ on:
   workflow_dispatch:
     inputs:
       api:
-        description: 'Android API (all runs both; camera runs only API35 QR smoke; home runs only API36 focused home QA)'
+        description: 'experience / legacy / minimum: native UX on API 36 / 30 / 24. Select a focused integration or all for API 35 + 36.'
         required: true
         type: choice
-        default: 'all'
+        default: 'experience'
         options:
           - 'all'
           - '35'
           - '36'
           - 'camera'
           - 'home'
+          - 'experience'
+          - 'legacy'
+          - 'minimum'
+          - 'session'
+          - 'tasks'
+          - 'assistant'
+          - 'updates'
+          - 'edges'
   push:
     branches: ['qa/momentum-android-*']
     paths: ['android/**', 'mobile-relay/**', 'app/main/services/mobile-relay.ts', 'app/main/services/remote-terminal-service.ts', '.github/workflows/qa-android.yml']
 permissions:
   contents: read
 concurrency:
-  group: android-ui-${{ github.ref }}
+  # Different explicit review modes may run concurrently on isolated runners;
+  # newer runs of the same mode still replace stale runs on the same branch.
+  group: android-ui-${{ github.ref }}-${{ inputs.api || 'all' }}
   cancel-in-progress: true
 jobs:
   screenshots:
@@ -28,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || (inputs.api == '36' || inputs.api == 'home') && '[36]' || '[35,36]') }}
+        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == 'minimum' && '[24]' || inputs.api == 'legacy' && '[30]' || (inputs.api == '36' || inputs.api == 'home' || inputs.api == 'tasks' || inputs.api == 'assistant' || inputs.api == 'updates' || inputs.api == 'edges' || inputs.api == 'session' || inputs.api == 'experience') && '[36]' || '[35,36]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -38,10 +48,21 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Test evidence parser and delayed-session fixture
+        run: |
+          python3 -B -m unittest discover -s android/qa -p 'test_experience_evidence.py'
+          node --test android/qa/session-gate.test.cjs android/qa/history-page.test.cjs
       - name: Prepare Android SDK
         run: |
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          "$sdk/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools" emulator "system-images;android-${{ matrix.api }};google_apis;x86_64"
+          # Retry transient, incomplete SDK archives without ignoring installation failures.
+          for attempt in 1 2 3; do
+            if "$sdk/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools" emulator "system-images;android-${{ matrix.api }};google_apis;x86_64"; then
+              break
+            fi
+            if [[ "$attempt" = 3 ]]; then exit 1; fi
+            sleep $((attempt * 10))
+          done
           echo "$sdk" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
@@ -49,12 +70,23 @@ jobs:
         run: python3 android/qa/sync-icons.py --check
       - name: Compile isolated debug app
         working-directory: android
-        run: bash gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace -Pkotlin.compiler.execution.strategy=in-process
+        run: bash gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace -PmomentumQaFixtures=true -Pkotlin.compiler.execution.strategy=in-process
+      - name: Compile isolated update checks
+        if: inputs.api == 'updates'
+        working-directory: android
+        run: bash gradlew :app:assembleDebugAndroidTest --stacktrace -PmomentumQaFixtures=true -Pkotlin.compiler.execution.strategy=in-process
       - name: Run native interaction checks
         if: inputs.api != 'camera'
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
+          QA_SESSION_ONLY: ${{ inputs.api == 'session' }}
+          QA_TASKS_ONLY: ${{ inputs.api == 'tasks' }}
+          QA_ASSISTANT_ONLY: ${{ inputs.api == 'assistant' }}
+          QA_EXPERIENCE_ONLY: ${{ inputs.api == 'experience' || inputs.api == 'legacy' }}
           QA_HOME_ONLY: ${{ inputs.api == 'home' }}
+          QA_UPDATES_ONLY: ${{ inputs.api == 'updates' }}
+          QA_EDGES_ONLY: ${{ inputs.api == 'edges' }}
+          QA_MINIMUM_ONLY: ${{ inputs.api == 'minimum' }}
         run: |
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
@@ -81,21 +113,30 @@ jobs:
             sleep 3
           done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
-          npm install --prefix "$RUNNER_TEMP" --ignore-scripts --no-audit --no-fund esbuild@0.25.12 ws@8.18.3 zod@4.1.12
-          node android/qa/desktop-fixture.cjs &
-          peer=$!
-          trap 'kill "$peer" || true; adb -s emulator-5554 emu kill || true' EXIT
-          for _ in {1..120}; do
-            kill -0 "$peer" || { echo "::error::Desktop fixture exited before pairing"; exit 1; }
-            test -s "$RUNNER_TEMP/qa-uri" && break
-            sleep .25
-          done
-          test -s "$RUNNER_TEMP/qa-uri"
+          if [[ "$QA_EXPERIENCE_ONLY" != true && "$QA_UPDATES_ONLY" != true && "$QA_EDGES_ONLY" != true && "$QA_MINIMUM_ONLY" != true ]]; then
+            npm install --prefix "$RUNNER_TEMP" --ignore-scripts --no-audit --no-fund esbuild@0.25.12 ws@8.18.3 zod@4.1.12
+            node android/qa/desktop-fixture.cjs &
+            peer=$!
+            trap 'kill "$peer" || true; adb -s emulator-5554 emu kill || true' EXIT
+            for _ in {1..120}; do
+              kill -0 "$peer" || { echo "::error::Desktop fixture exited before pairing"; exit 1; }
+              test -s "$RUNNER_TEMP/qa-uri" && break
+              sleep .25
+            done
+            test -s "$RUNNER_TEMP/qa-uri"
+          fi
           adb shell settings put secure show_ime_with_hard_keyboard 1
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           adb install android/app/build/outputs/apk/debug/app-debug.apk
-          python3 android/qa/capture.py "$RUNNER_TEMP/screens"
+          if [[ "$QA_UPDATES_ONLY" == true ]]; then
+            mkdir -p "$RUNNER_TEMP/screens"
+            adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w com.momentum.mobile.debug.test/com.momentum.mobile.UpdateChecks | tee "$RUNNER_TEMP/screens/update-checks.txt"
+            grep -F 'UPDATE_OK' "$RUNNER_TEMP/screens/update-checks.txt"
+          else
+            python3 android/qa/capture.py "$RUNNER_TEMP/screens"
+          fi
       - name: Decode disposable pairing QR through emulator camera
         if: matrix.api == 35
         timeout-minutes: 10
@@ -153,7 +194,7 @@ jobs:
           adb shell wm dismiss-keyguard
           adb install -r android/app/build/outputs/apk/debug/app-debug.apk
           python3 android/qa/scan-fixture.py "$RUNNER_TEMP/screens" "$peer_dir"
-      - name: Upload simulator screenshots
+      - name: Upload native evidence (screenshots / motion / frames)
         if: always()
         uses: actions/upload-artifact@v7
         with:

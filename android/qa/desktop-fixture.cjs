@@ -47,6 +47,8 @@ async function main() {
   const messages = [{type:'assistant', message:{content:'已读取电脑端会话'}}]
   const flag = name => fs.existsSync(path.join(tmp,name))
   let chosenModel = "QA", chosenLevel = "medium"
+  let mlinGranted = false
+  let phoneTurn
   let sending = false
   let sendCount = 0
   let projectOpenCount = 0
@@ -57,7 +59,7 @@ async function main() {
     {id:'bulk-project',name:'长列表项目'},
   ]
   fs.writeFileSync(path.join(tmp,'qa-project-open-count'),'0')
-  const service = new RemoteTerminalService(async (_, {payload,projectId}) => {
+  const service = new RemoteTerminalService(async (_, {payload,projectId,sessionId}) => {
     switch(payload.command) {
       case 'project.list': return projectRows.map(project => ({...project,open:openedProjects.has(project.id)}))
       case 'project.open':
@@ -78,23 +80,55 @@ async function main() {
         return [
           {sessionId:'pc-session',title:'跨端连接检查',updatedAt:3000,status:sending && !flag('qa-send-complete') ? 'running' : 'idle'},
           {sessionId:'pc-task',title:'执行中任务',updatedAt:4000,status:flag('qa-task-complete') ? 'idle' : 'running',
+            awaitingInput:flag('qa-task-waiting'),
             ...(flag('qa-archive-task') ? {archivedAt:Date.now()} : {})},
           {sessionId:'archived',title:'已归档历史',archivedAt:Date.now(),status:'idle'},
           {sessionId:'long',title:'很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化',status:'idle',updatedAt:1500},
         ]
-      case 'capability.models': return {features:{backgroundProjects:true},currentProvider:'qa-provider',providers:[{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
+      case 'capability.models': return {features:{backgroundProjects:true,mlinChat:true},currentProvider:'qa-provider',providers:[{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
         {id:'QA',name:'QA',thinkingLevels:['low','medium','high']},
         {id:'QA-Beta',name:'QA Beta',thinkingLevels:['low','high']},
         ...Array.from({length:7},(_,index)=>({id:'QA-'+index,name:'QA '+index,thinkingLevels:null}))
       ]}]}
+      case 'mlin.chat.authorize':
+        mlinGranted = true
+        return {authorized:true,remainingMs:900000}
+      case 'mlin.chat.send':
+        if (!mlinGranted || payload.data.text !== 'question' || phoneTurn) throw Error('Unexpected Mlin send')
+        phoneTurn = payload.data.turn
+        fs.writeFileSync(path.join(tmp,'qa-mlin-sent'),'1')
+        return {authorized:true,remainingMs:880000,latest:{turn:phoneTurn,state:'running'}}
+      case 'mlin.chat.status':
+        return {authorized:mlinGranted,remainingMs:870000,latest:phoneTurn ?
+          {turn:phoneTurn,state:'completed',reply:'本机发起的助手回复'} : undefined}
+      case 'mlin.chat.close':
+        mlinGranted = false
+        phoneTurn = undefined
+        return {authorized:false}
+      case 'mlin.documents.list':
+        return [{projectId:'pc-project',projectName:'桌面联调项目',paths:['notes.md'],expiresAt: Date.now()+60000}]
+      case 'mlin.documents.read':
+        if(projectId !== 'pc-project' || payload.data.paths[0] !== 'notes.md') throw Error('Wrong document')
+        return [{path:'notes.md',text:'限时授权文档内容',truncated:false}]
       case 'session.create':
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {draftId:'qa-draft',permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
       case 'session.snapshot':
+        if (sessionId === 'long' && projectId === 'pc-project') {
+          const {messages, history} = require('./history-page.cjs')(payload.data)
+          if (!history.hasEarlier) fs.appendFileSync(path.join(tmp,'qa-long-expanded'),'expanded\n')
+          return {messages, history, status:'idle'}
+        }
+        if (sessionId === 'secondary-session') await require('./session-gate.cjs')(tmp)
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {messages:projectId === 'pc-project' ? messages :
           [{type:'assistant',message:{content:'辅助项目的会话内容'}}],
-          status:projectId === 'pc-project' && sending && !flag('qa-send-complete') ? 'running' : 'idle',
+          pendingAsks:sessionId === 'pc-task' && flag('qa-task-waiting') ? [{
+            requestId:'bf403313-f63a-4160-a164-e82da041a10e',sessionId,allowCustom:true,
+            questions:[{id:'q',question:'选择下一步',options:[{value:'continue',label:'继续任务'}]}]
+          }] : [],
+          status:sessionId === 'pc-task' ? (flag('qa-task-complete') ? 'idle' : 'running') :
+            projectId === 'pc-project' && sending && !flag('qa-send-complete') ? 'running' : 'idle',
           cache:{permissionMode:'readonly',model:chosenModel,provider:'qa-provider',thinkingLevel:chosenLevel},
           thinking:{level:chosenLevel,available:chosenModel==='QA-Beta'?['low','high']:['low','medium','high']}}
       case 'session.setModel':
@@ -107,6 +141,20 @@ async function main() {
         if (projectId !== 'pc-project' || chosenModel !== 'QA-Beta' || payload.data.level !== 'high') throw Error('Unexpected thinking selection')
         chosenLevel = payload.data.level
         fs.writeFileSync(path.join(tmp,'qa-thinking-level'),chosenLevel)
+        return {ok:true}
+      case 'session.answerAsk':
+        if (projectId !== 'pc-project' || sessionId !== 'pc-task' || !flag('qa-task-waiting') ||
+            payload.data.requestId !== 'bf403313-f63a-4160-a164-e82da041a10e' ||
+            JSON.stringify(payload.data.answers) !== JSON.stringify([{questionId:'q',values:['continue']}]))
+          throw Error('Incorrect task answer')
+        fs.unlinkSync(path.join(tmp,'qa-task-waiting'))
+        fs.writeFileSync(path.join(tmp,'qa-task-complete'),'1')
+        fs.appendFileSync(path.join(tmp,'qa-task-answered'),'1\n')
+        return {ok:true}
+      case 'session.abort':
+        if (projectId !== 'pc-project' || sessionId !== 'pc-task') throw Error('Unexpected abort')
+        fs.appendFileSync(path.join(tmp,'qa-stopped'),'1\n')
+        fs.writeFileSync(path.join(tmp,'qa-task-complete'),'1')
         return {ok:true}
       case 'session.send': {
         if (projectId !== 'pc-project') throw Error('Sent to incorrect project')
@@ -129,6 +177,16 @@ async function main() {
         if (++sendCount !== 1) throw Error('Unexpected duplicate send')
         sending = true
         fs.writeFileSync(path.join(tmp,'qa-send-count'),String(sendCount))
+        setTimeout(() => {
+          const parts = ['这里是分段传输的长回复，手机应完整显示正文，不显示隐藏工具输出。','第二段。','第三段。']
+          let text = ''
+          for (const [i, part] of parts.entries()) {
+            text += part
+            service.forwardAppEvent({channel:'agent:stream',sequence:30+i,emittedAt:Date.now(),
+              data:{type:'message',partial:true,chatId:'qa-live',timestamp:123,runId:'one',sessionId:'pc-session',
+                projectId:'pc-project',blocks:[{type:'tool',text:'隐藏内容不应出现'.repeat(20)},{type:'text',text}]}})
+          }
+        },1250)
         messages.push({type:'user',message:{content:data.text}}, {type:'assistant',message:{content:'电脑端已收到消息'}})
         return {sessionId:'pc-session'}
       }

@@ -1,0 +1,76 @@
+
+import { mkdirSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { expect, it, vi } from "vitest";
+import type { AgentService } from "./agent-service";
+import type { ProjectService } from "./project-service";
+import type { Store } from "./store";
+import type { RemoteCommandEnvelope } from "../../shared/remote-protocol";
+
+let dir: string;
+vi.mock("electron", () => ({ BrowserWindow: { getAllWindows: () => [] } }));
+vi.mock("./window-manager", () => ({ listOpenProjectIds: () => [] }));
+vi.mock("./agent-service", () => ({ getPendingAskSnapshots: () => [], respondAsk: vi.fn() }));
+vi.mock("./ipc-broadcast", () => ({ broadcast: vi.fn() }));
+vi.mock("./pi-session-dir", () => ({
+  ensureSessionManagerClass: async () => SessionManager,
+  getPiSessionDir: () => dir,
+  tryGetPiSessionDir: () => dir,
+  isEmptyDirShell: () => false,
+}));
+
+it("reads the actual persisted conversation via the remote router without requiring an open window", async () => {
+  const root = path.join(process.cwd(), "temp/tests", "remote-android-history-" + randomUUID());
+  const cwd = path.join(root, "project");
+  dir = path.join(root, "sessions");
+  mkdirSync(cwd, { recursive: true });
+  mkdirSync(dir);
+  vi.stubEnv("MOMENTUM_HOME", path.join(root, "home"));
+  try {
+    vi.resetModules();
+    const [{ SessionCoordinator }, { RemoteCommandRouter }] = await Promise.all([
+      import("./session-coordinator"), import("./remote-command-router"),
+    ]);
+    const manager = SessionManager.create(cwd, dir);
+    const marker = "authorized session text";
+    manager.appendMessage({ role: "user", content: marker, timestamp: Date.now() });
+    for (let i = 0; i < 12; i++) {
+      const id = "fixture-" + i;
+      manager.appendMessage(fauxAssistantMessage(fauxToolCall("read", { path: "sample-" + i + ".txt" }, { id }), { stopReason: "toolUse" }));
+      manager.appendMessage({ role: "toolResult", toolName: "read", toolCallId: id, isError: false,
+        content: [{ type: "text", text: "x".repeat(220_000) }], timestamp: Date.now() });
+    }
+    manager.appendMessage(fauxAssistantMessage("final visible response"));
+    const sid = manager.getSessionId();
+    const agent = { getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService;
+    const project = { id: "project-1", name: "Fixture", status: "setup", path: cwd, exists: true };
+    const projects = { getListed: (id: string) => id === project.id ? project : undefined, list: () => [project] } as unknown as ProjectService;
+    const coordinator = new SessionCoordinator(projects, agent);
+    const router = new RemoteCommandRouter(coordinator, agent, {} as Store);
+    const request = (view?: string): RemoteCommandEnvelope => ({
+      version: 1, connectionId: "connection-1", sequence: 1, sentAt: Date.now(), kind: "command",
+      requestId: "req-1", projectId: "project-1", sessionId: sid,
+      payload: { command: "session.snapshot", data: view ? { view } : {} },
+    });
+    const begin = performance.now();
+    const full = await router.handle("device", request()) as {messages: {type:string;message:unknown}[]};
+    const fullMs = performance.now() - begin;
+    const compactBegin = performance.now();
+    const compact = await router.handle("device", request("android")) as typeof full;
+    const compactMs = performance.now() - compactBegin;
+    const raw = JSON.stringify(full), lean = JSON.stringify(compact);
+    expect(full.messages.some(m => m.type === "toolResult")).toBe(true);
+    expect(compact.messages.every(m => ["user", "assistant"].includes(m.type))).toBe(true);
+    expect(lean).toContain(marker);
+    expect(lean).toContain("final visible response");
+    expect(lean.length).toBeLessThan(raw.length);
+    expect(coordinator.listOpenProjects()).toEqual([]);
+    console.log(JSON.stringify({ fullBytes: Buffer.byteLength(raw), compactBytes: Buffer.byteLength(lean), fullMs, compactMs }));
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
