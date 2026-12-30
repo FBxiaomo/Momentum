@@ -962,6 +962,59 @@ try:
     find("项目与会话")
     find("桌面联调项目")
     assert not has_label("跨端连接检查"), "Initially collapsed folder leaked its children"
+    if os.environ.get("QA_CONTINUITY_ONLY") == "true":
+        tap("关闭项目侧栏")
+        find("展开工作卡片")
+        for _ in range(2):
+            for label in ("请求电脑确认", "我的电脑", "展开工作卡片"):
+                shell("input", "swipe", 820, 590, 190, 590, 400)
+                wait_label(label, timeout=15)
+                assert not has_label("项目与会话"), label
+        shell("input", "keyevent", "HOME")
+        wait_label("展开工作卡片", present=False)
+        shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity")
+        find("展开工作卡片")
+        tap("浏览项目")
+        tap("桌面联调项目")
+        tap("跨端连接检查")
+        find("会话手势检查")
+        y = center("0123456789"*13)[1]
+        shell("input", "swipe", 880, y, 170, y, 550)
+        find("复制代码")
+        capture("continuity-01-code")
+        shell("input", "swipe", 180, y, 820, y, 430)
+        assert not has_label("项目与会话"), "Scrolling within code opened the drawer"
+        focus_editor()
+        shell("input", "text", "first")
+        assert draft_text() == "first"
+        (tmp / "qa-defer-ack").touch()
+        tap("发送")
+        await_marker(tmp / "qa-first-queued", 1)
+        shell("input", "keyevent", "KEYCODE_MOVE_END")
+        shell("input", "text", "next")
+        assert draft_text() == "firstnext", ("Edited during send", draft_text())
+        capture("continuity-02-pending")
+        (tmp / "qa-defer-ack").unlink()
+        wait_label("电脑只收到首条消息")
+        assert draft_text() == "next", ("New input lost after acknowledgement", draft_text())
+        capture("continuity-03-acknowledged")
+        shell("input", "swipe", 150, 960, 920, 960, 550)
+        find("项目与会话")
+        tap("跨端连接检查")
+        assert draft_text() == "next"
+        tap("浏览项目")
+        tap("很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化")
+        wait_label("历史正文64")
+        shell("input", "swipe", 500, 700, 500, 1470, 630)
+        time.sleep(.5)
+        capture("continuity-04-floating")
+        x,y,r,b = find("浏览项目")
+        assert x < 180 and y > 30 and has_label("更多") and has_label("选择模型")
+        assert (tmp / "qa-first-queued").read_text().splitlines() == ["one"]
+        assert (tmp / "qa-connections").read_text().splitlines() == ["connected"]
+        (OUT / "continuity.txt").write_text("PASS six online tab swipes, foreground return, in-code horizontal scroll, IME drawer, stable draft and one send on a single authenticated connection.")
+        sys.exit(0)
+
     if os.environ.get("QA_UPLOAD_ONLY") == "true":
         tap("桌面联调项目")
         tap("跨端连接检查")

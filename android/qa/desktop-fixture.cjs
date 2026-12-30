@@ -55,6 +55,10 @@ async function main() {
       '', '```kotlin', 'val x = "[原始示例](url)"', '```'
     ].join('\n')
   }
+  const continuity = process.env.QA_CONTINUITY_ONLY === "true"
+  if (continuity) messages[0].message.content = [
+    "会话手势检查", "", "```text", "0123456789".repeat(13), "```", "", "滚动代码后，仍然留在本页。",
+  ].join("\n")
   const flag = name => fs.existsSync(path.join(tmp,name))
   let chosenModel = "QA", chosenLevel = "medium", chosenProvider = "qa-provider", chosenPermission = "readonly"
   let mlinGranted = false
@@ -70,8 +74,13 @@ async function main() {
   ]
   fs.writeFileSync(path.join(tmp,'qa-project-open-count'),'0')
   const transferPeer = process.env.QA_TRANSFER_ONLY === "true" ? require("./transfer-fixture.cjs")(tmp) : null
+  const appConnections = new Set()
   let uploadConnection
   const service = new RemoteTerminalService(async (deviceId, {payload,projectId,sessionId,connectionId}, authorized, uploads) => {
+    if (continuity && !appConnections.has(connectionId)) {
+      appConnections.add(connectionId)
+      fs.appendFileSync(path.join(tmp, "qa-connections"), "connected\n")
+    }
     if (process.env.QA_UPLOAD_ONLY === "true") {
       if (uploadConnection && uploadConnection !== connectionId) fs.writeFileSync(path.join(tmp,"qa-reconnected"),"1")
       uploadConnection = connectionId
@@ -262,6 +271,14 @@ async function main() {
             {type:'user',message:{content:[{type:'text',text:marker},{type:'image',data:item.data,mimeType:item.mimeType}],details:{attachments:[{name:item.name,kind:'image'}]}}},
             {type:'assistant',message:{content:'电脑端已收到图片'}})
           return {sessionId:'pc-session'}
+        }
+        if (continuity) {
+          if (sessionId !== 'pc-session' || data.text !== 'first') throw Error('Unexpected continuity send')
+          fs.appendFileSync(path.join(tmp, "qa-first-queued"), "one\n")
+          const deadline = Date.now()+45000
+          while (flag("qa-defer-ack") && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,50))
+          messages.push({type:"user",message:{content:data.text}}, {type:"assistant",message:{content:"电脑只收到首条消息"}})
+          return {sessionId:"pc-session"}
         }
         if (data.text !== 'hello' || data.permissionMode !== 'readonly' || data.provider !== undefined || data.model !== 'QA-Beta' || data.thinkingLevel !== 'high') throw Error('Unexpected request')
         if (++sendCount !== 1) throw Error('Unexpected duplicate send')
