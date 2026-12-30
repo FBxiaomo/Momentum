@@ -1152,18 +1152,10 @@ try:
         verify_preview_bars(True)
         capture("transfer-02-preview")
         tap("保存到手机")
-        deadline = time.monotonic()+30
-        saved = False
-        while time.monotonic() < deadline:
-            root = tree()
-            if picker_action(root, {"SAVE","Save","保存"}):
-                saved = True
-                break
-            time.sleep(.4)
-        assert saved, "No DocumentsUI save action"
-        wait_label("已保存到手机")
+        wait_label("已保存到 下载/Momentum/qa-notes.md")
+        assert not (tmp / "qa-reconnected").exists(), "A foreground download changed the connection"
         expected = "# 会话文档已打开\n\n只在点击后传输。\n".encode()
-        saved_bytes = adb("exec-out","cat","/sdcard/Download/qa-notes.md")
+        saved_bytes = adb("exec-out","cat","/sdcard/Download/Momentum/qa-notes.md")
         assert saved_bytes == expected, ("Unexpected saved bytes",len(saved_bytes),len(expected))
         verify_preview_bars(True)
         capture("transfer-03-saved")
@@ -1207,8 +1199,8 @@ try:
         find("图片预览 qa-view.png")
         verify_preview_bars(False)
         capture("transfer-07-dark-photo")
-        # 人为断开一次性中继，覆盖文件完整下载后、系统保存确认前这一窗口。
-        tap("保存到手机")
+        # 另存为保留系统选择器。在确认保存前中断连接，验证已完成的图片副本。
+        tap("另存为")
         deadline = time.monotonic()+25
         while time.monotonic() < deadline:
             if any(n.get("package","").endswith(".documentsui") and n.get("text","").upper() in {"SAVE","保存"}
@@ -1229,7 +1221,7 @@ try:
         tap("关闭预览")
         find("打开本地文档")
         (OUT / "post-transfer-recovery.txt").write_text("PASS deliberate relay disconnect while saving, all image bytes verified, reconnect kept preview, returned to chat.")
-        (OUT / "transfer.txt").write_text("PASS no proactive fetch, document opened and saved with all original bytes, chunked image, zoom gesture, missing file and no reconnection.")
+        (OUT / "transfer.txt").write_text("PASS no proactive fetch, foreground download to Downloads/Momentum with all original bytes, chunked image, zoom gesture, missing file and no reconnection.")
         sys.exit(0)
 
     if os.environ.get("QA_WORKSPACE_ONLY") == "true":

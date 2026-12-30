@@ -1,6 +1,10 @@
 package com.momentum.mobile
 
 import android.content.Context
+import android.content.ContentValues
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import android.util.Base64
 import androidx.core.content.FileProvider
 import java.io.File
@@ -152,5 +156,38 @@ internal class StagedSessionFile(context: Context, ref: SessionFileRef) {
 
     companion object {
         private var cleaned = false
+    }
+}
+
+// 下载到系统 Downloads 时保持会话前台可见。只有写入和长度核对成功才公开副本。
+@RequiresApi(29)
+internal suspend fun saveSessionDownload(context: Context, source: File, mime: String): String = withContext(Dispatchers.IO) {
+    val resolver = context.contentResolver
+    val title = source.name
+    val expected = source.length()
+    val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, title)
+        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Momentum")
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+    }
+    val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+    var published = false
+    try {
+        checkNotNull(resolver.openOutputStream(uri, "w")).use { output ->
+            val written = source.inputStream().use { input -> input.copyTo(output) }
+            check(written == expected)
+        }
+        currentCoroutineContext().ensureActive()
+        val name = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: title
+        values.clear()
+        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+        check(resolver.update(uri, values, null, null) == 1)
+        published = true
+        name
+    } finally {
+        if (!published) runCatching { resolver.delete(uri, null, null) }
     }
 }

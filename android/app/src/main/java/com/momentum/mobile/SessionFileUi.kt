@@ -256,6 +256,29 @@ private fun FilePreview(request: SessionFileRequest, project: String, session: S
             finally { saving = false }
         }
     }
+    fun saveAs(source: File) {
+        try {
+            save.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                type = ref.mime
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_TITLE, source.name)
+            })
+        } catch (_: Exception) { note = "未能打开系统文件选择器" }
+    }
+    fun download(source: File) {
+        if (Build.VERSION.SDK_INT < 29) return saveAs(source)
+        if (saving) return
+        saving = true
+        note = null
+        scope.launch {
+            try {
+                val name = saveSessionDownload(context, source, ref.mime)
+                note = "已保存到 下载/Momentum/$name"
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { note = "下载失败，请点「另存为」选择其他位置" }
+            finally { saving = false }
+        }
+    }
     fun openExternal(source: File) {
         try {
             val uri = FileProvider.getUriForFile(context, context.packageName + ".sessionfiles", source)
@@ -284,6 +307,9 @@ private fun FilePreview(request: SessionFileRequest, project: String, session: S
                         if (bytes != null) Text(fileSummary(ref.name, bytes), color = colors.onSurfaceVariant,
                             fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1)
                     }
+                    if (Build.VERSION.SDK_INT >= 29) file?.let { source ->
+                        TextButton(onClick = { saveAs(source) }, enabled = !saving) { Text("另存为") }
+                    }
                     if (ref.target != null) TextButton(onClick = { copySessionPath(context, ref.target) }) {
                         Text("复制路径")
                     }
@@ -311,21 +337,16 @@ private fun FilePreview(request: SessionFileRequest, project: String, session: S
                 if (current != null) {
                     if (link == null && request.local == null) Text("连接中断，正显示已下载的副本",
                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    note?.let { Text(it, Modifier.padding(6.dp), style = MaterialTheme.typography.bodySmall) }
+                    note?.let {
+                        Text(it, Modifier.padding(6.dp), style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    }
                     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(onClick = { openExternal(current) }, enabled = !saving, modifier = Modifier.weight(1f)
                             .heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
                             Text("其他应用打开", textAlign = TextAlign.Center)
                         }
-                        Button(onClick = {
-                            try {
-                                save.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                                    type = ref.mime
-                                    addCategory(Intent.CATEGORY_OPENABLE)
-                                    putExtra(Intent.EXTRA_TITLE, current.name)
-                                })
-                            } catch (_: Exception) { note = "未能打开系统文件选择器" }
-                        }, enabled = !saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        Button(onClick = { download(current) }, enabled = !saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
                             Text(if (saving) "正在保存…" else "保存到手机", textAlign = TextAlign.Center)
                         }
