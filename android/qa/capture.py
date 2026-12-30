@@ -421,6 +421,8 @@ def edges_only():
     find("展开工作卡片")
     tap("我的")
     find("我的电脑")
+    note = find("通知只显示状态，隐藏项目名和正文。")
+    assert note[3] <= find("首页")[1], note
     capture("insets-mine-large-font")
     assert all(v[2] >= 65 for v in evidence if v[1] == "system indicator contrast"), evidence
     (OUT / "insets.txt").write_text(str(evidence) + "\nPASS: 3-button, gesture navigation, keyboard, large font, disabled animation.\n")

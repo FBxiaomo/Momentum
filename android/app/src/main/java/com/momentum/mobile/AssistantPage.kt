@@ -42,7 +42,16 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
             verticalAlignment = Alignment.CenterVertically) {
             ProjectsButton(projects)
             Spacer(Modifier.width(10.dp))
-            Text("Mlin", modifier = Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Column(Modifier.weight(1f)) {
+                Text("Mlin", fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold)
+                Text(when {
+                    !pc.paired -> "尚未连接电脑"
+                    !pc.online -> if (pc.connecting) "正在恢复连接" else "电脑离线"
+                    state.granted -> "已授权 · " + pc.name
+                    else -> "在线 · " + pc.name
+                }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            }
             if (pc.online) TextButton(onClick = { documents = true; state.documents() }) { Text("授权文档") }
             if (state.granted) IconButton(onClick = { confirmClose = true }) {
                 MomentumIcon(MomentumGlyph.Close, "结束授权", Modifier.size(19.dp))
@@ -139,7 +148,11 @@ private fun GrantedDocuments(state: PhoneAssistant, close: () -> Unit) {
         if (state.reading) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 16.dp)) {
-            if (file != null) item { SelectionContainer { Text(file.second, lineHeight = 24.sp) } }
+            if (file != null) item {
+                if (file.first.endsWith(".md", ignoreCase = true) || file.first.endsWith(".markdown", ignoreCase = true))
+                    AssistantReply(file.second)
+                else SelectionContainer { Text(file.second, lineHeight = 24.sp) }
+            }
             else {
                 item {
                     Text(state.documentError ?: if (state.grants.isNullOrEmpty() && !state.reading)
@@ -151,6 +164,8 @@ private fun GrantedDocuments(state: PhoneAssistant, close: () -> Unit) {
                     items(grant.paths) { path ->
                         Surface(onClick = { state.documents(grant, path) }, shape = MomShape.item) {
                             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(painterResource(R.drawable.ic_attachment_doc), null, Modifier.size(21.dp), tint = colors.primary)
+                                Spacer(Modifier.width(10.dp))
                                 Text(path, Modifier.weight(1f))
                                 MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(18.dp))
                             }

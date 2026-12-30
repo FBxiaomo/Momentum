@@ -9,6 +9,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -48,17 +54,40 @@ fun DeviceSheet(pc: DesktopState, close: () -> Unit) {
         confirmButton = { TextButton(onClick = { confirmRemoval = false; pc.stop(true) }) { Text("移除配对") } },
         dismissButton = { TextButton(onClick = { confirmRemoval = false }) { Text("保留") } })
     fun dismiss() { if (pc.pairingInProgress) pc.stop(); close() }
+    val colors = MaterialTheme.colorScheme
     ModalBottomSheet(onDismissRequest = { dismiss() }, sheetState = rememberModalBottomSheetState(true),
         containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("我的电脑", style = MaterialTheme.typography.headlineSmall)
-            Text(pc.status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+            .padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("我的电脑", Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+                IconButton(onClick = { dismiss() }) { MomentumIcon(MomentumGlyph.Close, "关闭设备管理", Modifier.size(19.dp)) }
+            }
+            Surface(Modifier.fillMaxWidth(), shape = MomShape.item, color = colors.primaryContainer.copy(.4f)) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    WorkArtwork(WorkKind.Computer, 52.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(if (pc.paired && !pc.pairingInProgress) pc.name.ifBlank { "已配对的电脑" } else "连接电脑",
+                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (pc.connecting) RunningDots() else
+                                Box(Modifier.size(7.dp).background(if (pc.online) Color(0xFF269871) else colors.outline, MomShape.capsule))
+                            Text(when {
+                                pc.connecting -> pc.status
+                                pc.online -> "在线 · ${pc.projects.size} 个项目"
+                                pc.paired -> "已配对 · 当前离线"
+                                else -> "未配对"
+                            }, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
             if (pc.connecting) {
                 if (pc.code.isNotEmpty()) {
-                    Surface(shape = MomShape.item, color = MaterialTheme.colorScheme.primaryContainer) {
-                        Text(pc.code, Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                            style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Surface(Modifier.fillMaxWidth(), shape = MomShape.item, color = colors.surfaceVariant.copy(.5f)) {
+                        Text(pc.code, Modifier.padding(horizontal = 10.dp, vertical = 12.dp), textAlign = TextAlign.Center,
+                            fontSize = 30.sp, letterSpacing = 5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
                     }
                     Text("核对两端的 6 位数字，完全一致后再在电脑上确认。")
                 } else LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -68,9 +97,11 @@ fun DeviceSheet(pc: DesktopState, close: () -> Unit) {
                     TextButton(onClick = { pc.stop() }) { Text("停止自动连接") }
                 }
             } else if (pc.paired) {
-                if (pc.online) Button(onClick = close) { Text("完成") }
-                else Button(onClick = { pc.connect() }) { Text("重新连接") }
-                TextButton(onClick = { confirmRemoval = true }) { Text("在本机移除配对") }
+                Button(onClick = { if (pc.online) close() else pc.connect() },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text(if (pc.online) "完成" else "重新连接") }
+                TextButton(onClick = { confirmRemoval = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("在本机移除配对", color = colors.error)
+                }
             } else {
                 Text("在电脑端打开「连接手机」，扫描 App 二维码。已配置中继时可直接使用手机流量。")
                 Button(onClick = { scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
@@ -80,7 +111,9 @@ fun DeviceSheet(pc: DesktopState, close: () -> Unit) {
                     Spacer(Modifier.width(8.dp))
                     Text("扫码连接")
                 }
-                TextButton(onClick = { manual = !manual }) { Text("手动配对") }
+                TextButton(onClick = { manual = !manual; if (!manual) token = "" }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (manual) "收起手动配对" else "手动配对")
+                }
                 if (manual) {
                     Text("仅限同一局域网，公网中继请扫码。")
                     OutlinedTextField(host, { host = it.trim() }, Modifier.fillMaxWidth(), shape = MomShape.item,
@@ -96,7 +129,7 @@ fun DeviceSheet(pc: DesktopState, close: () -> Unit) {
                             imeAction = ImeAction.Done), label = { Text("配对码") })
                     Button(onClick = { pc.connect(Uri.Builder().scheme("momentum").authority("pair")
                         .appendQueryParameter("h", host).appendQueryParameter("p", port).appendQueryParameter("c", token).build().toString()) },
-                        modifier = Modifier.fillMaxWidth(), enabled = validToken && validPort && host.isNotBlank()) { Text("发起配对") }
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = validToken && validPort && host.isNotBlank()) { Text("发起配对") }
                 }
             }
         }

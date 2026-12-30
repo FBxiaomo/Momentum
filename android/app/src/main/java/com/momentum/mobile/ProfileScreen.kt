@@ -34,6 +34,7 @@ import top.yukonga.miuix.kmp.utils.PressFeedbackType
 @Composable
 internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -> Unit, projects: () -> Unit, onMlin: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.2f
     var about by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 6.dp),
@@ -42,12 +43,13 @@ internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -
             Text("我的", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
         }
         Column(Modifier.widthIn(max = 580.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            .padding(horizontal = if (largeText) 16.dp else 20.dp, vertical = if (largeText) 6.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (largeText) 8.dp else 14.dp)) {
             NativeCard(onClick = devices, cornerRadius = 25.dp, modifier = Modifier.fillMaxWidth(),
                 pressFeedbackType = PressFeedbackType.Sink, showIndication = true) {
                 Row(Modifier.background(Brush.linearGradient(listOf(
                     lerp(colors.surface, colors.primaryContainer, .78f), colors.surface,
-                    lerp(colors.surface, colors.secondaryContainer, .4f)))).padding(20.dp),
+                    lerp(colors.surface, colors.secondaryContainer, .4f)))).padding(if (largeText) 16.dp else 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("我的电脑", color = colors.primary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -63,7 +65,7 @@ internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -
                             Text(when {
                                 desktop.online -> "已连接 · " + desktop.projects.size + " 个项目"
                                 desktop.connecting -> "连接中"
-                                desktop.paired -> "已断开 · 点此重连"
+                                desktop.paired -> "已断开 · 管理连接"
                                 else -> "扫码配对"
                             }, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         }
@@ -92,7 +94,7 @@ internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -
                     WorkArtwork(WorkKind.Update, 32.dp)
                 }
             }
-            Text("通知只显示任务状态，项目名和对话内容保留在应用内。",
+            Text("通知只显示状态，隐藏项目名和正文。",
                 color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 8.dp))
         }
