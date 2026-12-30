@@ -9,6 +9,9 @@ import android.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
+import android.os.SystemClock
 import okio.utf8Size
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -216,6 +219,7 @@ internal class DesktopLink {
                 frames.close(when {
                     code == 1008 && reason in listOf("device revoked", "unknown device", "authentication failed") -> Revoked()
                     code == 1008 && reason == "channel disabled" -> ConnectionDisabled()
+                    code == 1000 && reason == "replaced by new connection" -> ConnectionReplaced()
                     else -> LinkError("电脑已断开连接")
                 })
                 webSocket.close(1000, null)
@@ -277,31 +281,57 @@ internal class DesktopLink {
         return obj("deviceId" to device, "deviceName" to name, "pcName" to offer.getString(3),
             "host" to host, "port" to port, "relay" to relay, "secret" to secret.b64())
     }
-    suspend fun listen(credential: JSONObject, connected: () -> Unit, changed: (String?, String?, JSONObject) -> Unit) {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    suspend fun listen(credential: JSONObject, active: () -> Boolean, connected: () -> Unit,
+                       changed: (String?, String?, JSONObject) -> Unit) {
         connect(credential.getString("host"), credential.getInt("port"), credential.optJSONObject("relay"))
         keys = Keys(credential.getString("secret").bytes64())
         val device = credential.getString("deviceId")
         val nonce = id()
         write(obj("type" to "mobile-hello", "deviceId" to device, "deviceName" to credential.getString("deviceName"),
-            "capabilities" to JSONArray(listOf("stream-delta", "android-execution", "attachment-chunks")),
+            "capabilities" to JSONArray(listOf("stream-delta", "android-execution", "attachment-chunks", "desktop-heartbeat")),
             "connectionId" to cid, "nonce" to nonce, "proof" to keys.proof("hello:$device:$cid:$nonce").b64()))
         val ack = withTimeout(8000) { read() }
         require(ack.getString("type") == "mobile-hello-ack" && ack.getString("connectionId") == cid)
         keys.verify(ack, "hello-ack:$device:$cid:$nonce")
-        chunkUploadSupported = ack.optJSONArray("capabilities")?.let { caps ->
-            (0 until caps.length()).any { caps.optString(it) == "attachment-chunks" }
-        } == true
+        val caps = ack.optJSONArray("capabilities")
+        fun supports(name: String) = caps != null && (0 until caps.length()).any { caps.optString(it) == name }
+        chunkUploadSupported = supports("attachment-chunks")
+        val heartbeat = if (supports("desktop-heartbeat")) DesktopHeartbeat(SystemClock.elapsedRealtime()) else null
         connected()
         while (true) {
+            // select 优先已就绪的帧。避免用超时取消 receive，防止并发到达的帧丢失导致序号跳变。
+            val first = if (heartbeat == null) frames.receive() else frames.tryReceive().getOrNull() ?: select<String?> {
+                frames.onReceive { it }
+                onTimeout(heartbeat.remaining(SystemClock.elapsedRealtime())) { null }
+            }
+            if (first == null) {
+                heartbeat?.checkIdle(SystemClock.elapsedRealtime(), active(), ::id)?.let { token ->
+                    write(obj("type" to "mobile-ping", "connectionId" to cid, "nonce" to token))
+                }
+                continue
+            }
             val batch = withContext(Dispatchers.Default) {
-                var raw = frames.receive()
+                var raw: String = first
                 val decoded = ArrayList<JSONObject>(4)
                 val begin = System.nanoTime()
                 var consumed = 0
                 while (true) {
-                    val envelope = keys.open(cid, ++received, JSONObject(raw))
-                    replies.decode(envelope)
-                    decoded.add(envelope)
+                    val frame = JSONObject(raw)
+                    if (frame.optString("type") == "mobile-pong") {
+                        // 应答与业务帧不共用序号。旧应答或校验失败的应答都不更新存活时间。
+                        val token = heartbeat?.nonce
+                        if (token != null && frame.optString("connectionId") == cid && frame.optString("nonce") == token &&
+                            runCatching { keys.verify(frame, "pong:$cid:$token") }.isSuccess) {
+                            heartbeat.received(SystemClock.elapsedRealtime())
+                            if (BuildConfig.QA_FIXTURES) android.util.Log.i("MomentumLink", "desktop reply verified")
+                        }
+                    } else {
+                        val envelope = keys.open(cid, ++received, frame)
+                        heartbeat?.received(SystemClock.elapsedRealtime())
+                        replies.decode(envelope)
+                        decoded.add(envelope)
+                    }
                     // 增量按原序合并。只消化已经到达的短帧，不等待后续包，限制单批占用。
                     if (++consumed >= 16 || raw.length > 96_000 || System.nanoTime() - begin >= 4_000_000L) break
                     raw = frames.tryReceive().getOrNull() ?: break

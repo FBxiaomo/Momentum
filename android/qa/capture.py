@@ -576,6 +576,18 @@ def real_tasks():
     shell("cmd", "statusbar", "expand-notifications")
     find_system("任务进行中")
     capture("tasks-01-running")
+    # 只有已经在跟踪真实任务的前台服务可在后台短暂恢复；此时不打开 Activity。
+    assert (tmp / "qa-connections").read_text().splitlines() == ["connected"]
+    (tmp / "qa-cut-relay").touch()
+    await_marker(tmp / "qa-relay-cut", 1)
+    find_system("正在恢复电脑连接", timeout=25)
+    capture("tasks-01b-offline")
+    (tmp / "qa-restore-relay").touch()
+    await_marker(tmp / "qa-connections", 2, timeout=40)
+    find_system("任务进行中", timeout=35)
+    assert not has_system_label("正在恢复电脑连接")
+    assert (tmp / "qa-connections").read_text().splitlines() == ["connected", "connected"]
+    capture("tasks-01c-recovered")
     (tmp / "qa-task-waiting").touch()
     find_system("有任务等待你确认", timeout=40)
     assert not has_system_label("任务进行中")
@@ -603,7 +615,7 @@ def real_tasks():
     tap("任务动态")
     find("跟踪运行进度和待确认事项")
     (OUT / "task-state.txt").write_text(shell("logcat", "-d", "-s", "MomentumTasks:I"), encoding="utf-8")
-    (OUT / "tasks.txt").write_text("PASS: paired desktop summaries, background running/waiting/ended, private notification, exact session return, disable.\n")
+    (OUT / "tasks.txt").write_text("PASS: paired desktop summaries, one background recovery, running/waiting/ended, private notification, exact session return, disable.\n")
 
 
 def home_only():
@@ -616,6 +628,17 @@ def home_only():
     find("设备管理")
     capture("home-02-expanded-light")
     shell("input", "keyevent", "BACK")
+    find("展开工作卡片")
+    # 展开还在吸附时立刻横滑，切回后仍是完整展开态。
+    x, y = center("展开工作卡片")
+    with measure(shell, OUT, PACKAGE, "page-takeover"):
+        shell(f"input tap {x} {y}; sleep .06; input swipe 835 {y} 165 {y} 500")
+    wait_label("随身的 Mlin", timeout=20)
+    assert not has_label("项目与会话")
+    with measure(shell, OUT, PACKAGE, "page-return"):
+        shell("input", "swipe", 165, 550, 895, 550, 530)
+    find("工作总览")
+    tap("收起卡片")
     find("展开工作卡片")
     # 主页只切换三个标签，左右都不打开项目抽屉。
     shell("input", "swipe", 250, 500, 320, 500, 400)
@@ -696,6 +719,13 @@ def home_only():
         shell("input", "swipe", 520, start_y, 520, start_y - 460, 820)
     find("工作总览")
     find("等待确认 · 1")
+    for index in range(2, 4):
+        shell("input", "keyevent", "BACK")
+        find("展开工作卡片")
+        with measure(shell, OUT, PACKAGE, f"deck-repeat-{index}-drag"):
+            shell("input", "swipe", 520, start_y, 520, start_y - 460, 820)
+        find("工作总览")
+        find("等待确认 · 1")
     render_metrics(OUT)
     # 只录隔离测试项目的工作卡片，不录配对码、个人项目或真实消息。
     shell("input", "keyevent", "BACK")
@@ -1031,6 +1061,12 @@ try:
         tap("桌面联调项目")
         tap("跨端连接检查")
         find("会话手势检查")
+        # 空闲连接收到桌面确认后，业务包序号仍连续。聚焦日志仅含测试事件名。
+        deadline = time.monotonic() + 38
+        while "desktop reply verified" not in shell("logcat", "-d", "-s", "MomentumLink:I"):
+            if time.monotonic() >= deadline:
+                raise AssertionError("Expected authenticated desktop heartbeat")
+            time.sleep(.6)
         y = center("0123456789"*13)[1]
         shell("input", "swipe", 880, y, 170, y, 550)
         find("复制代码")
@@ -1065,7 +1101,7 @@ try:
         assert x < 180 and y > 30 and has_label("更多") and has_label("选择模型")
         assert (tmp / "qa-first-queued").read_text().splitlines() == ["one"]
         assert (tmp / "qa-connections").read_text().splitlines() == ["connected"]
-        (OUT / "continuity.txt").write_text("PASS six online tab swipes, foreground return, in-code horizontal scroll, IME drawer, stable draft and one send on a single authenticated connection.")
+        (OUT / "continuity.txt").write_text("PASS six online tab swipes, verified desktop heartbeat, foreground return, in-code horizontal scroll, IME drawer, stable draft and one send on a single authenticated connection.")
         sys.exit(0)
 
     if os.environ.get("QA_UPLOAD_ONLY") == "true":
@@ -1229,11 +1265,21 @@ try:
         tap("跨端连接检查")
         find("已读取电脑端会话")
         capture("workspace-01-floating")
+        with measure(shell, OUT, PACKAGE, "drawer-cancel"):
+            shell("input", "swipe", 160, 970, 245, 970, 320)
+        wait_label("项目与会话", present=False, timeout=10)
+        find("已读取电脑端会话")
         shell("input", "swipe", 860, 970, 140, 970, 510)
         find("已读取电脑端会话")
         assert not has_label("项目与会话")
-        shell("input", "swipe", 160, 970, 930, 970, 530)
+        with measure(shell, OUT, PACKAGE, "drawer-open"):
+            shell("input", "swipe", 160, 970, 930, 970, 530)
         find("项目与会话")
+        before = find("桌面联调项目")
+        shell("input", "swipe", 710, 650, 620, 650, 340)
+        time.sleep(.8)
+        assert find("桌面联调项目") == before, "An uncommitted drawer gesture shifted the project"
+        render_metrics(OUT)
         find("已归档会话")
         assert not has_label("已归档历史") and not (tmp / "qa-archive-list").exists()
         tap("已归档会话")
@@ -1789,3 +1835,15 @@ except Exception:
     capture("failure")
     (OUT / "failure.xml").write_bytes(ET.tostring(tree(), encoding="utf-8"))
     raise
+
+finally:
+    # 不导出原始 logcat、桌面地址、配对信息或请求载荷。
+    try:
+        events = shell("logcat", "-d", "-v", "raw", "-s", "MomentumLink:I").splitlines()
+        safe = [s for s in events if re.fullmatch(
+            r"desktop reply verified|ms=\d+ attempt=\d+ foreground=(?:true|false) stateMs=\d+ service=(?:true|false) "
+            r"(?:visibility|opening|authenticated|closed reason=[a-z-]+|retry delayMs=\d+)", s)]
+        if safe:
+            (OUT / "connection-events.txt").write_text("\n".join(safe)+"\n", encoding="utf-8")
+    except (OSError, subprocess.SubprocessError):
+        pass

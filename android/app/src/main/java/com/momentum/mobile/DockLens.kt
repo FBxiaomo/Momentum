@@ -17,6 +17,10 @@ import kotlin.math.*
 internal fun dockPosition(x: Float, width: Float, edge: Float): Float =
     ((x - edge) * 3f / (width - 2f * edge).coerceAtLeast(1f) - .5f).coerceIn(0f, 2f)
 
+// 使用相同时间内跨过的页签数。高采样率与合并触摸事件下，同速滑动的形变量一致。
+internal fun dockStretch(delta: Float, elapsedMs: Long): Float =
+    if (elapsedMs > 0) (delta * 100f / elapsedMs).coerceIn(-1f, 1f) else 0f
+
 internal fun dockDestination(position: Float, velocityInTabs: Float): Int =
     (position + (velocityInTabs * .055f).coerceIn(-.32f, .32f)).roundToInt().coerceIn(0, 2)
 
@@ -102,13 +106,23 @@ internal fun Modifier.dockLens(
         Brush.linearGradient(listOf(Color.White.copy(if (dark) .25f else .92f), edge.copy(.22f),
             edge.copy(.36f), Color.White.copy(if (dark) .15f else .8f)))
     }
-    val plate = remember(surface, dark) {
+    val plate = remember(surface, selected, dark) {
         Brush.linearGradient(listOf(lerp(surface, Color.White, if (dark) .045f else .38f),
             surface, lerp(surface, selected, .12f)))
     }
-    val lensLayer = if (shader == null) Modifier else Modifier.graphicsLayer {
+    // 高光相对于透镜局部位置绘制。移动同尺寸透镜时复用画刷与裁剪路径。
+    val highlight = remember(accent) {
+        Brush.linearGradient(listOf(Color.White.copy(.98f), Color.White.copy(.15f),
+            accent.copy(.34f), Color.White.copy(.14f), Color.White.copy(.94f)))
+    }
+    val sheen = remember(dark, accent) {
+        Brush.verticalGradient(listOf(Color.White.copy(if (dark) .19f else .35f),
+            Color.Transparent, Color.Transparent, accent.copy(.1f)))
+    }
+    val clip = remember { Path() }
+    val lensLayer = if (glass == null) Modifier else Modifier.graphicsLayer {
         val power = if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) 0f else lift().coerceIn(0f, 1f)
-        if (glass == null || power <= .001f || size.width <= 0f) {
+        if (power <= .001f || size.width <= 20.dp.toPx() || size.height <= 24.dp.toPx()) {
             renderEffect = null
         } else {
             val x = position().coerceIn(0f, 2f)
@@ -121,6 +135,10 @@ internal fun Modifier.dockLens(
         }
     }
     return then(lensLayer).drawWithContent {
+        if (size.width <= 20.dp.toPx() || size.height <= 24.dp.toPx()) {
+            drawContent()
+            return@drawWithContent
+        }
         val power = if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) 0f
             else lift().coerceIn(0f, 1f)
         val x = position().coerceIn(0f, 2f)
@@ -144,21 +162,19 @@ internal fun Modifier.dockLens(
         }
         drawContent()
         if (power > .001f && glass == null) {
-            val clip = Path().apply { addRoundRect(RoundRect(Rect(lens, bounds), rounding)) }
+            clip.reset()
+            clip.addRoundRect(RoundRect(Rect(lens, bounds), rounding))
             clipPath(clip) {
-                drawRoundRect(lerp(surface, selected, .65f), lens, bounds, rounding)
+                drawRoundRect(lerp(selected, surface, .35f * power), lens, bounds, rounding)
                 scale(1f + .12f * power, 1f + .1f * power, center) { this@drawWithContent.drawContent() }
             }
         }
         if (power > .001f) {
-            val highlight = Brush.linearGradient(listOf(
-                Color.White.copy(.98f), Color.White.copy(.15f), accent.copy(.34f),
-                Color.White.copy(.14f), Color.White.copy(.94f)), lens, lens + Offset(bounds.width,bounds.height))
-            drawRoundRect(highlight, lens, bounds, rounding, alpha = power, style = Stroke(1.55.dp.toPx()))
-            val sheen = Brush.verticalGradient(listOf(Color.White.copy(if (dark) .19f else .35f),
-                Color.Transparent, Color.Transparent, accent.copy(.1f)), startY = lens.y, endY = lens.y + bounds.height)
-            drawRoundRect(sheen, lens, bounds, rounding, alpha = power)
-            drawRoundRect(edge.copy(.23f), lens, bounds, rounding, alpha = power, style = Stroke(.55.dp.toPx()))
+            inset(lens.x, lens.y, size.width - lens.x - bounds.width, size.height - lens.y - bounds.height) {
+                drawRoundRect(highlight, cornerRadius = rounding, alpha = power, style = Stroke(1.55.dp.toPx()))
+                drawRoundRect(sheen, cornerRadius = rounding, alpha = power)
+                drawRoundRect(edge.copy(.23f * power), cornerRadius = rounding, style = Stroke(.55.dp.toPx()))
+            }
         }
     }
 }

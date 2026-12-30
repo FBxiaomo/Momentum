@@ -976,9 +976,9 @@ it("订阅会话后增量编码只发给声明能力的设备；ping/pong 不影
   service.on("error", () => {});
   cleanup.push(() => { service.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
-  const modern = await connectPhone(service, await service.createPairingOffer(), ["stream-delta"], "phone-modern");
+  const modern = await connectPhone(service, await service.createPairingOffer(), ["stream-delta", "desktop-heartbeat"], "phone-modern");
   const legacy = await connectPhone(service, await service.createPairingOffer(), undefined, "phone-legacy");
-  expect(modern.ack.capabilities).toEqual(["stream-delta"]);
+  expect(modern.ack.capabilities).toEqual(["desktop-heartbeat", "stream-delta"]);
   expect(legacy.ack.capabilities).toBeUndefined();
 
   for (const conn of [modern, legacy]) {

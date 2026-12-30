@@ -24,6 +24,8 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -342,7 +344,11 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
         finger?.let { Tab.entries[it.roundToInt().coerceIn(0, 2)] } ?: drop ?: pageTab(pager.currentPage)
     } }
     val lift = animateFloatAsState(if (holding) 1f else 0f, MomMotion.press(), label = "底栏玻璃抬起")
-    val stretch = animateFloatAsState(drift, MomMotion.track(), label = "底栏玻璃形变")
+    // 位置直接跟手；形变只影响绘制，不让每个 MOVE 重新组合整条导航栏。
+    val stretch = remember { Animatable(0f) }
+    LaunchedEffect(stretch) {
+        snapshotFlow { drift }.drop(1).collectLatest { stretch.animateTo(it, MomMotion.track()) }
+    }
     val inset = with(LocalDensity.current) { 10.dp.toPx() }
     // 按住底栏时以手指为准；松手从当前位置吸附，避免从首尾页反向跳回原来的选中项。
     LaunchedEffect(drop, holding, swiping) {
@@ -358,12 +364,14 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
     Row(Modifier.padding(horizontal = 14.dp).widthIn(max = 376.dp).fillMaxWidth().height(72.dp + labelRoom)
         .selectableGroup().pointerInput(inset) {
             val velocity = VelocityTracker()
+            var lastTime = 0L
             fun move(px: Float, time: Long) {
                 val slot = dockPosition(px, size.width.toFloat(), inset)
                 val last = finger
                 if (last == null || last.roundToInt() != slot.roundToInt())
                     feedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                if (last != null) drift = ((slot - last) * 6f).coerceIn(-1f, 1f)
+                if (last != null && time > lastTime) drift = dockStretch(slot - last, time - lastTime)
+                lastTime = time
                 finger = slot
                 velocity.addPosition(time, androidx.compose.ui.geometry.Offset(slot,0f))
             }
@@ -373,7 +381,9 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     settled.snapTo(current)
                     drop = if (commit) Tab.entries[destination] else selected
-                    if (commit && destination != selected.ordinal) action(Tab.entries[destination])
+                    if (commit && (destination != selected.ordinal || pager.isScrollInProgress)) {
+                        action(Tab.entries[destination])
+                    }
                     drift = 0f
                     finger = null
                 }
@@ -408,28 +418,35 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
         .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Tab.entries.forEach { item ->
-            val tint = animateColorAsState(if (item == preview) colors.primary else colors.onSurfaceVariant, MomMotion.effects(quick = true),
-                label = "底栏图标颜色")
-            val focusScale = animateFloatAsState(if (item != preview) 1f else if (holding) 1.09f else 1.02f,
-                MomMotion.press(), label = "底栏图标抬起")
             val interaction = remember(item) { MutableInteractionSource() }
             Box(Modifier.weight(1f).fillMaxHeight().clip(MomShape.capsule).momPress(interaction)
                 .selectable(selected = item == tab, interactionSource = interaction,
                     indication = null, role = Role.Tab, onClick = { if (item != tab || pager.isScrollInProgress) { drop = null; onSelect(item) } }),
                 contentAlignment = Alignment.Center) {
-                Column(Modifier.graphicsLayer { scaleX = focusScale.value; scaleY = focusScale.value },
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    val icon = Modifier.size(21.dp)
-                    when (item) {
-                        Tab.Mlin -> Icon(painterResource(R.drawable.ic_mai), null, icon, tint.value)
-                        Tab.Projects -> MomentumIcon(MomentumGlyph.Home, null, icon, tint.value)
-                        Tab.Profile -> MomentumIcon(MomentumGlyph.Profile, null, icon, tint.value)
-                    }
-                    Text(item.title, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, color = tint.value,
-                        fontWeight = if (item == preview) FontWeight.SemiBold else FontWeight.Medium)
-                }
+                DockLabel(item, item == preview, holding)
             }
         }
+    }
+}
+
+// 颜色动画和图标缩放局限在单个页签，避免刷新父级手势与镜头材质。
+@Composable
+private fun DockLabel(item: Tab, active: Boolean, holding: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val tint = animateColorAsState(if (active) colors.primary else colors.onSurfaceVariant, MomMotion.effects(quick = true),
+        label = "底栏图标颜色")
+    val focusScale = animateFloatAsState(if (!active) 1f else if (holding) 1.09f else 1.02f,
+        MomMotion.press(), label = "底栏图标抬起")
+    Column(Modifier.graphicsLayer { scaleX = focusScale.value; scaleY = focusScale.value },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val icon = Modifier.size(21.dp)
+        when (item) {
+            Tab.Mlin -> Icon(painterResource(R.drawable.ic_mai), null, icon, tint.value)
+            Tab.Projects -> MomentumIcon(MomentumGlyph.Home, null, icon, tint.value)
+            Tab.Profile -> MomentumIcon(MomentumGlyph.Profile, null, icon, tint.value)
+        }
+        Text(item.title, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, color = tint.value,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
     }
 }
 

@@ -5,6 +5,11 @@ import { WebSocket } from "ws";
 
 export type RelayConfig = { host: string; port: number; desktop: string; phone: string; certificate: string };
 
+const INITIAL_RETRY_MS = 1_500;
+const MAX_RETRY_MS = 30_000;
+const RELAY_HEARTBEAT_MS = 25_000;
+const WATCHDOG_MS = 65_000;
+
 export function readRelayConfig(file: string): RelayConfig | undefined {
   if (!fs.existsSync(file)) return;
   const config: RelayConfig = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -18,9 +23,10 @@ export function readRelayConfig(file: string): RelayConfig | undefined {
 export class MobileRelay {
   private control?: WebSocket;
   private retry?: NodeJS.Timeout;
+  private watchdog?: NodeJS.Timeout;
   private links = new Set<WebSocket>();
   private enabled = false;
-  private delay = 1500;
+  private delay = INITIAL_RETRY_MS;
   constructor(private config: RelayConfig, private accept: (socket: WebSocket) => void) {}
   get online(): boolean { return this.control?.readyState === WebSocket.OPEN; }
   async waitUntilOnline(): Promise<void> {
@@ -53,37 +59,61 @@ export class MobileRelay {
     this.dial();
   }
   private dial(): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.control) return;
+    this.retry = undefined;
     const control = this.control = this.socket("desktop");
-    let seen = Date.now();
-    const watchdog = setInterval(() => { if (Date.now() - seen > 65000) control.terminate(); }, 15000);
-    control.on("ping", () => { seen = Date.now(); });
-    control.on("open", () => { this.delay = 1500; });
+    let openedAt = 0;
+    let heartbeats = 0;
+    control.once("open", () => {
+      if (this.control !== control) return;
+      openedAt = performance.now();
+      this.watchdog = setTimeout(() => {
+        if (this.control === control) control.terminate();
+      }, WATCHDOG_MS);
+    });
+    control.on("ping", () => {
+      if (this.control !== control || control.readyState !== WebSocket.OPEN) return;
+      this.watchdog?.refresh();
+      // 短暂握手成功后立即掉线仍计入退避。至少稳定两个中继心跳周期再恢复快速首重试。
+      if (++heartbeats >= 2 && performance.now() - openedAt >= 2 * RELAY_HEARTBEAT_MS) {
+        this.delay = INITIAL_RETRY_MS;
+      }
+    });
     control.on("message", raw => {
       const id = raw.toString();
-      if (!this.enabled || this.control !== control || !/^[a-f0-9-]{36}$/.test(id) || this.links.size >= 8) return;
+      if (this.control !== control || control.readyState !== WebSocket.OPEN || !/^[a-f0-9-]{36}$/.test(id) || this.links.size >= 8) return;
       const socket = this.socket("bridge/" + id);
       this.links.add(socket);
       socket.once("open", () => {
-        if (this.enabled && this.control === control) this.accept(socket);
+        if (this.control === control && control.readyState === WebSocket.OPEN && this.links.has(socket)) this.accept(socket);
         else socket.terminate();
       });
       socket.once("close", () => this.links.delete(socket));
     });
     control.once("close", () => {
-      clearInterval(watchdog);
-      if (!this.enabled || this.control !== control) return;
-      for (const link of this.links) link.terminate();
+      if (this.control !== control) return;
+      this.detach();
       this.retry = setTimeout(() => this.dial(), this.delay);
-      this.delay = Math.min(this.delay * 2, 30000);
+      this.delay = Math.min(this.delay * 2, MAX_RETRY_MS);
     });
   }
+
+  // 先取消旧控制连接的所有权，释放桥接名额，不等各个 socket 异步上报 close。
+  private detach(): void {
+    this.control = undefined;
+    clearTimeout(this.watchdog);
+    this.watchdog = undefined;
+    for (const link of this.links) link.terminate();
+    this.links.clear();
+  }
+
   stop(): void {
     this.enabled = false;
     clearTimeout(this.retry);
-    this.control?.terminate();
-    this.control = undefined;
-    for (const link of this.links) link.terminate();
-    this.links.clear();
+    this.retry = undefined;
+    this.delay = INITIAL_RETRY_MS;
+    const control = this.control;
+    this.detach();
+    control?.terminate();
   }
 }

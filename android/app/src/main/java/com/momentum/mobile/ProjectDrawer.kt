@@ -10,7 +10,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.activity.compose.BackHandler
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.draw.clip
@@ -41,7 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 
 @Composable
 fun ProjectDrawer(
@@ -55,11 +55,10 @@ fun ProjectDrawer(
     val density = LocalDensity.current
     val colors = MaterialTheme.colorScheme
     // 浏览和搜索各自保留滚动锚点，关闭搜索时不重定位到第一行。
-    val browseList = rememberLazyListState()
+    val homeList = rememberLazyListState()
     val searchList = rememberLazyListState()
     var search by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    val listState = if (search) searchList else browseList
     fun closeSearch() {
         focus.clearFocus(force = true)
         keyboard?.hide()
@@ -76,53 +75,37 @@ fun ProjectDrawer(
         if (!open && search) closeSearch()
         desktop.setDrawerVisible(open)
     }
-    LaunchedEffect(open, listState) {
-        if (open) {
-            snapshotFlow {
-                listState.layoutInfo.visibleItemsInfo.mapNotNull { folderIdFromKey(it.key) }.toSet()
-            }.collect { desktop.setVisibleFolders(it) }
-        }
-    }
     // Activity 已经提供主题底色。侧栏合拢时无需再把全屏背景涂两遍。
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val leftEdge = with(LocalDensity.current) { WindowInsets.safeDrawing.getLeft(this, androidx.compose.ui.unit.LayoutDirection.Ltr).toDp() }
         val width = ((maxWidth - leftEdge) * .84f).coerceAtMost(380.dp) + leftEdge
         val pixels = with(LocalDensity.current) { width.toPx() }
-        val scope = rememberCoroutineScope()
-        val slide = remember { Animatable(if (open) 1f else 0f) }
-        var drag by remember { mutableStateOf<Float?>(null) }
-        val moving by remember { derivedStateOf { drag != null } }
-        val exposed by remember { derivedStateOf { (drag ?: slide.value) > .001f } }
-        fun progress() = (drag ?: slide.value).coerceIn(0f, 1f)
-        LaunchedEffect(open, moving) {
-            if (!moving) slide.animateTo(if (open) 1f else 0f, MomMotion.track())
+        val motion = remember { DrawerMotion(open) }
+        val exposed by remember { derivedStateOf { motion.progress() > .001f } }
+        LaunchedEffect(open, enableChatSwipe, motion.revision) {
+            motion.settle(open, enableChatSwipe)
         }
         val latestOpen by rememberUpdatedState(onOpen)
         val latestClose by rememberUpdatedState(onClose)
         val pan = rememberDraggableState { delta ->
-            drag = (progress() + delta / pixels.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            motion.dragBy(delta / pixels.coerceAtLeast(1f))
         }
         // 拖动仅改变抽屉图层位置和遮罩透明度，不重排聊天内容。
         fun slideGesture(enabled: Boolean): Modifier = Modifier.draggable(
             state = pan, enabled = enabled, orientation = Orientation.Horizontal,
-            onDragStarted = { drag = progress() },
+            onDragStarted = { motion.begin(open) },
             onDragStopped = { speed ->
-                val at = progress()
-                val shouldOpen = drawerDestination(open, at, speed / pixels.coerceAtLeast(1f))
-                scope.launch {
-                    slide.snapTo(at)
-                    if (shouldOpen != open) {
-                        focus.clearFocus()
-                        if (shouldOpen) {
-                            // 正文可在键盘上方右拖。只有松手确认切至侧栏时才收起键盘。
-                            keyboard?.hide()
-                            latestOpen()
-                        } else latestClose()
-                    }
-                    drag = null
+                val shouldOpen = motion.release(open, speed / pixels.coerceAtLeast(1f))
+                if (shouldOpen != open) {
+                    focus.clearFocus()
+                    if (shouldOpen) {
+                        // 正文可在键盘上方右拖。只有松手确认切至侧栏时才收起键盘。
+                        keyboard?.hide()
+                        latestOpen()
+                    } else latestClose()
                 }
             })
-        val swipe = slideGesture(open)
+        val swipe = slideGesture(open || (exposed && enableChatSwipe))
         val openSwipe = slideGesture(enableChatSwipe && !open)
         Box(Modifier.fillMaxSize()
             .then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) { content(openSwipe) }
@@ -130,13 +113,19 @@ fun ProjectDrawer(
             // 全屏铺底，右侧留出独立的点击收起区域，不把正文、输入框和返回箭头推成一条。
             val underlay = androidx.compose.ui.graphics.lerp(colors.background, colors.primary, .1f)
             val shade = androidx.compose.ui.graphics.lerp(underlay, Color.Black, .24f)
-            Box(Modifier.fillMaxSize().drawBehind { drawRect(shade.copy(alpha = progress())) }
+            Box(Modifier.fillMaxSize().drawBehind {
+                val amount = motion.progress()
+                // 不透明侧栏覆盖的区域不用再铺一遍蒙层。为右侧的两个圆角保留背景。
+                val left = (pixels * amount - 24.dp.toPx()).coerceAtLeast(0f)
+                drawRect(shade.copy(alpha = amount), androidx.compose.ui.geometry.Offset(left, 0f),
+                    androidx.compose.ui.geometry.Size(size.width - left, size.height))
+            }
                 .padding(start = width).semantics { contentDescription = "关闭项目侧栏" }
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                     focus.clearFocus(); onClose()
                 }.then(swipe))
             Column(Modifier.width(width).fillMaxHeight()
-                .graphicsLayer { translationX = pixels * (progress() - 1f) }
+                .graphicsLayer { translationX = pixels * (motion.progress() - 1f) }
                 .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)).then(swipe)
                 .background(colors.surface).windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 14.dp)) {
@@ -144,9 +133,17 @@ fun ProjectDrawer(
                 // 打开后固定项目顺序。切换会话、关闭侧栏的同一帧不让列表重新洗牌。
                 var fromProject by remember { mutableStateOf(desktop.project?.id ?: desktop.drawerProjectId) }
                 LaunchedEffect(open) {
+                    if (open) fromProject = desktop.project?.id ?: desktop.drawerProjectId
+                }
+                // 从长列表打开对话时，抽屉第一次露出就显示当前项目，松手时不再跳回顶部。
+                val browseList = if (fromProject == null) homeList else key(fromProject) { rememberLazyListState() }
+                val listState = if (search) searchList else browseList
+                LaunchedEffect(open, listState) {
                     if (open) {
-                        fromProject = desktop.project?.id ?: desktop.drawerProjectId
-                        if (fromProject != null) browseList.scrollToItem(0)
+                        snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { it.key } }.collect { keys ->
+                            // 滚动的每个像素都会刷新 layoutInfo。可见行真正变化后才解码项目标识。
+                            desktop.setVisibleFolders(keys.mapNotNullTo(mutableSetOf(), ::folderIdFromKey))
+                        }
                     }
                 }
                 val term = query.trim()
@@ -192,7 +189,8 @@ fun ProjectDrawer(
                 } else if (BuildConfig.QA_FIXTURES)
                     listOf("Momentum", "Motide", "数码图鉴").map { PcItem(it, it) } else emptyList()
                 val hits = if (!searching) emptyMap() else projects.associate { item ->
-                    item.id to desktop.folderItems(item.id).orEmpty().filter { it.name.contains(term, ignoreCase = true) }
+                    val rows = desktop.folderItems(item.id).orEmpty()
+                    item.id to remember(rows, term) { rows.filter { it.name.contains(term, ignoreCase = true) } }
                 }
                 val results = if (!searching) projects else projects.filter {
                     it.name.contains(term, ignoreCase = true) || !hits[it.id].isNullOrEmpty()
@@ -202,9 +200,11 @@ fun ProjectDrawer(
                 val incomplete = searching && desktop.online && desktop.searchPartial
                 // 搜索切换、筛选和异步补齐都按同一份布局绘制。不能让旧会话单独穿过已换位的项目行。
                 val reveal = remember { Animatable(1f) }
-                LaunchedEffect(search) {
-                    reveal.snapTo(.82f)
-                    reveal.animateTo(1f, MomMotion.effects(quick = true))
+                LaunchedEffect(Unit) {
+                    snapshotFlow { search }.drop(1).collectLatest {
+                        reveal.snapTo(.82f)
+                        reveal.animateTo(1f, MomMotion.effects(quick = true))
+                    }
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().graphicsLayer {
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
@@ -330,6 +330,54 @@ fun ProjectDrawer(
 internal fun prioritizeDrawerProject(rows: List<PcItem>, current: String?): List<PcItem> {
     val index = rows.indexOfFirst { it.id == current }
     return if (index <= 0) rows else rows.toMutableList().apply { add(0, removeAt(index)) }
+}
+
+// 手势开始、松手分别触发一次动画交接。即使短拖在同一帧内结束，仍会从手指落点吸附回去。
+@Stable
+internal class DrawerMotion(open: Boolean) {
+    private val slide = Animatable(if (open) 1f else 0f)
+    private var drag by mutableStateOf<Float?>(null)
+    private var origin: Boolean? = null
+    private var speed = 0f
+    var revision by mutableIntStateOf(0)
+        private set
+
+    fun progress() = (drag ?: slide.value).coerceIn(0f, 1f)
+
+    fun begin(open: Boolean) {
+        origin = open
+        drag = progress()
+        speed = 0f
+        revision++
+    }
+
+    fun dragBy(delta: Float) {
+        if (origin != null) drag = (progress() + delta).coerceIn(0f, 1f)
+    }
+
+    fun release(open: Boolean, velocity: Float): Boolean {
+        val from = origin ?: return open
+        origin = null
+        revision++
+        if (open != from) return open
+        val destination = drawerDestination(open, progress(), velocity)
+        if (destination == (velocity > 0f)) speed = velocity.coerceIn(-4f, 4f)
+        return destination
+    }
+
+    suspend fun settle(open: Boolean, canOpen: Boolean) {
+        if (origin == open && (open || canOpen)) return
+        // 返回键或页面切换可以先于手指结束拖动。旧手势松手时不能再次打开抽屉。
+        origin = null
+        drag?.let {
+            slide.snapTo(it)
+            drag = null
+        }
+        val target = if (open) 1f else 0f
+        val velocity = speed
+        speed = 0f
+        if (slide.value != target) slide.animateTo(target, MomMotion.track(), initialVelocity = velocity)
+    }
 }
 
 internal fun drawerDestination(open: Boolean, offset: Float, speed: Float): Boolean = when {

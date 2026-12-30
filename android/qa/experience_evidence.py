@@ -10,7 +10,7 @@ from contextlib import contextmanager
 END = 2**63 - 1
 
 
-def parse_frames(raw):
+def parse_frames(raw, stages=None):
     """Read only PROFILEDATA tables, using column names across Android versions."""
     rows, seen = [], set()
     # 某些软件模拟器的弹窗把未填充的 GPU 时间戳留成随机大整数。
@@ -47,6 +47,20 @@ def parse_frames(raw):
             except ValueError:
                 deadline = 0
             rows.append(((end-start)/1e6, end > deadline if start < deadline < END else None))
+            if stages is not None:
+                for name, left, right in (
+                    ("dispatch", "IntendedVsync", "HandleInputStart"),
+                    ("app", "HandleInputStart", "SyncQueued"),
+                    ("draw", "DrawStart", "SyncQueued"),
+                    ("sync_wait", "SyncQueued", "SyncStart"),
+                    ("gpu_completion", "IssueDrawCommandsStart", "GpuCompleted"),
+                ):
+                    try:
+                        a, b = int(record[left]), int(record[right])
+                    except (KeyError, ValueError):
+                        continue
+                    if start <= a <= b <= end:
+                        stages.setdefault(name, []).append((b - a) / 1e6)
         except (ValueError, KeyError):
             dropped += 1
     return rows, dropped, duplicates
@@ -63,6 +77,20 @@ def summarize(rows, dropped, duplicates):
             "more_than_16_67ms":sum(d>1000/60 for d in timings),
             "more_than_33_33ms":sum(d>1000/30 for d in timings),
             "low_sample_warning":len(rows) < 20}
+
+
+def capture_metrics(raw):
+    stages = {}
+    result = summarize(*parse_frames(raw, stages))
+    result["stages"] = {}
+    for name, durations in stages.items():
+        ordered = sorted(durations)
+        result["stages"][name] = {
+            "n": len(ordered),
+            "p50_ms": round(ordered[math.ceil(len(ordered)*.5)-1], 3),
+            "p95_ms": round(ordered[math.ceil(len(ordered)*.95)-1], 3),
+        }
+    return result
 
 
 @contextmanager
@@ -83,7 +111,7 @@ def measure(shell, out, package, name):
     time.sleep(.8)
     raw = shell("dumpsys","gfxinfo",package,"framestats")
     (folder/f"{name}.txt").write_text(raw, encoding="utf-8")
-    result = summarize(*parse_frames(raw))
+    result = capture_metrics(raw)
     (folder/f"{name}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     if not result["valid_frames"]:
         raise AssertionError(f"No valid app frames recorded for {name}; raw output saved, not a performance pass")
@@ -92,12 +120,18 @@ def measure(shell, out, package, name):
 def render_metrics(out):
     folder = out/"motion"
     rows = ["|Scenario|Valid frames|P50 ms|P95 ms|Deadline misses / eligible|", "|---|---:|---:|---:|---:|"]
+    breakdown = []
     for f in sorted(folder.glob("*.json")):
         if f.stem == "device": continue
         s = json.loads(f.read_text(encoding="utf-8"))
         note = " (n<20)" if s["low_sample_warning"] else ""
         deadlines = f"{s['missed_deadlines']} / {s['deadline_eligible']}" if s["deadline_eligible"] else "not reported"
         rows.append(f"|{f.stem}{note}|{s['valid_frames']}|{s['p50_ms']}|{s['p95_ms']}|{deadlines}|")
+        for name, stage in s.get("stages", {}).items():
+            breakdown.append(f"|{f.stem}|{name}|{stage['n']}|{stage['p50_ms']}|{stage['p95_ms']}|")
+    if breakdown:
+        rows += ["", "Window frame stages overlap. Do not add their percentiles.",
+                 "|Scenario|Stage|Valid samples|P50 ms|P95 ms|", "|---|---|---:|---:|---:|", *breakdown]
     (folder/"summary.md").write_text("\n".join(rows)+"\n", encoding="utf-8")
 
 

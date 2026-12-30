@@ -1,5 +1,5 @@
 import unittest
-from experience_evidence import parse_frames, summarize
+from experience_evidence import capture_metrics, parse_frames, summarize
 
 class FrameEvidenceTest(unittest.TestCase):
     def test_impossible_gpu_clock_is_not_a_multi_day_frame(self):
@@ -36,3 +36,17 @@ Flags,FrameCompleted,IntendedVsync,FrameDeadline,
 
     def test_short_rows_mark_invalid(self):
         self.assertEqual(parse_frames("---PROFILEDATA---\nFlags,IntendedVsync,FrameCompleted\n0,1\n---PROFILEDATA---"),([],1,0))
+
+    def test_stage_time_excludes_impossible_clocks_and_duplicate_rows(self):
+        rows = """---PROFILEDATA---
+Flags,IntendedVsync,DrawStart,SyncQueued,SyncStart,FrameCompleted,GpuCompleted,IssueDrawCommandsStart
+0,100,200,1000200,2000200,5000200,4800200,2800200
+0,100,200,1000200,2000200,5000200,4800200,2800200
+0,6000000,0,8000000,7100000,9100000,9223372036854775807,8100000
+---PROFILEDATA---"""
+        result = capture_metrics(rows)
+        self.assertEqual(result["valid_frames"], 2)
+        self.assertEqual(result["stages"]["draw"], {"n": 1, "p50_ms": 1, "p95_ms": 1})
+        self.assertEqual(result["stages"]["sync_wait"]["n"], 1)
+        self.assertEqual(result["stages"]["gpu_completion"]["p50_ms"], 2)
+        self.assertNotIn("app", result["stages"])

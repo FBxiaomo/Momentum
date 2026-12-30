@@ -1,6 +1,7 @@
 package com.momentum.mobile
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -147,6 +148,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     var pairingInProgress by mutableStateOf(false)
         private set
     var retrying by mutableStateOf(false)
+        private set
+    var retryAt by mutableLongStateOf(0L)
         private set
     var projects by mutableStateOf(emptyList<PcItem>())
     var project by mutableStateOf<PcItem?>(null)
@@ -349,7 +352,17 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     internal val assistant = PhoneAssistant(viewModelScope)
     private var taskPoll: Job? = null
     private val taskWake = Channel<Unit>(Channel.CONFLATED)
-    private val resumeLink = Channel<Unit>(Channel.CONFLATED)
+    private val reconnectGate = ReconnectGate()
+    private var visibilityChangedAt = SystemClock.elapsedRealtime()
+    private var linkAttempt = 0
+    private fun mayConnect() = foreground || TaskMessageService.running
+    private fun traceLink(event: String) {
+        if (BuildConfig.DEBUG) {
+            val time = SystemClock.elapsedRealtime()
+            android.util.Log.i("MomentumLink",
+                "ms=$time attempt=$linkAttempt foreground=$foreground stateMs=${time - visibilityChangedAt} service=${TaskMessageService.running} $event")
+        }
+    }
     private var activityRevision = 0L
     init {
         // Android Keystore 可能首次初始化，不能让文件读取和密钥操作阻塞 Activity 首屏。
@@ -421,15 +434,17 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     fun setForeground(value: Boolean) {
-        val resumed = !foreground && value
+        if (value == foreground) return
         foreground = value
-        if (resumed && retrying) resumeLink.trySend(Unit)
+        visibilityChangedAt = SystemClock.elapsedRealtime()
+        traceLink("visibility")
+        if (value) reconnectGate.resumeNow()
         notifications.setVisible(value)
         assistant.inForeground(value)
         if (value && notifications.enabled) taskWake.trySend(Unit)
         updatePresence()
         if (value && online) {
-            scheduleRefresh()
+            if (opening == null) scheduleRefresh()
             if (drawerVisible) queueFolders(visibleFolders)
         }
         syncHome()
@@ -588,7 +603,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun cancelOperations() {
+    private fun cancelOperations(recover: Boolean = false) {
         execution.clear()
         archives.close()
         taskPoll?.cancel()
@@ -597,7 +612,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         val reads = summaryRequests.values.toList()
         summaryRequests.clear()
         reads.forEach { it.cancel() }
-        notifications.interrupted()
+        notifications.interrupted(recover)
         assistant.attach(null)
         recentConversations.clear()
         paint?.cancel()
@@ -666,6 +681,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         connecting = false
         pairingInProgress = false
         retrying = false
+        retryAt = 0L
         code = ""
         if (forget) {
             clearDeviceWorkspace()
@@ -680,7 +696,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     fun connect(uri: String? = null) {
         if (!deviceReady) { queuedPairing = uri; return }
         if (uri == null && connection?.isActive == true) {
-            if (retrying && !online) resumeLink.trySend(Unit)
+            if (retrying && !online) reconnectGate.resumeNow()
             return
         }
         stop()
@@ -713,13 +729,19 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             }
             val credential = device ?: run { stop(); return@launch }
             val backoff = ConnectionBackoff()
+            var nextDelay = 0L
             while (isActive) {
-                if (retrying && !foreground && !TaskMessageService.running) resumeLink.receive()
+                reconnectGate.await(nextDelay, ::mayConnect)
+                ensureActive()
+                retryAt = 0L
                 val link = DesktopLink()
                 client = link
+                linkAttempt++
+                traceLink("opening")
                 try {
-                    link.listen(credential, {
-                        backoff.connected(android.os.SystemClock.elapsedRealtime())
+                    link.listen(credential, ::mayConnect, {
+                        traceLink("authenticated")
+                        backoff.connected(SystemClock.elapsedRealtime())
                         connecting = false
                         retrying = false
                         online = true
@@ -730,12 +752,20 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                         load(restoring) { restore(it) }
                         pollVisibleFolders(link)
                         watchTasks(link)
+                        if (notifications.watchedProjects.isNotEmpty()) taskWake.trySend(Unit)
                         assistant.attach(link)
                         syncHome()
                     }, ::onEvent)
                 } catch (e: Exception) {
                     if (!isActive) return@launch
-                    if (BuildConfig.DEBUG) android.util.Log.i("MomentumTasks", "connection closed: " + e.javaClass.simpleName)
+                    traceLink("closed reason=${linkFailureKind(e)}")
+                    if (e is ConnectionReplaced) {
+                        // 同一设备已有更新的连接。旧实例停止争抢，仍允许用户主动连接。
+                        stop()
+                        status = "当前连接已由新窗口接管"
+                        error = "另一窗口已连接此电脑。需要时可在设备管理中重新连接。"
+                        return@launch
+                    }
                     if (e is ConnectionDisabled) {
                         stop()
                         status = "电脑端已暂停手机访问"
@@ -750,7 +780,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 } finally {
                     if (client === link) {
                         online = false
-                        cancelOperations()
+                        cancelOperations(recover = isActive)
                         client = null
                     }
                     link.close()
@@ -761,8 +791,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 retrying = true
                 status = "连接中断，正在自动重连…"
                 // 系统收回后台网络后避免在锁屏期间反复握手，点开通知时直接唤醒。
-                val wait = backoff.interrupted(android.os.SystemClock.elapsedRealtime())
-                if (foreground || TaskMessageService.running) withTimeoutOrNull(wait) { resumeLink.receive() }
+                val now = SystemClock.elapsedRealtime()
+                nextDelay = backoff.interrupted(now)
+                retryAt = now + nextDelay
+                traceLink("retry delayMs=$nextDelay")
             }
         }
     }

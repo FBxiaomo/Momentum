@@ -93,8 +93,22 @@ fun DeviceSheet(pc: DesktopState, close: () -> Unit) {
                 } else LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (pc.pairingInProgress) TextButton(onClick = { pc.stop() }) { Text("取消连接") }
                 else {
-                    Text("可关闭此窗口，连接将在后台自动恢复。")
-                    TextButton(onClick = { pc.stop() }) { Text("停止自动连接") }
+                    val retryAt = pc.retryAt
+                    if (retryAt > 0L) {
+                        val seconds by produceState(0L, retryAt) {
+                            do {
+                                val remaining = retryAt - android.os.SystemClock.elapsedRealtime()
+                                value = (remaining.coerceAtLeast(0) + 999) / 1000
+                                if (remaining <= 0) break
+                                kotlinx.coroutines.delay(minOf(remaining, 1000L))
+                            } while (true)
+                        }
+                        Text(if (seconds > 0) "${seconds} 秒后重试，也可以先回到会话。" else "等待恢复连接…")
+                    } else Text("可以先回到会话，连接成功后会自动同步。")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = { pc.stop() }) { Text("停止自动连接") }
+                        if (pc.retrying) TextButton(enabled = retryAt > 0L, onClick = { pc.connect() }) { Text("立即重试") }
+                    }
                 }
             } else if (pc.paired) {
                 Button(onClick = { if (pc.online) close() else pc.connect() },

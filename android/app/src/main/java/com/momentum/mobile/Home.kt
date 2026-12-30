@@ -2,8 +2,7 @@ package com.momentum.mobile
 
 import androidx.activity.compose.BackHandler
 import android.text.format.DateUtils
-import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.*
@@ -28,7 +28,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 internal data class HomeSession(val project: PcItem, val session: PcItem)
 internal data class HomeOverview(val waiting: List<HomeSession>, val running: List<HomeSession>, val recent: List<HomeSession>)
@@ -77,23 +76,23 @@ internal fun homeCards(work: HomeOverview?, paired: Boolean, online: Boolean, ha
         if (hasProjects) "选择项目" else "刷新项目"))
 }
 
+internal inline fun showHomeSync(connecting: Boolean, initialSummary: Boolean, syncing: () -> Boolean) =
+    connecting || initialSummary && syncing()
+
 @Composable
 internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, devices: () -> Unit, newChat: () -> Unit, open: (PcItem, PcItem) -> Unit,
                   motion: DeckMotion) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var showTasks by remember { mutableStateOf(false) }
-    val expanded by remember(motion) { derivedStateOf { motion.fraction > .52f } }
     val settled by remember(motion) { derivedStateOf { motion.fraction > .985f } }
     fun move(expand: Boolean) {
-        motion.animation?.cancel()
-        motion.animation = scope.launch { motion.settle(expand) }
+        motion.animate(scope) { settle(expand) }
     }
     var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) { delay(60_000); clock = System.currentTimeMillis() }
     }
-    BackHandler(enabled = expanded && allowBack) { move(false) }
     val status = when {
         !pc.paired -> "未连接"
         !pc.online -> if (pc.connecting) "正在恢复连接，任务状态暂不可用。" else "电脑离线，任务状态暂不可用。"
@@ -110,26 +109,10 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             ProjectsButton(projects)
-            AnimatedContent(targetState = expanded, modifier = Modifier.weight(1f), label = "工作总览",
-                transitionSpec = {
-                    val half = MomMotion.fadeMillis / 2
-                    fadeIn(tween(half, delayMillis = half)) togetherWith fadeOut(tween(half))
-                }) { show ->
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    if (show) TextButton(onClick = { move(false) }) {
-                        Text("工作总览", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-                        Spacer(Modifier.width(5.dp))
-                        MomentumIcon(MomentumGlyph.Chevron, "收起卡片", Modifier.size(14.dp).graphicsLayer { rotationZ = 90f })
-                    }
-                    else if (pc.paired) Row(verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (pc.connecting || pc.homeSyncing) RunningDots()
-                        else Box(Modifier.size(7.dp).background(if (pc.online) Color(0xFF269871) else colors.outline, MomShape.capsule))
-                        Text(if (pc.online) status else if (pc.connecting) "正在重连" else "电脑离线",
-                            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
-                    }
-                }
-            }
+            HomeHeading(motion, allowBack && !showTasks, pc.paired, pc.online,
+                if (pc.online) status else if (pc.connecting) "正在重连" else "电脑离线",
+                syncing = showHomeSync(pc.connecting, snapshot == null) { pc.homeSyncing },
+                modifier = Modifier.weight(1f), collapse = { move(false) })
             FilledIconButton(onClick = devices, modifier = Modifier.size(48.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = momentumFrostColor())) {
                 MomentumIcon(if (pc.paired) MomentumGlyph.Devices else MomentumGlyph.Scan, "设备管理", Modifier.size(23.dp), colors.onSurface)
@@ -147,7 +130,7 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
                     val h = 22.dp.toPx()
                     translate(top = size.height - h) { drawRect(fade, Offset.Zero, Size(size.width, h)) }
                 }
-            }, ::move,
+            }, ::move, interactive = allowBack && !showTasks,
             greeting = {
                 val liveProjects = pc.projects.size.takeIf { snapshot != null && !pc.homePartial }
                 HomeGreeting(clock, liveProjects, snapshot)
@@ -160,7 +143,8 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
                             DateUtils.getRelativeTimeSpanString(whenUpdated, clock, DateUtils.MINUTE_IN_MILLIS)
                         else card.detail
                     }
-                    WorkCard(motion, card.copy(detail = detail), index, settled, card.target == null || pc.canNavigate, { move(true) }) {
+                    WorkCard(motion, card.copy(detail = detail), index, settled, allowBack && !showTasks,
+                        card.target == null || pc.canNavigate, { move(true) }) {
                         when {
                             card.target != null -> open(card.target.project, card.target.session)
                             card.kind == WorkKind.Computer -> devices()
@@ -202,6 +186,44 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
     if (showTasks) TaskOverview(work, pc.online, pc.canNavigate, { showTasks = false }) { entry ->
         showTasks = false
         open(entry.project, entry.session)
+    }
+}
+
+// 两个标题共用固定槽位，透明度和位移直接跟随手指。后台刷新沿用上次确认的在线状态。
+@Composable
+private fun HomeHeading(motion: DeckMotion, allowBack: Boolean, paired: Boolean, online: Boolean, status: String,
+                        syncing: Boolean, modifier: Modifier, collapse: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val expanded by remember(motion) { derivedStateOf { motion.fraction > .52f } }
+    BackHandler(enabled = expanded && allowBack) { collapse() }
+    Box(modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+        if (paired) Row(Modifier.graphicsLayer {
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+            val faded = deckReveal(motion.fraction, .33f, .53f)
+            alpha = 1f - faded
+            translationY = -5.dp.toPx() * faded
+        }.then(if (expanded) Modifier.clearAndSetSemantics {} else Modifier),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(13.dp, 8.dp), contentAlignment = Alignment.Center) {
+                if (syncing && allowBack && !expanded) RunningDots()
+                else {
+                    val dot by animateColorAsState(if (online) Color(0xFF269871) else colors.outline,
+                        MomMotion.effects(), label = "电脑在线状态")
+                    Box(Modifier.size(7.dp).background(dot, MomShape.capsule))
+                }
+            }
+            Text(status, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
+        }
+        TextButton(onClick = collapse, enabled = expanded, modifier = Modifier.graphicsLayer {
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+            val reveal = deckReveal(motion.fraction, .51f, .71f)
+            alpha = reveal
+            translationY = 5.dp.toPx() * (1f - reveal)
+        }.then(if (expanded) Modifier else Modifier.clearAndSetSemantics {})) {
+            Text("工作总览", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            Spacer(Modifier.width(5.dp))
+            MomentumIcon(MomentumGlyph.Chevron, "收起卡片", Modifier.size(14.dp).graphicsLayer { rotationZ = 90f })
+        }
     }
 }
 
@@ -248,7 +270,7 @@ private fun TaskOverview(work: HomeOverview, online: Boolean, canOpen: Boolean,
 }
 
 @Composable
-private fun WorkCard(motion: DeckMotion, card: HomeCard, index: Int, expanded: Boolean,
+private fun WorkCard(motion: DeckMotion, card: HomeCard, index: Int, expanded: Boolean, active: Boolean,
                      enabled: Boolean, expand: () -> Unit, activate: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val accent = if (card.kind == WorkKind.Approval) colors.secondary else colors.primary
@@ -283,8 +305,14 @@ private fun WorkCard(motion: DeckMotion, card: HomeCard, index: Int, expanded: B
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if ((card.kind == WorkKind.Running || card.loading) && expanded) RunningDots()
-                        Text(card.title, style = MaterialTheme.typography.labelLarge, color = accent)
+                        Text(card.title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
+                            color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (card.kind == WorkKind.Running || card.loading) {
+                            // 运行中的点单独绘制，避免动画反复重绘标题、卡面和插图。
+                            Box(Modifier.size(13.dp, 8.dp).graphicsLayer {}) {
+                                if (expanded && active) RunningDots(tint = accent)
+                            }
+                        }
                     }
                     Text(card.subject, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, lineHeight = 26.sp,
                         minLines = if (card.kind == WorkKind.Recent) 2 else 1, maxLines = 2, overflow = TextOverflow.Ellipsis)

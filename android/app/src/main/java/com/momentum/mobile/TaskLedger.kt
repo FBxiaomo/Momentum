@@ -1,18 +1,24 @@
 package com.momentum.mobile
 
 internal data class WorkRef(val projectId: String, val sessionId: String)
-internal enum class WorkPhase { Running, Waiting, Ended, Failed, Interrupted }
+internal enum class WorkPhase { Running, Waiting, Ended, Failed, Reconnecting, Interrupted }
 internal data class TaskNotice(val route: WorkRef, val phase: WorkPhase, val active: Int, val waiting: Int) {
-    val ongoing get() = phase == WorkPhase.Running
+    val ongoing get() = phase == WorkPhase.Running || phase == WorkPhase.Reconnecting
+    fun interrupted(recover: Boolean, serviceRunning: Boolean): TaskNotice = when (phase) {
+        WorkPhase.Running -> copy(phase = if (recover && serviceRunning) WorkPhase.Reconnecting else WorkPhase.Interrupted)
+        else -> this
+    }
     val headline get() = when (phase) {
         WorkPhase.Running -> if (active == 1) "任务进行中" else "${active} 项任务进行中"
         WorkPhase.Waiting -> if (waiting == 1) "有任务等待你确认" else "${waiting} 项任务等待你确认"
         WorkPhase.Ended -> "本轮任务已结束"
         WorkPhase.Failed -> "任务执行出错"
+        WorkPhase.Reconnecting -> "正在恢复电脑连接"
         WorkPhase.Interrupted -> "电脑连接中断"
     }
     val description get() = when (phase) {
-        WorkPhase.Interrupted -> "连接恢复后会重新同步"
+        WorkPhase.Reconnecting -> "重新连接后会同步任务状态"
+        WorkPhase.Interrupted -> "打开 Momentum 后可继续同步"
         WorkPhase.Waiting -> "打开会话，查看需要回答的问题"
         WorkPhase.Running -> "轻触查看实时回复"
         else -> "轻触回到会话查看结果"

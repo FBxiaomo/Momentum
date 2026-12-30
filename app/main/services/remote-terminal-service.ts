@@ -846,7 +846,10 @@ export class RemoteTerminalService extends EventEmitter {
       && message.capabilities.includes(ANDROID_EXECUTION_CAPABILITY);
     const uploadNegotiated = !deviceId.startsWith("web-") && Array.isArray(message.capabilities)
       && message.capabilities.includes(ATTACHMENT_CHUNKS_CAPABILITY);
+    const desktopHeartbeat = !deviceId.startsWith("web-") && Array.isArray(message.capabilities)
+      && message.capabilities.includes("desktop-heartbeat");
     const capabilities = [
+      ...(desktopHeartbeat ? ["desktop-heartbeat"] : []),
       ...(uploadNegotiated ? [ATTACHMENT_CHUNKS_CAPABILITY] : []),
       ...(streamDelta ? [STREAM_DELTA_CAPABILITY] : []),
       ...(androidExecution ? [ANDROID_EXECUTION_CAPABILITY] : []),

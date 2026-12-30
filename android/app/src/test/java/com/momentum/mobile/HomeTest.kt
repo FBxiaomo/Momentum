@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomeTest {
+    @Test fun periodicSyncDoesNotChangeTheOnlineMarkerOrObserveEveryRefresh() {
+        assertTrue(showHomeSync(connecting = true, initialSummary = false) { false })
+        assertTrue(showHomeSync(connecting = false, initialSummary = true) { true })
+        assertFalse(showHomeSync(connecting = false, initialSummary = true) { false })
+        assertFalse(showHomeSync(connecting = false, initialSummary = false) { error("Unexpected refresh observation") })
+    }
+
     @Test fun greetingUsesLocalHourAndHolidayPriority() {
         assertTrue(homeGreeting(12, 25, 1).first.contains("Merry Christmas"))
         assertTrue(homeGreeting(12, 24, 18).first.contains("平安夜"))

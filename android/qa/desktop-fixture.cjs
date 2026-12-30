@@ -83,7 +83,7 @@ async function main() {
   const appConnections = new Set()
   let uploadConnection
   const service = new RemoteTerminalService(async (deviceId, {payload,projectId,sessionId,connectionId}, authorized, uploads) => {
-    if (continuity && !appConnections.has(connectionId)) {
+    if (!appConnections.has(connectionId)) {
       appConnections.add(connectionId)
       fs.appendFileSync(path.join(tmp, "qa-connections"), "connected\n")
     }

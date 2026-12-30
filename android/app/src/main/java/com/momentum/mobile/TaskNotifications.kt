@@ -40,6 +40,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
     private var lastPost = 0L
     private var device = ""
     private var promotionCheck: Job? = null
+    private var reconnectExpiry: Job? = null
     private var visible = false
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { state, key ->
         if (key == DISMISS && state.getString(DISMISS, null) == state.getString(TOKEN, null)) {
@@ -65,7 +66,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
     }
     fun setVisible(value: Boolean) {
         visible = value
-        if (visible && enabled && shown?.ongoing == true && !TaskMessageService.running) {
+        if (visible && enabled && shown?.phase == WorkPhase.Running && !TaskMessageService.running) {
             lastPost = -45_000L
             present(shown)
         }
@@ -105,6 +106,8 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
         reset()
     }
     private fun hide() {
+        reconnectExpiry?.cancel()
+        reconnectExpiry = null
         promotionCheck?.cancel()
         TaskMessageService.finish(app)
         shown = null
@@ -137,11 +140,21 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
         inaccessible.forEach { ledger.forgetProject(it) }
         if (shown?.route?.projectId?.let { it !in ids } == true) hide()
     }
-    fun interrupted() {
+    fun interrupted(recover: Boolean = true) {
         val current = ledger.current() ?: return
-        // 已经收到的待答消息仍然有效。系统收回后台网络时，保留入口供点按恢复，
-        // 不能让随后的一次断线通知覆盖待确认事项。
-        if (current.ongoing) present(current.copy(phase = WorkPhase.Interrupted))
+        if (!current.ongoing) return
+        // 只有真实任务已启动的用户授权前台服务可短暂保持重试。失败握手不延长宽限。
+        val notice = current.interrupted(recover, TaskMessageService.running)
+        present(notice)
+        if (shown?.phase == WorkPhase.Reconnecting && reconnectExpiry == null) {
+            reconnectExpiry = scope.launch {
+                delay(45_000L)
+                reconnectExpiry = null
+                shown?.takeIf { it.phase == WorkPhase.Reconnecting }?.let {
+                    present(it.copy(phase = WorkPhase.Interrupted))
+                }
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -150,6 +163,10 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
         if (value == null) {
             if (shown != null) hide()
             return
+        }
+        if (value.phase != WorkPhase.Reconnecting) {
+            reconnectExpiry?.cancel()
+            reconnectExpiry = null
         }
         val now = SystemClock.elapsedRealtime()
         // 只有新观测才续期。连接或进程消失时旧的进行中通知会自行退出。
@@ -183,7 +200,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         val promoted = value.ongoing && Build.VERSION.SDK_INT >= 36 &&
             runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
-        val surface = taskSurface(value.ongoing, Build.VERSION.SDK_INT, promoted, protocol, business, protocol >= 2)
+        val surface = taskSurface(value.phase == WorkPhase.Running, Build.VERSION.SDK_INT, promoted, protocol, business, protocol >= 2)
         val standard = builder.build()
         // 系统异步摘除前台服务的通知标记。用不同 ID 交接普通通知，
         // 避免旧的“进行中”覆盖已到达的待答或结束状态。
@@ -212,7 +229,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
             }
             TaskSurface.STANDARD
         }
-        if (value.ongoing && visible) TaskMessageService.begin(app, posted)
+        if (value.phase == WorkPhase.Running && visible) TaskMessageService.begin(app, posted)
         if (BuildConfig.DEBUG) android.util.Log.i("MomentumTasks", "phase=${value.phase} active=${value.active} visible=$visible")
         shown = value
         lastPost = now

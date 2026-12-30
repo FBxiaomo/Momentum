@@ -1,5 +1,7 @@
 package com.momentum.mobile
 
+import androidx.compose.runtime.MonotonicFrameClock
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -21,6 +23,44 @@ class DockLensTest {
         assertTrue(drawerDestination(true,.88f,-.2f))
         assertFalse(drawerDestination(true,.89f,-1.6f))
     }
+    private val clock = object : MonotonicFrameClock {
+        private var now = 0L
+        override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+            now += 16_666_667L
+            check(now < 5_000_000_000L)
+            return onFrame(now)
+        }
+    }
+
+    @Test fun shortDragReleasedBeforeRecompositionAlwaysSettles() = runBlocking(clock) {
+        for (open in listOf(false, true)) {
+            val drawer = DrawerMotion(open)
+            val before = drawer.revision
+            drawer.begin(open)
+            drawer.dragBy(if (open) -.12f else .12f)
+            assertEquals(open, drawer.release(open, 0f))
+            assertNotEquals(before, drawer.revision)
+            assertEquals(if (open) .88f else .12f, drawer.progress(), .001f)
+            drawer.settle(open, canOpen = true)
+            assertEquals(if (open) 1f else 0f, drawer.progress(), .001f)
+        }
+    }
+
+    @Test fun retouchStartsAtTheCurrentOffsetAndBackOverridesTheOldGesture() = runBlocking(clock) {
+        val drawer = DrawerMotion(false)
+        drawer.begin(false)
+        drawer.dragBy(.52f)
+        assertTrue(drawer.release(false, 1.8f))
+        drawer.begin(true)
+        assertEquals(.52f, drawer.progress(), .001f)
+        drawer.dragBy(.22f)
+        drawer.settle(open = true, canOpen = false)
+        assertEquals(.74f, drawer.progress(), .001f)
+        drawer.settle(open = false, canOpen = true)
+        assertFalse(drawer.release(false, 5f))
+        assertEquals(0f, drawer.progress(), .001f)
+    }
+
     @Test fun lensTracksTheTouchAndClampsBothEdges() {
         assertEquals(0f,dockPosition(60f,320f,10f),.001f)
         assertEquals(1f,dockPosition(160f,320f,10f),.001f)
@@ -29,6 +69,15 @@ class DockLensTest {
         assertEquals(0f,dockPosition(-8f,320f,10f),.001f)
         assertTrue(dockPosition(4f,0f,10f).isFinite())
     }
+    @Test fun glassDeformationDependsOnVelocityInsteadOfTouchSamplingRate() {
+        val normal = dockStretch(.08f, 16)
+        assertEquals(.5f, normal, .001f)
+        assertEquals(normal, dockStretch(.04f, 8), .001f)
+        assertEquals(-normal, dockStretch(-.16f, 32), .001f)
+        assertEquals(1f, dockStretch(1.3f, 7), .001f)
+        assertEquals(0f, dockStretch(.4f, 0), .001f)
+    }
+
     @Test fun velocityOnlyTipsNearbyDestinations() {
         assertEquals(0,dockDestination(.34f,0f))
         assertEquals(1,dockDestination(.34f,4f))
