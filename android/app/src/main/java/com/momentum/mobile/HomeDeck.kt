@@ -37,6 +37,15 @@ internal fun deckReveal(progress: Float, start: Float, end: Float): Float {
     return x * x * (3f - 2f * x)
 }
 
+internal fun deckOffset(index: Int, progress: Float, lip: Int, strides: IntArray): Float {
+    var y = 0f
+    for (i in 0 until index) {
+        val step = if (i < 2) lip else 0
+        y += step + (strides[i] - step) * deckReveal(progress, .05f + i * .04f, .97f)
+    }
+    return y
+}
+
 // 一个坐标贯穿叠放、展开、滚动。拖动直接改变它，松手才启用衰减或吸附。
 @Stable
 internal class DeckMotion(val initialOpen: Boolean = false) {
@@ -47,7 +56,7 @@ internal class DeckMotion(val initialOpen: Boolean = false) {
     var pull by mutableFloatStateOf(0f)
         private set
     var travel = 1f
-    var maxScroll = 0f
+    var maxScroll by mutableFloatStateOf(0f)
     var animation: Job? = null
     var targetOpen by mutableStateOf(initialOpen)
     val position get() = fraction * travel + scroll.coerceAtMost(maxScroll) + pull
@@ -140,27 +149,31 @@ internal fun WorkDeck(
         motion.travel = (rest - inset).coerceAtLeast(100.dp.roundToPx()).toFloat()
         val extent = inset + title.height + items.sumOf { it.height + spacing } + inset
         motion.maxScroll = (extent - height).coerceAtLeast(0).toFloat()
+        // 只在尺寸或卡组变化时计算间距。位移、缩放与淡入直接更新已有图层，
+        // 滚动与拖动期间不重新执行父布局和每一张卡片的放置逻辑。
+        val titleHeight = title.height
+        val strides = IntArray(items.size) { i -> items[i].height + spacing }
+        fun top(p: Float) = rest + (inset - rest) * p - motion.scroll.coerceAtMost(motion.maxScroll) - motion.pull
         layout(width, height) {
-            // 手势只更新摆放位置，避免逐帧测量整组卡片和问候语。
-            val p = motion.fraction
-            val top = (rest + (inset - rest) * p - motion.scroll.coerceAtMost(motion.maxScroll) - motion.pull).roundToInt()
-            title.placeRelativeWithLayer(0, top) {
+            title.placeRelativeWithLayer(0, 0) {
                 compositingStrategy = CompositingStrategy.ModulateAlpha
-                alpha = 1f - .86f * (motion.scroll / title.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                translationY = top(motion.fraction)
+                alpha = 1f - .86f * (motion.scroll / titleHeight.coerceAtLeast(1)).coerceIn(0f, 1f)
             }
-            var stackY = top + title.height
             items.forEachIndexed { i, card ->
-                val fan = if (i == 0) p else deckReveal(p, (i - 1) * .045f, 1f)
-                val depth = i.coerceAtMost(2)
-                val y = stackY
-                if (y < height && y + card.height > 0 && (i < 3 || p > .12f))
-                    card.placeRelativeWithLayer(0, y, zIndex = (items.size - i).toFloat()) {
+                card.placeRelativeWithLayer(0, 0, zIndex = (items.size - i).toFloat()) {
+                    val p = motion.fraction
+                    val fan = if (i == 0) p else deckReveal(p, (i - 1) * .045f, 1f)
+                    val y = top(p) + titleHeight + deckOffset(i, p, lip, strides)
                     compositingStrategy = CompositingStrategy.ModulateAlpha
-                    scaleX = 1f - depth * .049f * (1 - fan)
-                    alpha = if (i < 3) 1f else deckReveal(p, .12f, .65f)
+                    translationY = y
+                    scaleX = 1f - i.coerceAtMost(2) * .049f * (1f - fan)
+                    alpha = when {
+                        y >= height || y + size.height <= 0f -> 0f
+                        i < 3 -> 1f
+                        else -> deckReveal(p, .12f, .65f)
+                    }
                 }
-                val step = if (i < 2) lip else 0
-                stackY += (step + (card.height + spacing - step) * deckReveal(p, .05f + i * .04f, .97f)).roundToInt()
             }
         }
     }
@@ -180,7 +193,7 @@ internal fun DeckFace(motion: DeckMotion, index: Int, modifier: Modifier, wash: 
             val p = motion.fraction
             val h = compactPixels + (size.height - compactPixels) * p
             val bounds = Size(size.width, h)
-            drawRoundRect(tint, topLeft = dy, size = bounds, cornerRadius = radius)
+            if (p == 0f || p == 1f) drawRoundRect(tint, topLeft = dy, size = bounds, cornerRadius = radius)
             drawRoundRect(wash, size = bounds, cornerRadius = radius)
             drawRoundRect(rim, size = bounds, cornerRadius = radius, style = line)
             if (p >= .999f || p == 0f) drawContent()
@@ -192,15 +205,14 @@ internal fun DeckFace(motion: DeckMotion, index: Int, modifier: Modifier, wash: 
         val body = children[1].measure(fixed)
         compactPixels = front.height
         layout(constraints.maxWidth, max(front.height, body.height)) {
-            val p = motion.fraction
-            val fadeOut = deckReveal(p, .02f, .36f)
-            val fadeIn = deckReveal(p, .18f + .04f * index, .7f + .035f * index)
-            if (fadeIn > 0f) body.placeRelativeWithLayer(0, 0) {
+            body.placeRelativeWithLayer(0, 0) {
+                val fadeIn = deckReveal(motion.fraction, .26f + .04f * index, .70f + .035f * index)
                 compositingStrategy = CompositingStrategy.ModulateAlpha
                 alpha = fadeIn
                 translationY = -(1f - fadeIn) * 8.dp.toPx()
             }
-            if (index == 0 && fadeOut < 1f) front.placeRelativeWithLayer(0, 0) {
+            if (index == 0) front.placeRelativeWithLayer(0, 0) {
+                val fadeOut = deckReveal(motion.fraction, .02f, .26f)
                 compositingStrategy = CompositingStrategy.ModulateAlpha
                 alpha = 1f - fadeOut
                 translationY = fadeOut * 5.dp.toPx()

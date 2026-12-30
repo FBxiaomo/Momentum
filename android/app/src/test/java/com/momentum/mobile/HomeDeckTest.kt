@@ -19,6 +19,20 @@ class HomeDeckTest {
         m.dragBy(-500f)
         assertEquals(-39f, m.pull, .001f)
     }
+    @Test fun cardsMoveContinuouslyFromStackToTheFullMeasuredHeight() {
+        val strides = intArrayOf(190, 249, 200, 170)
+        assertEquals(16f, deckOffset(3, 0f, 8, strides), .001f)
+        assertEquals(639f, deckOffset(3, 1f, 8, strides), .001f)
+        for (index in 0..3) {
+            var last = -1f
+            for (step in 0..100) {
+                val next = deckOffset(index, step / 100f, 8, strides)
+                assertTrue(next >= last)
+                last = next
+            }
+        }
+    }
+
     @Test fun shortFlickDistanceAndPriorStateChooseDestination() {
         assertFalse(deckTarget(.14f, .2f, false))
         assertTrue(deckTarget(.12f, 3f, false))

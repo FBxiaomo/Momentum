@@ -595,6 +595,12 @@ def home_only():
     capture("home-04a-all-work")
     tap("关闭")
     wait_label("全部任务", present=False)
+    shell("input", "keyevent", "BACK")
+    find("展开工作卡片")
+    with measure(shell, OUT, PACKAGE, "deck-repeat-drag"):
+        shell("input", "swipe", 520, start_y, 520, start_y - 460, 820)
+    find("工作总览")
+    find("等待确认 · 1")
     render_metrics(OUT)
     # 只录隔离测试项目的工作卡片，不录配对码、个人项目或真实消息。
     shell("input", "keyevent", "BACK")

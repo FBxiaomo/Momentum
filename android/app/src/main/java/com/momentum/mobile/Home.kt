@@ -168,11 +168,14 @@ internal fun Home(pc: DesktopState, allowBack: Boolean, projects: () -> Unit, de
             }
         }
         val fade = remember(colors) { Brush.verticalGradient(listOf(Color.Transparent, colors.background)) }
+        val showFade by remember(motion) { derivedStateOf {
+            motion.fraction > .98f && motion.scroll + 1 < motion.maxScroll
+        } }
         WorkDeck(motion, Modifier.weight(1f).widthIn(max = 572.dp).fillMaxWidth().padding(horizontal = 18.dp)
             .drawWithContent {
                 drawContent()
                 // 滚动内容靠近固定底栏时柔和退场，末卡滚到边界后完整显示。
-                if (motion.fraction > .98f && motion.scroll + 1 < motion.maxScroll) {
+                if (showFade) {
                     val h = 22.dp.toPx()
                     translate(top = size.height - h) { drawRect(fade, Offset.Zero, Size(size.width, h)) }
                 }
