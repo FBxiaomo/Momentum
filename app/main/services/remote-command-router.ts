@@ -189,11 +189,14 @@ export class RemoteCommandRouter {
       const snapshot = await this.coordinator.getSessionSnapshot(projectId, sessionId,
         data.view === "android", data.historyLimit, data.historyAnchor, access.app, page);
       access.check();
-      if (!access.app || data.view !== "android") return snapshot;
+      const snapshotWithDefault = access.app && !snapshot.cache?.permissionMode && this.readOnlyDefault()
+        ? { ...snapshot, cache: { contextUsage: null, updatedAt: 0, ...snapshot.cache, permissionMode: "readonly" } }
+        : snapshot;
+      if (!access.app || data.view !== "android") return snapshotWithDefault;
       const { path: root } = this.coordinator.requireProject(projectId);
-      const messages = projectSessionFiles({ projectId, sessionId, root }, snapshot.messages, data.sessionFiles === true);
+      const messages = projectSessionFiles({ projectId, sessionId, root }, snapshotWithDefault.messages, data.sessionFiles === true);
       // 向前翻页只回传这一页及滚动边界，不覆盖当前运行状态、模型或增量流游标。
-      return page ? { messages, history: snapshot.history } : { ...snapshot, messages };
+      return page ? { messages, history: snapshotWithDefault.history } : { ...snapshotWithDefault, messages };
     }
     if (name === "session.upload.chunk" || name === "session.upload.cancel") {
       if (!access.app || !uploads) unsupportedUpload();
@@ -269,8 +272,11 @@ export class RemoteCommandRouter {
     // 旧手机不认识自动审查，续聊只能继承会话权限。修改权限统一走显式命令。
     const bound = command.sessionId ? readCache(command.sessionId) : undefined;
     const modes = access.app ? remoteAppPermissionModeSchema : remotePermissionModeSchema;
-    const permission = command.sessionId && access.app ? normalizePermissionMode(bound?.permissionMode)
-      : bound?.permissionMode ?? modes.optional().parse(data.permissionMode) ?? "standard";
+    const permission = command.sessionId && access.app
+      ? bound?.permissionMode
+        ? normalizePermissionMode(bound.permissionMode)
+        : this.readOnlyDefault() ? "readonly" : modes.optional().parse(data.permissionMode) ?? "standard"
+      : bound?.permissionMode ?? modes.optional().parse(data.permissionMode) ?? (this.readOnlyDefault() ? "readonly" : "standard");
     let model: { model: string; provider: string } | undefined;
     if (!command.sessionId && (data.model !== undefined || data.provider !== undefined)) {
       if (typeof data.model !== "string") unsupportedModel();
@@ -350,7 +356,7 @@ export class RemoteCommandRouter {
     const provider = this.resolveChoice(model, data.provider, access);
     const guard = () => {
       if (this.resolveChoice(model, data.provider, access) !== provider) unsupportedModel();
-      if (this.agentService.getChatStatus(sessionId) === "running") {
+      if (this.agentService.getChatStatus?.(sessionId) === "running") {
         throw Object.assign(new Error("请等当前回复结束后再切换模型"), { code: "SESSION_BUSY" });
       }
     };
@@ -395,13 +401,17 @@ export class RemoteCommandRouter {
     return { ok: true, level };
   }
 
+  private readOnlyDefault(): boolean {
+    return normalizePermissionMode(this.store.getSettings().chatPermissionMode) === "readonly";
+  }
+
   private async setPermission(command: RemoteCommandEnvelope, access: Access) {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
     await this.activeSession(projectId, sessionId, access);
     const guard = () => {
       access.check();
-      if (this.agentService.getChatStatus(sessionId) === "running") throw Error("请等任务结束后再调整权限");
+      if (this.agentService.getChatStatus?.(sessionId) === "running") throw Error("请等任务结束后再调整权限");
     };
     guard();
     const mode = (access.app ? remoteAppPermissionModeSchema : remotePermissionModeSchema).parse(dataObject(command).mode);

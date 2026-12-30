@@ -221,7 +221,7 @@ describe("RemoteCommandRouter · chat permissions", () => {
   it.each(["standard", "auto-review", "full", "readonly"])("passes %s unchanged to the session transition and send paths", async mode => {
     const { router, transition, sendMessage } = setup(mode);
     await router.handle("device-1", envelope("session.setPermission", { mode }), () => true);
-    expect(transition).toHaveBeenCalledExactlyOnceWith("session-1", { permissionMode: mode }, expect.anything());
+    expect(transition).toHaveBeenCalledExactlyOnceWith("session-1", { permissionMode: mode }, expect.anything(), expect.anything());
     await router.handle("device-1", envelope("session.send", { text: "test", permissionMode: mode }), () => true);
     expect(sendMessage.mock.calls[0]?.[3]).toBe(mode);
   });
