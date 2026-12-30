@@ -47,6 +47,7 @@ async function main() {
   const messages = [{type:'assistant', message:{content:'已读取电脑端会话'}}]
   const flag = name => fs.existsSync(path.join(tmp,name))
   let chosenModel = "QA", chosenLevel = "medium"
+  let secondaryPermission = 'standard'
   let mlinGranted = false
   let phoneTurn
   let sending = false
@@ -112,7 +113,7 @@ async function main() {
         return [{path:'notes.md',text:'限时授权文档内容',truncated:false}]
       case 'session.create':
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
-        return {draftId:'qa-draft',permissionMode:'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
+        return {draftId:'qa-draft',permissionMode:'auto-review',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
       case 'session.snapshot':
         if (sessionId === 'long' && projectId === 'pc-project') {
           const {messages, history} = require('./history-page.cjs')(payload.data)
@@ -129,8 +130,14 @@ async function main() {
           }] : [],
           status:sessionId === 'pc-task' ? (flag('qa-task-complete') ? 'idle' : 'running') :
             projectId === 'pc-project' && sending && !flag('qa-send-complete') ? 'running' : 'idle',
-          cache:{permissionMode:'readonly',model:chosenModel,provider:'qa-provider',thinkingLevel:chosenLevel},
+          cache:{permissionMode:projectId === 'secondary-project' ? secondaryPermission : 'restricted',
+            model:chosenModel,provider:'qa-provider',thinkingLevel:chosenLevel},
           thinking:{level:chosenLevel,available:chosenModel==='QA-Beta'?['low','high']:['low','medium','high']}}
+      case 'session.setPermission':
+        if (projectId !== 'secondary-project' || payload.data.mode !== 'auto-review') throw Error('Unexpected permission change')
+        secondaryPermission = payload.data.mode
+        fs.writeFileSync(path.join(tmp,'qa-permission'),secondaryPermission)
+        return {ok:true}
       case 'session.setModel':
         if (projectId !== 'pc-project' || payload.data.provider !== 'qa-provider' || payload.data.model !== 'QA-Beta') throw Error('Unexpected model selection')
         chosenModel = payload.data.model

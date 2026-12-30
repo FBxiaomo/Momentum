@@ -3,6 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { RemoteCommandRouter } from "./remote-command-router";
+import * as sessionCache from "./session-cache";
+import * as transitions from "./session-permission-transition";
 import { backgroundShellRegistry, type BackgroundShell } from "./background-shell/registry";
 import { createDelegation, resetRegistry } from "./task/registry";
 import type { AgentService } from "./agent-service";
@@ -103,6 +105,58 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     await router.handle("device-1", command);
     expect(sendMessage).toHaveBeenCalledWith("/tmp/project", "hello", null, "standard", "mobile",
       { model: "qa", provider: "active" }, undefined, "high", undefined, undefined);
+  });
+});
+
+describe("RemoteCommandRouter · chat permissions", () => {
+  function setup(saved?: string) {
+    const cache = saved ? { permissionMode: saved, contextUsage: null, updatedAt: 1 } : null;
+    vi.spyOn(sessionCache, "readCache").mockReturnValue(cache);
+    const transition = vi.spyOn(transitions, "applySessionPermissionTransition").mockResolvedValue(undefined);
+    const sendMessage = vi.fn(async (..._args: unknown[]) => ({ sessionId: "session-1", chatId: "chat" }));
+    const project = { path: "/tmp/project" };
+    const router = new RemoteCommandRouter(
+      { requireProject: () => project, requireSession: async () => ({ project }), getSessionSnapshot: async () => ({ cache: null }) } as unknown as SessionCoordinator,
+      { sendMessage } as unknown as AgentService,
+      { getSettings: () => ({ chatPermissionMode: saved }) } as unknown as Store,
+    );
+    return { router, transition, sendMessage };
+  }
+
+  it.each(["standard", "auto-review", "full", "readonly"])("passes %s unchanged to the session transition and send paths", async mode => {
+    const { router, transition, sendMessage } = setup(mode);
+    await router.handle("device-1", envelope("session.setPermission", { mode }));
+    expect(transition).toHaveBeenCalledExactlyOnceWith("session-1", { permissionMode: mode }, expect.anything());
+    await router.handle("device-1", envelope("session.send", { text: "test", permissionMode: mode }));
+    expect(sendMessage.mock.calls[0]?.[3]).toBe(mode);
+  });
+
+  it.each(["readonly", "sandbox", "restricted"])("does not silently replace legacy %s on sends", async saved => {
+    const { router, sendMessage } = setup(saved);
+    await router.handle("device-1", envelope("session.send", { text: "test", permissionMode: "standard" }));
+    const draft = envelope("session.send", { text: "test" });
+    delete draft.sessionId;
+    await router.handle("device-1", draft);
+    expect(sendMessage.mock.calls.map(args => args[3])).toEqual(["readonly", "readonly"]);
+  });
+
+  it("respects a read-only default for sessions with no override and accepts an explicit new draft choice", async () => {
+    const { router, sendMessage } = setup("readonly");
+    vi.mocked(sessionCache.readCache).mockReturnValue(null);
+    await expect(router.handle("device-1", envelope("session.snapshot", {}))).resolves.toMatchObject({ cache: { permissionMode: "readonly" } });
+    const command = envelope("session.send", { text: "test", permissionMode: "standard" });
+    await router.handle("device-1", command);
+    delete command.sessionId;
+    await router.handle("device-1", command);
+    expect(sendMessage.mock.calls.map(args => args[3])).toEqual(["readonly", "standard"]);
+  });
+
+  it("rejects unknown values without sending or transitioning", async () => {
+    const { router, transition, sendMessage } = setup();
+    await expect(router.handle("device-1", envelope("session.setPermission", { mode: "auto" }))).rejects.toThrow();
+    await expect(router.handle("device-1", envelope("session.send", { text: "test", permissionMode: "auto" }))).rejects.toThrow();
+    expect(transition).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
   });
 });
 

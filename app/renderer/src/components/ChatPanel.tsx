@@ -793,7 +793,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
     try { await change; } finally { pendingModel.current = undefined; }
   }, [bindChoice, chatModel, providerId]);
 
-  /** 标准/只读 → 完全访问时说明风险并确认；切回或切到只读直接生效。模式会持久化为全局默认。 */
+  /** 进入完全访问前仍需确认。旧只读默认值只能在设置页主动更改，切换单个会话不能顺带放宽其他会话。 */
   const handlePermissionModeChange = useCallback(async (mode: PermissionMode) => {
     if (mode === permissionMode || permissionChangePendingRef.current) return;
     if (mode === "full" && permissionMode !== "full") {
@@ -801,8 +801,10 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
       if (!ok) return;
     }
     if (window.electronAPI.platform !== "win32") {
+      permissionModeRef.current = mode;
       setPermissionMode(mode);
-      useSettingsStore.getState().setChatPermissionMode(mode);
+      const settings = useSettingsStore.getState();
+      if (settings.chatPermissionMode !== "readonly") settings.setChatPermissionMode(mode);
       return;
     }
     if (permissionChangePendingRef.current || mode === permissionModeRef.current) return;
@@ -831,8 +833,10 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
         sessionChanged = true;
         if (sidRef.current === statusSid || sidRef.current === targetSid) sessionPermissionOwnedRef.current = true;
       }
-      await window.electronAPI.settings.set("chatPermissionMode", mode);
-      useSettingsStore.setState({ chatPermissionMode: mode });
+      if (useSettingsStore.getState().chatPermissionMode !== "readonly") {
+        await window.electronAPI.settings.set("chatPermissionMode", mode);
+        useSettingsStore.setState({ chatPermissionMode: mode });
+      }
       if (sidRef.current !== statusSid && sidRef.current !== targetSid) return;
       permissionModeRef.current = mode;
       setPermissionMode(mode);
@@ -2523,10 +2527,8 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
     const unsubPermission = window.electronAPI.agent.onPermissionModeChanged(({ sessionId: permissionSid, mode }) => {
       if (sidRef.current && sidRef.current !== permissionSid) return;
       if (!sidRef.current && existingSid && permissionSid !== existingSid) return;
-      if (window.electronAPI.platform === "win32") {
-        sessionPermissionOwnedRef.current = true;
-        permissionModeRef.current = mode;
-      }
+      sessionPermissionOwnedRef.current = true;
+      permissionModeRef.current = mode;
       setPermissionMode(mode);
     });
     const unsubCtxUsage = window.electronAPI.agent.onContextUsage(({ chatId: ctxChatId, percentage, maxTokens }) => {
@@ -2639,17 +2641,16 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
     const hydration = window.electronAPI.sessionCache.read(existingSid).then((cache) => {
       if (sidRef.current !== existingSid) return;
       if (cache) {
-        // 恢复权限模式（旧四档值 auto/plan/acceptEdits/bypassPermissions 归一化为两档，
-        // 避免开关拿到未知值显示异常——主进程 normalizeMode 同样映射）
+        // 保留旧只读限制。等待读取的首条消息可能先于 React 下一次渲染发出。
         if (cache.permissionMode) {
           sessionPermissionOwnedRef.current = true;
           const m = cache.permissionMode;
-          setPermissionMode(
-            m === "full" || m === "bypassPermissions" ? "full"
-              : m === "auto-review" || m === "auto_review" ? "auto-review"
-                : m === "readonly" || m === "restricted" || m === "sandbox" ? "readonly"
-                  : "standard",
-          );
+          const restored = m === "full" || m === "bypassPermissions" ? "full"
+            : m === "auto-review" || m === "auto_review" ? "auto-review"
+              : m === "readonly" || m === "restricted" || m === "sandbox" ? "readonly"
+                : "standard";
+          permissionModeRef.current = restored;
+          setPermissionMode(restored);
         }
         if (cache.model && choiceRef.current === beforeRead) bindChoice({ model: cache.model, provider: cache.provider });
         if (cache.contextUsage !== null && cache.contextUsage > 0) pendingCtxRef.current = cache.contextUsage; // 暂存,消息加载完成后再应用
@@ -2829,7 +2830,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
         provider: choice ? choice.provider : providerId,
         thinkingLevel: resume ? desiredThinkingRef.current ?? thinkingLevelRef.current : thinkingLevel ?? "medium",
       });
-      const mode = window.electronAPI.platform === "win32" ? permissionModeRef.current : permissionMode;
+      const mode = permissionModeRef.current;
       if (resume && awaitingModel.current?.sessionId === sendSessionId) awaitingModel.current = null;
       const systemPayload = resume ? { ...continuation, details: { ...continuation.details, ...resume } } : undefined;
       const result = await window.electronAPI.agent.sendMessage(effectivePath, agentText, { ...(workspaceKey ? {workspaceKey,workspaceProjectId:projectId} : {}), systemPayload, sessionId: sendSessionId, permissionMode: mode ?? "standard", memoryMode: memoryModeRef.current, images: images.length > 0 ? images : undefined, thinkingLevel: overrides.thinkingLevel, model: overrides.model, provider: overrides.provider, tabId });

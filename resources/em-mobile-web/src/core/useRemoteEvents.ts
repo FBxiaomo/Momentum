@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { RemoteClientLike as RemoteClient } from '../transport/client-types';
+import { readPermissionMode } from '../protocol/types';
 import type {
   BackgroundAgent, BackgroundShell, OpenProject, PendingAsk, RemoteEvent, SessionListItem,
 } from '../protocol/types';
@@ -241,11 +242,12 @@ export function useRemoteEvents(options: RemoteEventsOptions): void {
         const decision = resolveSettingsRevision(settingsRevision.current[sessionId], Number(data.revision));
         if (decision.stale) return;
         settingsRevision.current[sessionId] = decision.cursor;
+        const permission = readPermissionMode(data.permissionMode);
         // 供应商恒为桌面端的全局当前供应商（2026-10-29 起协议不再下发 provider），这里只跟随模型
         store.patchRuntime(sessionId, {
           ...(typeof data.model === 'string' ? { model: data.model } : {}),
           ...(typeof data.thinkingLevel === 'string' ? { thinking: data.thinkingLevel } : {}),
-          ...(data.permissionMode === 'readonly' || data.permissionMode === 'standard' || data.permissionMode === 'full' ? { permission: data.permissionMode } : {}),
+          ...(permission ? { permission } : {}),
         });
         return;
       }

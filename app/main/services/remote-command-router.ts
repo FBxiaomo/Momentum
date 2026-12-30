@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { isSessionSummaryRequest, type RemoteCommandEnvelope } from "../../shared/remote-protocol";
+import { isSessionSummaryRequest, remotePermissionModeSchema, type RemoteCommandEnvelope } from "../../shared/remote-protocol";
 import { normalizeExtraModels } from "../../shared/platform-presets";
 import type { AgentService } from "./agent-service";
 import { getPendingAskSnapshots, respondAsk } from "./agent-service";
@@ -28,7 +28,6 @@ import { emHome } from "../utils/paths";
 import { setMobileView } from "./session-visibility";
 
 const textSchema = z.string().trim().max(100_000).default("");
-const permissionSchema = z.enum(["readonly", "standard", "full"]);
 const attachmentSchema = z.object({
   name: z.string().min(1).max(255),
   kind: z.enum(["image", "doc"]),
@@ -119,8 +118,12 @@ export class RemoteCommandRouter {
     }
     if (name === "session.snapshot") {
       const data = dataObject(command);
-      return this.coordinator.getSessionSnapshot(requireProjectId(command), requireSessionId(command),
+      const snapshot = await this.coordinator.getSessionSnapshot(requireProjectId(command), requireSessionId(command),
         data.view === "android", data.historyLimit, data.historyAnchor);
+      if (!snapshot.cache?.permissionMode && this.readOnlyDefault()) {
+        return { ...snapshot, cache: { contextUsage: null, updatedAt: 0, ...snapshot.cache, permissionMode: "readonly" } };
+      }
+      return snapshot;
     }
     if (name === "session.create") {
       this.coordinator.requireProject(requireProjectId(command));
@@ -150,6 +153,10 @@ export class RemoteCommandRouter {
     throw Object.assign(new Error(`不支持的命令：${name}`), { code: "UNSUPPORTED_COMMAND" });
   }
 
+  private readOnlyDefault(): boolean {
+    return normalizePermissionMode(this.store.getSettings().chatPermissionMode) === "readonly";
+  }
+
   private async send(command: RemoteCommandEnvelope, deviceId: string): Promise<unknown> {
     const projectId = requireProjectId(command);
     const data = dataObject(command);
@@ -160,7 +167,12 @@ export class RemoteCommandRouter {
     const attached = saveRemoteAttachments(data.attachments);
     if (!text && attached.markers.length === 0) throw Object.assign(new Error("消息或附件不能为空"), { code: "INVALID_COMMAND" });
     const agentText = [...attached.markers, ...(text ? [text] : [])].join("\n");
-    const permission = permissionSchema.optional().parse(data.permissionMode) ?? "standard";
+    const requested = remotePermissionModeSchema.optional().parse(data.permissionMode);
+    // 已有只读会话须先显式切档，不能让旧客户端发送时附带的默认值覆盖限制。
+    const saved = command.sessionId ? readCache(command.sessionId)?.permissionMode : undefined;
+    const keepReadOnly = saved ? normalizePermissionMode(saved) === "readonly"
+      : (!!command.sessionId || !requested) && this.readOnlyDefault();
+    const permission = keepReadOnly ? "readonly" : requested ?? "standard";
     // A new mobile draft can pin the authorized default provider selected in its menu.
     // Never accept an arbitrary provider from a remote device or change an existing binding.
     let model: string | { model: string; provider: string } | undefined = typeof data.model === "string" ? data.model : undefined;
@@ -266,7 +278,7 @@ export class RemoteCommandRouter {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
     await this.coordinator.requireSession(projectId, sessionId);
-    const mode = permissionSchema.parse(dataObject(command).mode);
+    const mode = remotePermissionModeSchema.parse(dataObject(command).mode);
     await applySessionPermissionTransition(sessionId, { permissionMode: mode }, this.agentService);
     broadcast("agent:permission-mode-changed", { sessionId, mode });
     broadcast("agent:remote-settings-changed", { sessionId, permissionMode: mode, revision: readCache(sessionId)?.updatedAt });

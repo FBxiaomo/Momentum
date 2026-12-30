@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { readPermissionMode } from '../protocol/types';
 import type {
   ModelCapabilities, OpenProject, PermissionMode, SessionListItem, SessionSnapshot,
 } from '../protocol/types';
@@ -475,11 +476,11 @@ export default function App(): React.ReactElement {
     const available = snapshot.thinking?.available;
     updateMintStatus(sessionId, '');
     endCompacting(sessionId);
-    patchRuntime(sessionId, {
+    patchRuntime(sessionId, current => ({
       messages: recovered.messages,
       running: recovered.running,
       compacting: false,
-      permission: snapshot.cache?.permissionMode ?? 'standard',
+      permission: readPermissionMode(snapshot.cache?.permissionMode) ?? (current.permission === 'readonly' ? 'readonly' : 'standard'),
       thinking: snapshot.thinking?.level ?? snapshot.cache?.thinkingLevel ?? 'medium',
       thinkingOptions: available?.length ? THINKING_ORDER.filter((level) => available.includes(level)) : [...THINKING_ORDER],
       model: snapshot.cache?.model ?? '',
@@ -487,7 +488,7 @@ export default function App(): React.ReactElement {
       backgroundShells: snapshot.background?.shells ?? [],
       backgroundAgents: snapshot.background?.agents ?? [],
       contextUsage: { percent: null },
-    });
+    }));
     setRenameTitle(snapshot.session.title);
   }, [patchRuntime, updateMintStatus]);
 
@@ -627,7 +628,6 @@ export default function App(): React.ReactElement {
       thinking: resolveThinkingLevel(current.thinking, available),
     }));
   }, [activeModelCapabilities, activeSessionId, patchRuntime]);
-  const permissionLabel = permission === 'readonly' ? '只读' : permission === 'full' ? '完全访问' : '标准';
 
   const composerHandlers = useMemo(() => ({
     onDraftChange: setDraft,
@@ -647,11 +647,11 @@ export default function App(): React.ReactElement {
   }), [actions.send, actions.stop, actions.setRemoteSetting, attachments, client, fail, setDraft, setAttachments]);
 
   const composer = useMemo(() => ({
-    draft, attachments, running, compacting, hasSession: !!session, permission, permissionLabel, thinking,
+    draft, attachments, running, compacting, hasSession: !!session, permission, thinking,
     thinkingOptions, model, provider: activeModelProvider, contextPercent: contextUsage.percent,
     contextWindow: contextUsage.maxTokens ?? null, control: composerControl, ...composerHandlers,
   }), [activeModelProvider, attachments, compacting, composerControl, composerHandlers, contextUsage.maxTokens,
-    contextUsage.percent, draft, model, permission, permissionLabel, running, session, thinking, thinkingOptions]);
+    contextUsage.percent, draft, model, permission, running, session, thinking, thinkingOptions]);
 
   if (!bootReady) return <div className="boot loading">正在打开 Momentum…</div>;
   if (isLeader === false) return (

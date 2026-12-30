@@ -149,6 +149,16 @@ def tap(label, package=PACKAGE):
     shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
 
 
+def choose_auto_permission(capture_name):
+    tap("会话权限，标准")
+    find("完全")
+    assert find("标准")[1] < find("自动")[1] < find("完全")[1]
+    assert not has_label("只读")
+    capture(capture_name)
+    tap("自动")
+    find("会话权限，自动")
+
+
 def draft_text():
     fields = [n for n in tree().iter("node") if n.get("package") == PACKAGE
               and n.get("class") == "android.widget.EditText"]
@@ -748,11 +758,7 @@ try:
         find("GPT-5")
         capture("06a-models")
         tap("GPT-5")
-        tap("会话权限，标准")
-        find("只读")
-        capture("06b-permissions")
-        tap("只读")
-        find("会话权限，只读")
+        choose_auto_permission("06b-permissions")
         find("GPT-5")
         assert draft_text() == "Momentum"
         assert find("android.widget.EditText")[3] < initial[3] - 100
@@ -837,11 +843,7 @@ try:
         shell("input", "text", "Momentum")
         find("会话权限，标准")
         capture("10-dark-composer")
-        tap("会话权限，标准")
-        find("只读")
-        capture("10b-dark-permissions")
-        tap("只读")
-        find("会话权限，只读")
+        choose_auto_permission("10b-dark-permissions")
         shell("input", "keyevent", "BACK")
     start(1080, 440, "no")
     tmp = Path(os.environ["RUNNER_TEMP"])
@@ -898,6 +900,7 @@ try:
     find("返回")
     assert not has_label("项目与会话"), "Selecting new chat did not dismiss drawer"
     assert (tmp / "qa-project-open-count").read_text() == "0", "Creating a draft opened a desktop window"
+    find("会话权限，自动")
     capture("13g-new-chat-direct")
     tap("返回")
     find("项目与会话")
@@ -932,6 +935,8 @@ try:
     assert not has_label("项目与会话"), "Selecting a chat did not directly open the main chat surface"
     assert (tmp / "qa-project-open-count").read_text() == "0", "Opening a conversation opened a desktop window"
     capture("13h-existing-chat-direct")
+    choose_auto_permission("13h-permissions")
+    assert (tmp / "qa-permission").read_text() == "auto-review"
     tap("返回")
     find("项目与会话")
     marker = tmp / "qa-secondary-entered"
@@ -1006,6 +1011,7 @@ try:
     tap("跨端连接检查")
     find("已读取电脑端会话")
     tap("android.widget.EditText")
+    find("会话权限，只读（旧配置）")
     trigger = find("选择模型")
     tap("选择模型")
     provider_bounds = find("联调供应商")
@@ -1034,6 +1040,7 @@ try:
     assert (tmp / "qa-thinking-level").read_text() == "high"
     shell("input", "keyevent", "BACK")
     tap("android.widget.EditText")
+    find("会话权限，只读（旧配置）")
     shell("input", "text", "hello")
     tap("发送")
     find("电脑端已收到消息")

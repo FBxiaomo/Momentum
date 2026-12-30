@@ -32,10 +32,23 @@ import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.launch
 
 enum class Picker { Model, Permission }
-enum class Permission(val label: String, val detail: String) {
-    ReadOnly("只读", "仅查看文件和回答问题"),
-    Standard("标准", "允许修改项目，敏感操作需确认"),
-    Full("完全访问", "允许直接执行命令和修改文件")
+enum class Permission(val wire: String, val label: String, val detail: String) {
+    ReadOnly("readonly", "只读（旧配置）", "仅查看文件，不能修改文件或执行命令"),
+    Standard("standard", "标准", "可在受限范围内修改文件、执行命令"),
+    AutoReview("auto-review", "自动", "不使用系统沙盒，敏感操作由 AI 审查，获批后才能执行"),
+    Full("full", "完全", "不使用系统沙盒，可访问工作区外的文件并执行命令");
+
+    companion object {
+        // Preserve the desktop's existing restrictions until a new mode is explicitly chosen.
+        val choices = listOf(Standard, AutoReview, Full)
+
+        fun fromWire(value: String?, fallback: Permission = Standard): Permission = when (value) {
+            "restricted", "sandbox" -> ReadOnly
+            "auto_review" -> AutoReview
+            "bypassPermissions" -> Full
+            else -> entries.find { it.wire == value } ?: fallback
+        }
+    }
 }
 data class ChatOptions(val model: String = "自动", val permission: Permission = Permission.Standard,
                        val thinkingLevel: String? = null, val providerId: String? = null)
@@ -84,6 +97,7 @@ fun OptionBar(
     val shield = when (options.permission) {
         Permission.ReadOnly -> R.drawable.ic_permission_readonly
         Permission.Standard -> R.drawable.ic_permission_standard
+        Permission.AutoReview -> R.drawable.ic_permission_auto_review
         Permission.Full -> R.drawable.ic_permission_full
     }
     val directory = catalog ?: previewCatalog
@@ -260,9 +274,13 @@ fun PermissionSheet(options: ChatOptions, onOptions: (ChatOptions) -> Unit, offl
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
             Text("会话权限", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleLarge)
-            Text(if (offline) "离线预览，仅在当前对话中显示" else "更改将应用到电脑端会话",
+            Text(when {
+                options.permission == Permission.ReadOnly -> "当前为${Permission.ReadOnly.label}。选择其他权限后，无法从此菜单切回只读。"
+                offline -> "离线预览，仅在当前对话中显示"
+                else -> "更改将应用到电脑端会话"
+            },
                 Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Permission.entries.forEach { mode ->
+            Permission.choices.forEach { mode ->
                 val choice = options.copy(permission = mode)
                 Surface(selected = choice == options, onClick = {
                     if (choice != options) onOptions(choice)

@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { readPermissionMode } from '../protocol/types';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { Alert } from './alert';
 import type { RemoteClientLike as RemoteClient } from '../transport/client-types';
@@ -138,7 +139,7 @@ export function useSessionActions(options: SessionActionsOptions): SessionAction
       store.setMintStatus(DRAFT_SESSION_ID, '');
       store.patchRuntime(DRAFT_SESSION_ID, {
         ...EMPTY_RUNTIME,
-        permission: defaults.permissionMode,
+        permission: readPermissionMode(defaults.permissionMode) ?? 'standard',
         thinking: defaults.thinkingLevel,
         model: defaults.model ?? '',
       });
@@ -276,16 +277,22 @@ export function useSessionActions(options: SessionActionsOptions): SessionAction
   /** 会话级设置。供应商恒为桌面端全局当前供应商，故只传模型/等级/权限，不再带 provider */
   const setRemoteSetting = useCallback(async (kind: 'permission' | 'thinking' | 'model', value: string) => {
     const sessionId = session?.sessionId ?? DRAFT_SESSION_ID;
-    if (kind === 'permission') store.patchRuntime(sessionId, { permission: value as PermissionMode });
+    // 草稿仅保存在本地。已有会话等电脑端确认，旧版拒绝新档位时继续沿用原权限。
+    const nextPermission = kind === 'permission' ? readPermissionMode(value) : undefined;
+    if (kind === 'permission' && (!nextPermission || nextPermission === 'readonly')) return;
+    if (nextPermission && !session) store.patchRuntime(sessionId, { permission: nextPermission });
     if (kind === 'thinking') store.patchRuntime(sessionId, { thinking: value });
     if (kind === 'model') store.patchRuntime(sessionId, { model: value });
     if (!client || !project || !session) return;
     try {
       const command = kind === 'permission' ? 'session.setPermission' : kind === 'thinking' ? 'session.setThinking' : 'session.setModel';
-      const data = kind === 'permission' ? { mode: value } : kind === 'thinking' ? { level: value } : { model: value };
+      const data = kind === 'permission' ? { mode: nextPermission } : kind === 'thinking' ? { level: value } : { model: value };
       await client.command(command, { projectId: project.id, sessionId: session.sessionId, data });
+      if (nextPermission) {
+        store.patchRuntime(sessionId, current => current.permission === permission ? { permission: nextPermission } : {});
+      }
     } catch (e) { fail(e); }
-  }, [client, fail, project, session, store]);
+  }, [client, fail, permission, project, session, store]);
 
   const answerAsk = useCallback(async (answers: AskAnswer[] | null) => {
     if (!client || !project || !session || !pendingAsk) return;

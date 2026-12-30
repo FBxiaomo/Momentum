@@ -54,7 +54,9 @@ To check for updates, open **About & updates** in Settings. Windows portable ZIP
 
 Project files are stored in the project folder. Settings, conversations, and provider credentials are stored in `~/.momentum/` by default. The selected model provider receives the messages and context needed for the task. [Privacy and data handling](PRIVACY.md)
 
-Sessions offer Read Only, Standard, Auto Review, and Full Access modes. Tool access depends on the selected mode and the operating environment. Removing a project from the app clears its app records and conversations while keeping the folder on disk.
+Choose a permission mode in the chat input for each session. **Standard** runs commands in a sandbox by default. **Auto** runs without a sandbox and uses AI to review sensitive actions. **Full** runs without a sandbox and allows access to files outside the workspace. Existing read-only sessions keep their restrictions until you switch modes. Asking the model to only read files or avoid network access guides its behavior without changing tool permissions.
+
+Removing a project from the app clears its app records and conversations while keeping the folder on disk.
 
 ## Run from source
 

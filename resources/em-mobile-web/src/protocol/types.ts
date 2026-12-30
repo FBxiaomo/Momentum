@@ -1,6 +1,15 @@
 export const PROTOCOL_VERSION = 1 as const;
 
-export type PermissionMode = 'readonly' | 'standard' | 'full';
+export type PermissionMode = 'readonly' | 'standard' | 'auto-review' | 'full';
+
+/** 旧会话仍按原权限执行。未携带权限的设置事件不能重置当前档位。 */
+export function readPermissionMode(value: unknown): PermissionMode | undefined {
+  if (value === 'readonly' || value === 'restricted' || value === 'sandbox') return 'readonly';
+  if (value === 'auto-review' || value === 'auto_review') return 'auto-review';
+  if (value === 'standard' || value === 'full') return value;
+  return undefined;
+}
+
 export type CommandName =
   | 'mlin.documents.list'
   | 'mlin.documents.read'

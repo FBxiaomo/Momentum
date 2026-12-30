@@ -12,7 +12,7 @@ import { ToastHost } from "./ui/Toast";
 
 
 
-it.each(["queue", "continue", "switch settled", "cross provider", "late run events", "resume tool", "resume in background", "stop before dispatch", "resume task", "new message", "switch tabs", "reload", "restart", "switch failure", "task checkpoint", "draft model switch"] as const)(
+it.each(["queue", "continue", "switch settled", "cross provider", "late run events", "resume tool", "resume in background", "stop before dispatch", "resume task", "new message", "switch tabs", "reload", "restart", "switch failure", "task checkpoint", "draft model switch", "legacy readonly", "legacy restricted", "legacy sandbox", "read-only default Windows", "read-only default Linux"] as const)(
   "keeps the chat timeline consistent on %s", async scenario => {
   const sessionId = "queued-timeline-session";
   const chatId = "queued-timeline-chat";
@@ -48,7 +48,12 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
   const crossProvider = scenario === "cross provider";
   const targetProvider = crossProvider ? "other" : "provider";
   const settled = scenario === "switch settled" || crossProvider || scenario === "late run events";
-  const initialSend = scenario === "continue" || scenario === "restart" || scenario === "draft model switch" || settled;
+  const legacyMode = scenario.startsWith("legacy ") ? scenario.slice(7) : undefined;
+  const readOnlyDefault = scenario.startsWith("read-only default");
+  const saveSetting = vi.fn();
+  let restorePermission!: () => void;
+  const reading = legacyMode ? new Promise(resolve => { restorePermission = () => resolve({ permissionMode: legacyMode }); }) : null;
+  const initialSend = readOnlyDefault || !!legacyMode || scenario === "continue" || scenario === "restart" || scenario === "draft model switch" || settled;
   const initialEntry = { type: "user", uuid: "first", message: { content: "Initial prompt", timestamp: baseTime + 1 } };
   let restartHistory: Array<{ type: string; uuid?: string; message: unknown; hidden?: boolean }> | undefined;
   let modelChanged!: (event: { sessionId: string; provider: string; model: string }) => void;
@@ -82,10 +87,11 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
     return media;
   });
   vi.stubGlobal("electronAPI", {
-    platform: "win32", agent,
+    platform: legacyMode === "restricted" || scenario === "read-only default Linux" ? "linux" : legacyMode === "sandbox" ? "darwin" : "win32", agent,
+    settings: { set: saveSetting },
     project: { hasGit: async () => false, interrupted: async () => checkpointAvailable ? [{ id: checkpoint, updated: Date.now(), title: "Checkpoint task", phase: "build" }] : [] },
     provider: {},
-    sessionCache: { read: async () => null, write: writeCache },
+    sessionCache: { read: async () => reading, write: writeCache },
     conv: { messages: async () => restartHistory ?? (reloaded ? [
       { type: "user", message: { content: "Initial prompt", timestamp: baseTime + 1 } },
       { type: "assistant", uuid: "old", message: { model: "a", content: withSteps
@@ -108,6 +114,7 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
   const settings = useSettingsStore.getState();
   useSettingsStore.setState({
     model: "a", chatThinkingLevel: "medium",
+    chatPermissionMode: readOnlyDefault ? "readonly" : "standard",
     availableModels: ["a", "b"],
     modelLabels: { a: "Model A", b: "Model B" },
     apiProviders: { current: "provider", configs: {
@@ -136,6 +143,29 @@ it.each(["queue", "continue", "switch settled", "cross provider", "late run even
   try {
     await act(async () => root.render(createElement(Fragment, null,
       createElement(ChatPanel, { projectPath: "D:\\example", projectId: "example", sessionId }), createElement(ToastHost))));
+    if (readOnlyDefault) {
+      expect(host.querySelector(".permission-mode-trigger")?.textContent).toBe(uiText("permission.legacyReadOnly"));
+      await click(".permission-mode-trigger");
+      await click('[data-permission-mode="standard"]');
+      expect(useSettingsStore.getState().chatPermissionMode).toBe("readonly");
+      expect(saveSetting).not.toHaveBeenCalledWith("chatPermissionMode", expect.anything());
+      expect(writeCache).toHaveBeenCalledWith(sessionId, { permissionMode: "standard" });
+      await type("Explicitly switched this session");
+      await click(".composer-send-group .send-btn");
+      expect(sendMessage.mock.calls[0]?.[2]).toMatchObject({ permissionMode: "standard" });
+      return;
+    }
+    if (legacyMode) {
+      await type("Review this file");
+      await click(".composer-send-group .send-btn");
+      expect(sendMessage).not.toHaveBeenCalled();
+      await act(async () => restorePermission());
+      expect(sendMessage).toHaveBeenCalledOnce();
+      expect(sendMessage.mock.calls[0]?.[2]).toMatchObject({ permissionMode: "readonly" });
+      expect(host.querySelector(".permission-mode-trigger")?.textContent).toBe(uiText("permission.legacyReadOnly"));
+      expect(writeCache).not.toHaveBeenCalledWith(sessionId, expect.objectContaining({ permissionMode: "standard" }));
+      return;
+    }
     if (scenario === "draft model switch") {
       let confirm!: () => void;
       setModel.mockImplementationOnce(() => new Promise<void>(resolve => { confirm = resolve; }));
