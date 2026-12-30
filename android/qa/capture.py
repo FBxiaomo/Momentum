@@ -177,21 +177,58 @@ def capture(name):
         assert actual == expected_size, (name, actual, expected_size, shell("wm", "size"))
 
 
+def runner_region():
+    project = find("桌面联调项目")
+    entries = [find("跨端连接检查"), find("执行中任务"),
+               find("很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化")]
+    assert all(abs(project[0] - row[0]) <= 2 for row in entries), ("Different text insets", project, entries)
+    x, y, right, bottom = find("任务执行中")
+    if right - x > 100:  # Compose may merge the Canvas semantics with its row.
+        density = float(re.findall(r"(\d+)", shell("wm", "density"))[-1]) / 160
+        center_x, center_y = right - 17 * density, (y + bottom) / 2
+        x, right = round(center_x - 8*density), round(center_x + 8*density)
+        y, bottom = round(center_y - 6*density), round(center_y + 6*density)
+    edge = find("关闭项目侧栏")[0]
+    assert x > .81 * edge and right < edge and all(row[2] <= x for row in entries), (entries, edge, x, right)
+    assert abs(y + bottom - sum(entries[1][1::2])) <= 4, (y, bottom, entries)
+    return (x, y, right, bottom), entries
+
+
 def runner_pixels(marker):
-    """Read the actual Android compositor pixels in the marker's 13dp slot."""
+    """Measure the three separate dots using real Android compositor pixels."""
     raw = adb("exec-out", "screencap")
     width, height, fmt = struct.unpack("<III", raw[:12])
     assert (width, height) == expected_size and fmt in (1, 2), (width, height, fmt)
     offset = len(raw) - width * height * 4
     assert offset in (12, 16), offset
     x, y, right, bottom = marker
-    if right - x > 100:  # Compose may merge Canvas semantics into its clickable parent.
-        density = width / 1080 * 440 / 160
-        x, right = int(x + 10 * density), int(x + 28 * density)
-        center = (y + bottom) // 2
-        y, bottom = center - int(6 * density), center + int(6 * density)
-    return b"".join(raw[offset + (row * width + x) * 4: offset + (row * width + right) * 4]
-                    for row in range(y, bottom))
+    def rgb(col, row):
+        pos = offset + (row * width + col) * 4
+        return raw[pos:pos+3]
+    bg = rgb(x - 3, y)
+    groups = []
+    for col in range(x, right):
+        points = [row for row in range(y, bottom) if sum(abs(p - q) for p, q in zip(rgb(col, row), bg)) > 80]
+        if not points:
+            continue
+        if not groups or groups[-1][0] != col - 1:
+            groups.append([col, []])
+        groups[-1][0] = col
+        groups[-1][1].extend(points)
+    assert len(groups) == 3, ("Expected exactly three visible dots", marker, len(groups))
+    return tuple(round(sum(rows) / len(rows), 1) for _, rows in groups)
+
+
+def check_runner(prefix):
+    marker, rows = runner_region()
+    frames = []
+    for _ in range(9):
+        if len(frames) >= 3 and any(max(track) - min(track) >= 1.0 for track in zip(*frames)):
+            break
+        time.sleep(.16)
+    (OUT / (prefix + "-dots.txt")).write_text(str(dict(text=rows, trailing=marker, centers=frames)), encoding="utf-8")
+    assert any(max(track) - min(track) >= 1.0 for track in zip(*frames)), ("No vertical movement", frames)
+    return rows
 
 
 def scanner_line_y():
@@ -998,7 +1035,10 @@ try:
         capture("conversation-08-dark")
         tap("浏览项目")
         find("跨端连接检查")
+        check_runner("dark")
         capture("conversation-09-dark-drawer")
+        with record_synthetic(OUT, "drawer-dots-dark", adb):
+            time.sleep(3.2)
         tap("关闭项目侧栏")
         tap("会话权限，只读")
         find("自动审查")
@@ -1017,6 +1057,7 @@ try:
         find("跨端连接检查")
         tap("辅助项目")
         find("辅助项目会话")
+        previous_rows = check_runner("light")
         capture("expanded")
         for scale in ("1", "4"):
             shell("settings", "put", "global", "animator_duration_scale", scale)
@@ -1041,6 +1082,12 @@ try:
             project, child = find("辅助项目"), find("辅助项目会话")
             assert project[3] <= child[1], (project, child)
         capture("restored")
+        shell("settings", "put", "global", "animator_duration_scale", "1")
+        (tmp / "qa-task-complete").touch()
+        wait_label("任务执行中", present=False)
+        assert find("执行中任务") == previous_rows[1], "Ending the task moved its title"
+        assert find("很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化") == previous_rows[2]
+        capture("idle")
         sys.exit(0)
     capture("13-paired-folders-collapsed")
     tap("搜索项目")
@@ -1059,14 +1106,11 @@ try:
     find("项目与会话")  # same sidebar, no second-level screen
     find("关闭项目侧栏")
     find("执行中任务")
-    marker = find("任务执行中")
+    check_runner("session")
     assert not has_label("已归档历史"), "Archived session leaked into list"
-    frames = []
     for label in ("13b-list-running-frame1", "13c-list-running-frame2", "13d-list-running-frame3"):
         capture(label)
-        frames.append(runner_pixels(marker))
         time.sleep(.21)
-    assert len(set(frames)) >= 2, "Running marker had no actual compositor pixel changes"
 
     tap("辅助项目")
     find("辅助项目会话")

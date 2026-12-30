@@ -146,12 +146,11 @@ internal fun sessionDotLift(phase: Float): Float = when {
 }
 
 @Composable
-internal fun RunningDots(label: String? = null) {
+internal fun RunningDots(label: String? = null, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     val clock by rememberInfiniteTransition(label = "会话执行中").animateFloat(
         initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1320, easing = LinearEasing), RepeatMode.Restart),
         label = "同步桌面三点波浪")
-    val tint = MaterialTheme.colorScheme.onSurfaceVariant
     Canvas(Modifier.size(width = 13.dp, height = 8.dp)
         .then(if (label == null) Modifier else Modifier.semantics { contentDescription = label })) {
         repeat(3) { index ->

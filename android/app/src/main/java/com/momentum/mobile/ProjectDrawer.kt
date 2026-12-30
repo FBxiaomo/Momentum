@@ -261,13 +261,13 @@ fun ProjectDrawer(
                                     item(folderRowKey(project.id, "status")) {
                                         if (failure) {
                                             TextButton(onClick = { desktop.retryFolder(project) }, enabled = desktop.online,
-                                                modifier = Modifier.padding(start = 33.dp)) { Text("会话同步失败 · 重试") }
+                                                modifier = Modifier.padding(start = sessionInset)) { Text("会话同步失败 · 重试") }
                                         } else {
                                             Text(when {
                                                 !desktop.online && entries == null -> "等待连接恢复"
                                                 entries == null || desktop.isFolderLoading(project.id) -> "正在加载会话…"
                                                 else -> "暂无会话"
-                                            }, Modifier.padding(start = 49.dp, end = 8.dp, top = 8.dp, bottom = 12.dp),
+                                            }, Modifier.padding(start = sessionInset + folderGap, end = 8.dp, top = 8.dp, bottom = 12.dp),
                                                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                                         }
                                     }
@@ -312,6 +312,13 @@ private fun folderIdFromKey(key: Any): String? = (key as? String)
     ?.takeIf { it.startsWith("folder|") }
     ?.substringAfter('|')?.substringBefore('|')?.let(Uri::decode)
 
+// 文件夹和会话共用标题起点，状态统一放在右侧，不在文字前再留一列。
+private val folderEdge = 10.dp
+private val folderIconSize = 23.dp
+private val folderGap = 12.dp
+private val sessionInset = folderEdge + folderIconSize
+private val trailingSize = 14.dp
+
 @Composable
 private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canOpen: Boolean, opening: Boolean,
     toggle: () -> Unit, create: () -> Unit) {
@@ -325,16 +332,16 @@ private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canO
             shape = MomShape.item,
             color = Color.Transparent,
             contentColor = colors.onSurface) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 49.dp).padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 49.dp).padding(horizontal = folderEdge),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(folderGap)) {
                 MomentumIcon(if (expanded) MomentumGlyph.FolderOpen else MomentumGlyph.Folder,
-                    contentDescription = null, modifier = Modifier.size(23.dp), tint = tint)
+                    contentDescription = null, modifier = Modifier.size(folderIconSize), tint = tint)
                 Text(project.name, Modifier.weight(1f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     fontWeight = if (current || expanded) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (current) colors.primary else colors.onSurface)
                 val angle = animateFloatAsState(if (expanded) 90f else 0f, MomMotion.track(), label = "folder-chevron")
                 MomentumIcon(MomentumGlyph.Chevron, null,
-                    Modifier.size(14.dp).graphicsLayer { rotationZ = angle.value }, colors.onSurfaceVariant)
+                    Modifier.size(trailingSize).graphicsLayer { rotationZ = angle.value }, colors.onSurfaceVariant)
             }
         }
         // Like the desktop project row, new chat belongs to the project, not a second screen.
@@ -353,24 +360,23 @@ private fun DrawerSessionRow(item: PcItem, selected: Boolean, enabled: Boolean, 
     val colors = MaterialTheme.colorScheme
     val press = remember { MutableInteractionSource() }
     Surface(onClick = action, enabled = enabled, interactionSource = press,
-        modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 2.dp, top = 1.dp, bottom = 1.dp).momPress(press)
+        modifier = Modifier.fillMaxWidth().padding(start = sessionInset, top = 1.dp, bottom = 1.dp).momPress(press)
             .then(if (selected) Modifier.semantics { stateDescription = "当前会话" } else Modifier),
         shape = MomShape.item,
         color = if (selected) colors.primaryContainer else Color.Transparent,
         contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.width(13.dp), Alignment.Center) {
-                if (opening) RunningDots("正在加载会话")
-                else if (item.awaitingInput && enabled) MomentumIcon(MomentumGlyph.Activity, "等待确认", Modifier.size(14.dp), colors.secondary)
-                else if (running) CircularProgressIndicator(
-                    modifier = Modifier.size(13.dp).semantics { contentDescription = "任务执行中" },
-                    color = colors.primary, strokeWidth = 1.8.dp)
-                else if (selected) Box(Modifier.size(6.dp).background(colors.primary, MomShape.capsule))
-            }
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .padding(start = folderGap, end = folderEdge, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(item.name, Modifier.weight(1f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant)
+            // 固定尾部宽度，运行状态变化不会改变标题宽度或省略位置。
+            Box(Modifier.size(trailingSize), Alignment.Center) {
+                if (opening) RunningDots("正在加载会话", colors.primary)
+                else if (item.awaitingInput && enabled) MomentumIcon(MomentumGlyph.Activity, "等待确认", Modifier.size(trailingSize), colors.secondary)
+                else if (running) RunningDots("任务执行中", colors.primary)
+            }
         }
     }
 }

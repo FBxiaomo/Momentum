@@ -38,6 +38,10 @@ test('drawer search and project headings use the same layout during filtering',(
  assert.match(drawer,/closeSearch\(\)/)
  assert.match(drawer,/结束搜索/)
  assert.match(drawer,/清空搜索/)
+ const row=drawer.split('private fun DrawerSessionRow(')[1].split('private fun DrawerItem(')[0]
+ assert.doesNotMatch(row,/CircularProgressIndicator/)
+ assert.match(row,/Text\(item.name[\s\S]*RunningDots\("任务执行中"/)
+ assert.match(row,/size\(trailingSize\)/)
 })
 test('gesture tracking is unsmoothed during drag, click targets remain available',()=>{
  const drawer=src('ProjectDrawer'),shell=src('MainActivity')
