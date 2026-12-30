@@ -402,7 +402,8 @@ export class RemoteCommandRouter {
   }
 
   private readOnlyDefault(): boolean {
-    return normalizePermissionMode(this.store.getSettings().chatPermissionMode) === "readonly";
+    const settings = this.store.getSettings?.();
+    return normalizePermissionMode(settings?.chatPermissionMode) === "readonly";
   }
 
   private async setPermission(command: RemoteCommandEnvelope, access: Access) {
