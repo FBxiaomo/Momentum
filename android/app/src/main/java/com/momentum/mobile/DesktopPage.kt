@@ -50,8 +50,8 @@ fun DeviceSheet(pc: DesktopState, close: () -> Unit) {
     val validPort = port.toIntOrNull()?.let { it in 1..65535 } == true
     val validToken = token.length == 6 && token.all { it in 'A'..'Z' || it in '2'..'9' }
     if (confirmRemoval) AlertDialog(onDismissRequest = { confirmRemoval = false },
-        title = { Text("移除本机配对？") }, text = { Text("下次连接需要重新扫码。电脑上的项目与会话不会删除。") },
-        confirmButton = { TextButton(onClick = { confirmRemoval = false; pc.stop(true) }) { Text("移除配对") } },
+        title = { Text("移除本机配对？") }, text = { Text("下次连接需要重新扫码。电脑上的项目与会话不会删除。在线时将同时请求撤销 Mlin 对话授权，离线时请在电脑「连接手机」中撤销。") },
+        confirmButton = { TextButton(onClick = { confirmRemoval = false; pc.removePairing() }) { Text("移除配对") } },
         dismissButton = { TextButton(onClick = { confirmRemoval = false }) { Text("保留") } })
     fun dismiss() { if (pc.pairingInProgress) pc.stop(); close() }
     val colors = MaterialTheme.colorScheme

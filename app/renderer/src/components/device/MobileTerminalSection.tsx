@@ -369,6 +369,24 @@ export function MobileTerminalSection(): JSX.Element {
     }
   };
 
+  const revokeMlinChat = async (device: Device) => {
+    const ok = await confirmDialog({
+      title: uiText("ui.MobileTerminalSection.revokeMlin"),
+      message: uiText("ui.MobileTerminalSection.revokeMlinConfirm", { v0: device.name }),
+      confirmText: uiText("ui.MobileTerminalSection.revokeMlin"),
+      danger: true,
+    });
+    if (!ok) return;
+    setError("");
+    try {
+      const result = await window.electronAPI.mobileTerminal.revokeMlinChat(device.id, device.pairedAt);
+      if (!result.ok) setError(uiText("ui.MobileTerminalSection.mlinChanged"));
+    } catch (e) {
+      setError(message(e));
+    }
+    await loadDevices();
+  };
+
   const revokeAllWeb = async () => {
     const webDevices = devices.filter((d) => d.id.startsWith("web-"));
     if (webDevices.length === 0) return;
@@ -579,6 +597,17 @@ export function MobileTerminalSection(): JSX.Element {
                 <div className="text-[length:var(--text-2xs)] text-text-muted">
                   {device.online ? uiText("ui.MobileWebTab.online") : uiText("ui.DevicePanel.offline", { v0: relativeTime(device.lastSeen) })}
                 </div>
+                {!device.id.startsWith("web-") && (
+                  <div className="flex flex-wrap gap-x-2 text-[length:var(--text-2xs)] text-text-muted">
+                    {device.mlinChatAuthorized ? <>
+                      <span>{uiText("ui.MobileTerminalSection.mlinGranted")}</span>
+                      <button type="button" className="text-text-secondary hover:text-danger underline"
+                        onClick={() => void revokeMlinChat(device)}>
+                        {uiText("ui.MobileTerminalSection.revokeMlin")}
+                      </button>
+                    </> : uiText("ui.MobileTerminalSection.mlinDenied")}
+                  </div>
+                )}
               </div>
               <button
                 type="button"
