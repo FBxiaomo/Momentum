@@ -71,6 +71,19 @@ internal fun retainPartial(running: Boolean, partial: Boolean, hasBoundary: Bool
 
 internal fun remainingDraft(submitted: String, current: String): String = current.removePrefix(submitted)
 
+// 回执只能清除一直保留着的原文。清空重输或覆盖选区后，即使又以相同文字开头，也属于新草稿。
+internal class DraftReceipt(val owner: Pair<String?, String?>, private val submitted: String) {
+    private var intact = true
+
+    fun edited(text: String, replacedFrom: Int?) {
+        if (intact && (replacedFrom != null && replacedFrom < submitted.length || !text.startsWith(submitted))) {
+            intact = false
+        }
+    }
+
+    fun remaining(text: String): String = if (intact) remainingDraft(submitted, text) else text
+}
+
 class DesktopState(app: Application) : AndroidViewModel(app) {
     private val vault = DesktopVault(app)
     private var connection: Job? = null
@@ -340,9 +353,14 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private val pendingAttachments = mutableStateMapOf<Pair<String?,String?>,List<DraftAttachment>>()
     private val key get() = project?.id to session?.id
     val sendUnconfirmed get() = uncertain[key] == true
-    var draft: String
-        get() = drafts[key].orEmpty()
-        set(text) { drafts[key] = text }
+    private var pendingDraft: DraftReceipt? = null
+    val draft: String get() = drafts[key].orEmpty()
+
+    fun editDraft(text: String, replacedFrom: Int?) {
+        val current = key
+        pendingDraft?.takeIf { it.owner == current }?.edited(text, replacedFrom)
+        drafts[current] = text
+    }
     val attachments: List<DraftAttachment>
         get() = pendingAttachments[key].orEmpty()
     fun setAttachments(items: List<DraftAttachment>) {
@@ -631,6 +649,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         folderLoading.clear()
         sendingKey?.let { uncertain[it] = true }
         sendingKey = null
+        pendingDraft = null
         uploadProgress = null
         operation?.cancel()
         operation = null
@@ -1050,6 +1069,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         resetSettingUi()
         sendingKey?.let { uncertain[it] = true }
         sendingKey = null
+        pendingDraft = null
         uploadProgress = null
         operation?.cancel()
         updates?.cancel()
@@ -1328,6 +1348,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         load { link ->
             val p = requireNotNull(project).id
             val sid = session?.id?.takeIf { it.isNotBlank() }
+            val receipt = DraftReceipt(previous, text)
+            pendingDraft = receipt
             try {
                 val payload = obj("text" to text, "permissionMode" to choice.permission.wire,
                     "model" to choice.model.takeUnless { it == "默认模型" }, "thinkingLevel" to choice.thinkingLevel,
@@ -1340,7 +1362,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 val newId = response.getString("sessionId")
                 currentCoroutineContext().ensureActive()
                 if (key != previous || client !== link || fileAccessGeneration != generation) return@load
-                val extra = remainingDraft(text, draft)
+                val extra = receipt.remaining(draft)
                 val submitted = outgoing.mapTo(hashSetOf()) { it.id }
                 val retained = attachments.filterNot { it.id in submitted }
                 drafts.remove(previous)
@@ -1353,7 +1375,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 session = if (sid == null) PcItem(newId, text.ifBlank { outgoing.firstOrNull()?.name.orEmpty() }.take(32).ifBlank { "附件" },
                         running = true, updatedAt = System.currentTimeMillis())
                     else session?.copy(running = true, updatedAt = System.currentTimeMillis())
-                draft = extra
+                drafts[key] = extra
                 setAttachments(retained)
                 execution.clear()
                 recentConversations.remove(WorkRef(p, newId))
@@ -1382,7 +1404,12 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 }
                 if (paired && client === link && sendingKey == previous && e !is LinkError) uncertain[previous] = true
                 throw e
-            } finally { if (sendingKey == previous) sendingKey = null }
+            } finally {
+                if (pendingDraft === receipt) {
+                    pendingDraft = null
+                    if (sendingKey == previous) sendingKey = null
+                }
+            }
         }
     }
     fun acknowledgeUnconfirmed() { uncertain.remove(key) }
@@ -1429,7 +1456,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         val sid = session?.id ?: return
         val p = project?.id ?: return
         val detail = when {
-            modelChanged -> modelCatalog.pairLabel(next)
+            modelChanged -> modelCatalog.label(next)
             levelChanged -> "思考强度 · " + thinkingLabel(next.thinkingLevel)
             else -> "会话权限 · " + next.permission.label
         }

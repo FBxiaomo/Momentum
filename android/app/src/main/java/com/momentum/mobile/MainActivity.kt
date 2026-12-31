@@ -184,10 +184,10 @@ class WorkspaceState : ViewModel() {
 @Composable
 private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: () -> Unit, desktop: DesktopState,
                       updates: UpdateCenter) {
-    val pager = rememberPagerState(initialPage = canonicalPage(Tab.Projects), pageCount = { tabPageCount })
+    val pager = rememberPagerState(initialPage = Tab.Projects.ordinal, pageCount = { tabPageCount })
     val tab by remember(pager) { derivedStateOf { pageTab(pager.settledPage) } }
     val scope = rememberCoroutineScope()
-    // 跨首尾切换时共用逻辑页的滚动位置和卡片展开程度。
+    // 切换页面时保留滚动位置和卡片展开程度。
     val profileScroll = rememberScrollState()
     val deck = rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<DeckMotion, Boolean>(
         save = { it.targetOpen }, restore = { DeckMotion(it) })) { DeckMotion() }
@@ -200,7 +200,10 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
     var pickingProject by rememberSaveable { mutableStateOf(false) }
     val chatVisible = active != null || desktop.session != null
     val pageInteractive = !choosing && !devices && !pickingProject && desktop.error == null
-    val canSlide = pageInteractive && !WindowInsets.isImeVisible
+    // 搜索键盘只属于侧栏，不能改变背后首页的卡片高度和底栏位置。
+    val pageHasEditor = !choosing && (chatVisible || tab == Tab.Mlin)
+    val editingPage = pageHasEditor && WindowInsets.isImeVisible
+    val canSlide = pageInteractive && !editingPage
     LaunchedEffect(tab, chatVisible) { if (tab != Tab.Mlin || chatVisible) viewingDocuments = false }
     LaunchedEffect(homeVisible) { if (!homeVisible) deck.leavePage() }
     LaunchedEffect(homeVisible, choosing, devices) { desktop.setHomeVisible(homeVisible && !choosing && !devices) }
@@ -213,11 +216,10 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
     fun selectTab(next: Tab, animate: Boolean = true) {
         focus.clearFocus()
         if (!animate) {
-            pager.requestScrollToPage(canonicalPage(next))
+            pager.requestScrollToPage(next.ordinal)
             return
         }
-        val page = nearestPage(pager.currentPage, next)
-        scope.launch { pager.animateScrollToPage(page, animationSpec = MomMotion.track()) }
+        scope.launch { pager.animateScrollToPage(next.ordinal, animationSpec = MomMotion.track()) }
     }
     LaunchedEffect(noticeRoute, desktop.deviceReady, desktop.online, desktop.paired, desktop.busy) {
         val ticket = noticeRoute ?: return@LaunchedEffect
@@ -272,6 +274,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
     ProjectDrawer(choosing, desktop.project?.id ?: active ?: if (tab == Tab.Mlin) "Mlin" else null, desktop, onClose = { choosing = false },
         profileSelected = tab == Tab.Profile, onCreate = newChat,
         enableChatSwipe = chatVisible && pageInteractive, onOpen = openDrawer,
+        homePager = pager.takeIf { homeVisible && canSlide && !viewingDocuments },
         onConnect = { choosing = false; devices = true },
         onHome = goHome,
         onProfile = { desktop.leave(); conversation = null; selectTab(Tab.Profile, animate = false); choosing = false },
@@ -293,7 +296,9 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
             compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
             alpha = homeTint(pager.currentPage, pager.currentPageOffsetFraction)
         }.background(backdrop))
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+        Column(Modifier.fillMaxSize()
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+            .then(if (pageHasEditor) Modifier.imePadding() else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally) {
             if (desktop.session != null) {
                 DesktopPage(desktop, openDrawer, goHome, drawerGesture)
@@ -304,14 +309,14 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
                     ChatScreen(
                         title = active, messages = workspace.messages(active),
                         options = workspace.options(active), onOptions = { workspace.configure(active, it) },
-                        draft = workspace.draft(active), onDraft = { workspace.edit(active, it) },
+                        draft = workspace.draft(active), onDraft = { text, _ -> workspace.edit(active, text) },
                         onSend = { workspace.send(active) },
                         onHome = goHome, onProjects = openDrawer, modifier = drawerGesture
                     )
                 }
                 return@Column
             }
-            MainTabs(pager, canSlide && !viewingDocuments, Modifier.weight(1f).fillMaxWidth()) { page, selected ->
+            MainTabs(pager, canSlide && !viewingDocuments, Modifier.weight(1f).fillMaxWidth().then(drawerGesture)) { page, selected ->
                 when (page) {
                     Tab.Projects -> Home(desktop, selected && !choosing && !devices && !pickingProject,
                         openDrawer, { devices = true }, newChat, openRemote, deck)
@@ -322,7 +327,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
                     }
                 }
             }
-            if (!WindowInsets.isImeVisible) Navigation(tab, pager) { desktop.cancelOpening(); selectTab(it) }
+            if (!editingPage) Navigation(tab, pager) { desktop.cancelOpening(); selectTab(it) }
         }
     }
 }

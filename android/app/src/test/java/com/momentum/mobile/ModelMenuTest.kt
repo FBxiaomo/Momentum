@@ -13,6 +13,8 @@ class ModelMenuTest {
 
     @Test fun sameModelIdDoesNotShareLabelLevelsSelectionOrReceipt() {
         val directory = phoneCatalog("p1", listOf(first, second), true, true)
+        // 组合名称用于菜单中的当前选项，收起时只给输入框提供模型名称。
+        assertEquals("乙", directory.label(chosen))
         assertEquals("自选 · 乙", directory.pairLabel(chosen))
         assertEquals(listOf("high"), directory.model(chosen)?.thinkingLevels)
         assertTrue(directory.isCurrent(chosen, second, second.models.single()))
@@ -61,6 +63,14 @@ class ModelMenuTest {
         assertEquals(0f, modelPopoverOrigin(IntRect(1, 2, 4, 8), IntOffset(12,12), size).pivotFractionX,.001f)
     }
 
+    @Test fun modelSummaryOnlyUsesTheChosenModelAndAvailableEffort() {
+        val directory = phoneCatalog("p1", listOf(first, second), true, true)
+        assertEquals("乙 · 高", directory.modelSummary(chosen.copy(thinkingLevel = "high")))
+        assertEquals("乙", directory.modelSummary(chosen.copy(thinkingLevel = " ")))
+        assertEquals("甲", directory.modelSummary(chosen.copy(providerId = "p1")))
+        assertEquals("自选 · 乙", directory.pairLabel(chosen))
+    }
+
     @Test fun supportedThinkingShowsOnlyRealDesktopOptionsInOrder() {
         assertEquals(listOf("low", "high"), selectableThinking(listOf("high", "unknown", "off", "low", "minimal")))
         assertEquals(emptyList<String>(), selectableThinking(null))
@@ -70,6 +80,19 @@ class ModelMenuTest {
     @Test fun popupAlignsRightAndPrefersAboveComposer() {
         assertEquals(IntOffset(72, 160), modelPopoverPosition(IntRect(250, 370, 352, 412),
             IntSize(390, 440), IntSize(280, 202), margin = 12, gap = 8))
+    }
+
+    @Test fun popupClearsTheFullDraftAndKeepsTheStatusBarVisible() {
+        val button = IntRect(154, 610, 256, 658)
+        val popup = IntSize(296, 420)
+        val screen = IntSize(320, 694)
+        for (input in listOf(0, 48, 102)) {
+            val pos = modelPopoverPosition(button, screen, popup, 12, 12, input, safeTop = 24)
+            assertEquals(button.top - input - 12, pos.y + popup.height)
+            assertTrue(pos.y >= 36)
+        }
+        assertEquals(36, modelPopoverPosition(IntRect(130, 310, 242, 358),
+            IntSize(320, 380), IntSize(296, 220), 12, 12, 102, safeTop = 24).y)
     }
 
     @Test fun popupClampsToNarrowImeWindow() {

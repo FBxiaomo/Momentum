@@ -88,6 +88,9 @@ async function main() {
       appConnections.add(connectionId)
       fs.appendFileSync(path.join(tmp, "qa-connections"), "connected\n")
     }
+    if (payload.command === 'session.send' || payload.command === 'mlin.chat.send') {
+      fs.appendFileSync(path.join(tmp, 'qa-send-attempts'), payload.command + '\n')
+    }
     if (process.env.QA_UPLOAD_ONLY === "true") {
       if (uploadConnection && uploadConnection !== connectionId) fs.writeFileSync(path.join(tmp,"qa-reconnected"),"1")
       uploadConnection = connectionId
@@ -149,7 +152,7 @@ async function main() {
         }
         const list = payload.data?.scope === 'configured' && authorized()
         const providers = [{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
-          {id:'QA',name:'QA',thinkingLevels:['low','medium','high']},
+          {id:'QA',name:process.env.QA_COMPOSER_ONLY === 'true' ? 'Momentum Reasoning Long Model 2026' : 'QA',thinkingLevels:['low','medium','high']},
           {id:'QA-Beta',name:'QA Beta',thinkingLevels:['low','high']},
           ...Array.from({length:7},(_,index)=>({id:'QA-'+index,name:'QA '+index,thinkingLevels:null}))
         ]}]
@@ -294,12 +297,13 @@ async function main() {
           messages.push({type:'assistant',message:{content:'草稿恢复后发送成功'}})
           return {sessionId:'pc-session'}
         }
-        if (continuity) {
+        if (continuity || process.env.QA_REWRITES_ONLY === 'true') {
           if (sessionId !== 'pc-session' || data.text !== 'first') throw Error('Unexpected continuity send')
           fs.appendFileSync(path.join(tmp, "qa-first-queued"), "one\n")
           const deadline = Date.now()+45000
           while (flag("qa-defer-ack") && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,50))
-          messages.push({type:"user",message:{content:data.text}}, {type:"assistant",message:{content:"电脑只收到首条消息"}})
+          const reply = continuity ? "电脑只收到首条消息" : "桌面确认消息 " + (++sendCount)
+          messages.push({type:"user",message:{content:data.text}}, {type:"assistant",message:{content:reply}})
           return {sessionId:"pc-session"}
         }
         if (data.text !== 'hello' || data.permissionMode !== 'readonly' || data.provider !== undefined || data.model !== 'QA-Beta' || data.thinkingLevel !== 'high') throw Error('Unexpected request')

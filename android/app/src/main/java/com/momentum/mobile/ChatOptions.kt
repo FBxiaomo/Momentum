@@ -40,18 +40,30 @@ internal fun thinkingLabel(level: String?): String = when (level) {
     "off" -> "关闭"; "minimal" -> "极低"; "low" -> "低"; "medium" -> "中"; "high" -> "高"
     "xhigh" -> "极高"; "max" -> "最高"; null -> "未确认"; else -> level
 }
+internal val ChatOptions.displayEffort: String?
+    get() = thinkingLevel?.takeIf { it.isNotBlank() }?.let(::thinkingLabel)
+
+internal fun PhoneModelCatalog.modelSummary(options: ChatOptions): String =
+    listOfNotNull(label(options), options.displayEffort).joinToString(" · ")
+
 // 仅隔离测试工作区使用，正式客户端从电脑读取目录。
 private val previewCatalog = PhoneModelCatalog("preview", listOf(PhoneProvider("preview", "本地预览", "自动",
     listOf("自动", "GPT-5", "Claude Sonnet", "Gemini Pro").map { PhoneModel(it, it, null) })))
 
-internal fun modelPopoverPosition(anchor: IntRect, window: IntSize, content: IntSize, margin: Int, gap: Int): IntOffset {
+internal fun modelPopoverPosition(
+    anchor: IntRect, window: IntSize, content: IntSize, margin: Int, gap: Int,
+    editorHeight: Int = 0, safeTop: Int = 0
+): IntOffset {
     val x = (anchor.right - content.width).coerceIn(margin, (window.width - margin - content.width).coerceAtLeast(margin))
-    val above = anchor.top - gap - content.height
+    // 按钮在编辑器下方，菜单优先避开整段草稿。分屏放不下时仍能滚动菜单。
+    val above = anchor.top - editorHeight - gap - content.height
     val below = anchor.bottom + gap
+    val top = safeTop + margin
+    val limit = (window.height - margin - content.height).coerceAtLeast(margin)
     val y = when {
-        above >= margin -> above
-        below + content.height <= window.height - margin -> below
-        else -> above.coerceIn(margin, (window.height - margin - content.height).coerceAtLeast(margin))
+        above >= top -> above
+        below <= limit -> below
+        else -> top.coerceAtMost(limit)
     }
     return IntOffset(x, y)
 }
@@ -76,7 +88,8 @@ private fun PermissionIcon(mode: Permission, description: String?, tint: Color) 
 @Composable
 fun OptionBar(
     options: ChatOptions, pc: DesktopState?, modelExpanded: Boolean,
-    available: Boolean, onPick: (Picker) -> Unit, onOptions: (ChatOptions) -> Unit, onModelClose: () -> Unit
+    available: Boolean, onPick: (Picker) -> Unit, onOptions: (ChatOptions) -> Unit,
+    onModelClose: () -> Unit, editorHeightPx: Int
 ) {
     val colors = MaterialTheme.colorScheme
     val directory = pc?.modelCatalog ?: previewCatalog
@@ -96,29 +109,31 @@ fun OptionBar(
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             Box {
+                // 长模型名可以省略，思考强度和操作提示独立留位。
+                val currentModel = directory.label(options)
+                val level = options.displayEffort
                 TextButton(onClick = { onPick(Picker.Model) }, enabled = available,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 3.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
                     modifier = Modifier.semantics { contentDescription = "选择模型" },
                     colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface)) {
-                    Column(Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.End) {
-                        if (pc != null) Text(when {
-                            pc.savingSetting -> "等待电脑确认"
-                            else -> directory.providerLabel(options)
-                        }, fontSize = 11.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant,
+                    Text(currentModel, modifier = Modifier.weight(1f, fill = false),
+                        fontSize = 14.sp, lineHeight = 19.sp,
+                        fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (level != null) {
+                        Text(" · $level", fontSize = 12.sp, lineHeight = 19.sp, color = colors.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(directory.label(options), fontSize = 14.sp, lineHeight = 19.sp,
-                                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (options.thinkingLevel != null) Text(" · " + thinkingLabel(options.thinkingLevel),
-                                fontSize = 12.sp, lineHeight = 16.sp, color = colors.onSurfaceVariant, maxLines = 1)
-                        }
                     }
                     Spacer(Modifier.width(6.dp))
-                    MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(13.dp).graphicsLayer { rotationZ = -90f },
-                        colors.onSurfaceVariant)
+                    if (pc?.savingSetting == true) {
+                        RunningDots("等待电脑确认", colors.primary)
+                    } else {
+                        val arrow by androidx.compose.animation.core.animateFloatAsState(
+                            if (modelExpanded) 90f else -90f, MomMotion.track(), label = "模型菜单方向")
+                        MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(13.dp).graphicsLayer { rotationZ = arrow },
+                            colors.onSurfaceVariant)
+                    }
                 }
-                ModelPopover(modelExpanded, directory, options, pc, available, onOptions, onModelClose)
+                ModelPopover(modelExpanded, directory, options, pc, available, onOptions, onModelClose, editorHeightPx)
             }
         }
     }
@@ -129,7 +144,7 @@ private enum class ModelPage { Models, Providers, Thinking }
 @Composable
 private fun ModelPopover(
     expanded: Boolean, catalog: PhoneModelCatalog, options: ChatOptions, pc: DesktopState?,
-    available: Boolean, onOptions: (ChatOptions) -> Unit, onClose: () -> Unit
+    available: Boolean, onOptions: (ChatOptions) -> Unit, onClose: () -> Unit, editorHeightPx: Int
 ) {
     val visibility = remember { MutableTransitionState(false) }
     visibility.targetState = expanded
@@ -140,15 +155,18 @@ private fun ModelPopover(
     val safe = WindowInsets.safeDrawing
     val top = safe.getTop(density)
     val bottom = safe.getBottom(density)
-    val availableHeight = with(density) { (area.height - top - bottom).toDp() - 24.dp }.coerceAtLeast(112.dp)
+    // 空间不足时先缩短可滚动的模型列表，保留状态栏、菜单间距、工具行与底部安全区。
+    val availableHeight = with(density) {
+        (area.height - top - bottom - editorHeightPx).toDp() - 88.dp
+    }.coerceAtLeast(112.dp)
     val maxWidth = with(density) { area.width.toDp() - 24.dp }.coerceIn(120.dp, 328.dp)
     val margin = with(density) { 12.dp.roundToPx() }
-    val gap = with(density) { 8.dp.roundToPx() }
+    val gap = with(density) { 12.dp.roundToPx() }
     var origin by remember { mutableStateOf(TransformOrigin(1f, 1f)) }
-    val position = remember(margin, gap) { object : PopupPositionProvider {
+    val position = remember(margin, gap, editorHeightPx, top) { object : PopupPositionProvider {
         override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection,
                                        popupContentSize: IntSize): IntOffset =
-            modelPopoverPosition(anchorBounds, windowSize, popupContentSize, margin, gap).also {
+            modelPopoverPosition(anchorBounds, windowSize, popupContentSize, margin, gap, editorHeightPx, top).also {
                 origin = modelPopoverOrigin(anchorBounds, it, popupContentSize)
             }
     } }

@@ -1,17 +1,28 @@
 package com.momentum.mobile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -118,21 +129,68 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
                 if (pc.online && state.granted && !state.working) TextButton(enabled = visible, onClick = state::synchronize) { Text("刷新状态") }
             }
         }
-        if (state.granted) {
-            Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).widthIn(max = 600.dp),
-                shape = MomShape.panel, color = colors.surface, shadowElevation = 2.dp) {
-                Row(Modifier.padding(6.dp), verticalAlignment = Alignment.Bottom) {
-                    TextField(value = state.draft, enabled = visible, onValueChange = { state.draft = it.take(12_000) },
-                        modifier = Modifier.weight(1f), maxLines = 5, placeholder = { Text("发消息给 Mlin") },
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = colors.surface, unfocusedContainerColor = colors.surface,
-                            unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                            focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent))
-                    FilledIconButton(onClick = state::send, enabled = visible && state.draft.isNotBlank() &&
-                        !state.working && !state.uncertain && pc.online, modifier = Modifier.size(52.dp)) {
-                        if (state.working) RunningDots("Mlin 正在回复")
-                        else MomentumIcon(MomentumGlyph.Send, "发送给 Mlin")
+        if (state.granted) AssistantComposer(state, visible, pc.online)
+    }
+}
+
+@Composable
+private fun AssistantComposer(state: PhoneAssistant, visible: Boolean, online: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val editor = rememberComposerFocus()
+    val expanded = visible && editor.focused
+    val radius by animateDpAsState(if (expanded) 24.dp else 28.dp, MomMotion.track(), label = "Mlin 输入圆角")
+    val edge by animateColorAsState(
+        if (expanded) colors.primary.copy(.40f) else colors.outlineVariant.copy(.56f),
+        MomMotion.effects(), label = "Mlin 输入焦点")
+    val draft = state.draft
+    val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp, color = colors.onSurface)
+    // 仅在已授权的编辑器中保留选区和输入法组合串。电脑确认清空草稿时同步复位。
+    var editing by remember(state) { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
+    val value = if (draft == editing.text) editing else TextFieldValue(draft, TextRange(draft.length))
+    SideEffect { if (draft == state.draft && value != editing) editing = value }
+    var tooLong by remember(draft) { mutableStateOf(false) }
+    LaunchedEffect(visible) { if (!visible && editor.focused) editor.clear() }
+    Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        if (tooLong) Text("消息最多 12,000 个字符，请分段输入。", Modifier.padding(start = 14.dp, bottom = 6.dp),
+            color = colors.error, style = MaterialTheme.typography.bodySmall)
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(radius), color = colors.surface,
+            shadowElevation = 5.dp, border = BorderStroke(1.dp, edge)) {
+            Row(Modifier.padding(4.dp), verticalAlignment = if (expanded) Alignment.Bottom else Alignment.CenterVertically) {
+                BasicTextField(
+                    value = value, enabled = visible,
+                    onValueChange = { next ->
+                        // 超长粘贴保留原始草稿，避免截掉光标之后的内容。
+                        tooLong = next.text.length > 12_000
+                        if (!tooLong && visible && state.granted) {
+                            if (next.text != editing.text) state.draft = next.text
+                            editing = next
+                        }
+                    },
+                    modifier = Modifier.weight(1f).then(editor.modifier)
+                        .animateContentSize(MomMotion.track(), alignment = Alignment.BottomStart)
+                        .heightIn(min = 48.dp),
+                    textStyle = style, cursorBrush = SolidColor(colors.primary),
+                    minLines = if (expanded) 2 else 1, maxLines = if (expanded) 4 else 1,
+                    decorationBox = { field ->
+                        Box(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            contentAlignment = if (expanded) Alignment.TopStart else Alignment.CenterStart) {
+                            // 收起只改变绘制，编辑器始终挂载，原有换行和选区得以保留。
+                            Box(Modifier.drawWithContent { if (expanded) drawContent() }) { field() }
+                            if (draft.isEmpty()) {
+                                Text("发消息给 Mlin", style = style, color = colors.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            } else if (!expanded) {
+                                val summary = remember(draft) { draft.trim().replace('\n', ' ').replace('\r', ' ') }
+                                Text(summary, Modifier.clearAndSetSemantics {}, style = style,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
+                )
+                FilledIconButton(onClick = state::send, enabled = visible && draft.isNotBlank() &&
+                    !state.working && !state.uncertain && online, modifier = Modifier.size(48.dp)) {
+                    if (state.working) RunningDots("Mlin 正在回复")
+                    else MomentumIcon(MomentumGlyph.Send, "发送给 Mlin", Modifier.size(30.dp))
                 }
             }
         }

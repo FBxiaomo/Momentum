@@ -136,7 +136,7 @@ internal fun PageHeader(title: String, onHome: () -> Unit, onProjects: () -> Uni
                     Text(title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
                     if (pc != null) {
                         Text(listOfNotNull(pc.project?.name, pc.name.takeIf { it.isNotBlank() }, status).joinToString(" · "))
-                        Text(pc.modelCatalog.pairLabel(pc.options), color = colors.primary)
+                        Text(pc.modelCatalog.modelSummary(pc.options), color = colors.primary)
                         Text("会话权限 · " + pc.options.permission.label)
                     }
                 }

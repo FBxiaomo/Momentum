@@ -75,6 +75,31 @@ class DockLensTest {
         assertEquals(0f, drawer.progress(), .001f)
     }
 
+    @Test fun cancelledPullAndReversalReturnToTheHomePage() = runBlocking(clock) {
+        val drawer = DrawerMotion(false)
+        drawer.begin(false)
+        drawer.dragBy(.85f)
+        drawer.cancel()
+        assertFalse(drawer.release(false, 8f))
+        drawer.settle(open = false, canOpen = true)
+        assertEquals(0f, drawer.progress(), .001f)
+        drawer.begin(false)
+        drawer.dragBy(.45f)
+        drawer.dragBy(-.48f)
+        assertFalse(drawer.release(false, 3f))
+        drawer.settle(open = false, canOpen = true)
+        assertEquals(0f, drawer.progress(), .001f)
+        drawer.begin(false)
+        drawer.dragBy(.025f)
+        assertFalse(drawer.release(false, 8f))
+        drawer.settle(open = false, canOpen = true)
+        drawer.begin(false)
+        drawer.dragBy(.45f)
+        assertTrue(drawer.release(false, .2f))
+        drawer.settle(open = true, canOpen = false)
+        assertEquals(1f, drawer.progress(), .001f)
+    }
+
     @Test fun labelsHandOverContinuouslyWithoutClippingAtTheLensEdge() {
         assertEquals(1f, dockMagnification(1, 1f), .001f)
         assertEquals(0f, dockMagnification(1, 0f), .001f)

@@ -2,7 +2,7 @@
 from pathlib import Path
 import os
 import re
-from experience_evidence import measure, record_synthetic, render_metrics
+from experience_evidence import inspect_window, measure, record_synthetic, render_metrics
 import shlex
 import struct
 import subprocess
@@ -24,22 +24,7 @@ def shell(*args):
 
 
 def tree():
-    # 刚切换 Activity 时可能返回空根节点，不能读取上一次留下的树。
-    failed = None
-    for _ in range(4):
-        result = shell("uiautomator", "dump", "/sdcard/momentum.xml")
-        if "dumped to" not in result.lower():
-            failed = "UIAutomator did not capture the window"
-            time.sleep(.35)
-            continue
-        try:
-            root = ET.fromstring(adb("exec-out", "cat", "/sdcard/momentum.xml"))
-            if len(root):
-                return root
-        except ET.ParseError as exc:
-            failed = str(exc)
-        time.sleep(.35)
-    raise AssertionError(f"Cannot inspect current UI tree: {failed}")
+    return inspect_window(shell, adb)
 
 
 def bounds(node):
@@ -149,7 +134,45 @@ def tap(label, package=PACKAGE):
     shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
 
 
+def editing_model_bounds():
+    # 键盘从底部升起时，旧坐标可能已落在软键盘的句号键上。连续两次核对编辑区、按钮与焦点。
+    last = None
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        nodes = [n for n in tree().iter("node") if n.get("package") == PACKAGE]
+        field = next((n for n in nodes if n.get("class") == "android.widget.EditText"), None)
+        model = next((bounds(n) for n in nodes if n.get("content-desc") == "选择模型"), None)
+        if field is not None and field.get("focused") == "true" and model:
+            current = (bounds(field), model)
+            if current == last and model[3] < expected_size[1] - 180 and current[0][3] <= model[1] + 6:
+                return model
+            last = current
+        else:
+            last = None
+        time.sleep(.15)
+    raise AssertionError(("Model control did not settle above the keyboard", last))
+
+
+def check_composer_model(model=None):
+    if not has_label("选择模型"):
+        focus_editor()
+    editing_model_bounds()
+    if model:
+        find(model)
+    root = tree()
+    visible = " ".join(n.get(k, "") for n in root.iter("node") if n.get("package") == PACKAGE
+                       for k in ("text", "content-desc"))
+    assert not any(p in visible for p in ("联调供应商", "第二供应商", "qa-provider", "qa-second")), visible[:220]
+
+
+def permission_button(label):
+    if not has_label(label):
+        focus_editor()
+    find(label)
+
+
 def choose_auto_permission(capture_name):
+    permission_button("会话权限，标准")
     tap("会话权限，标准")
     find("完全")
     assert find("标准")[1] < find("自动")[1] < find("完全")[1]
@@ -167,7 +190,8 @@ def cancel_full_permission(tmp):
     find("当前为只读（旧配置）。切换后，无法从此菜单切回只读。")
     assert not (tmp / "qa-permissions").exists()
     shell("input", "keyevent", "BACK")
-    wait_label("会话权限，只读（旧配置）")
+    wait_label("启用完全访问？", present=False)
+    wait_label("添加附件")
     assert not (tmp / "qa-permissions").exists()
 
 
@@ -187,6 +211,176 @@ def draft_text():
               and n.get("class") == "android.widget.EditText"]
     assert len(fields) == 1
     return fields[0].get("text", "")
+
+
+def composer_layout(expanded, draft, *, mlin=False):
+    # 依据编辑器、按钮的实际位置、焦点和可访问性节点核对收起与展开。
+    deadline = time.monotonic() + 18
+    while True:
+        nodes = [n for n in tree().iter("node") if n.get("package") == PACKAGE]
+        fields = [n for n in nodes if n.get("class") == "android.widget.EditText"]
+        def rect(label):
+            return next((bounds(n) for n in nodes if label in (n.get("content-desc"), n.get("text"))), None)
+        send = rect("发送给 Mlin" if mlin else "发送")
+        if len(fields) == 1 and send is not None and (fields[0].get("focused") == "true") == expanded:
+            editor = bounds(fields[0])
+            row = (editor[1] + editor[3]) // 2
+            target = (send[1] + send[3]) // 2
+            if expanded and target < expected_size[1] * .82 or not expanded and target > expected_size[1] * .8:
+                break
+        if time.monotonic() >= deadline:
+            raise AssertionError(("Focus/IME mismatch", expanded, mlin, len(fields), send))
+        time.sleep(.2)
+    assert fields[0].get("text", "") == draft, ("Draft changed", repr(fields[0].get("text", "")), repr(draft))
+    if not expanded:
+        assert abs(row - target) < 18, ("Not on one row", editor, send)
+        assert editor[2] <= send[0] + 2
+    model = rect("选择模型")
+    labels = [line.strip() for n in nodes for line in n.get("text", "").splitlines()]
+    permissions = any((n.get("content-desc") or "").startswith("会话权限，") for n in nodes)
+    if not expanded or mlin:
+        assert not model and not permissions, ("Tools visible outside project editing", model, permissions)
+        assert not any(text in ("QA", "同名模型 · QA", "Momentum Reasoning Long Model 2026", "思考强度",
+                                "· 高", "· 中", "· 低") for text in labels), "Collapsed composer displayed model text"
+    if not mlin:
+        plus = rect("添加附件")
+        assert plus and plus[0] < send[0], (plus, send)
+        assert abs((plus[1] + plus[3])//2 - target) < 20
+        assert not any("联调供应商" in text or "第二供应商" in text for text in labels)
+        if expanded:
+            assert model and plus[0] < model[0] < send[0], (plus, model, send)
+            assert abs((model[1] + model[3])//2 - target) < 20
+            assert editor[3] <= model[1] + 12, (editor, model)
+            assert permissions
+            if os.environ.get("QA_COMPOSER_ONLY") == "true":
+                assert "· 中" in labels, "Thinking effort hidden"
+                assert "Momentum Reasoning Long Model 2026" in labels, "Current model missing"
+        else:
+            assert plus[2] <= editor[0]+2 and editor[2] <= send[0]+2, (plus, editor, send)
+            assert editor[2] - editor[0] >= .56 * expected_size[0], ("Draft space reserved for hidden tools", editor)
+    return editor
+
+
+def long_draft():
+    lines = ["DraftingAcrossDevices", "keepThisTextAndEveryLine", "thirdLine", "fourth", "lastLine"]
+    for i, text in enumerate(lines):
+        if i:
+            shell("input", "keyevent", "ENTER")
+        shell("input", "text", text)
+    return "\n".join(lines)
+
+
+def rewrites_only(tmp):
+    """Hold actual send receipts on a disposable peer. Explicit sends stay distinct from replacement drafts."""
+    def select_all():
+        shell("input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+
+    tap("桌面联调项目")
+    tap("跨端连接检查")
+    find("已读取电脑端会话")
+    composer_layout(False, "")
+    focus_editor()
+    for turn, kind, replacement in [(1, "clear", "firstnext"), (2, "paste", "firstnext"), (3, "identical", "first")]:
+        if turn > 1:
+            select_all()
+            if turn == 2:
+                # 仅将上一轮模拟草稿放到隔离设备的剪贴板，随后用单次粘贴替换整个选区。
+                shell("input", "keyevent", "KEYCODE_COPY")
+                select_all()
+            shell("input", "keyevent", "KEYCODE_DEL")
+            assert draft_text() == ""
+        shell("input", "text", "first")
+        composer_layout(True, "first")
+        (tmp / "qa-defer-ack").touch()
+        tap("发送")
+        await_marker(tmp / "qa-first-queued", turn)
+        select_all()
+        if kind == "paste":
+            shell("input", "keyevent", "KEYCODE_PASTE")
+        else:
+            shell("input", "keyevent", "KEYCODE_DEL")
+            assert draft_text() == ""
+            shell("input", "text", replacement)
+        assert draft_text() == replacement
+        (tmp / "qa-defer-ack").unlink()
+        wait_label(f"桌面确认消息 {turn}", timeout=25)
+        composer_layout(True, replacement)
+        assert (tmp / "qa-send-attempts").read_text().splitlines() == ["session.send"] * turn
+        capture(f"rewrite-{turn}-{kind}")
+    shell("input", "keyevent", "BACK")
+    composer_layout(False, "first")
+    tap("浏览项目")
+    tap("跨端连接检查")
+    composer_layout(False, "first")
+    assert (tmp / "qa-send-attempts").read_text().splitlines() == ["session.send"] * 3
+    (OUT / "rewrites.txt").write_text("PASS: clear and retype, whole-selection paste, retype identical message, reopen. Only three explicit sends.")
+
+
+def composer_only(tmp):
+    for width, density, mode in [(1080,440,"no"),(720,360,"yes")]:
+        if mode == "yes":
+            start(width, density, mode)
+            tap("浏览项目")
+        name = "composer-" + ("dark" if mode == "yes" else "light")
+        tap("桌面联调项目")
+        tap("跨端连接检查")
+        find("已读取电脑端会话")
+        initial = composer_layout(False, "")
+        capture(name+"-01-empty")
+        focus_editor()
+        composer_layout(True, "")
+        tap("选择模型")
+        find("联调供应商")
+        find("当前 · 联调供应商 · Momentum Reasoning Long Model 2026")
+        capture(name+"-02-menu")
+        shell("input","keyevent","BACK")
+        composer_layout(True, "")
+        shell("input","keyevent","BACK")
+        assert composer_layout(False, "") == initial
+        x,y = center("android.widget.EditText")
+        with record_synthetic(OUT, name+"-focus", adb):
+            shell("input","tap",x,y)
+            time.sleep(1.5)
+            shell("input","keyevent","BACK")
+        assert composer_layout(False, "") == initial
+        focus_editor()
+        raised = composer_layout(True, "")
+        capture(name+"-03-focused")
+        draft = long_draft()
+        large = composer_layout(True, draft)
+        assert large[3]-large[1] > raised[3]-raised[1], (large, raised)
+        capture(name+"-04-lines")
+        shell("input","keyevent","BACK")
+        compact = composer_layout(False, draft)
+        assert compact[3]-compact[1] == initial[3]-initial[1], (initial,compact)
+        capture(name+"-05-draft")
+        tap("浏览项目")
+        tap("跨端连接检查")
+        composer_layout(False, draft)
+        focus_editor()
+        composer_layout(True, draft)
+        tap("选择模型")
+        find("联调供应商")
+        bottom = find("思考强度")[3]
+        draft_top = initial[1] - (large[3] - large[1])
+        assert bottom <= draft_top, ("Model menu obscured the draft", bottom, draft_top)
+        capture(name+"-06-focused-menu")
+        shell("input","keyevent","BACK")
+        composer_layout(True, draft)
+        shell("input","keyevent","BACK")
+        composer_layout(False, draft)
+        if mode == "no":
+            tap("添加附件")
+            tap("上传图片")
+            pick_qa_image()
+            find("移除 qa-image.png")
+            composer_layout(False, draft)
+            capture(name+"-07-attachment")
+            tap("移除 qa-image.png")
+            composer_layout(False, draft)
+        assert not (tmp / "qa-send-attempts").exists()
+        with (OUT / "composer.txt").open("a", encoding="utf-8") as log:
+            log.write(f"{width}@{density} {mode} empty={initial} focus={raised} long={large} folded={compact} preserved, no send attempts\n")
 
 
 def capture(name):
@@ -509,7 +703,9 @@ def experience_only():
         tap("首页")
         open_chat()
         tap("android.widget.EditText")
-        xy = center("选择模型")
+        x, y, right, bottom = editing_model_bounds()
+        xy = (x + right) // 2, (y + bottom) // 2
+        assert draft_text() == ""
         with measure(shell, OUT, PACKAGE, f"model-menu-{mode}"):
             shell("input", "tap", *xy)
         find("GPT-5")
@@ -540,7 +736,7 @@ def minimum_only():
     tap("首页")
     open_chat()
     tap("android.widget.EditText")
-    find("选择模型")
+    editing_model_bounds()
     tap("选择模型")
     find("GPT-5")
     capture("minimum-chat")
@@ -588,7 +784,7 @@ def edges_only():
         capture("insets-"+mode+"-"+theme)
         open_chat()
         tap("android.widget.EditText")
-        find("选择模型")
+        editing_model_bounds()
         assert find("发送")[3] < h-220
         assert not has_label("我的")
         capture("insets-ime-"+mode+"-"+theme)
@@ -648,11 +844,31 @@ def assistant_only():
     (tmp / "qa-mlin-hold").unlink()
     wait_label("发送给 Mlin")
     focus_editor()
+    editor = composer_layout(True, "", mlin=True)
+    shell("input", "keyevent", "BACK")
+    compact = composer_layout(False, "", mlin=True)
+    capture("assistant-03a-empty")
+    assert editor[3]-editor[1] > compact[3]-compact[1], (editor, compact)
+    focus_editor()
+    composer_layout(True, "", mlin=True)
+    draft = long_draft()
+    composer_layout(True, draft, mlin=True)
+    capture("assistant-03b-expanded")
+    shell("input","keyevent","BACK")
+    folded = composer_layout(False, draft, mlin=True)
+    assert compact[3]-compact[1] == folded[3]-folded[1], (compact, folded)
+    capture("assistant-03c-folded")
+    focus_editor()
+    composer_layout(True, draft, mlin=True)
+    shell("input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+    shell("input","keyevent","KEYCODE_DEL")
+    assert draft_text() == "" and not (tmp / "qa-send-attempts").exists()
     shell("input", "text", "question")
     tap("发送给 Mlin")
     wait_label("本机发起的助手回复", timeout=25)
     find("question")
     capture("assistant-04-chat")
+    assert (tmp / "qa-send-attempts").read_text().splitlines() == ["mlin.chat.send"]
     shell("input", "keyevent", "BACK")
     (tmp / "qa-cut-relay").touch()
     await_marker(tmp / "qa-relay-cut", 1)
@@ -766,6 +982,7 @@ def real_tasks():
 
 
 def home_only():
+    shell("setprop", "log.tag.MomentumSwipe", "DEBUG")
     start(1080, 440, "no")
     find("展开工作卡片")
     assert not any(n.get("class") == "android.widget.EditText" and n.get("package") == PACKAGE for n in tree().iter("node"))
@@ -787,19 +1004,60 @@ def home_only():
     find("工作总览")
     tap("收起卡片")
     find("展开工作卡片")
-    # 主页只切换三个标签，左右都不打开项目抽屉。
+    # 按屏幕位置排序：侧栏、首页、Mlin、我的。两端不循环。
     shell("input", "swipe", 250, 500, 320, 500, 400)
     time.sleep(.5)
     find("展开工作卡片")
     assert not has_label("项目与会话")
+    with record_synthetic(OUT, "home-left-panel", adb):
+        shell("input", "swipe", 200, 560, 900, 560, 660)
+        time.sleep(.7)
+    find("项目与会话")
+    find("搜索项目")
+    capture("nav-01-left-panel")
+    shell("input", "swipe", 760, 600, 120, 600, 450)
+    wait_label("项目与会话", present=False)
+    find("展开工作卡片")
+    for _ in range(2):
+        # 连续快速拉出、返回；不能误入“我的”，也不能把关闭动作传给横向翻页。
+        shell("input", "swipe", 200, 540, 910, 540, 150)
+        find("项目与会话")
+        shell("input", "keyevent", "BACK")
+        wait_label("项目与会话", present=False)
+        find("展开工作卡片")
     for direction, labels in (
-        ((800, 200), ["随身的 Mlin", "我的电脑", "展开工作卡片"]),
-        ((300, 870), ["我的电脑", "随身的 Mlin", "展开工作卡片"]),
+        ((800, 200), ["随身的 Mlin", "我的电脑"]),
+        ((300, 870), ["随身的 Mlin", "展开工作卡片"]),
     ):
         for label in labels:
             shell("input", "swipe", direction[0], 560, direction[1], 560, 510)
             wait_label(label, timeout=16)
-            assert not has_label("项目与会话"), "Horizontal paging opened a drawer"
+            assert not has_label("项目与会话"), "Internal paging opened a drawer"
+        if labels[-1] == "我的电脑":
+            anchor = find("我的电脑")
+            with record_synthetic(OUT, "profile-end", adb):
+                shell("input swipe 870 568 160 568 175; input swipe 870 568 160 568 170")
+                time.sleep(.6)
+            assert find("我的电脑") == anchor, "Last tab wrapped or shifted"
+            assert not has_label("项目与会话")
+            capture("nav-02-right-stop")
+    if os.environ.get("QA_GESTURES_ONLY") == "true":
+        # 不重新注入失败的输入，每次操作都单独断言。覆盖不同速度和连续开合后的首次切换。
+        for duration in (150, 510, 810):
+            shell("input", "swipe", 200, 540, 910, 540, 165)
+            find("项目与会话")
+            shell("input", "keyevent", "BACK")
+            wait_label("项目与会话", present=False)
+            find("展开工作卡片")
+            for left, name in ((True, "随身的 Mlin"), (True, "我的电脑"),
+                               (False, "随身的 Mlin"), (False, "展开工作卡片")):
+                x, end = (800, 200) if left else (260, 860)
+                shell("input", "swipe", x, 560, end, 560, duration)
+                wait_label(name, timeout=16)
+                assert not has_label("项目与会话")
+        (OUT / "gestures.txt").write_text("PASS: both boundaries, repeated home drawer and 150/510/810 ms crossings without input retries.")
+        return
+    shell("setprop", "log.tag.MomentumSwipe", "SUPPRESS")
     with record_synthetic(OUT, "tab-swipe", adb):
         shell("input", "swipe", 800, 560, 170, 560, 800)
         time.sleep(.6)
@@ -951,7 +1209,7 @@ def home_only():
     shell("input", "keyevent", "BACK")
     find("展开工作卡片")
     (OUT / "home-ui.txt").write_text(
-        "PASS: no homepage composer, collapsed/expanded cards, small/right/vertical gestures, light/dark handheld view, "
+        "PASS: bounded home/Mlin/profile paging, fast repeated home drawer, profile edge stop, vertical cards, light/dark handheld view, "
         "authorized real home summaries w/no project opens and no archives, pending/running/recent, stable stack anchor, new-task picker and quick action, "
         "actual relay cut/recover and real chat card navigation.\n", encoding="utf-8")
 
@@ -1161,6 +1419,12 @@ try:
     find("项目与会话")
     find("桌面联调项目")
     assert not has_label("跨端连接检查"), "Initially collapsed folder leaked its children"
+    if os.environ.get("QA_REWRITES_ONLY") == "true":
+        rewrites_only(tmp)
+        sys.exit(0)
+    if os.environ.get("QA_COMPOSER_ONLY") == "true":
+        composer_only(tmp)
+        sys.exit(0)
     if os.environ.get("QA_RECOVERY_ONLY") == "true":
         tap("桌面联调项目")
         (tmp / "qa-hold-create").touch()
@@ -1184,7 +1448,7 @@ try:
         await_marker(tmp / "qa-draft-first", 1)
         await_marker(tmp / "qa-catalog-read", 2)
         wait_label("草稿恢复后发送成功")
-        find("联调供应商")
+        check_composer_model("QA")
         (tmp / "qa-hold-catalog").unlink()
         assert (tmp / "qa-draft-first").read_text().splitlines() == ["sent"]
         tap("选择模型")
@@ -1195,11 +1459,15 @@ try:
     if os.environ.get("QA_CONTINUITY_ONLY") == "true":
         tap("关闭项目侧栏")
         find("展开工作卡片")
-        for _ in range(2):
-            for label in ("请求电脑确认", "我的电脑", "展开工作卡片"):
-                shell("input", "swipe", 820, 590, 190, 590, 400)
-                wait_label(label, timeout=15)
+        for left, label in ((True,"请求电脑确认"),(True,"我的电脑"),(True,"我的电脑"),
+                            (False,"请求电脑确认"),(False,"展开工作卡片"),(False,"项目与会话")):
+            start_x, end_x = (820,190) if left else (190,820)
+            shell("input", "swipe", start_x, 590, end_x, 590, 400)
+            wait_label(label, timeout=15)
+            if label != "项目与会话":
                 assert not has_label("项目与会话"), label
+        tap("关闭项目侧栏")
+        find("展开工作卡片")
         assert (tmp / "qa-connections").read_text().splitlines() == ["connected"]
         quick_ms = foreground_again(pause_activity())
         find("展开工作卡片")
@@ -1244,11 +1512,12 @@ try:
         time.sleep(.5)
         capture("continuity-04-floating")
         x,y,r,b = find("浏览项目")
-        assert x < 180 and y > 30 and has_label("更多") and has_label("选择模型")
+        assert x < 180 and y > 30 and has_label("更多") and not has_label("选择模型")
+        composer_layout(False, "")
         assert (tmp / "qa-first-queued").read_text().splitlines() == ["one"]
         assert (tmp / "qa-connections").read_text().splitlines() == ["connected"]
         check_cached_return(tmp, quick_ms)
-        (OUT / "continuity.txt").write_text("PASS six online tab swipes, verified desktop heartbeat, quick return, in-code horizontal scroll, IME drawer and one send on one connection. Long background separately checked for system freeze or background network restriction, no redial while stopped, retained draft and one submission.")
+        (OUT / "continuity.txt").write_text("PASS six online swipes including both boundaries, verified desktop heartbeat, quick return, in-code horizontal scroll, IME drawer and one send on one connection. Long background separately checked for system freeze or background network restriction, no redial while stopped, retained draft and one submission.")
         sys.exit(0)
 
     if os.environ.get("QA_UPLOAD_ONLY") == "true":
@@ -1455,6 +1724,12 @@ try:
         find("新建会话")
         find("回到首页")
         capture("workspace-05-more")
+        tap("会话详情")
+        find("关闭")
+        details = [n.get("text","") for n in tree().iter("node") if n.get("package") == PACKAGE]
+        assert any(label == "QA" or label.startswith("QA · ") for label in details), details[:8]
+        assert not any("联调供应商" in label or "qa-provider" in label for label in details)
+        capture("workspace-05a-details")
         shell("input", "keyevent", "BACK")
         find("恢复后才显示的会话正文")
         shell("input", "keyevent", "BACK")
@@ -1492,14 +1767,15 @@ try:
                 assert label in visible, (label, visible)
             assert "example.org" not in visible and "**" not in visible and "`apps/" not in visible
         rendered_reply()
-        find("联调供应商")
-        find("QA")
+        composer_layout(False, "")
         capture("conversation-01-reply")
         tap("添加附件")
         find("上传文档")
         capture("conversation-02-attachments")
         shell("input", "keyevent", "BACK")
-        tap("会话权限，只读（旧配置）")
+        tap("更多")
+        tap("会话权限")
+        find("当前为只读（旧配置）。切换后，无法从此菜单切回只读。")
         find("自动")
         capture("conversation-03-permissions")
         tap("完全")
@@ -1507,6 +1783,7 @@ try:
         capture("conversation-04-confirm")
         cancel_full_permission(tmp)
         (tmp / "qa-single-provider").touch()
+        check_composer_model("QA")
         tap("选择模型")
         tap("联调供应商")
         find("目前只有一家供应商配置了模型。可在电脑上添加后刷新。")
@@ -1518,9 +1795,17 @@ try:
         tap("第二供应商")
         tap("同名模型 · QA")
         await_marker(tmp / "qa-switches", 1)
-        find("第二供应商")
-        find("同名模型 · QA")
+        wait_label("思考强度", present=False)
+        check_composer_model("同名模型 · QA")
         capture("conversation-07-selected")
+        tap("选择模型")
+        find("第二供应商")
+        find("当前 · 第二供应商 · 同名模型 · QA")
+        capture("conversation-07b-selection-menu")
+        shell("input", "keyevent", "BACK")
+        editing_model_bounds()
+        shell("input", "keyevent", "BACK")
+        composer_layout(False, "")
         tap("本地文件")
         # 系统剪贴板预览会暂时盖住左下角的按键。这里只把一次性路径贴回草稿，不发送。
         time.sleep(5)
@@ -1532,12 +1817,14 @@ try:
         tap("辅助项目")
         tap("辅助项目会话")
         find("辅助项目的会话内容")
-        find("联调供应商")
+        check_composer_model("QA")
         assert not has_label("同名模型 · QA")
         # 一条尚未发送的新会话，临时选择只跟随这个项目的草稿。
         tap("浏览项目")
         tap("桌面联调项目：新建会话")
         find("新会话")
+        composer_layout(False, "")
+        check_composer_model("QA")
         tap("选择模型")
         tap("联调供应商")
         tap("第二供应商")
@@ -1552,34 +1839,40 @@ try:
         tap("浏览项目")
         tap("辅助项目：新建会话")
         find("新会话")
-        find("联调供应商")
+        check_composer_model("QA")
         assert draft_text() == ""
         tap("浏览项目")
         tap("桌面联调项目：新建会话")
-        find("同名模型 · QA")
-        find("第二供应商")
+        find("新会话")
+        composer_layout(False, entered)
+        capture("conversation-07a-draft")
+        check_composer_model("同名模型 · QA")
         restored = draft_text()
         assert restored == entered, ("Returned to project", entered, restored)
         assert len((tmp / "qa-switches").read_text().splitlines()) == 1, "Draft wrote a session binding"
-        capture("conversation-07a-draft")
+        capture("conversation-07c-draft-model")
+        shell("input","keyevent","BACK")
+        composer_layout(False, entered)
         tap("发送")
         await_marker(tmp / "qa-draft-sent", 1)
         wait_label("草稿首条消息已确认")
-        find("同名模型 · QA")
+        check_composer_model("同名模型 · QA")
         assert (tmp / "qa-draft-sent").read_text() == "qa-second/QA"
         tap("浏览项目")
         tap("桌面联调项目：新建会话")
-        find("联调供应商")
+        check_composer_model("QA")
         assert draft_text() == ""
         start(720, 320, "yes")
         tap("浏览项目")
         tap("桌面联调项目")
         tap("跨端连接检查")
         find("复制代码")
-        find("同名模型 · QA")
-        find("第二供应商")
         rendered_reply()
+        composer_layout(False, "")
         capture("conversation-08-dark")
+        check_composer_model("同名模型 · QA")
+        shell("input","keyevent","BACK")
+        composer_layout(False, "")
         tap("浏览项目")
         find("跨端连接检查")
         check_runner("dark")
@@ -1587,11 +1880,13 @@ try:
         with record_synthetic(OUT, "drawer-dots-dark", adb):
             time.sleep(3.2)
         tap("关闭项目侧栏")
-        tap("会话权限，只读（旧配置）")
+        tap("更多")
+        tap("会话权限")
+        find("当前为只读（旧配置）。切换后，无法从此菜单切回只读。")
         find("自动")
         capture("conversation-10-dark-permissions")
         shell("input", "keyevent", "BACK")
-        wait_label("会话权限，只读（旧配置）")
+        wait_label("添加附件")
         tap("复制代码")
         time.sleep(5)
         tap("android.widget.EditText")
@@ -1605,6 +1900,8 @@ try:
         tap("辅助项目")
         find("辅助项目会话")
         previous_rows = check_runner("light")
+        footer = find("我的")
+        assert footer[1] > expected_size[1] * .8, footer
         capture("expanded")
         # The one missing project is collapsed and does not itself match the query.
         tap("搜索项目")
@@ -1632,6 +1929,8 @@ try:
                     time.sleep(.84)
             wait_label("辅助项目会话", timeout=16)
             find("搜索项目")
+            assert find("我的") == footer, "Closed search retained a keyboard-sized gap"
+            capture("search-closed-" + scale)
             tap("搜索项目")
             find("android.widget.EditText")
             x, y = center("结束搜索")
@@ -1643,6 +1942,7 @@ try:
             # 最终状态需要与初始相同，不依赖特定系统键盘的动画时长。
             project, child = find("辅助项目"), find("辅助项目会话")
             assert project[3] <= child[1], (project, child)
+            assert find("我的") == footer, "Ending a filtered search changed the drawer height"
         capture("restored")
         shell("settings", "put", "global", "animator_duration_scale", "1")
         (tmp / "qa-task-complete").touch()
@@ -1650,6 +1950,11 @@ try:
         assert find("执行中任务") == previous_rows[1], "Ending the task moved its title"
         assert find("很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化") == previous_rows[2]
         capture("idle")
+        tap("关闭项目侧栏")
+        wait_label("展开工作卡片")
+        assert find("我的")[1] > expected_size[1] * .8
+        capture("search-closed-home")
+        (OUT / "search.txt").write_text("PASS: retry, quick open/close and filtering at 1x and 4x, stable project / session bounds, restored drawer footer and home dock.")
         sys.exit(0)
     capture("13-paired-folders-collapsed")
     tap("搜索项目")
@@ -1692,8 +1997,12 @@ try:
     find("浏览项目")
     assert not has_label("项目与会话"), "Selecting new chat did not dismiss drawer"
     assert (tmp / "qa-project-open-count").read_text() == "0", "Creating a draft opened a desktop window"
-    find("会话权限，自动")
+    composer_layout(False, "")
     capture("13g-new-chat-direct")
+    check_composer_model("QA")
+    permission_button("会话权限，自动")
+    shell("input", "keyevent", "BACK")
+    wait_label("会话权限，自动", present=False)
     tap("浏览项目")
     find("项目与会话")
     find("跨端连接检查")
@@ -1817,7 +2126,7 @@ try:
     tap("跨端连接检查")
     find("已读取电脑端会话")
     tap("android.widget.EditText")
-    trigger = find("选择模型")
+    trigger = editing_model_bounds()
     tap("选择模型")
     provider_bounds = find("联调供应商")
     assert provider_bounds[1] < trigger[1], "Model popover did not open above its composer anchor"
@@ -1832,7 +2141,7 @@ try:
     assert not (tmp / "qa-switches").exists(), "Browsing alone switched the session"
     tap("已移除的模型")
     find("模型已移除，请重新选择")
-    find("联调供应商")
+    check_composer_model("QA")
     assert not (tmp / "qa-switches").exists()
     capture("13n1-unchanged-on-rejection")
     tap("关闭提示")
@@ -1842,8 +2151,7 @@ try:
     tap("同名模型 · QA")
     await_marker(tmp / "qa-switches", 1)
     wait_label("思考强度", present=False)
-    find("同名模型 · QA")
-    find("第二供应商")
+    check_composer_model("同名模型 · QA")
     capture("13n2-provider-changed")
     tap("选择模型")
     tap("第二供应商")
@@ -1867,7 +2175,7 @@ try:
     find("思考强度")
     assert (tmp / "qa-thinking-level").read_text() == "high"
     shell("input", "keyevent", "BACK")
-    find("会话权限，只读（旧配置）")
+    permission_button("会话权限，只读（旧配置）")
     tap("会话权限，只读（旧配置）")
     find("自动")
     capture("13p-permissions")
@@ -1881,11 +2189,12 @@ try:
     wait_label("这里是分段传输的长回复，手机应完整显示正文，不显示隐藏工具输出。第二段。第三段。")
     assert not has_label("隐藏内容不应出现" * 20)
     capture("14-desktop")
+    permission_button("会话权限，只读（旧配置）")
     tap("会话权限，只读（旧配置）")
     find("任务执行中，结束后可修改权限")
     capture("14-locked-permission")
     shell("input", "keyevent", "BACK")
-    wait_label("会话权限，只读（旧配置）")
+    wait_label("添加附件")
     focus_editor()
     shell("input", "text", "draft")
     assert draft_text() == "draft"
@@ -1978,6 +2287,14 @@ except Exception:
     raise
 
 finally:
+    if os.environ.get("QA_HOME_ONLY") == "true":
+        try:
+            events = shell("logcat", "-d", "-v", "raw", "-s", "MomentumSwipe:D").splitlines()
+            records = [s for s in events if re.fullmatch(
+                r"(?:home|enabled|from)=[a-z0-9-]+(?: [a-z]+=[a-z0-9-]+)+", s)]
+            (OUT / "navigation.txt").write_text("\n".join(records) + "\n")
+        except (OSError, subprocess.SubprocessError):
+            pass
     # 不导出原始 logcat、桌面地址、配对信息或请求载荷。
     try:
         events = connection_log()
