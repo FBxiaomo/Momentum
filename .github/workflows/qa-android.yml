@@ -13,6 +13,7 @@ on:
           - '36'
           - 'camera'
           - 'home'
+          - 'gestures'
           - 'experience'
           - 'legacy'
           - 'minimum'
@@ -47,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == 'minimum' && '[24]' || inputs.api == 'legacy' && '[30]' || (inputs.api == '36' || inputs.api == 'home' || inputs.api == 'tasks' || inputs.api == 'assistant' || inputs.api == 'updates' || inputs.api == 'edges' || inputs.api == 'session' || inputs.api == 'search' || inputs.api == 'conversation' || inputs.api == 'composer' || inputs.api == 'workspace' || inputs.api == 'transfer' || inputs.api == 'upload' || inputs.api == 'progress' || inputs.api == 'continuity' || inputs.api == 'recovery' || inputs.api == 'experience') && '[36]' || '[35,36]') }}
+        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == 'minimum' && '[24]' || inputs.api == 'legacy' && '[30]' || (inputs.api == '36' || inputs.api == 'home' || inputs.api == 'gestures' || inputs.api == 'tasks' || inputs.api == 'assistant' || inputs.api == 'updates' || inputs.api == 'edges' || inputs.api == 'session' || inputs.api == 'search' || inputs.api == 'conversation' || inputs.api == 'composer' || inputs.api == 'workspace' || inputs.api == 'transfer' || inputs.api == 'upload' || inputs.api == 'progress' || inputs.api == 'continuity' || inputs.api == 'recovery' || inputs.api == 'experience') && '[36]' || '[35,36]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -101,7 +102,8 @@ jobs:
           QA_TASKS_ONLY: ${{ inputs.api == 'tasks' }}
           QA_ASSISTANT_ONLY: ${{ inputs.api == 'assistant' }}
           QA_EXPERIENCE_ONLY: ${{ inputs.api == 'experience' || inputs.api == 'legacy' }}
-          QA_HOME_ONLY: ${{ inputs.api == 'home' }}
+          QA_HOME_ONLY: ${{ inputs.api == 'home' || inputs.api == 'gestures' }}
+          QA_GESTURES_ONLY: ${{ inputs.api == 'gestures' }}
           QA_UPDATES_ONLY: ${{ inputs.api == 'updates' }}
           QA_EDGES_ONLY: ${{ inputs.api == 'edges' }}
           QA_MINIMUM_ONLY: ${{ inputs.api == 'minimum' }}

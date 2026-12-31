@@ -26,14 +26,22 @@ def shell(*args):
 def tree():
     # 刚切换 Activity 时可能返回空根节点，不能读取上一次留下的树。
     failed = None
-    for _ in range(4):
-        result = shell("uiautomator", "dump", "/sdcard/momentum.xml")
+    for attempt in range(4):
+        path = f"/sdcard/momentum-{attempt}.xml"
+        try:
+            result = shell("uiautomator", "dump", path)
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+            # UiAutomation 有时在新 Activity 接手窗口时连接超时。只重读树，绝不重放触摸或按键。
+            failed = type(error).__name__
+            print(f"Window inspection {attempt + 1} failed: {failed}", flush=True)
+            time.sleep(.4)
+            continue
         if "dumped to" not in result.lower():
             failed = "UIAutomator did not capture the window"
             time.sleep(.35)
             continue
         try:
-            root = ET.fromstring(adb("exec-out", "cat", "/sdcard/momentum.xml"))
+            root = ET.fromstring(adb("exec-out", "cat", path))
             if len(root):
                 return root
         except ET.ParseError as exc:
@@ -914,6 +922,7 @@ def real_tasks():
 
 
 def home_only():
+    shell("setprop", "log.tag.MomentumSwipe", "DEBUG")
     start(1080, 440, "no")
     find("展开工作卡片")
     assert not any(n.get("class") == "android.widget.EditText" and n.get("package") == PACKAGE for n in tree().iter("node"))
@@ -972,6 +981,23 @@ def home_only():
             assert find("我的电脑") == anchor, "Last tab wrapped or shifted"
             assert not has_label("项目与会话")
             capture("nav-02-right-stop")
+    if os.environ.get("QA_GESTURES_ONLY") == "true":
+        # 不重新注入失败的输入，每次操作都单独断言。覆盖不同速度和连续开合后的首次切换。
+        for duration in (150, 510, 810):
+            shell("input", "swipe", 200, 540, 910, 540, 165)
+            find("项目与会话")
+            shell("input", "keyevent", "BACK")
+            wait_label("项目与会话", present=False)
+            find("展开工作卡片")
+            for left, name in ((True, "随身的 Mlin"), (True, "我的电脑"),
+                               (False, "随身的 Mlin"), (False, "展开工作卡片")):
+                x, end = (800, 200) if left else (260, 860)
+                shell("input", "swipe", x, 560, end, 560, duration)
+                wait_label(name, timeout=16)
+                assert not has_label("项目与会话")
+        (OUT / "gestures.txt").write_text("PASS: both boundaries, repeated home drawer and 150/510/810 ms crossings without input retries.")
+        return
+    shell("setprop", "log.tag.MomentumSwipe", "SUPPRESS")
     with record_synthetic(OUT, "tab-swipe", adb):
         shell("input", "swipe", 800, 560, 170, 560, 800)
         time.sleep(.6)
@@ -2198,6 +2224,14 @@ except Exception:
     raise
 
 finally:
+    if os.environ.get("QA_HOME_ONLY") == "true":
+        try:
+            events = shell("logcat", "-d", "-v", "raw", "-s", "MomentumSwipe:D").splitlines()
+            records = [s for s in events if re.fullmatch(
+                r"(?:home|enabled|from)=[a-z0-9-]+(?: [a-z]+=[a-z0-9-]+)+", s)]
+            (OUT / "navigation.txt").write_text("\n".join(records) + "\n")
+        except (OSError, subprocess.SubprocessError):
+            pass
     # 不导出原始 logcat、桌面地址、配对信息或请求载荷。
     try:
         events = connection_log()

@@ -364,6 +364,9 @@ private fun Modifier.homeDrawerPull(
     val velocity = VelocityTracker()
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (BuildConfig.QA_FIXTURES && android.util.Log.isLoggable("MomentumSwipe", android.util.Log.DEBUG)) {
+            android.util.Log.d("MomentumSwipe", "home=${pager.atHomeBoundary()} drawer=${(motion.progress() * 1000).toInt()}")
+        }
         if (down.isConsumed || !pager.atHomeBoundary()) return@awaitEachGesture
         val slop = viewConfiguration.touchSlop
         velocity.resetTracking()
