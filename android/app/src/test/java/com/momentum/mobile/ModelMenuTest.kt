@@ -74,6 +74,19 @@ class ModelMenuTest {
             IntSize(390, 440), IntSize(280, 202), margin = 12, gap = 8))
     }
 
+    @Test fun popupClearsTheFullDraftAndKeepsTheStatusBarVisible() {
+        val button = IntRect(154, 610, 256, 658)
+        val popup = IntSize(296, 420)
+        val screen = IntSize(320, 694)
+        for (input in listOf(0, 48, 102)) {
+            val pos = modelPopoverPosition(button, screen, popup, 12, 12, input, safeTop = 24)
+            assertEquals(button.top - input - 12, pos.y + popup.height)
+            assertTrue(pos.y >= 36)
+        }
+        assertEquals(36, modelPopoverPosition(IntRect(130, 310, 242, 358),
+            IntSize(320, 380), IntSize(296, 220), 12, 12, 102, safeTop = 24).y)
+    }
+
     @Test fun popupClampsToNarrowImeWindow() {
         assertEquals(IntOffset(12, 12), modelPopoverPosition(IntRect(180, 180, 240, 220),
             IntSize(260, 250), IntSize(236, 220), margin = 12, gap = 8))

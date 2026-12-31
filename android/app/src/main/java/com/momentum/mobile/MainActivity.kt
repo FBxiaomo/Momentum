@@ -200,7 +200,10 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
     var pickingProject by rememberSaveable { mutableStateOf(false) }
     val chatVisible = active != null || desktop.session != null
     val pageInteractive = !choosing && !devices && !pickingProject && desktop.error == null
-    val canSlide = pageInteractive && !WindowInsets.isImeVisible
+    // 搜索键盘只属于侧栏，不能改变背后首页的卡片高度和底栏位置。
+    val pageHasEditor = !choosing && (chatVisible || tab == Tab.Mlin)
+    val editingPage = pageHasEditor && WindowInsets.isImeVisible
+    val canSlide = pageInteractive && !editingPage
     LaunchedEffect(tab, chatVisible) { if (tab != Tab.Mlin || chatVisible) viewingDocuments = false }
     LaunchedEffect(homeVisible) { if (!homeVisible) deck.leavePage() }
     LaunchedEffect(homeVisible, choosing, devices) { desktop.setHomeVisible(homeVisible && !choosing && !devices) }
@@ -293,7 +296,9 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
             compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
             alpha = homeTint(pager.currentPage, pager.currentPageOffsetFraction)
         }.background(backdrop))
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+        Column(Modifier.fillMaxSize()
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+            .then(if (pageHasEditor) Modifier.imePadding() else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally) {
             if (desktop.session != null) {
                 DesktopPage(desktop, openDrawer, goHome, drawerGesture)
@@ -322,7 +327,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
                     }
                 }
             }
-            if (!WindowInsets.isImeVisible) Navigation(tab, pager) { desktop.cancelOpening(); selectTab(it) }
+            if (!editingPage) Navigation(tab, pager) { desktop.cancelOpening(); selectTab(it) }
         }
     }
 }

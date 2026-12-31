@@ -73,11 +73,9 @@ internal fun composerFieldValue(editing: TextFieldValue, value: String, selectio
 
 internal fun composerPreview(value: String): String = value.trim().replace('\n', ' ').replace('\r', ' ')
 
-internal fun compactModelWidth(innerWidth: Dp): Dp {
-    val available = (innerWidth - 96.dp).coerceAtLeast(0.dp)
-    val minimum = minOf(48.dp, available / 2)
-    return minOf(innerWidth * .36f, 126.dp, available - 88.dp).coerceAtLeast(minimum)
-}
+// 展开期间至少留一行输入区和一行操作区。极矮分屏优先保证文字可编辑。
+internal fun composerShowsTools(focused: Boolean, restoring: Boolean, maxHeight: Dp): Boolean =
+    (focused || restoring) && maxHeight >= 96.dp
 
 @Composable
 fun Composer(
@@ -87,8 +85,8 @@ fun Composer(
     onPick: ((AttachmentKind) -> Unit)? = null, onRemoveAttachment: ((String) -> Unit)? = null,
     editorFocus: FocusRequester? = null,
     selection: TextRange = TextRange(value.length), onSelection: (TextRange) -> Unit = {},
-    compactControls: Boolean = false, holdEditor: Boolean = false, actionEnabled: Boolean = true,
-    controls: (@Composable (expanded: Boolean) -> Unit)? = null
+    holdEditor: Boolean = false, actionEnabled: Boolean = true,
+    controls: (@Composable (editorHeightPx: Int) -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     var editing by remember { mutableStateOf(TextFieldValue(value, selection)) }
@@ -116,10 +114,9 @@ fun Composer(
             // 始终挂载同一个多行编辑器。只动画容器高度，正文在目标宽度排版，避免逐帧重排长草稿。
             BoxWithConstraints(Modifier.fillMaxWidth().padding(4.dp)
                 .animateContentSize(animationSpec = MomMotion.spatial(), alignment = Alignment.BottomCenter)) {
-                val compactWidth = if (compactControls && controls != null) compactModelWidth(maxWidth) else 0.dp
-                // 键盘挤压后的极矮分屏仍留出一行可编辑区域。
-                val stacked = expanded && maxHeight >= 96.dp
+                val stacked = composerShowsTools(editor.focused, holdEditor, maxHeight)
                 val toolbarHeight = 48.dp
+                var editorHeightPx by remember { mutableIntStateOf(0) }
                 val style = TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 23.sp)
                 BasicTextField(
                     value = fieldValue,
@@ -132,9 +129,9 @@ fun Composer(
                     },
                     modifier = Modifier.fillMaxWidth().padding(
                         start = if (stacked) 12.dp else 48.dp,
-                        end = if (stacked) 12.dp else 48.dp + compactWidth,
+                        end = if (stacked) 12.dp else 48.dp,
                         bottom = if (stacked) toolbarHeight else 0.dp
-                    ).then(editor.modifier)
+                    ).onSizeChanged { editorHeightPx = it.height }.then(editor.modifier)
                         .then(if (editorFocus != null) Modifier.focusRequester(editorFocus) else Modifier),
                     textStyle = style, cursorBrush = SolidColor(colors.primary),
                     maxLines = if (stacked) 4 else 1,
@@ -178,11 +175,8 @@ fun Composer(
                         }
                     }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                        if (stacked || compactControls) {
-                            Box(if (stacked) Modifier.fillMaxWidth() else Modifier.width(compactWidth)) {
-                                controls?.invoke(stacked)
-                            }
-                        }
+                        // 收起后把加号与发送之间的宽度完全留给草稿，模型和权限不占位也不接收触摸。
+                        if (stacked) controls?.invoke(editorHeightPx)
                     }
                     FilledIconButton(onClick = onAction, modifier = Modifier.size(48.dp),
                         enabled = (value.isNotBlank() || attachments.isNotEmpty()) && actionEnabled && !reading) {
@@ -615,9 +609,9 @@ fun ChatScreen(
                 },
                 editorFocus = editorFocus,
                 selection = selection, onSelection = { selection = it },
-                compactControls = pc != null, holdEditor = holdEditor,
-                actionEnabled = pc == null || (pc.online && !pc.unavailable && !pc.busy && !pc.sendUnconfirmed)) { expanded ->
-                OptionBar(options, pc, compact = !expanded,
+                holdEditor = holdEditor,
+                actionEnabled = pc == null || (pc.online && !pc.unavailable && !pc.busy && !pc.sendUnconfirmed)) { inputHeight ->
+                OptionBar(options, pc, editorHeightPx = inputHeight,
                     modelExpanded = picker == Picker.Model,
                     available = pc == null || (pc.online && !pc.busy && !pc.unavailable),
                     onPick = { next ->

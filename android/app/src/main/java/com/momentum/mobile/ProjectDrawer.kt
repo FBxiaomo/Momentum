@@ -137,7 +137,10 @@ fun ProjectDrawer(
             Column(Modifier.width(width).fillMaxHeight()
                 .graphicsLayer { translationX = pixels * (motion.progress() - 1f) }
                 .clip(RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)).then(swipe)
-                .background(colors.surface).windowInsetsPadding(WindowInsets.safeDrawing)
+                // 仅有搜索编辑器时才保留键盘高度。快速取消时，迟到的 IME 动画不能再挤掉折叠列表。
+                .background(colors.surface)
+                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+                .then(if (open && search) Modifier.imePadding() else Modifier)
                 .padding(horizontal = 14.dp)) {
                 val focusSearch = remember { FocusRequester() }
                 // 打开后固定项目顺序。切换会话、关闭侧栏的同一帧不让列表重新洗牌。

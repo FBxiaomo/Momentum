@@ -149,8 +149,29 @@ def tap(label, package=PACKAGE):
     shell("input", "tap", (x + right) // 2, (y + bottom) // 2)
 
 
+def editing_model_bounds():
+    # 键盘从底部升起时，旧坐标可能已落在软键盘的句号键上。连续两次核对编辑区、按钮与焦点。
+    last = None
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        nodes = [n for n in tree().iter("node") if n.get("package") == PACKAGE]
+        field = next((n for n in nodes if n.get("class") == "android.widget.EditText"), None)
+        model = next((bounds(n) for n in nodes if n.get("content-desc") == "选择模型"), None)
+        if field is not None and field.get("focused") == "true" and model:
+            current = (bounds(field), model)
+            if current == last and model[3] < expected_size[1] - 180 and current[0][3] <= model[1] + 6:
+                return model
+            last = current
+        else:
+            last = None
+        time.sleep(.15)
+    raise AssertionError(("Model control did not settle above the keyboard", last))
+
+
 def check_composer_model(model=None):
-    find("选择模型")
+    if not has_label("选择模型"):
+        focus_editor()
+    editing_model_bounds()
     if model:
         find(model)
     root = tree()
@@ -185,7 +206,7 @@ def cancel_full_permission(tmp):
     assert not (tmp / "qa-permissions").exists()
     shell("input", "keyevent", "BACK")
     wait_label("启用完全访问？", present=False)
-    wait_label("选择模型")
+    wait_label("添加附件")
     assert not (tmp / "qa-permissions").exists()
 
 
@@ -208,7 +229,7 @@ def draft_text():
 
 
 def composer_layout(expanded, draft, *, mlin=False):
-    # 依据编辑器、按钮的实际位置和焦点验证单行/两行，避免只看截图。
+    # 依据编辑器、按钮的实际位置、焦点和可访问性节点核对收起与展开。
     deadline = time.monotonic() + 18
     while True:
         nodes = [n for n in tree().iter("node") if n.get("package") == PACKAGE]
@@ -229,19 +250,29 @@ def composer_layout(expanded, draft, *, mlin=False):
     if not expanded:
         assert abs(row - target) < 18, ("Not on one row", editor, send)
         assert editor[2] <= send[0] + 2
+    model = rect("选择模型")
+    labels = [line.strip() for n in nodes for line in n.get("text", "").splitlines()]
+    permissions = any((n.get("content-desc") or "").startswith("会话权限，") for n in nodes)
+    if not expanded or mlin:
+        assert not model and not permissions, ("Tools visible outside project editing", model, permissions)
+        assert not any(text in ("QA", "同名模型 · QA", "Momentum Reasoning Long Model 2026", "思考强度",
+                                "· 高", "· 中", "· 低") for text in labels), "Collapsed composer displayed model text"
     if not mlin:
         plus = rect("添加附件")
-        model = rect("选择模型")
-        assert plus and model and plus[0] < model[0] < send[0], (plus, model, send)
-        assert abs((model[1] + model[3])//2 - target) < 20
-        assert not any("供应商" in n.get("text","") for n in nodes), "Provider leaked into the composer"
-        assert any(n.get("text","").strip() == "· 中" for n in nodes), "Thinking effort hidden"
+        assert plus and plus[0] < send[0], (plus, send)
+        assert abs((plus[1] + plus[3])//2 - target) < 20
+        assert not any("联调供应商" in text or "第二供应商" in text for text in labels)
         if expanded:
+            assert model and plus[0] < model[0] < send[0], (plus, model, send)
+            assert abs((model[1] + model[3])//2 - target) < 20
             assert editor[3] <= model[1] + 12, (editor, model)
-            assert any((n.get("content-desc") or "").startswith("会话权限，") for n in nodes)
+            assert permissions
+            if os.environ.get("QA_COMPOSER_ONLY") == "true":
+                assert "· 中" in labels, "Thinking effort hidden"
+                assert "Momentum Reasoning Long Model 2026" in labels, "Current model missing"
         else:
-            assert plus[2] <= editor[0]+2 and editor[2] <= model[0]+2, (plus, editor, model)
-            assert not any((n.get("content-desc") or "").startswith("会话权限，") for n in nodes)
+            assert plus[2] <= editor[0]+2 and editor[2] <= send[0]+2, (plus, editor, send)
+            assert editor[2] - editor[0] >= .56 * expected_size[0], ("Draft space reserved for hidden tools", editor)
     return editor
 
 
@@ -263,13 +294,16 @@ def composer_only(tmp):
         tap("桌面联调项目")
         tap("跨端连接检查")
         find("已读取电脑端会话")
-        find("Momentum Reasoning Long Model 2026")
         initial = composer_layout(False, "")
         capture(name+"-01-empty")
+        focus_editor()
+        composer_layout(True, "")
         tap("选择模型")
         find("联调供应商")
         find("当前 · 联调供应商 · Momentum Reasoning Long Model 2026")
         capture(name+"-02-menu")
+        shell("input","keyevent","BACK")
+        composer_layout(True, "")
         shell("input","keyevent","BACK")
         assert composer_layout(False, "") == initial
         x,y = center("android.widget.EditText")
@@ -296,7 +330,9 @@ def composer_only(tmp):
         composer_layout(True, draft)
         tap("选择模型")
         find("联调供应商")
-        find("思考强度")
+        bottom = find("思考强度")[3]
+        draft_top = initial[1] - (large[3] - large[1])
+        assert bottom <= draft_top, ("Model menu obscured the draft", bottom, draft_top)
         capture(name+"-06-focused-menu")
         shell("input","keyevent","BACK")
         composer_layout(True, draft)
@@ -636,7 +672,9 @@ def experience_only():
         tap("首页")
         open_chat()
         tap("android.widget.EditText")
-        xy = center("选择模型")
+        x, y, right, bottom = editing_model_bounds()
+        xy = (x + right) // 2, (y + bottom) // 2
+        assert draft_text() == ""
         with measure(shell, OUT, PACKAGE, f"model-menu-{mode}"):
             shell("input", "tap", *xy)
         find("GPT-5")
@@ -667,7 +705,7 @@ def minimum_only():
     tap("首页")
     open_chat()
     tap("android.widget.EditText")
-    find("选择模型")
+    editing_model_bounds()
     tap("选择模型")
     find("GPT-5")
     capture("minimum-chat")
@@ -715,7 +753,7 @@ def edges_only():
         capture("insets-"+mode+"-"+theme)
         open_chat()
         tap("android.widget.EditText")
-        find("选择模型")
+        editing_model_bounds()
         assert find("发送")[3] < h-220
         assert not has_label("我的")
         capture("insets-ime-"+mode+"-"+theme)
@@ -1383,7 +1421,8 @@ try:
         time.sleep(.5)
         capture("continuity-04-floating")
         x,y,r,b = find("浏览项目")
-        assert x < 180 and y > 30 and has_label("更多") and has_label("选择模型")
+        assert x < 180 and y > 30 and has_label("更多") and not has_label("选择模型")
+        composer_layout(False, "")
         assert (tmp / "qa-first-queued").read_text().splitlines() == ["one"]
         assert (tmp / "qa-connections").read_text().splitlines() == ["connected"]
         check_cached_return(tmp, quick_ms)
@@ -1631,7 +1670,7 @@ try:
                 assert label in visible, (label, visible)
             assert "example.org" not in visible and "**" not in visible and "`apps/" not in visible
         rendered_reply()
-        check_composer_model("QA")
+        composer_layout(False, "")
         capture("conversation-01-reply")
         tap("添加附件")
         find("上传文档")
@@ -1647,6 +1686,7 @@ try:
         capture("conversation-04-confirm")
         cancel_full_permission(tmp)
         (tmp / "qa-single-provider").touch()
+        check_composer_model("QA")
         tap("选择模型")
         tap("联调供应商")
         find("目前只有一家供应商配置了模型。可在电脑上添加后刷新。")
@@ -1666,7 +1706,9 @@ try:
         find("当前 · 第二供应商 · 同名模型 · QA")
         capture("conversation-07b-selection-menu")
         shell("input", "keyevent", "BACK")
-        wait_label("选择模型")
+        editing_model_bounds()
+        shell("input", "keyevent", "BACK")
+        composer_layout(False, "")
         tap("本地文件")
         # 系统剪贴板预览会暂时盖住左下角的按键。这里只把一次性路径贴回草稿，不发送。
         time.sleep(5)
@@ -1684,6 +1726,8 @@ try:
         tap("浏览项目")
         tap("桌面联调项目：新建会话")
         find("新会话")
+        composer_layout(False, "")
+        check_composer_model("QA")
         tap("选择模型")
         tap("联调供应商")
         tap("第二供应商")
@@ -1702,15 +1746,20 @@ try:
         assert draft_text() == ""
         tap("浏览项目")
         tap("桌面联调项目：新建会话")
+        find("新会话")
+        composer_layout(False, entered)
+        capture("conversation-07a-draft")
         check_composer_model("同名模型 · QA")
         restored = draft_text()
         assert restored == entered, ("Returned to project", entered, restored)
         assert len((tmp / "qa-switches").read_text().splitlines()) == 1, "Draft wrote a session binding"
-        capture("conversation-07a-draft")
+        capture("conversation-07c-draft-model")
+        shell("input","keyevent","BACK")
+        composer_layout(False, entered)
         tap("发送")
         await_marker(tmp / "qa-draft-sent", 1)
         wait_label("草稿首条消息已确认")
-        find("同名模型 · QA")
+        check_composer_model("同名模型 · QA")
         assert (tmp / "qa-draft-sent").read_text() == "qa-second/QA"
         tap("浏览项目")
         tap("桌面联调项目：新建会话")
@@ -1721,9 +1770,12 @@ try:
         tap("桌面联调项目")
         tap("跨端连接检查")
         find("复制代码")
-        check_composer_model("同名模型 · QA")
         rendered_reply()
+        composer_layout(False, "")
         capture("conversation-08-dark")
+        check_composer_model("同名模型 · QA")
+        shell("input","keyevent","BACK")
+        composer_layout(False, "")
         tap("浏览项目")
         find("跨端连接检查")
         check_runner("dark")
@@ -1737,7 +1789,7 @@ try:
         find("自动")
         capture("conversation-10-dark-permissions")
         shell("input", "keyevent", "BACK")
-        wait_label("选择模型")
+        wait_label("添加附件")
         tap("复制代码")
         time.sleep(5)
         tap("android.widget.EditText")
@@ -1751,6 +1803,8 @@ try:
         tap("辅助项目")
         find("辅助项目会话")
         previous_rows = check_runner("light")
+        footer = find("我的")
+        assert footer[1] > expected_size[1] * .8, footer
         capture("expanded")
         # The one missing project is collapsed and does not itself match the query.
         tap("搜索项目")
@@ -1778,6 +1832,8 @@ try:
                     time.sleep(.84)
             wait_label("辅助项目会话", timeout=16)
             find("搜索项目")
+            assert find("我的") == footer, "Closed search retained a keyboard-sized gap"
+            capture("search-closed-" + scale)
             tap("搜索项目")
             find("android.widget.EditText")
             x, y = center("结束搜索")
@@ -1789,6 +1845,7 @@ try:
             # 最终状态需要与初始相同，不依赖特定系统键盘的动画时长。
             project, child = find("辅助项目"), find("辅助项目会话")
             assert project[3] <= child[1], (project, child)
+            assert find("我的") == footer, "Ending a filtered search changed the drawer height"
         capture("restored")
         shell("settings", "put", "global", "animator_duration_scale", "1")
         (tmp / "qa-task-complete").touch()
@@ -1796,6 +1853,11 @@ try:
         assert find("执行中任务") == previous_rows[1], "Ending the task moved its title"
         assert find("很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化") == previous_rows[2]
         capture("idle")
+        tap("关闭项目侧栏")
+        wait_label("展开工作卡片")
+        assert find("我的")[1] > expected_size[1] * .8
+        capture("search-closed-home")
+        (OUT / "search.txt").write_text("PASS: retry, quick open/close and filtering at 1x and 4x, stable project / session bounds, restored drawer footer and home dock.")
         sys.exit(0)
     capture("13-paired-folders-collapsed")
     tap("搜索项目")
@@ -1838,8 +1900,9 @@ try:
     find("浏览项目")
     assert not has_label("项目与会话"), "Selecting new chat did not dismiss drawer"
     assert (tmp / "qa-project-open-count").read_text() == "0", "Creating a draft opened a desktop window"
-    check_composer_model("QA")
+    composer_layout(False, "")
     capture("13g-new-chat-direct")
+    check_composer_model("QA")
     permission_button("会话权限，自动")
     shell("input", "keyevent", "BACK")
     wait_label("会话权限，自动", present=False)
@@ -1966,7 +2029,7 @@ try:
     tap("跨端连接检查")
     find("已读取电脑端会话")
     tap("android.widget.EditText")
-    trigger = find("选择模型")
+    trigger = editing_model_bounds()
     tap("选择模型")
     provider_bounds = find("联调供应商")
     assert provider_bounds[1] < trigger[1], "Model popover did not open above its composer anchor"
@@ -2034,7 +2097,7 @@ try:
     find("任务执行中，结束后可修改权限")
     capture("14-locked-permission")
     shell("input", "keyevent", "BACK")
-    wait_label("选择模型")
+    wait_label("添加附件")
     focus_editor()
     shell("input", "text", "draft")
     assert draft_text() == "draft"

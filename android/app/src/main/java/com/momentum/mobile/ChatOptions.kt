@@ -44,14 +44,20 @@ internal fun thinkingLabel(level: String?): String = when (level) {
 private val previewCatalog = PhoneModelCatalog("preview", listOf(PhoneProvider("preview", "本地预览", "自动",
     listOf("自动", "GPT-5", "Claude Sonnet", "Gemini Pro").map { PhoneModel(it, it, null) })))
 
-internal fun modelPopoverPosition(anchor: IntRect, window: IntSize, content: IntSize, margin: Int, gap: Int): IntOffset {
+internal fun modelPopoverPosition(
+    anchor: IntRect, window: IntSize, content: IntSize, margin: Int, gap: Int,
+    editorHeight: Int = 0, safeTop: Int = 0
+): IntOffset {
     val x = (anchor.right - content.width).coerceIn(margin, (window.width - margin - content.width).coerceAtLeast(margin))
-    val above = anchor.top - gap - content.height
+    // 按钮在编辑器下方，菜单优先避开整段草稿。分屏放不下时仍能滚动菜单。
+    val above = anchor.top - editorHeight - gap - content.height
     val below = anchor.bottom + gap
+    val top = safeTop + margin
+    val limit = (window.height - margin - content.height).coerceAtLeast(margin)
     val y = when {
-        above >= margin -> above
-        below + content.height <= window.height - margin -> below
-        else -> above.coerceIn(margin, (window.height - margin - content.height).coerceAtLeast(margin))
+        above >= top -> above
+        below <= limit -> below
+        else -> top.coerceAtMost(limit)
     }
     return IntOffset(x, y)
 }
@@ -77,7 +83,7 @@ private fun PermissionIcon(mode: Permission, description: String?, tint: Color) 
 fun OptionBar(
     options: ChatOptions, pc: DesktopState?, modelExpanded: Boolean,
     available: Boolean, onPick: (Picker) -> Unit, onOptions: (ChatOptions) -> Unit,
-    onModelClose: () -> Unit, compact: Boolean = false
+    onModelClose: () -> Unit, editorHeightPx: Int
 ) {
     val colors = MaterialTheme.colorScheme
     val directory = pc?.modelCatalog ?: previewCatalog
@@ -88,7 +94,7 @@ fun OptionBar(
         return
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (!compact) IconButton(onClick = { onPick(Picker.Permission) }, enabled = available) {
+        IconButton(onClick = { onPick(Picker.Permission) }, enabled = available) {
             PermissionIcon(mode, "会话权限，${mode.label}", when (mode) {
                 Permission.Full -> colors.error
                 Permission.AutoReview -> colors.primary
@@ -97,21 +103,21 @@ fun OptionBar(
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             Box {
-                // 收起和编辑时共用一个弹层锚点。模型可省略，思考强度和操作提示独立留位。
+                // 长模型名可以省略，思考强度和操作提示独立留位。
                 val currentModel = directory.label(options)
                 val level = options.thinkingLevel?.takeIf { it.isNotBlank() }?.let(::thinkingLabel)
                 TextButton(onClick = { onPick(Picker.Model) }, enabled = available,
-                    contentPadding = PaddingValues(horizontal = if (compact) 5.dp else 8.dp, vertical = 3.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
                     modifier = Modifier.semantics { contentDescription = "选择模型" },
                     colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface)) {
                     Text(currentModel, modifier = Modifier.weight(1f, fill = false),
-                        fontSize = if (compact) 13.sp else 14.sp, lineHeight = 19.sp,
+                        fontSize = 14.sp, lineHeight = 19.sp,
                         fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (level != null) {
                         Text(" · $level", fontSize = 12.sp, lineHeight = 19.sp, color = colors.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Spacer(Modifier.width(if (compact) 3.dp else 6.dp))
+                    Spacer(Modifier.width(6.dp))
                     if (pc?.savingSetting == true) {
                         RunningDots("等待电脑确认", colors.primary)
                     } else {
@@ -121,7 +127,7 @@ fun OptionBar(
                             colors.onSurfaceVariant)
                     }
                 }
-                ModelPopover(modelExpanded, directory, options, pc, available, onOptions, onModelClose)
+                ModelPopover(modelExpanded, directory, options, pc, available, onOptions, onModelClose, editorHeightPx)
             }
         }
     }
@@ -132,7 +138,7 @@ private enum class ModelPage { Models, Providers, Thinking }
 @Composable
 private fun ModelPopover(
     expanded: Boolean, catalog: PhoneModelCatalog, options: ChatOptions, pc: DesktopState?,
-    available: Boolean, onOptions: (ChatOptions) -> Unit, onClose: () -> Unit
+    available: Boolean, onOptions: (ChatOptions) -> Unit, onClose: () -> Unit, editorHeightPx: Int
 ) {
     val visibility = remember { MutableTransitionState(false) }
     visibility.targetState = expanded
@@ -143,15 +149,18 @@ private fun ModelPopover(
     val safe = WindowInsets.safeDrawing
     val top = safe.getTop(density)
     val bottom = safe.getBottom(density)
-    val availableHeight = with(density) { (area.height - top - bottom).toDp() - 24.dp }.coerceAtLeast(112.dp)
+    // 空间不足时先缩短可滚动的模型列表，保留状态栏、菜单间距、工具行与底部安全区。
+    val availableHeight = with(density) {
+        (area.height - top - bottom - editorHeightPx).toDp() - 88.dp
+    }.coerceAtLeast(112.dp)
     val maxWidth = with(density) { area.width.toDp() - 24.dp }.coerceIn(120.dp, 328.dp)
     val margin = with(density) { 12.dp.roundToPx() }
-    val gap = with(density) { 8.dp.roundToPx() }
+    val gap = with(density) { 12.dp.roundToPx() }
     var origin by remember { mutableStateOf(TransformOrigin(1f, 1f)) }
-    val position = remember(margin, gap) { object : PopupPositionProvider {
+    val position = remember(margin, gap, editorHeightPx, top) { object : PopupPositionProvider {
         override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection,
                                        popupContentSize: IntSize): IntOffset =
-            modelPopoverPosition(anchorBounds, windowSize, popupContentSize, margin, gap).also {
+            modelPopoverPosition(anchorBounds, windowSize, popupContentSize, margin, gap, editorHeightPx, top).also {
                 origin = modelPopoverOrigin(anchorBounds, it, popupContentSize)
             }
     } }

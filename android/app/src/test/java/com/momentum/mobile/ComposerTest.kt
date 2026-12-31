@@ -35,14 +35,13 @@ class ComposerTest {
         assertSame(editing, composerFieldValue(editing, remainingDraft("first", editing.text), TextRange.Zero))
     }
 
-    @Test fun compactModelAndEditorKeepSeparateTouchTargetsOnNarrowDisplays() {
-        for (screen in listOf(240, 260, 280, 320, 360, 412, 760)) {
-            val inner = (screen - 24 - 8).dp
-            val menu = compactModelWidth(inner)
-            val editor = inner - 96.dp - menu
-            assertTrue(menu in 48.dp..126.dp)
-            assertTrue(editor >= if (screen >= 280) 88.dp else 48.dp)
+    @Test fun modelAndPermissionControlsOnlyAppearWhileEditing() {
+        for (height in listOf(96, 120, 320, 640)) {
+            assertFalse(composerShowsTools(false, false, height.dp))
+            assertTrue(composerShowsTools(true, false, height.dp))
+            assertTrue(composerShowsTools(false, true, height.dp))
         }
+        assertFalse(composerShowsTools(true, false, 90.dp))
     }
 
     @Test fun keyboardDismissCollapsesOnceAndHardwareFocusCanRemainWithoutIme() {
