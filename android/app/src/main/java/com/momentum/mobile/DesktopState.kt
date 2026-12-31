@@ -1412,7 +1412,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         val sid = session?.id ?: return
         val p = project?.id ?: return
         val detail = when {
-            modelChanged -> modelCatalog.pairLabel(next)
+            modelChanged -> modelCatalog.label(next)
             levelChanged -> "思考强度 · " + thinkingLabel(next.thinkingLevel)
             else -> "会话权限 · " + next.permission.label
         }

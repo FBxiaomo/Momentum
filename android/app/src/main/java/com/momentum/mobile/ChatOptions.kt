@@ -76,7 +76,8 @@ private fun PermissionIcon(mode: Permission, description: String?, tint: Color) 
 @Composable
 fun OptionBar(
     options: ChatOptions, pc: DesktopState?, modelExpanded: Boolean,
-    available: Boolean, onPick: (Picker) -> Unit, onOptions: (ChatOptions) -> Unit, onModelClose: () -> Unit
+    available: Boolean, onPick: (Picker) -> Unit, onOptions: (ChatOptions) -> Unit,
+    onModelClose: () -> Unit, compact: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
     val directory = pc?.modelCatalog ?: previewCatalog
@@ -87,7 +88,7 @@ fun OptionBar(
         return
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { onPick(Picker.Permission) }, enabled = available) {
+        if (!compact) IconButton(onClick = { onPick(Picker.Permission) }, enabled = available) {
             PermissionIcon(mode, "会话权限，${mode.label}", when (mode) {
                 Permission.Full -> colors.error
                 Permission.AutoReview -> colors.primary
@@ -96,27 +97,29 @@ fun OptionBar(
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             Box {
+                // 收起和编辑时共用一个弹层锚点。模型可省略，思考强度和操作提示独立留位。
+                val currentModel = directory.label(options)
+                val level = options.thinkingLevel?.takeIf { it.isNotBlank() }?.let(::thinkingLabel)
                 TextButton(onClick = { onPick(Picker.Model) }, enabled = available,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 3.dp),
+                    contentPadding = PaddingValues(horizontal = if (compact) 5.dp else 8.dp, vertical = 3.dp),
                     modifier = Modifier.semantics { contentDescription = "选择模型" },
                     colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface)) {
-                    Column(Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.End) {
-                        if (pc != null) Text(when {
-                            pc.savingSetting -> "等待电脑确认"
-                            else -> directory.providerLabel(options)
-                        }, fontSize = 11.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant,
+                    Text(currentModel, modifier = Modifier.weight(1f, fill = false),
+                        fontSize = if (compact) 13.sp else 14.sp, lineHeight = 19.sp,
+                        fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (level != null) {
+                        Text(" · $level", fontSize = 12.sp, lineHeight = 19.sp, color = colors.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(directory.label(options), fontSize = 14.sp, lineHeight = 19.sp,
-                                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (options.thinkingLevel != null) Text(" · " + thinkingLabel(options.thinkingLevel),
-                                fontSize = 12.sp, lineHeight = 16.sp, color = colors.onSurfaceVariant, maxLines = 1)
-                        }
                     }
-                    Spacer(Modifier.width(6.dp))
-                    MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(13.dp).graphicsLayer { rotationZ = -90f },
-                        colors.onSurfaceVariant)
+                    Spacer(Modifier.width(if (compact) 3.dp else 6.dp))
+                    if (pc?.savingSetting == true) {
+                        RunningDots("等待电脑确认", colors.primary)
+                    } else {
+                        val arrow by androidx.compose.animation.core.animateFloatAsState(
+                            if (modelExpanded) 90f else -90f, MomMotion.track(), label = "模型菜单方向")
+                        MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(13.dp).graphicsLayer { rotationZ = arrow },
+                            colors.onSurfaceVariant)
+                    }
                 }
                 ModelPopover(modelExpanded, directory, options, pc, available, onOptions, onModelClose)
             }

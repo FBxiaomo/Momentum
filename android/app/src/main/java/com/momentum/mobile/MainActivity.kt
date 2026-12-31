@@ -184,10 +184,10 @@ class WorkspaceState : ViewModel() {
 @Composable
 private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: () -> Unit, desktop: DesktopState,
                       updates: UpdateCenter) {
-    val pager = rememberPagerState(initialPage = canonicalPage(Tab.Projects), pageCount = { tabPageCount })
+    val pager = rememberPagerState(initialPage = Tab.Projects.ordinal, pageCount = { tabPageCount })
     val tab by remember(pager) { derivedStateOf { pageTab(pager.settledPage) } }
     val scope = rememberCoroutineScope()
-    // 跨首尾切换时共用逻辑页的滚动位置和卡片展开程度。
+    // 切换页面时保留滚动位置和卡片展开程度。
     val profileScroll = rememberScrollState()
     val deck = rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<DeckMotion, Boolean>(
         save = { it.targetOpen }, restore = { DeckMotion(it) })) { DeckMotion() }
@@ -213,11 +213,10 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
     fun selectTab(next: Tab, animate: Boolean = true) {
         focus.clearFocus()
         if (!animate) {
-            pager.requestScrollToPage(canonicalPage(next))
+            pager.requestScrollToPage(next.ordinal)
             return
         }
-        val page = nearestPage(pager.currentPage, next)
-        scope.launch { pager.animateScrollToPage(page, animationSpec = MomMotion.track()) }
+        scope.launch { pager.animateScrollToPage(next.ordinal, animationSpec = MomMotion.track()) }
     }
     LaunchedEffect(noticeRoute, desktop.deviceReady, desktop.online, desktop.paired, desktop.busy) {
         val ticket = noticeRoute ?: return@LaunchedEffect
@@ -272,6 +271,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
     ProjectDrawer(choosing, desktop.project?.id ?: active ?: if (tab == Tab.Mlin) "Mlin" else null, desktop, onClose = { choosing = false },
         profileSelected = tab == Tab.Profile, onCreate = newChat,
         enableChatSwipe = chatVisible && pageInteractive, onOpen = openDrawer,
+        homePager = pager.takeIf { homeVisible && canSlide && !viewingDocuments },
         onConnect = { choosing = false; devices = true },
         onHome = goHome,
         onProfile = { desktop.leave(); conversation = null; selectTab(Tab.Profile, animate = false); choosing = false },
@@ -311,7 +311,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
                 }
                 return@Column
             }
-            MainTabs(pager, canSlide && !viewingDocuments, Modifier.weight(1f).fillMaxWidth()) { page, selected ->
+            MainTabs(pager, canSlide && !viewingDocuments, Modifier.weight(1f).fillMaxWidth().then(drawerGesture)) { page, selected ->
                 when (page) {
                     Tab.Projects -> Home(desktop, selected && !choosing && !devices && !pickingProject,
                         openDrawer, { devices = true }, newChat, openRemote, deck)

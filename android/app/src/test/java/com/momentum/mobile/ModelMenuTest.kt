@@ -13,6 +13,8 @@ class ModelMenuTest {
 
     @Test fun sameModelIdDoesNotShareLabelLevelsSelectionOrReceipt() {
         val directory = phoneCatalog("p1", listOf(first, second), true, true)
+        // 组合名称用于菜单中的当前选项，收起时只给输入框提供模型名称。
+        assertEquals("乙", directory.label(chosen))
         assertEquals("自选 · 乙", directory.pairLabel(chosen))
         assertEquals(listOf("high"), directory.model(chosen)?.thinkingLevels)
         assertTrue(directory.isCurrent(chosen, second, second.models.single()))

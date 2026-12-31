@@ -4,7 +4,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,16 +24,16 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -45,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +59,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+// 父组件只在收到电脑确认后移除已发送的前缀，未提交的选区与拼音组词跟着剩余草稿移动。
+internal fun composerFieldValue(editing: TextFieldValue, value: String, selection: TextRange): TextFieldValue {
+    if (value == editing.text) return editing
+    val removed = editing.text.length - value.length
+    if (removed > 0 && editing.text.endsWith(value)) {
+        fun TextRange.shifted() = TextRange((start - removed).coerceAtLeast(0), (end - removed).coerceAtLeast(0))
+        return TextFieldValue(value, editing.selection.shifted(),
+            editing.composition?.takeIf { it.min >= removed }?.shifted())
+    }
+    return TextFieldValue(value, selection)
+}
+
+internal fun composerPreview(value: String): String = value.trim().replace('\n', ' ').replace('\r', ' ')
+
+internal fun compactModelWidth(innerWidth: Dp): Dp {
+    val available = (innerWidth - 96.dp).coerceAtLeast(0.dp)
+    val minimum = minOf(48.dp, available / 2)
+    return minOf(innerWidth * .36f, 126.dp, available - 88.dp).coerceAtLeast(minimum)
+}
+
 @Composable
 fun Composer(
     value: String, onValue: (String) -> Unit, hint: String, actionLabel: String,
@@ -64,84 +87,107 @@ fun Composer(
     onPick: ((AttachmentKind) -> Unit)? = null, onRemoveAttachment: ((String) -> Unit)? = null,
     editorFocus: FocusRequester? = null,
     selection: TextRange = TextRange(value.length), onSelection: (TextRange) -> Unit = {},
-    showControls: Boolean = false, actionEnabled: Boolean = true, controls: (@Composable () -> Unit)? = null
+    compactControls: Boolean = false, holdEditor: Boolean = false, actionEnabled: Boolean = true,
+    controls: (@Composable (expanded: Boolean) -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     var editing by remember { mutableStateOf(TextFieldValue(value, selection)) }
-    val fieldValue = if (editing.text == value) editing else TextFieldValue(value, selection)
+    val fieldValue = composerFieldValue(editing, value, selection)
+    if (fieldValue !== editing) SideEffect {
+        editing = fieldValue
+        onSelection(fieldValue.selection)
+    }
     var menu by remember { mutableStateOf(false) }
-    var editorFocused by remember { mutableStateOf(false) }
-    // Keep the editor and its IME composition mounted while the actions unfold.
-    val progress by animateFloatAsState(if (showControls) 1f else 0f,
-        MomMotion.spatial(), label = "输入框展开")
-    val controlsAlpha by animateFloatAsState(if (showControls) 1f else 0f,
-        MomMotion.effects(), label = "工具栏显隐")
-    val inset = (48 - 34 * progress.coerceIn(0f, 1f)).dp
-    val toolbarHeight = with(LocalDensity.current) { (34.sp.toDp() + 8.dp).coerceAtLeast(48.dp) }
-    val edge by androidx.compose.animation.animateColorAsState(
-        if (editorFocused) colors.primary.copy(.40f) else colors.outlineVariant.copy(.56f), label = "输入焦点")
-    Surface(Modifier.fillMaxWidth(), shape = MomShape.floating, color = colors.surface, shadowElevation = 5.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, edge)) {
-        Box(Modifier.padding(4.dp)) {
-            Column {
-                if (attachments.isNotEmpty()) PendingAttachments(attachments) { onRemoveAttachment?.invoke(it) }
-                if (!notice.isNullOrBlank()) Text(notice, Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
-                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                Box(Modifier.fillMaxWidth().padding(start = inset, end = inset,
-                    bottom = toolbarHeight * progress.coerceIn(0f, 1f)).heightIn(min = 48.dp),
-                    contentAlignment = Alignment.CenterStart) {
-                    BasicTextField(
-                        value = fieldValue,
-                        onValueChange = {
-                            editing = it
-                            onSelection(it.selection)
-                            if (it.text != value) onValue(it.text)
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp)
-                            .onFocusChanged { editorFocused = it.isFocused }
-                            .then(if (editorFocus != null) Modifier.focusRequester(editorFocus) else Modifier),
-                        textStyle = TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 23.sp),
-                        cursorBrush = SolidColor(colors.primary), maxLines = 4,
-                        decorationBox = { field ->
-                            Box {
-                                if (value.isEmpty()) Text(hint, color = colors.onSurfaceVariant.copy(alpha = .68f))
-                                field()
+    val editor = rememberComposerFocus(hold = holdEditor || menu)
+    val expanded = editor.focused || holdEditor
+    val edge by animateColorAsState(if (expanded) colors.primary.copy(.40f) else colors.outlineVariant.copy(.56f),
+        MomMotion.effects(), label = "输入焦点")
+    val radius by animateDpAsState(if (expanded) 24.dp else 28.dp, MomMotion.track(), label = "输入框圆角")
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // 附件和传输状态浮在输入条上方，选图或收键盘都不改变收起态的行高。
+        if (attachments.isNotEmpty()) PendingAttachments(attachments) { onRemoveAttachment?.invoke(it) }
+        if (!notice.isNullOrBlank()) Surface(shape = MomShape.item, color = colors.surface, shadowElevation = 2.dp) {
+            Text(notice, Modifier.padding(horizontal = 14.dp, vertical = 7.dp), maxLines = 2,
+                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant)
+        }
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(radius), color = colors.surface, shadowElevation = 5.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, edge)) {
+            // 始终挂载同一个多行编辑器。只动画容器高度，正文在目标宽度排版，避免逐帧重排长草稿。
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(4.dp)
+                .animateContentSize(animationSpec = MomMotion.spatial(), alignment = Alignment.BottomCenter)) {
+                val compactWidth = if (compactControls && controls != null) compactModelWidth(maxWidth) else 0.dp
+                // 键盘挤压后的极矮分屏仍留出一行可编辑区域。
+                val stacked = expanded && maxHeight >= 96.dp
+                val toolbarHeight = 48.dp
+                val style = TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 23.sp)
+                BasicTextField(
+                    value = fieldValue,
+                    onValueChange = {
+                        // 输入法可能在重组前连续提交两次，比较最近输入，避免删回原值时漏掉更新。
+                        val changed = it.text != editing.text
+                        editing = it
+                        onSelection(it.selection)
+                        if (changed) onValue(it.text)
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(
+                        start = if (stacked) 12.dp else 48.dp,
+                        end = if (stacked) 12.dp else 48.dp + compactWidth,
+                        bottom = if (stacked) toolbarHeight else 0.dp
+                    ).then(editor.modifier)
+                        .then(if (editorFocus != null) Modifier.focusRequester(editorFocus) else Modifier),
+                    textStyle = style, cursorBrush = SolidColor(colors.primary),
+                    maxLines = if (stacked) 4 else 1,
+                    decorationBox = { field ->
+                        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.CenterStart) {
+                            // 压缩换行仅用于预览。原始文本、选区及输入法的多行配置全部留在编辑器中。
+                            Box(Modifier.drawWithContent { if (expanded) drawContent() }) { field() }
+                            if (value.isEmpty()) {
+                                Text(hint, style = style, color = colors.onSurfaceVariant.copy(.76f),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            } else if (!expanded) {
+                                val preview = remember(value) { composerPreview(value) }
+                                Text(preview.ifBlank { hint }, Modifier.clearAndSetSemantics {}, style = style,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                    )
-                }
-            }
-            Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter), verticalAlignment = Alignment.CenterVertically) {
-                Box {
-                    IconButton(onClick = { menu = true }, enabled = !reading) {
-                        MomentumIcon(MomentumGlyph.Add, "添加附件", Modifier.size(28.dp))
                     }
-                    val area = LocalWindowInfo.current.containerSize
-                    val width = with(LocalDensity.current) { (area.width.toDp() - 32.dp).coerceIn(140.dp, 290.dp) }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
-                        modifier = Modifier.width(width), shape = MomShape.panel, containerColor = colors.surface) {
-                        AttachmentAction(AttachmentKind.Image, "上传图片", "照片、截图或动图") {
-                            menu = false
-                            onPick?.invoke(AttachmentKind.Image)
+                )
+                Row(Modifier.fillMaxWidth().height(toolbarHeight).align(if (stacked) Alignment.BottomCenter else Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        IconButton(onClick = { menu = true }, enabled = !reading, modifier = Modifier.size(48.dp)) {
+                            MomentumIcon(MomentumGlyph.Add, "添加附件", Modifier.size(28.dp))
                         }
-                        HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.outlineVariant.copy(.55f))
-                        AttachmentAction(AttachmentKind.Doc, "上传文档", "PDF、Word、表格或文本") {
-                            menu = false
-                            onPick?.invoke(AttachmentKind.Doc)
+                        val area = LocalWindowInfo.current.containerSize
+                        val width = with(LocalDensity.current) { (area.width.toDp() - 32.dp).coerceIn(140.dp, 290.dp) }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false },
+                            modifier = Modifier.width(width), shape = MomShape.panel, containerColor = colors.surface) {
+                            AttachmentAction(AttachmentKind.Image, "上传图片", "照片、截图或动图") {
+                                menu = false
+                                onPick?.invoke(AttachmentKind.Image)
+                            }
+                            HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.outlineVariant.copy(.55f))
+                            AttachmentAction(AttachmentKind.Doc, "上传文档", "PDF、Word、表格或文本") {
+                                menu = false
+                                onPick?.invoke(AttachmentKind.Doc)
+                            }
+                            Text("可多选，最多 $MAX_ATTACHMENT_COUNT 个，合计 ${MAX_ATTACHMENT_TOTAL_BYTES / 1024 / 1024} MB", Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+                                color = colors.onSurfaceVariant, fontSize = 12.sp)
                         }
-                        Text("可多选，最多 $MAX_ATTACHMENT_COUNT 个，合计 ${MAX_ATTACHMENT_TOTAL_BYTES / 1024 / 1024} MB", Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-                            color = colors.onSurfaceVariant, fontSize = 12.sp)
                     }
-                }
-                Box(Modifier.weight(1f).graphicsLayer {
-                    alpha = controlsAlpha.coerceIn(0f, 1f)
-                    translationY = (1f - progress) * 8.dp.toPx()
-                }) {
-                    if (showControls || controlsAlpha > 0f) controls?.invoke()
-                }
-                FilledIconButton(onClick = onAction,
-                    enabled = (value.isNotBlank() || attachments.isNotEmpty()) && actionEnabled && !reading) {
-                    MomentumIcon(MomentumGlyph.Send, actionLabel, Modifier.size(30.dp))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                        if (stacked || compactControls) {
+                            Box(if (stacked) Modifier.fillMaxWidth() else Modifier.width(compactWidth)) {
+                                controls?.invoke(stacked)
+                            }
+                        }
+                    }
+                    FilledIconButton(onClick = onAction, modifier = Modifier.size(48.dp),
+                        enabled = (value.isNotBlank() || attachments.isNotEmpty()) && actionEnabled && !reading) {
+                        MomentumIcon(MomentumGlyph.Send, actionLabel, Modifier.size(26.dp))
+                    }
                 }
             }
         }
@@ -312,12 +358,16 @@ fun ChatScreen(
     fun applyAttachments(next: List<DraftAttachment>) {
         if (pc != null) pc.setAttachments(next) else demoAttachments = next
     }
+    // 首条发送确认会回填会话 ID。以聊天视图和设备授权的生命周期判定归属。
+    fun attachmentOwner() = pc?.chatViewGeneration to pc?.fileAccessGeneration
+    var pickingFor by rememberSaveable { mutableStateOf<Pair<Int?, Int?>?>(null) }
     fun acceptPicked(uris: List<Uri>, kind: AttachmentKind) {
-        if (uris.isEmpty()) return
+        val owner = pickingFor ?: return
+        pickingFor = null
+        if (uris.isEmpty() || owner != attachmentOwner()) return
         scope.launch {
             readingAttachments = true
-            val beforePick = latestAttachments
-            val owner = pc?.project?.id to pc?.session?.id
+            val beforePick = pc?.attachments ?: latestAttachments
             try {
                 val result = withContext(Dispatchers.IO) {
                     readPickedAttachments(beforePick, uris) { uri, remaining ->
@@ -325,8 +375,9 @@ fun ChatScreen(
                     }
                 }
                 // Access or selection may have changed while the document provider was open.
-                if (owner != (pc?.project?.id to pc?.session?.id)) return@launch
-                val current = latestAttachments
+                if (owner != attachmentOwner()) return@launch
+                // 在读取期间上一条发送可能已确认，不能把刚发送的附件加回草稿。
+                val current = pc?.attachments ?: latestAttachments
                 val merged = mergeAttachments(current, result.items)
                 if (merged.next != current) applyAttachments(merged.next)
                 attachmentNotice = result.notice ?: merged.notice
@@ -399,7 +450,7 @@ fun ChatScreen(
             imeRequested = restoreIme
         }
     }
-    val showControls = pc != null || imeVisible || picker != null || modelClosing
+    val holdEditor = restoreIme && (picker != null || modelClosing || imeRequested)
     val awaitingAnswer = pc?.question != null && pc.online && !pc.unavailable
     LaunchedEffect(pc?.online, pc?.unavailable, awaitingAnswer) {
         if (pc != null && (!pc.online || pc.unavailable || awaitingAnswer)) {
@@ -413,7 +464,7 @@ fun ChatScreen(
     var headerPx by remember { mutableIntStateOf(0) }
     var footerPx by remember { mutableIntStateOf(0) }
     val topPad = with(density) { if (headerPx == 0) 68.dp else headerPx.toDp() }
-    val bottomPad = with(density) { if (footerPx == 0) (if (showControls) 122.dp else 74.dp) else footerPx.toDp() }
+    val bottomPad = with(density) { if (footerPx == 0) 72.dp else footerPx.toDp() }
     val liveExecution by remember(pc) { derivedStateOf { pc?.execution?.live != null } }
 
     // 列表占满整个安全区。额外留白属于可滚动的内容，顶栏与编辑器仅在各自的轮廓内绘制。
@@ -531,7 +582,6 @@ fun ChatScreen(
                 modelClosing = false
             }
             Composer(draft, onDraft, "输入消息", "发送", onAction = {
-                selection = TextRange.Zero
                 if (pc == null && attachments.isNotEmpty()) {
                     val summary = attachments.joinToString(" ") { attachmentLabel(it) }
                     onDraft(listOf(draft.trim(), summary).filter { it.isNotBlank() }.joinToString("\n"))
@@ -548,19 +598,28 @@ fun ChatScreen(
                     attachmentNotice = null
                     if (attachments.size >= MAX_ATTACHMENT_COUNT) {
                         attachmentNotice = "单次最多发送 $MAX_ATTACHMENT_COUNT 个附件"
-                    } else if (kind == AttachmentKind.Image) imagePicker.launch(IMAGE_MIME_TYPES)
-                    else documentPicker.launch(DOCUMENT_MIME_TYPES)
+                    } else {
+                        pickingFor = attachmentOwner()
+                        try {
+                            if (kind == AttachmentKind.Image) imagePicker.launch(IMAGE_MIME_TYPES)
+                            else documentPicker.launch(DOCUMENT_MIME_TYPES)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            pickingFor = null
+                            attachmentNotice = "无法打开系统文件选择器"
+                        }
+                    }
                 },
                 onRemoveAttachment = { id ->
                     applyAttachments(attachments.filterNot { it.id == id })
                     attachmentNotice = null
                 },
                 editorFocus = editorFocus,
-                selection = selection, onSelection = { selection = it }, showControls = showControls,
-                actionEnabled = pc == null || (pc.online && !pc.unavailable && !pc.busy && !pc.sendUnconfirmed)) {
-                OptionBar(options, pc,
+                selection = selection, onSelection = { selection = it },
+                compactControls = pc != null, holdEditor = holdEditor,
+                actionEnabled = pc == null || (pc.online && !pc.unavailable && !pc.busy && !pc.sendUnconfirmed)) { expanded ->
+                OptionBar(options, pc, compact = !expanded,
                     modelExpanded = picker == Picker.Model,
-                    available = showControls && (pc == null || (pc.online && !pc.busy && !pc.unavailable)),
+                    available = pc == null || (pc.online && !pc.busy && !pc.unavailable),
                     onPick = { next ->
                         restoreIme = imeVisible
                         pc?.dismissSettingNotice()

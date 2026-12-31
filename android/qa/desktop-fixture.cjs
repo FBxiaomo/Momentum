@@ -83,6 +83,9 @@ async function main() {
   const appConnections = new Set()
   let uploadConnection
   const service = new RemoteTerminalService(async (deviceId, {payload,projectId,sessionId,connectionId}, authorized, uploads) => {
+    if (payload.command === 'session.send' || payload.command === 'mlin.chat.send') {
+      fs.appendFileSync(path.join(tmp, 'qa-send-attempts'), payload.command + '\n')
+    }
     if (!appConnections.has(connectionId)) {
       appConnections.add(connectionId)
       fs.appendFileSync(path.join(tmp, "qa-connections"), "connected\n")
@@ -147,7 +150,7 @@ async function main() {
         }
         const list = payload.data?.scope === 'configured' && authorized()
         const providers = [{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
-          {id:'QA',name:'QA',thinkingLevels:['low','medium','high']},
+          {id:'QA',name:process.env.QA_COMPOSER_ONLY === 'true' ? 'Momentum Reasoning Long Model 2026' : 'QA',thinkingLevels:['low','medium','high']},
           {id:'QA-Beta',name:'QA Beta',thinkingLevels:['low','high']},
           ...Array.from({length:7},(_,index)=>({id:'QA-'+index,name:'QA '+index,thinkingLevels:null}))
         ]}]

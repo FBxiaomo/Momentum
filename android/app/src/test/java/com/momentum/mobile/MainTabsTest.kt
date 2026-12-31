@@ -4,38 +4,39 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MainTabsTest {
-    @Test fun onePageInEitherDirectionCanReachEveryOtherTab() {
-        assertEquals(5, tabPageCount)
-        assertEquals(listOf(Tab.Profile, Tab.Projects, Tab.Mlin, Tab.Profile, Tab.Projects),
-            (0 until tabPageCount).map(::pageTab))
-        for (slot in Tab.entries) {
-            val canonical = canonicalPage(slot)
-            assertEquals(slot, pageTab(canonical))
-            assertEquals(slot, pageTab(nearestPage(canonical, slot)))
-            assertEquals(Tab.entries.toSet(), (canonical - 1..canonical + 1).map(::pageTab).toSet())
-            for (dest in Tab.entries) {
-                val physical = nearestPage(canonical, dest)
-                assertEquals(dest, pageTab(physical))
-                if (slot != dest) assertEquals(1, kotlin.math.abs(physical - canonical))
-            }
+    @Test fun tabsFollowTheDockAndStopAtBothBoundaries() {
+        assertEquals(3, tabPageCount)
+        assertEquals(listOf(Tab.Projects, Tab.Mlin, Tab.Profile), (0 until tabPageCount).map(::pageTab))
+        assertEquals(Tab.Projects, pageTab(-1))
+        assertEquals(Tab.Profile, pageTab(tabPageCount))
+        for (tab in Tab.entries) {
+            assertEquals(tab, pageTab(tab.ordinal))
+            assertEquals(tab.ordinal.toFloat(), dockPagePosition(tab.ordinal, 0f), .001f)
         }
     }
 
-    @Test fun dockAndHeaderRemainContinuousAcrossTheMidpointAndBothSeams() {
+    @Test fun dockAndHeaderTrackContinuousTravelWithoutWrapping() {
         for (page in 0 until tabPageCount - 1) {
             assertEquals(dockPagePosition(page, .5f), dockPagePosition(page + 1, -.5f), .001f)
             assertEquals(homeTint(page, .5f), homeTint(page + 1, -.5f), .001f)
-            assertEquals(pageTab(page).ordinal.toFloat(), dockPagePosition(page, 0f), .001f)
         }
-        assertEquals(.5f, dockPagePosition(1, -.25f), .001f)
-        assertEquals(.25f, dockPagePosition(1, .25f), .001f)
-        assertEquals(.75f, homeTint(1, -.25f), .001f)
-        assertEquals(.75f, homeTint(1, .25f), .001f)
-        for (alias in listOf(0, tabPageCount - 1)) {
-            val canonical = canonicalPage(pageTab(alias))
-            assertEquals(dockPagePosition(alias, 0f), dockPagePosition(canonical, 0f), .001f)
-            assertEquals(homeTint(alias, 0f), homeTint(canonical, 0f), .001f)
-        }
+        assertEquals(0f, dockPagePosition(0, -.5f), .001f)
+        assertEquals(1f, homeTint(0, -.5f), .001f)
+        assertEquals(.75f, dockPagePosition(1, -.25f), .001f)
+        assertEquals(.25f, dockPagePosition(0, .25f), .001f)
+        assertEquals(.25f, homeTint(1, -.25f), .001f)
+        assertEquals(0f, homeTint(1, .25f), .001f)
+        assertEquals(2f, dockPagePosition(2, .5f), .001f)
+        assertEquals(0f, homeTint(2, .5f), .001f)
+    }
+
+    @Test fun homeOnlyClaimsRightwardHorizontalPullsAfterSlop() {
+        assertEquals(HomePull.Pending, homePullDirection(10f, -8f, 10f))
+        assertEquals(HomePull.Drawer, homePullDirection(30f, 4f, 10f))
+        assertEquals(HomePull.Content, homePullDirection(-35f, 3f, 10f))
+        assertEquals(HomePull.Content, homePullDirection(12f, -18f, 10f))
+        assertEquals(HomePull.Content, homePullDirection(16f, 16f, 10f))
+        assertEquals(HomePull.Content, homePullDirection(0f, 23f, 10f))
     }
 
     @Test fun leavingTheHomePageKeepsItsScrollAnchorAndFinishesAPartialExpansion() {

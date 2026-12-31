@@ -14,6 +14,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
@@ -29,6 +32,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -42,11 +49,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlin.math.abs
 
 @Composable
 fun ProjectDrawer(
     open: Boolean, current: String?, desktop: DesktopState, onClose: () -> Unit,
-    profileSelected: Boolean, onCreate: () -> Unit, enableChatSwipe: Boolean, onOpen: () -> Unit, onConnect: () -> Unit, onHome: () -> Unit,
+    profileSelected: Boolean, onCreate: () -> Unit, enableChatSwipe: Boolean, homePager: PagerState?, onOpen: () -> Unit, onConnect: () -> Unit, onHome: () -> Unit,
     onProfile: () -> Unit, onRemote: (PcItem, PcItem) -> Unit, onProject: (String) -> Unit, content: @Composable (Modifier) -> Unit
 ) {
     val focus = LocalFocusManager.current
@@ -79,34 +87,36 @@ fun ProjectDrawer(
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val leftEdge = with(LocalDensity.current) { WindowInsets.safeDrawing.getLeft(this, androidx.compose.ui.unit.LayoutDirection.Ltr).toDp() }
         val width = ((maxWidth - leftEdge) * .84f).coerceAtMost(380.dp) + leftEdge
-        val pixels = with(LocalDensity.current) { width.toPx() }
+        val pixels = with(LocalDensity.current) { width.toPx().coerceAtLeast(1f) }
         val motion = remember { DrawerMotion(open) }
         val exposed by remember { derivedStateOf { motion.progress() > .001f } }
-        LaunchedEffect(open, enableChatSwipe, motion.revision) {
-            motion.settle(open, enableChatSwipe)
+        val canOpen = enableChatSwipe || homePager != null
+        LaunchedEffect(open, canOpen, motion.revision) {
+            motion.settle(open, canOpen)
         }
         val latestOpen by rememberUpdatedState(onOpen)
         val latestClose by rememberUpdatedState(onClose)
-        val pan = rememberDraggableState { delta ->
-            motion.dragBy(delta / pixels.coerceAtLeast(1f))
+        val pan = rememberDraggableState { delta -> motion.dragBy(delta / pixels) }
+        fun finishSwipe(speed: Float) {
+            val shouldOpen = motion.release(open, speed / pixels)
+            if (shouldOpen != open) {
+                focus.clearFocus()
+                if (shouldOpen) {
+                    keyboard?.hide()
+                    latestOpen()
+                } else latestClose()
+            }
         }
-        // 拖动仅改变抽屉图层位置和遮罩透明度，不重排聊天内容。
+        // 会话正文沿用子控件优先的手势，代码块横滚与输入框选区不被抽屉截走。
         fun slideGesture(enabled: Boolean): Modifier = Modifier.draggable(
             state = pan, enabled = enabled, orientation = Orientation.Horizontal,
-            onDragStarted = { motion.begin(open) },
-            onDragStopped = { speed ->
-                val shouldOpen = motion.release(open, speed / pixels.coerceAtLeast(1f))
-                if (shouldOpen != open) {
-                    focus.clearFocus()
-                    if (shouldOpen) {
-                        // 正文可在键盘上方右拖。只有松手确认切至侧栏时才收起键盘。
-                        keyboard?.hide()
-                        latestOpen()
-                    } else latestClose()
-                }
-            })
-        val swipe = slideGesture(open || (exposed && enableChatSwipe))
-        val openSwipe = slideGesture(enableChatSwipe && !open)
+            onDragStarted = { motion.begin(open) }, onDragStopped = { finishSwipe(it) })
+        val swipe = slideGesture(open || (exposed && canOpen))
+        val openSwipe = when {
+            open -> Modifier
+            homePager != null -> Modifier.homeDrawerPull(homePager, motion, pixels, ::finishSwipe)
+            else -> slideGesture(enableChatSwipe)
+        }
         Box(Modifier.fillMaxSize()
             .then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) { content(openSwipe) }
         if (open || exposed) {
@@ -332,6 +342,64 @@ internal fun prioritizeDrawerProject(rows: List<PcItem>, current: String?): List
     return if (index <= 0) rows else rows.toMutableList().apply { add(0, removeAt(index)) }
 }
 
+internal enum class HomePull { Pending, Drawer, Content }
+
+internal fun homePullDirection(dx: Float, dy: Float, slop: Float): HomePull = when {
+    abs(dx) <= slop && abs(dy) <= slop -> HomePull.Pending
+    dx > abs(dy) -> HomePull.Drawer
+    else -> HomePull.Content
+}
+
+private fun PagerState.atHomeBoundary() = !isScrollInProgress && !canScrollBackward &&
+    currentPage == Tab.Projects.ordinal && settledPage == currentPage
+
+// 只在首页停稳后观察一次方向。向右超过阈值时先于 Pager 接管本次触摸，
+// 其余方向立即退出。已经归属于抽屉的手势即使反向也只能收回抽屉。
+private fun Modifier.homeDrawerPull(
+    pager: PagerState, motion: DrawerMotion, pixels: Float, release: (Float) -> Unit
+) = pointerInput(pager, motion, pixels) {
+    val velocity = VelocityTracker()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (down.isConsumed || !pager.atHomeBoundary()) return@awaitEachGesture
+        val slop = viewConfiguration.touchSlop
+        velocity.resetTracking()
+        velocity.addPosition(down.uptimeMillis, down.position)
+        var claimed = false
+        var completed = false
+        try {
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                if (change.id != down.id || change.isConsumed) break
+                velocity.addPosition(change.uptimeMillis, change.position)
+                if (!claimed) {
+                    if (!change.pressed || !pager.atHomeBoundary()) break
+                    val delta = change.position - down.position
+                    when (homePullDirection(delta.x, delta.y, slop)) {
+                        HomePull.Pending -> continue
+                        HomePull.Content -> break
+                        HomePull.Drawer -> {
+                            claimed = true
+                            motion.begin(false)
+                            motion.dragBy((delta.x - slop) / pixels)
+                        }
+                    }
+                } else {
+                    motion.dragBy((change.position.x - change.previousPosition.x) / pixels)
+                }
+                completed = change.changedToUpIgnoreConsumed()
+                change.consume()
+                if (completed) break
+            }
+        } finally {
+            if (claimed) {
+                if (completed && pager.atHomeBoundary()) release(velocity.calculateVelocity().x)
+                else motion.cancel()
+            }
+        }
+    }
+}
+
 // 手势开始、松手分别触发一次动画交接。即使短拖在同一帧内结束，仍会从手指落点吸附回去。
 @Stable
 internal class DrawerMotion(open: Boolean) {
@@ -353,6 +421,13 @@ internal class DrawerMotion(open: Boolean) {
 
     fun dragBy(delta: Float) {
         if (origin != null) drag = (progress() + delta).coerceIn(0f, 1f)
+    }
+
+    fun cancel() {
+        if (origin == null) return
+        origin = null
+        speed = 0f
+        revision++
     }
 
     fun release(open: Boolean, velocity: Float): Boolean {
@@ -381,6 +456,9 @@ internal class DrawerMotion(open: Boolean) {
 }
 
 internal fun drawerDestination(open: Boolean, offset: Float, speed: Float): Boolean = when {
+    // 刚超过系统阈值的短拖和已反向拉回起点的手势不能被残余速度带走。
+    !open && offset < .05f -> false
+    open && offset > .95f -> true
     speed > 1.15f -> true
     speed < -1.15f -> false
     else -> offset >= if (open) .70f else .35f
