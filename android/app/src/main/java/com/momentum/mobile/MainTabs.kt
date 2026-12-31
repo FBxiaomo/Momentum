@@ -43,16 +43,19 @@ internal fun homeTint(page: Int, offset: Float): Float =
 
 private const val tabSnapThreshold = .34f
 
-// 低采样手势的最后一段位移可能只出现在 UP 中。仅在它改变了翻页意图时补齐目标，
-// 正常拖动、甩动和子项手势由原生 Pager 处理。正数表示沿导航顺序前进。
-internal fun missedTabTarget(
+// Pager 的最后一个布局位置可能落后于手指。完整越过半屏，或最后一段才越过
+// 吸附阈值时，按松手位置确定相邻页。短甩和回拉沿用原生判断，正数表示前进。
+internal fun tabReleaseTarget(
     start: Int, move: Float, end: Float, vertical: Float, width: Int, slop: Float
 ): Int? {
-    if (width <= 0 || start !in Tab.entries.indices || abs(end - move) <= slop) return null
+    if (width <= 0 || start !in Tab.entries.indices || abs(move) <= slop) return null
     val threshold = width * tabSnapThreshold
-    if (abs(move) >= threshold && abs(end) <= slop && abs(vertical) < abs(move)) return start
-    if (abs(end) < threshold || abs(end) <= abs(vertical) || move * end <= 0f) return null
-    if (abs(move) >= threshold || abs(move) <= slop) return null
+    val travel = abs(end)
+    val sampled = abs(move)
+    if (sampled >= threshold && travel <= slop && abs(vertical) < sampled) return start
+    if (travel < threshold || travel <= abs(vertical) || move * end <= 0f || sampled > travel + slop) return null
+    val crossedOnRelease = sampled < threshold && travel - sampled > slop
+    if (travel < width * .5f && !crossedOnRelease) return null
     return (start + end.sign.toInt()).takeIf { it in Tab.entries.indices }
 }
 
@@ -60,13 +63,13 @@ internal fun missedTabTarget(
 private class TabFling(
     val pager: PagerState, private val normal: TargetedFlingBehavior
 ) : TargetedFlingBehavior {
-    var missed: Int? = null
+    var releasePage: Int? = null
 
     override suspend fun ScrollScope.performFling(
         initialVelocity: Float, onRemainingDistanceUpdated: (Float) -> Unit
     ): Float {
-        val destination = missed
-        missed = null
+        val destination = releasePage
+        releasePage = null
         val stride = pager.layoutInfo.pageSize + pager.layoutInfo.pageSpacing
         if (destination == null || stride <= 0) {
             val scroll = this
@@ -90,7 +93,7 @@ private fun Modifier.trackTabRelease(fling: TabFling, layoutDirection: LayoutDir
     val pager = fling.pager
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        fling.missed = null
+        fling.releasePage = null
         if (down.isConsumed || pager.isScrollInProgress || abs(pager.currentPageOffsetFraction) > .01f) return@awaitEachGesture
         val start = pager.currentPage
         val direction = if (layoutDirection == LayoutDirection.Ltr) -1f else 1f
@@ -100,7 +103,7 @@ private fun Modifier.trackTabRelease(fling: TabFling, layoutDirection: LayoutDir
             if (change.id != down.id || change.isConsumed) break
             val delta = change.position - down.position
             if (change.changedToUpIgnoreConsumed()) {
-                fling.missed = missedTabTarget(start, move, delta.x * direction, delta.y, size.width, viewConfiguration.touchSlop)
+                fling.releasePage = tabReleaseTarget(start, move, delta.x * direction, delta.y, size.width, viewConfiguration.touchSlop)
                 break
             }
             move = delta.x * direction
