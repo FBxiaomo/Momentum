@@ -79,7 +79,7 @@ internal fun composerShowsTools(focused: Boolean, restoring: Boolean, maxHeight:
 
 @Composable
 fun Composer(
-    value: String, onValue: (String) -> Unit, hint: String, actionLabel: String,
+    value: String, onValue: (String, Int?) -> Unit, hint: String, actionLabel: String,
     onAction: () -> Unit, attachments: List<DraftAttachment> = emptyList(),
     notice: String? = null, reading: Boolean = false,
     onPick: ((AttachmentKind) -> Unit)? = null, onRemoveAttachment: ((String) -> Unit)? = null,
@@ -122,10 +122,13 @@ fun Composer(
                     value = fieldValue,
                     onValueChange = {
                         // 输入法可能在重组前连续提交两次，比较最近输入，避免删回原值时漏掉更新。
-                        val changed = it.text != editing.text
+                        val previous = editing
                         editing = it
                         onSelection(it.selection)
-                        if (changed) onValue(it.text)
+                        if (it.text != previous.text) {
+                            val replacedFrom = previous.selection.takeUnless { range -> range.collapsed }?.min
+                            onValue(it.text, replacedFrom)
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().padding(
                         start = if (stacked) 12.dp else 48.dp,
@@ -327,7 +330,7 @@ private fun ExampleReply() {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
-    title: String, messages: List<String>, draft: String, onDraft: (String) -> Unit,
+    title: String, messages: List<String>, draft: String, onDraft: (String, Int?) -> Unit,
     options: ChatOptions, onOptions: (ChatOptions) -> Unit,
     onSend: () -> Unit, onHome: () -> Unit, onProjects: () -> Unit,
     modifier: Modifier = Modifier, pc: DesktopState? = null
@@ -578,7 +581,7 @@ fun ChatScreen(
             Composer(draft, onDraft, "输入消息", "发送", onAction = {
                 if (pc == null && attachments.isNotEmpty()) {
                     val summary = attachments.joinToString(" ") { attachmentLabel(it) }
-                    onDraft(listOf(draft.trim(), summary).filter { it.isNotBlank() }.joinToString("\n"))
+                    onDraft(listOf(draft.trim(), summary).filter { it.isNotBlank() }.joinToString("\n"), null)
                     demoAttachments = emptyList()
                 }
                 onSend()

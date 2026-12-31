@@ -310,12 +310,13 @@ async function main() {
           messages.push({type:'assistant',message:{content:'草稿恢复后发送成功'}})
           return {sessionId:'pc-session'}
         }
-        if (continuity) {
+        if (continuity || process.env.QA_REWRITES_ONLY === 'true') {
           if (sessionId !== 'pc-session' || data.text !== 'first') throw Error('Unexpected continuity send')
           fs.appendFileSync(path.join(tmp, "qa-first-queued"), "one\n")
           const deadline = Date.now()+45000
           while (flag("qa-defer-ack") && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,50))
-          messages.push({type:"user",message:{content:data.text}}, {type:"assistant",message:{content:"电脑只收到首条消息"}})
+          const reply = continuity ? "电脑只收到首条消息" : "桌面确认消息 " + (++sendCount)
+          messages.push({type:"user",message:{content:data.text}}, {type:"assistant",message:{content:reply}})
           return {sessionId:"pc-session"}
         }
         if (data.text !== 'hello' || data.permissionMode !== 'readonly' || data.provider !== undefined || data.model !== 'QA-Beta' || data.thinkingLevel !== 'high') throw Error('Unexpected request')

@@ -35,6 +35,26 @@ class ComposerTest {
         assertSame(editing, composerFieldValue(editing, remainingDraft("first", editing.text), TextRange.Zero))
     }
 
+    @Test fun clearAndRetypeBeforeReceiptNeverStripsTheNewPrefix() {
+        val receipt = DraftReceipt("project" to "chat", "查")
+        receipt.edited("", null)
+        receipt.edited("查", null)
+        assertEquals("查", receipt.remaining("查"))
+        receipt.edited("查天气", null)
+        assertEquals("查天气", receipt.remaining("查天气"))
+    }
+
+    @Test fun replacingOriginalSelectionIsDifferentFromEditingOnlyTheUnsentSuffix() {
+        val replaced = DraftReceipt("project" to "", "abc")
+        replaced.edited("abc next", 0)
+        assertEquals("abc next", replaced.remaining("abc next"))
+        val append = DraftReceipt("project" to "", "abc")
+        append.edited("abc tmp", null)
+        append.edited("abc next", 3)
+        assertEquals(" next", append.remaining("abc next"))
+        assertEquals("续写", DraftReceipt("project" to null, "").remaining("续写"))
+    }
+
     @Test fun modelAndPermissionControlsOnlyAppearWhileEditing() {
         for (height in listOf(96, 120, 320, 640)) {
             assertFalse(composerShowsTools(false, false, height.dp))

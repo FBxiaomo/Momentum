@@ -270,6 +270,52 @@ def long_draft():
     return "\n".join(lines)
 
 
+def rewrites_only(tmp):
+    """Hold actual send receipts on a disposable peer. Explicit sends stay distinct from replacement drafts."""
+    def select_all():
+        shell("input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+
+    tap("桌面联调项目")
+    tap("跨端连接检查")
+    find("已读取电脑端会话")
+    composer_layout(False, "")
+    focus_editor()
+    for turn, kind, replacement in [(1, "clear", "firstnext"), (2, "paste", "firstnext"), (3, "identical", "first")]:
+        if turn > 1:
+            select_all()
+            if turn == 2:
+                # 仅将上一轮模拟草稿放到隔离设备的剪贴板，随后用单次粘贴替换整个选区。
+                shell("input", "keyevent", "KEYCODE_COPY")
+                select_all()
+            shell("input", "keyevent", "KEYCODE_DEL")
+            assert draft_text() == ""
+        shell("input", "text", "first")
+        composer_layout(True, "first")
+        (tmp / "qa-defer-ack").touch()
+        tap("发送")
+        await_marker(tmp / "qa-first-queued", turn)
+        select_all()
+        if kind == "paste":
+            shell("input", "keyevent", "KEYCODE_PASTE")
+        else:
+            shell("input", "keyevent", "KEYCODE_DEL")
+            assert draft_text() == ""
+            shell("input", "text", replacement)
+        assert draft_text() == replacement
+        (tmp / "qa-defer-ack").unlink()
+        wait_label(f"桌面确认消息 {turn}", timeout=25)
+        composer_layout(True, replacement)
+        assert (tmp / "qa-send-attempts").read_text().splitlines() == ["session.send"] * turn
+        capture(f"rewrite-{turn}-{kind}")
+    shell("input", "keyevent", "BACK")
+    composer_layout(False, "first")
+    tap("浏览项目")
+    tap("跨端连接检查")
+    composer_layout(False, "first")
+    assert (tmp / "qa-send-attempts").read_text().splitlines() == ["session.send"] * 3
+    (OUT / "rewrites.txt").write_text("PASS: clear and retype, whole-selection paste, retype identical message, reopen. Only three explicit sends.")
+
+
 def composer_only(tmp):
     for width, density, mode in [(1080,440,"no"),(720,360,"yes")]:
         if mode == "yes":
@@ -1336,6 +1382,9 @@ try:
     find("项目与会话")
     find("桌面联调项目")
     assert not has_label("跨端连接检查"), "Initially collapsed folder leaked its children"
+    if os.environ.get("QA_REWRITES_ONLY") == "true":
+        rewrites_only(tmp)
+        sys.exit(0)
     if os.environ.get("QA_COMPOSER_ONLY") == "true":
         composer_only(tmp)
         sys.exit(0)

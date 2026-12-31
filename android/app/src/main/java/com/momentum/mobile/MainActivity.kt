@@ -309,7 +309,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
                     ChatScreen(
                         title = active, messages = workspace.messages(active),
                         options = workspace.options(active), onOptions = { workspace.configure(active, it) },
-                        draft = workspace.draft(active), onDraft = { workspace.edit(active, it) },
+                        draft = workspace.draft(active), onDraft = { text, _ -> workspace.edit(active, text) },
                         onSend = { workspace.send(active) },
                         onHome = goHome, onProjects = openDrawer, modifier = drawerGesture
                     )

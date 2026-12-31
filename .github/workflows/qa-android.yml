@@ -21,6 +21,7 @@ on:
           - 'search'
           - 'conversation'
           - 'composer'
+          - 'rewrites'
           - 'workspace'
           - 'transfer'
           - 'upload'
@@ -48,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == 'minimum' && '[24]' || inputs.api == 'legacy' && '[30]' || (inputs.api == '36' || inputs.api == 'home' || inputs.api == 'gestures' || inputs.api == 'tasks' || inputs.api == 'assistant' || inputs.api == 'updates' || inputs.api == 'edges' || inputs.api == 'session' || inputs.api == 'search' || inputs.api == 'conversation' || inputs.api == 'composer' || inputs.api == 'workspace' || inputs.api == 'transfer' || inputs.api == 'upload' || inputs.api == 'progress' || inputs.api == 'continuity' || inputs.api == 'recovery' || inputs.api == 'experience') && '[36]' || '[35,36]') }}
+        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == 'minimum' && '[24]' || inputs.api == 'legacy' && '[30]' || (inputs.api == '36' || inputs.api == 'home' || inputs.api == 'gestures' || inputs.api == 'tasks' || inputs.api == 'assistant' || inputs.api == 'updates' || inputs.api == 'edges' || inputs.api == 'session' || inputs.api == 'search' || inputs.api == 'conversation' || inputs.api == 'composer' || inputs.api == 'rewrites' || inputs.api == 'workspace' || inputs.api == 'transfer' || inputs.api == 'upload' || inputs.api == 'progress' || inputs.api == 'continuity' || inputs.api == 'recovery' || inputs.api == 'experience') && '[36]' || '[35,36]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -89,13 +90,14 @@ jobs:
         if: inputs.api != 'camera'
         timeout-minutes: 25
         env:
-          QA_SESSION_ONLY: ${{ inputs.api == 'session' || inputs.api == 'search' || inputs.api == 'conversation' || inputs.api == 'composer' || inputs.api == 'workspace' || inputs.api == 'transfer' || inputs.api == 'upload' || inputs.api == 'progress' || inputs.api == 'continuity' || inputs.api == 'recovery' }}
+          QA_SESSION_ONLY: ${{ inputs.api == 'session' || inputs.api == 'search' || inputs.api == 'conversation' || inputs.api == 'composer' || inputs.api == 'rewrites' || inputs.api == 'workspace' || inputs.api == 'transfer' || inputs.api == 'upload' || inputs.api == 'progress' || inputs.api == 'continuity' || inputs.api == 'recovery' }}
           QA_RECOVERY_ONLY: ${{ inputs.api == 'recovery' }}
           QA_CONTINUITY_ONLY: ${{ inputs.api == 'continuity' }}
           QA_TRANSFER_ONLY: ${{ inputs.api == 'transfer' || inputs.api == 'progress' }}
           QA_PROGRESS_ONLY: ${{ inputs.api == 'progress' }}
           QA_UPLOAD_ONLY: ${{ inputs.api == 'upload' }}
           QA_WORKSPACE_ONLY: ${{ inputs.api == 'workspace' }}
+          QA_REWRITES_ONLY: ${{ inputs.api == 'rewrites' }}
           QA_COMPOSER_ONLY: ${{ inputs.api == 'composer' }}
           QA_CONVERSATION_ONLY: ${{ inputs.api == 'conversation' }}
           QA_SEARCH_ONLY: ${{ inputs.api == 'search' }}

@@ -200,7 +200,7 @@ fun DesktopPage(pc: DesktopState, drawer: () -> Unit, home: () -> Unit, modifier
     val selected = pc.session ?: return
     // The drawer is the only project/session list. The main surface hosts the selected chat.
     key(pc.chatViewGeneration) {
-        ChatScreen(selected.name, emptyList(), pc.draft, { pc.draft = it }, pc.options, pc::configure,
+        ChatScreen(selected.name, emptyList(), pc.draft, pc::editDraft, pc.options, pc::configure,
             pc::send, home, drawer, modifier = modifier, pc = pc)
     }
 }
