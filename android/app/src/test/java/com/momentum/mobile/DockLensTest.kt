@@ -6,6 +6,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DockLensTest {
+    @Test fun frameHistorySelectsTheLensBeforeTheFirstDragWithoutDelayingTouch() {
+        fun measured(vararg millis: Long) = DockFrameHistory().apply { millis.forEach { record(it * 1_000_000L) } }.ready
+        assertTrue(measured(16, 16, 17, 17, 16, 16))
+        assertTrue(measured(16, 16, 49, 16, 17, 17))
+        assertFalse(measured(16, 16, 17))
+        assertFalse(measured(35, 35, 16, 16, 17, 17))
+        assertFalse(measured(16, 16, 17, 121, 17, 16))
+        assertFalse(measured(33, 33, 33, 33, 33, 33))
+        assertFalse(measured(0, 16, 16, 16, 16, 16))
+        assertTrue(measured(110, 112, 100, 16, 17, 16, 17, 16, 17))
+        assertFalse(measured(16, 16, 16, 16, 16, 16, 120, 110))
+        assertTrue(measured(16, 16, 16, 16, 16, 16, 0, -1))
+    }
+
     @Test fun keepNativeLensThroughOneLateFrameAndBackOffUnderSustainedPressure() {
         val test = DockFrameBudget()
         assertFalse(test.exceeded(50_000_000))
@@ -59,6 +73,18 @@ class DockLensTest {
         drawer.settle(open = false, canOpen = true)
         assertFalse(drawer.release(false, 5f))
         assertEquals(0f, drawer.progress(), .001f)
+    }
+
+    @Test fun labelsHandOverContinuouslyWithoutClippingAtTheLensEdge() {
+        assertEquals(1f, dockMagnification(1, 1f), .001f)
+        assertEquals(0f, dockMagnification(1, 0f), .001f)
+        assertEquals(dockMagnification(0, .5f), dockMagnification(1, .5f), .001f)
+        assertTrue(dockMagnification(1, .5f) > 0f)
+        for (index in 0..2) {
+            val scale = (0..100).map { dockMagnification(index, index + it / 100f) }
+            assertTrue(scale.all { it in 0f..1f })
+            assertTrue(scale.zipWithNext().all { (a,b) -> a >= b && a - b < .02f })
+        }
     }
 
     @Test fun lensTracksTheTouchAndClampsBothEdges() {

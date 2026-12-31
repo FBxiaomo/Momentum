@@ -159,6 +159,18 @@ def choose_auto_permission(capture_name):
     find("会话权限，自动")
 
 
+def cancel_full_permission(tmp):
+    tap("取消")
+    # 确认框和权限面板是两层窗口。等前一层真正消失，再将返回键发给权限面板。
+    wait_label("启用完全访问？", present=False, timeout=12)
+    find("会话权限")
+    find("当前为只读（旧配置）。切换后，无法从此菜单切回只读。")
+    assert not (tmp / "qa-permissions").exists()
+    shell("input", "keyevent", "BACK")
+    wait_label("会话权限，只读（旧配置）")
+    assert not (tmp / "qa-permissions").exists()
+
+
 def focus_editor():
     tap("android.widget.EditText")
     # input text 会立即注入按键，先等编辑器确实获得输入焦点，再独立核对切换前后的文本。
@@ -325,6 +337,100 @@ def center(label):
     return (x + r) // 2, (y + b) // 2
 
 
+def connection_log():
+    return shell("logcat", "-d", "-v", "raw", "-s", "MomentumLink:I").splitlines()
+
+
+def pause_activity():
+    # 只等 onStop，避免 UIAutomator 等待桌面动画的时间把快速切回变成缓存冻结。
+    prior = set(connection_log())
+    shell("input", "keyevent", "HOME")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        for line in connection_log():
+            if line not in prior and line.endswith("service=false visibility") and "foreground=false" in line:
+                return int(line.split()[0].split("=")[1])
+        time.sleep(.1)
+    raise AssertionError("Expected activity to enter background without an ongoing task")
+
+
+def foreground_again(paused_at):
+    shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        for line in reversed(connection_log()):
+            if line.startswith("ms=") and "foreground=true" in line and line.endswith(" visibility"):
+                duration = int(line.split()[0][3:]) - paused_at
+                if duration > 0:
+                    return duration
+        time.sleep(.1)
+    raise AssertionError("Expected to resume the same activity")
+
+
+def freezer_events():
+    # 只读隔离模拟器中的本应用进程事件，落盘时只保留计数。
+    rows = shell("logcat", "-d", "-b", "events", "-s", "am_freeze:I", "am_unfreeze:I").splitlines()
+    return [line for line in rows if PACKAGE in line and "am_freeze" in line]
+
+
+def effective_background_policy():
+    # 只解析当前模拟器应用的有效限制，原始 dumpsys 和系统 UID 不写入产物。
+    app = shell("cmd", "package", "list", "packages", "-U", PACKAGE)
+    uid = re.search(r"package:" + re.escape(PACKAGE) + r"\s+uid:(\d+)", app)
+    if not uid:
+        return "UNKNOWN"
+    current = shell("dumpsys", "netpolicy").partition("Status for all known UIDs:")[2]
+    for row in current.splitlines():
+        if re.match(r"^\s*UID\s*[=: ]\s*" + uid[1] + r"\b", row):
+            if "blocked_state=null" in row:
+                return "NO_ENTRY"
+            match = re.search(r"effective=([A-Z_|0-9]+)", row)
+            if match:
+                return match[1]
+    return "UNKNOWN"
+
+
+def check_cached_return(tmp, quick_ms):
+    tap("浏览项目")
+    tap("跨端连接检查")
+    find("电脑只收到首条消息")
+    assert draft_text() == "next"
+    before = set(freezer_events())
+    visible_policy = effective_background_policy()
+    paused = pause_activity()
+    time.sleep(17)
+    background_policy = effective_background_policy()
+    frozen = len(set(freezer_events()) - before)
+    frozen_list = shell("dumpsys", "activity", "processes").partition("Apps frozen:")[2]
+    listed = PACKAGE in frozen_list.split("\n\n", 1)[0]
+    # 下次前台状态读取必须得到电脑的确认，光看缓存无法证明连接恢复。
+    (tmp / "qa-resume-read").touch()
+    duration = foreground_again(paused)
+    await_marker(tmp / "qa-resume-ok", 1, timeout=30)
+    restored_policy = effective_background_policy()
+    find("电脑只收到首条消息")
+    assert draft_text() == "next"
+    assert (tmp / "qa-first-queued").read_text().splitlines() == ["one"]
+    records = [s for s in connection_log() if s.startswith("ms=") and int(s.split()[0][3:]) >= paused]
+    opened = [s for s in records if s.endswith(" opening")]
+    lost = [s for s in records if " closed reason=" in s]
+    count = len((tmp / "qa-connections").read_text().splitlines())
+    (OUT / "background.txt").write_text(
+        f"quick_ms={quick_ms} cached_ms={duration} system_freezes={frozen} frozen_list={listed} "
+        f"closed={len(lost)} opens_after_pause={len(opened)} authenticated_total={count}\n"
+        f"visible={visible_policy} background={background_policy} restored={restored_policy}\n")
+    assert all("foreground=true" in s for s in opened), "Redialed in background without a task"
+    if lost:
+        blocked = ("APP_BACKGROUND" in background_policy.split("|")
+                   and visible_policy in {"NONE", "NO_ENTRY"} and restored_policy in {"NONE", "NO_ENTRY"})
+        assert frozen or listed or blocked, "No system freeze or background network restriction observed"
+        assert len(lost) == 1 and "socket-aborted" in lost[0] and "foreground=false" in lost[0], lost
+        assert len(opened) == 1 and count == 2, "Expected a single recovery after the system restriction"
+    else:
+        assert not opened and count == 1, "Healthy transport replaced"
+    capture("continuity-05-resumed")
+
+
 def dock_interaction(mode):
     """长按后悬停、拖动、松手切换。只记录未配对的离线工作区。"""
     x, y = center("首页")
@@ -349,8 +455,12 @@ def dock_interaction(mode):
     find("我的电脑")
     renderer = shell("logcat", "-d", "-s", "MomentumDock:I")
     (OUT / "renderer.txt").write_text(renderer)
-    expected = "native AGSL" if int(shell("getprop", "ro.build.version.sdk")) >= 33 else "canvas"
-    assert expected in renderer, renderer
+    # 慢设备可以在首次启动昂贵的折射着色器前直接选用 Canvas。
+    if int(shell("getprop", "ro.build.version.sdk")) >= 33:
+        assert "native AGSL" in renderer or "canvas before drag" in renderer, renderer
+        assert re.search(r"samples=[1-6] late=", renderer), "The window has not reported any completed frames"
+    else:
+        assert "canvas only" in renderer and "native AGSL" not in renderer, renderer
     capture(f"experience-mine-{mode}")
 
 
@@ -1053,9 +1163,8 @@ try:
                 shell("input", "swipe", 820, 590, 190, 590, 400)
                 wait_label(label, timeout=15)
                 assert not has_label("项目与会话"), label
-        shell("input", "keyevent", "HOME")
-        wait_label("展开工作卡片", present=False)
-        shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity")
+        assert (tmp / "qa-connections").read_text().splitlines() == ["connected"]
+        quick_ms = foreground_again(pause_activity())
         find("展开工作卡片")
         tap("浏览项目")
         tap("桌面联调项目")
@@ -1101,7 +1210,8 @@ try:
         assert x < 180 and y > 30 and has_label("更多") and has_label("选择模型")
         assert (tmp / "qa-first-queued").read_text().splitlines() == ["one"]
         assert (tmp / "qa-connections").read_text().splitlines() == ["connected"]
-        (OUT / "continuity.txt").write_text("PASS six online tab swipes, verified desktop heartbeat, foreground return, in-code horizontal scroll, IME drawer, stable draft and one send on a single authenticated connection.")
+        check_cached_return(tmp, quick_ms)
+        (OUT / "continuity.txt").write_text("PASS six online tab swipes, verified desktop heartbeat, quick return, in-code horizontal scroll, IME drawer and one send on one connection. Long background separately checked for system freeze or background network restriction, no redial while stopped, retained draft and one submission.")
         sys.exit(0)
 
     if os.environ.get("QA_UPLOAD_ONLY") == "true":
@@ -1358,9 +1468,7 @@ try:
         tap("完全")
         find("启用完全访问？")
         capture("conversation-04-confirm")
-        tap("取消")
-        shell("input", "keyevent", "BACK")
-        wait_label("会话权限，只读（旧配置）")
+        cancel_full_permission(tmp)
         (tmp / "qa-single-provider").touch()
         tap("选择模型")
         tap("联调供应商")
@@ -1728,11 +1836,7 @@ try:
     capture("13p-permissions")
     tap("完全")
     find("启用完全访问？")
-    tap("取消")
-    assert not (tmp / "qa-permissions").exists()
-    shell("input", "keyevent", "BACK")
-    wait_label("会话权限，只读（旧配置）")
-    assert not (tmp / "qa-permissions").exists()
+    cancel_full_permission(tmp)
     focus_editor()
     shell("input", "text", "hello")
     tap("发送")
@@ -1839,7 +1943,7 @@ except Exception:
 finally:
     # 不导出原始 logcat、桌面地址、配对信息或请求载荷。
     try:
-        events = shell("logcat", "-d", "-v", "raw", "-s", "MomentumLink:I").splitlines()
+        events = connection_log()
         safe = [s for s in events if re.fullmatch(
             r"desktop reply verified|ms=\d+ attempt=\d+ foreground=(?:true|false) stateMs=\d+ service=(?:true|false) "
             r"(?:visibility|opening|authenticated|closed reason=[a-z-]+|retry delayMs=\d+)", s)]

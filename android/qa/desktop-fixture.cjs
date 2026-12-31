@@ -196,6 +196,8 @@ async function main() {
         return {ok:true}
       }
       case 'session.snapshot':
+        if (continuity && projectId === 'pc-project' && sessionId === 'pc-session' &&
+            flag('qa-resume-read') && authorized()) fs.appendFileSync(path.join(tmp, 'qa-resume-ok'), 'read\n')
         if (sessionId === 'archived') {
           if (projectId !== 'pc-project' || !flag('qa-archive-restored')) {
             fs.writeFileSync(path.join(tmp,'qa-early-snapshot'),'1')
