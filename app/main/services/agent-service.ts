@@ -251,7 +251,7 @@ export class AgentService {
     projectPath: string,
     sessionId: string,
     chatId?: string,
-    opts?: { worker?: boolean },
+    opts?: Parameters<AgentToolFactory["buildExtraTools"]>[3],
   ): ReturnType<AgentToolFactory["buildExtraTools"]> {
     return this.toolFactory.buildExtraTools(projectPath, sessionId, chatId, opts);
   }
@@ -793,6 +793,7 @@ export class AgentService {
         executionPath,
         resumeSessionId ?? newSessionId,
         chatId,
+        { ownerRoot: resolvedPath },
       );
 
       // 后台 shell 退出 → 结果注入主会话(临时 ID 解析为真实 ID,同 task 委派)

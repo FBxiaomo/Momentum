@@ -47,6 +47,16 @@ interface Project {
   canResumeCreation?: boolean;
 }
 
+interface ProjectTodo {
+  id: number;
+  title: string;
+  source?: "mlin";
+  note?: string;
+  status: "open" | "done";
+  createdAt: number;
+  doneAt: number | null;
+}
+
 interface FileNode {
   name: string;
   path: string;
@@ -323,7 +333,7 @@ interface ElectronAPI {
     readTree: (dirPath: string) => Promise<{ nodes: FileNode[]; truncated: boolean }>;
     chatDelivery: (project: string, path: string, action: import("../shared/project-deliveries").ChatDeliveryAction,sessionId?:string) =>
       Promise<import("../shared/project-deliveries").ChatDeliveryFile | null>;
-    openChatFileLink: (project: string, path: string,sessionId?:string) => Promise<import("../shared/chat-file-link").ChatFileLinkResult>;
+    openChatFileLink: (project: string, path: string, sessionId?: string, action?: import("../shared/chat-file-link").ChatFileLinkAction) => Promise<import("../shared/chat-file-link").ChatFileLinkResult>;
     previewDocument: (filePath: string) => Promise<import("../shared/attachment-preview").AttachmentPreview>;
     readContent: (filePath: string, textOnly?: boolean) => Promise<import("../shared/file-read").FileReadResult>;
     writeContent: (filePath: string, content: string, expectedHash: string) => Promise<import("../shared/file-read").FileWriteResult>;
@@ -336,7 +346,7 @@ interface ElectronAPI {
     getPathForFile: (file: File) => string;
   };
   todos: {
-    list: (projectPath: string) => Promise<{ ok: boolean; error?: string; data?: { todos: Array<{ id: number; title: string; source?: "mlin"; note?: string; status: "open" | "done"; createdAt: number; doneAt: number | null }>; migrated?: boolean; migratedCount?: number } }>;
+    list: (projectPath: string) => Promise<{ ok: boolean; projectPath?: string; error?: string; data?: { todos: ProjectTodo[] } }>;
     add: (projectPath: string, title: string, note?: string, source?: "mlin") => Promise<{ ok: boolean; error?: string }>;
     update: (projectPath: string, id: number, title?: string, note?: string) => Promise<{ ok: boolean; error?: string }>;
     toggle: (projectPath: string, id: number) => Promise<{ ok: boolean; error?: string }>;

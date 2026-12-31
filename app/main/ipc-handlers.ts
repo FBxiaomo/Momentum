@@ -34,6 +34,7 @@ import { checkpointDir, interruptedTasks } from "./services/task/checkpoint";
 import { getPiSessionDir } from "./services/pi-session-dir";
 import { undoRecordedChanges, getTurnFileChangeDetails, listTurnFileChanges } from "./services/turn-file-changes";
 import { chatDelivery, handleChatFileClick } from "./services/chat-delivery";
+import { chatFileLinkActions } from "../shared/chat-file-link";
 import { isSafeSessionId } from "../shared/session-id";
 import { saveCreationProjectAssets } from "./services/project-design";
 import { saveUiLanguage, getUiLanguageState, t } from "./services/ui-language";
@@ -133,7 +134,7 @@ import type { IssueStatus } from "./services/issue-service";
 import { detectRunnable, startProcess, stopProcess, restartProcess, getStatus, getRunningIds, hasRunningProjectProcess, checkPort, killPort, ensureRunJsonWatch, saveRunJson } from "./services/process-service";
 import { networkService } from "./services/network-service";
 import { migrationService, readIgnoreFileRaw, saveIgnoreFileRaw, DEFAULT_IGNORE_CONTENT } from "./services/migration-service";
-import { listTodos, addTodo, updateTodo, toggleTodo, removeTodo } from "./services/todo-service";
+import { registerTodoIpc } from "./services/todo-ipc";
 import type { RemoteTerminalService } from "./services/remote-terminal-service";
 import { mobileWebController, MOBILE_WEB_MIN_PORT, MOBILE_WEB_MAX_PORT } from "./services/mobile-web-service";
 import { syncBridge } from "./services/bridge-channel";
@@ -494,6 +495,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   // file:*（目标路径必须在项目根内——见 projectRootContaining；FileService 内部再做一次 baseDir 包含校验）
   // 1.7：参数经 zod 运行时校验——畸形 payload（非字符串路径/缺字段）返回明确错误而非静默失败
   const chatFileQuery = z.object({ project: pathString, path: pathString, sessionId:z.string().refine(isSafeSessionId).optional() });
+  const chatLinkQuery = chatFileQuery.extend({ action: z.enum(chatFileLinkActions).optional() });
   const deliveryQuery = chatFileQuery.extend({ action: z.enum(["inspect", "open", "reveal"]) });
   const chatWorkspaceRoot = (event: Electron.IpcMainInvokeEvent, requested: string) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
@@ -526,10 +528,10 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     return result;
   });
   ipcMain.handle("file:openChatFileLink", async(event, payload: unknown) => {
-    const input=expectPayload(chatFileQuery,payload),owner=chatWorkspaceRoot(event,input.project);if(!owner)return null;
+    const input=expectPayload(chatLinkQuery,payload),owner=chatWorkspaceRoot(event,input.project);if(!owner)return null;
     const root=await resolveSessionWorkspacePath(owner,input.sessionId);
     if(!chatWorkspaceRoot(event,input.project))return null;
-    const result=await handleChatFileClick(root,input.path,fileService,shell);
+    const result=await handleChatFileClick(root,input.path,fileService,shell,input.action);
     if(result?.kind==="preview")rememberPreview(event,owner,input.sessionId,root,result.path);
     return result;
   });
@@ -558,14 +560,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   ipcMain.handle("file:createFolder", guard(z.object({ dirPath: pathString }).loose(), (data) =>
     fileService.createFolder(projectRootContaining(data.dirPath) ?? "", data.dirPath)));
 
-  // todos:* 用户待办（.momentum/todos.json——见 services/todo-service.ts）
-  ipcMain.handle("todos:list", (_e, { projectPath }: { projectPath: string }) => listTodos(projectPath));
-  ipcMain.handle("todos:add", (_e, { projectPath, title, note, source }: { projectPath: string; title: string; note?: string; source?: "mlin" }) =>
-    addTodo(projectPath, { title, note, source }));
-  ipcMain.handle("todos:update", (_e, { projectPath, id, title, note }: { projectPath: string; id: number; title?: string; note?: string }) =>
-    updateTodo(projectPath, { id, title, note }));
-  ipcMain.handle("todos:toggle", (_e, { projectPath, id }: { projectPath: string; id: number }) => toggleTodo(projectPath, id));
-  ipcMain.handle("todos:remove", (_e, { projectPath, id }: { projectPath: string; id: number }) => removeTodo(projectPath, id));
+  registerTodoIpc(ipcMain, () => store.getSettings().defaultProjectDir || "~/MomentumProject");
 
   // agent:*
   ipcMain.handle("agent:runWorker", (event, { projectPath, prompt }) => {

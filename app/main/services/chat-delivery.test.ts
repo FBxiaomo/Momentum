@@ -1,13 +1,18 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chatDelivery, handleChatFileClick, openChatFileLink } from "./chat-delivery";
 import { FileService } from "./file-service";
 
 vi.mock("electron", () => ({ app: { getPath: () => os.tmpdir() } }));
 const files = new FileService();
-const shell = { openPath: vi.fn(async (_file: string) => ""), showItemInFolder: vi.fn() };
+const shell = {
+  openPath: vi.fn(async (_file: string) => ""),
+  openExternal: vi.fn(async (_url: string): Promise<void> => {}),
+  showItemInFolder: vi.fn(),
+};
 let base: string, root: string;
 beforeEach(() => {
   vi.clearAllMocks();
@@ -16,6 +21,68 @@ beforeEach(() => {
   fs.mkdirSync(path.join(root, "temp", "drafts"), { recursive: true });
 });
 afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
+
+it("同一项目文件默认预览，菜单定位时仅选中目标文件", async () => {
+  const relative = "temp/drafts/02.html";
+  const file = path.resolve(root, relative);
+  fs.writeFileSync(file, "test");
+  const preview = { kind: "preview", path: file, name: "02.html" };
+  expect(await handleChatFileClick(root, relative, files, shell)).toEqual(preview);
+  expect(await handleChatFileClick(root, file, files, shell, "open")).toEqual(preview);
+  expect(await handleChatFileClick(root, relative, files, shell, "reveal")).toEqual({ kind: "revealed" });
+  expect(shell.showItemInFolder).toHaveBeenCalledExactlyOnceWith(file);
+  expect(shell.openPath).not.toHaveBeenCalled();
+  expect(shell.openExternal).not.toHaveBeenCalled();
+});
+
+it.each(["项目内", "项目外"])("%s HTML 菜单只传本地文件 URL，保留文件名特殊字符并重新检查存在性", async scope => {
+  const name = "交付 #2 80%.HTM";
+  const file = path.join(scope === "项目内" ? root : base, name);
+  const candidate = scope === "项目内" ? name : file.replaceAll("\\", "/");
+  fs.writeFileSync(file, "test");
+  const browser = () => handleChatFileClick(root, candidate, files, shell, "browser");
+  expect(await browser()).toEqual({ kind: "opened" });
+  const url = new URL(shell.openExternal.mock.calls[0]![0]);
+  expect(url.protocol).toBe("file:");
+  expect(url.hash).toBe("");
+  expect(fileURLToPath(url)).toBe(file);
+  expect(await handleChatFileClick(root, candidate, files, shell, "reveal")).toEqual({ kind: "revealed" });
+  expect(shell.showItemInFolder).toHaveBeenCalledExactlyOnceWith(file);
+  fs.unlinkSync(file);
+  expect(await browser()).toEqual({ kind: "error", reason: "missing" });
+  expect(shell.openExternal).toHaveBeenCalledOnce();
+  expect(shell.openPath).not.toHaveBeenCalled();
+});
+
+it("浏览器动作拒绝非网页和非本地路径，系统打开失败时不改用其他应用", async () => {
+  for (const file of ["readme.md", "a.html.cmd", "index.html.lnk"]) fs.writeFileSync(path.join(root, file), "test");
+  for (const file of ["readme.md", "a.html.cmd", "index.html.lnk", "file:///a.html", "https://example.test/index.html"]) {
+    expect(await handleChatFileClick(root, file, files, shell, "browser")).toEqual({ kind: "error", reason: "restricted" });
+  }
+  expect(shell.openExternal).not.toHaveBeenCalled();
+  fs.writeFileSync(path.join(root, "index.html"), "test");
+  shell.openExternal.mockRejectedValueOnce(new Error("failed"));
+  expect(await handleChatFileClick(root, "index.html", files, shell, "browser")).toEqual({ kind: "error", reason: "openFailed" });
+  expect(shell.openPath).not.toHaveBeenCalled();
+  expect(shell.showItemInFolder).not.toHaveBeenCalled();
+});
+
+it.each(["reveal", "browser"] as const)("%s 复用路径限制，拒绝越界、硬链接、目录链接和受限文件", async action => {
+  const outside = path.join(base, "outside.html");
+  fs.writeFileSync(outside, "test");
+  fs.linkSync(outside, path.join(root, "alias.html"));
+  fs.symlinkSync(base, path.join(root, "linked"), "junction");
+  fs.writeFileSync(path.join(root, "blocked.html"), "test");
+  for (const candidate of ["../outside.html", "alias.html", "linked/blocked.html", "//server/a.html"]) {
+    expect(await handleChatFileClick(root, candidate, files, shell, action)).toMatchObject({ reason: "restricted" });
+  }
+  const denied = { isPathSafe: () => false, readContent: vi.fn() };
+  expect(await handleChatFileClick(root, "blocked.html", denied, shell, action)).toMatchObject({ reason: "restricted" });
+  expect(denied.readContent).not.toHaveBeenCalled();
+  expect(shell.openPath).not.toHaveBeenCalled();
+  expect(shell.openExternal).not.toHaveBeenCalled();
+  expect(shell.showItemInFolder).not.toHaveBeenCalled();
+});
 
 it("opens an external HTML link once on the first click and rechecks every subsequent click", async () => {
   const file = path.join(base, "语音胶囊 index.html");

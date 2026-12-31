@@ -338,7 +338,7 @@ export interface AgentToolsHost {
 export class AgentToolFactory {
   constructor(private host: AgentToolsHost) {}
 
-  async buildExtraTools(projectPath: string, sessionId: string, chatId?: string, opts?: { worker?: boolean }): Promise<{
+  async buildExtraTools(projectPath: string, sessionId: string, chatId?: string, opts?: { worker?: boolean; ownerRoot?: string }): Promise<{
     tools: ToolDefinition[];
     canUseTool: CanUseToolFn;
     memoryInstalled: boolean;
@@ -404,7 +404,8 @@ export class AgentToolFactory {
         const { createTodoWriteTool } = await import("../tools/todo-tool");
         allTools.push(await createTodoWriteTool(projectPath, sessionId));
         const { createUserTodoTool } = await import("../tools/user-todo-tool");
-        allTools.push(await createUserTodoTool(projectPath));
+        // 独立工作树只改变执行目录。项目待办和桌面面板共用所属项目目录。
+        allTools.push(await createUserTodoTool(opts?.ownerRoot ?? projectPath));
       }
       if (this.host.store.getSettings().manageSkillEnabled) {
         allTools.push(await createManageSkillTool(projectPath));

@@ -21,9 +21,11 @@ let stream: (event: StreamEvent) => void;
 let exit: (event: { runId: string; code: number }) => void;
 let host: HTMLElement;
 let root: ReturnType<typeof createRoot>;
-const render = (active: boolean) => act(async () => {
+const render = (active: boolean, onOpenInlineFile?: (path: string, name: string, line?: number) => void) => act(async () => {
   useTabStore.getState().setActiveTab(active ? "chat" : "other");
-  root.render(createElement(WorkspaceChatPanel, { sessionId, tabId: "chat", projectPath: "/fixture", active }));
+  root.render(createElement(WorkspaceChatPanel, {
+    sessionId, tabId: "chat", projectPath: "/fixture", active, onOpenInlineFile, onOpenFile: onOpenInlineFile,
+  }));
 });
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const panel = () => host.querySelector(".chat-workspace");
@@ -52,7 +54,7 @@ beforeEach(() => {
     project: { hasGit: async () => false, interrupted: async () => [] },
     sessionCache: { read: async () => null, write: async () => {} },
     composerDrafts: { read: async () => "", save: async () => {} },
-    todos: { list: async () => ({ ok: true, data: [] }), onChanged: () => noop },
+    todos: { list: async () => ({ ok: true, data: { todos: [] } }), onChanged: () => noop },
   });
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
     return this.classList.contains("chat-messages") ? 800 : 100;
@@ -74,6 +76,110 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+it.each([true, false])("右键记为项目待办，确认前不写入，优先保留选区（选中=%s）", async selected => {
+  const add = vi.fn().mockResolvedValue({ ok: true });
+  Object.assign(window.electronAPI.todos, { add });
+  await render(true);
+  await type("textarea.chat-input", "当前会话的草稿");
+  const bubble = host.querySelector<HTMLElement>(".msg-bubble-user")!;
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  if (selected) {
+    const text = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT).nextNode()!;
+    const range = document.createRange();
+    range.setStart(text, 2);
+    range.setEnd(text, 4);
+    selection.addRange(range);
+  }
+  await act(async () => {
+    bubble.dispatchEvent(new MouseEvent("mousedown", { button: 2, bubbles: true }));
+    bubble.dispatchEvent(new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true }));
+  });
+  const item = [...host.querySelectorAll<HTMLButtonElement>('[data-context-menu] button')].find(el => el.textContent === "记为项目待办")!;
+  await act(async () => item.click());
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="项目待办"]')!;
+  const input = dialog.querySelector<HTMLInputElement>('input[aria-label="待办标题"]')!;
+  expect(input.value).toBe(selected ? "问题" : "原始问题");
+  expect(add).not.toHaveBeenCalled();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "确认后的标题");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => [...dialog.querySelectorAll("button")].find(el => el.textContent === "添加")!.click());
+  expect(add).toHaveBeenCalledExactlyOnceWith("/fixture", "确认后的标题", undefined);
+  expect(host.querySelector<HTMLTextAreaElement>("textarea.chat-input")!.value).toBe("当前会话的草稿");
+});
+
+async function renderDeliveryAnswer(text: string) {
+  Object.assign(window.electronAPI.conv, { messages: async () => [
+    row, { type: "assistant", uuid: "answer01", message: { content: [{ type: "text", text }], stopReason: "stop" } },
+  ] });
+  const preview = vi.fn();
+  const openChatFileLink = vi.fn().mockResolvedValue({ kind: "opened" });
+  Object.assign(window.electronAPI.file, { openChatFileLink });
+  await render(true, preview);
+  const items = () => [...host.querySelectorAll<HTMLButtonElement>('[data-context-menu] [role="menuitem"]')];
+  const rightClick = async (target: Element) => {
+    await act(async () => {
+      target.dispatchEvent(new MouseEvent("mousedown", { button: 2, bubbles: true }));
+      const event = new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    });
+    return items().map(button => button.textContent?.trim());
+  };
+  const choose = async (label: string) => {
+    await act(async () => items().find(button => button.textContent?.trim() === label)!.click());
+    expect(items()).toHaveLength(0);
+  };
+  return { preview, openChatFileLink, rightClick, choose };
+}
+
+it("交付清单右键只操作选中的文件，保留行号，正文仍使用消息菜单", async () => {
+  const { preview, openChatFileLink, rightClick, choose } = await renderDeliveryAnswer([
+    "交付文件：", "",
+    "- 首页 [index.html](index.html)",
+    "- [**第二个页面**](dist/second%20page.HTM)",
+    "- [源码](src/main.ts#L42)",
+  ].join("\n"));
+  const links = host.querySelectorAll(".msg-conclusion a.chat-file-link");
+  expect(links).toHaveLength(3);
+  await rightClick(links[0]!);
+  const htmlMenu = await rightClick(links[1]!.querySelector("strong")!);
+  expect(htmlMenu).toEqual(expect.arrayContaining(["打开文件", "打开所在文件夹", "在浏览器中打开"]));
+  for (const label of ["全选", "钉住", "记为项目待办", "从此处创建分支"]) expect(htmlMenu).not.toContain(label);
+  expect(openChatFileLink).not.toHaveBeenCalled();
+  await choose("在浏览器中打开");
+  expect(openChatFileLink).toHaveBeenCalledExactlyOnceWith("/fixture", "dist/second page.HTM", sessionId, "browser");
+  await rightClick(links[0]!);
+  openChatFileLink.mockResolvedValueOnce({ kind: "revealed" });
+  await choose("打开所在文件夹");
+  expect(openChatFileLink).toHaveBeenNthCalledWith(2, "/fixture", "index.html", sessionId, "reveal");
+  expect(preview).not.toHaveBeenCalled();
+  expect(await rightClick(links[2]!)).not.toContain("在浏览器中打开");
+  openChatFileLink.mockResolvedValueOnce({ kind: "preview", path: "/fixture/src/main.ts", name: "main.ts" });
+  await choose("打开文件");
+  expect(openChatFileLink).toHaveBeenNthCalledWith(3, "/fixture", "src/main.ts", sessionId, "open");
+  expect(preview).toHaveBeenCalledExactlyOnceWith("/fixture/src/main.ts", "main.ts", 42);
+  const proseMenu = await rightClick(links[0]!.closest("li")!);
+  expect(proseMenu).toEqual(expect.arrayContaining(["复制", "钉住", "记为项目待办"]));
+  expect(proseMenu).not.toContain("打开文件");
+  expect(openChatFileLink).toHaveBeenCalledTimes(3);
+});
+
+it("交付卡片右键菜单按当前文件的项目相对路径操作", async () => {
+  const file = { path: "/fixture/dist/report.html", relative: "dist/report.html", name: "report.html", size: 234 };
+  const chatDelivery = vi.fn().mockResolvedValue(file);
+  Object.assign(window.electronAPI.file, { chatDelivery });
+  const { rightClick, choose, openChatFileLink } = await renderDeliveryAnswer("交付文件：`dist/report.html`");
+  const name = host.querySelector('[data-chat-delivery-card] [title="report.html"]')!;
+  expect(await rightClick(name)).toContain("在浏览器中打开");
+  expect(openChatFileLink).not.toHaveBeenCalled();
+  await choose("在浏览器中打开");
+  expect(openChatFileLink).toHaveBeenCalledExactlyOnceWith("/fixture", file.relative, sessionId, "browser");
+  expect(chatDelivery).toHaveBeenCalledExactlyOnceWith("/fixture", file.relative, "inspect", sessionId);
 });
 
 it("空回复只显示一次，点击继续沿用会话，不重发用户原文", async () => {

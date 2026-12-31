@@ -4,7 +4,8 @@ import { diffBody, toolPresentation, type ToolPresentation } from "@shared/tool-
 import { appText } from "../lib/i18n";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { WorkView } from "./chat-work-context";
-import { ChatFileLinkContext } from "./chat-file-link";
+import { ChatFileLinkContext, chatFileLine } from "./chat-file-link";
+import { chatFileLinkSelector } from "@shared/chat-file-link";
 import { useContext, useState, useMemo, useEffect, useLayoutEffect, useRef, memo } from "react";
 import { burstFrame, packetWindow, planProseBurst, type ProseBurst } from "./stream-burst-paint";
 import { ThinkingIcon } from "./ThinkingIcon";
@@ -308,8 +309,7 @@ const MarkdownHtml = memo(function MarkdownHtml({ content, fadeTail }: { content
       if (!anchor) return;
       event.preventDefault();
       const path = anchor.dataset.chatFilePath;
-      const line = Number(anchor.dataset.chatFileLine);
-      if (path) openFile(path, Number.isSafeInteger(line) && line > 0 ? line : undefined);
+      if (path) openFile(path, chatFileLine(anchor));
     })}
     onAuxClick={openFile && (event => {
       if (inlineFileAnchor(event.target)) event.preventDefault();
@@ -320,7 +320,7 @@ const MarkdownHtml = memo(function MarkdownHtml({ content, fadeTail }: { content
 
 function inlineFileAnchor(target: EventTarget): HTMLAnchorElement | null {
   return target instanceof Element
-    ? target.closest<HTMLAnchorElement>('a.chat-file-link[data-chat-file-path][href="#"]')
+    ? target.closest<HTMLAnchorElement>(chatFileLinkSelector)
     : null;
 }
 

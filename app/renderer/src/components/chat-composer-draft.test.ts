@@ -58,7 +58,7 @@ beforeEach(() => {
     electronAPI: {
       composerDrafts: storage,
       provider: {},
-      todos: { list: async () => ({ ok: true, data: [] }), onChanged: () => noop },
+      todos: { list: async () => ({ ok: true, data: { todos: [] } }), onChanged: () => noop },
     },
   });
   drafts.clear();
@@ -508,4 +508,42 @@ it("切换独立预测服务商后清除旧候选，下一轮才按新配置请�
   } finally {
     await act(async () => useSettingsStore.setState({ composerPredictionModel: previous }));
   }
+});
+
+it("带入单条待办会等待草稿恢复，保留原文和附件，运行中也不发送或加入队列", async () => {
+  let restore!: (text: string) => void;
+  storage.read.mockImplementationOnce(() => new Promise(resolve => { restore = resolve; }));
+  const item = { id: 7, title: "改进搜索", note: "保留旧索引", status: "open", createdAt: 1, doneAt: null };
+  const toggle = vi.fn();
+  Object.assign(window.electronAPI.todos, { list: async () => ({ ok: true, data: { todos: [item, { ...item, id: 8, title: "其他项" }] } }), toggle });
+  const setAttaches = vi.fn();
+  await render("session:todo", "project:one", {
+    projectPath: "/project", phase: "running", setAttaches,
+    attaches: [{ name: "one.txt", path: "/one.txt", kind: "doc" }],
+  });
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="项目待办"]')!.click());
+  const insert = () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="带入对话"]')!;
+  expect(insert().textContent).toBe("");
+  expect(insert().querySelector("svg")).not.toBeNull();
+  expect(insert().disabled).toBe(true);
+  await act(async () => insert().click());
+  expect(storage.save).not.toHaveBeenCalled();
+  await act(async () => restore("原有草稿 "));
+  expect(input().value).toBe("原有草稿 ");
+  vi.useFakeTimers();
+  try {
+    act(() => { insert().dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("带入对话");
+  } finally {
+    vi.useRealTimers();
+  }
+  await act(async () => insert().click());
+  expect(input().value).toBe("原有草稿 \n\n改进搜索\n\n保留旧索引");
+  expect(drafts.get("session:todo")).toBe(input().value);
+  expect(document.activeElement).toBe(input());
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(setAttaches).not.toHaveBeenCalled();
+  expect(toggle).not.toHaveBeenCalled();
+  expect(onSend).not.toHaveBeenCalled();
 });

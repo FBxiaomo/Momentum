@@ -25,7 +25,8 @@ function FileCard({ root,sessionId, file, preview }: { root: string;sessionId?:s
     finally { setBusy(false); }
   }
   const button = "rounded px-2 py-1 text-accent hover:bg-surface-alt focus-visible:outline disabled:opacity-50";
-  return <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-lg)] border border-border bg-surface-alt/30 p-3 text-sm">
+  return <div data-chat-delivery-card data-chat-file-path={file.relative}
+    className="flex flex-wrap items-center gap-2 rounded-[var(--radius-lg)] border border-border bg-surface-alt/30 p-3 text-sm">
     <DocIcon name={file.name} />
     <div className="min-w-0 flex-[1_1_160px]">
       <div className="truncate font-medium" title={file.name}>{file.name}</div>

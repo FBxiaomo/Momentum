@@ -1,16 +1,23 @@
 import { navigateMenu } from "./ui/menu";
 import { appText, useUiLocale } from "../lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ChatFileLinkAction } from "@shared/chat-file-link";
+import { RoundedIcon } from "./ui/RoundedIcon";
+
+const fileIcons = { open: "file", browser: "external", reveal: "folderOpen" } as const;
 
 export interface ContextMenuItem {
   label: string;
   onClick: () => void;
+  fileAction?: ChatFileLinkAction;
 }
 
 export interface ContextMenuData {
   x: number;
   y: number;
   items: ContextMenuItem[];
+  filePath?: string;
+  linkBounds?: DOMRect;
 }
 
 export function contextMenuPosition(x: number, y: number, width: number, height: number, viewportWidth: number, viewportHeight: number) {
@@ -29,7 +36,13 @@ export function ContextMenu({ menu, onClose }: { menu: ContextMenuData | null; o
     if (!menu) return;
     const place = () => {
       const rect = ref.current;
-      if (rect) setPosition(contextMenuPosition(menu.x, menu.y, rect.offsetWidth, rect.offsetHeight, window.innerWidth, window.innerHeight));
+      if (!rect) return;
+      // 链接旁能放下菜单时，避免遮住用户正在操作的文件名。
+      const link = menu.linkBounds;
+      const beside = link && link.right + 8 + rect.offsetWidth <= window.innerWidth - 4;
+      const left = beside ? link.right + 8 : menu.x;
+      const top = beside ? link.top : link ? link.bottom + 4 : menu.y;
+      setPosition(contextMenuPosition(left, top, rect.offsetWidth, rect.offsetHeight, window.innerWidth, window.innerHeight));
     };
     place();
     ref.current?.querySelector("button")?.focus({ preventScroll: true });
@@ -54,23 +67,32 @@ export function ContextMenu({ menu, onClose }: { menu: ContextMenuData | null; o
   }, [menu, onClose]);
 
   if (!menu) return null;
+  const filename = menu.filePath?.split(/[\\/]/).pop();
   return (
     <div
       ref={ref}
       data-context-menu
+      data-chat-file-path={menu.filePath}
       role="menu"
+      aria-label={filename}
       onKeyDown={navigateMenu}
       className="md-menu fixed z-dropdown w-max max-w-[calc(100vw-8px)] max-h-[calc(100vh-8px)] overflow-x-hidden overflow-y-auto"
       style={position}
       onContextMenu={(e) => e.preventDefault()}
     >
+      {filename && <div role="presentation" className="max-w-64 truncate px-2.5 py-1.5 text-[length:var(--text-caption)] text-text-muted" title={menu.filePath}>
+        {filename}
+      </div>}
       {menu.items.map((item, i) => (
         <button
           key={i}
+          type="button"
           role="menuitem"
+          data-chat-file-action={item.fileAction}
           className="md-menu-item"
           onClick={() => { onClose(); item.onClick(); }}
         >
+          {item.fileAction && <RoundedIcon name={fileIcons[item.fileAction]} size={16} className="shrink-0 text-text-secondary" />}
           {appText(item.label)}
         </button>
       ))}

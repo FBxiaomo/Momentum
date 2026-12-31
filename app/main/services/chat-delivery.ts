@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { isProjectDocument, PROJECT_DOCUMENT_MAX_BYTES } from "../../shared/file-read";
 import { isImagePath, PROJECT_IMAGE_MAX_BYTES } from "../../shared/image-files";
 import { deliveryDocument, type ChatDeliveryAction, type ChatDeliveryFile } from "../../shared/project-deliveries";
-import type { ChatFileLinkResult } from "../../shared/chat-file-link";
+import { isBrowserFileLink, type ChatFileLinkAction, type ChatFileLinkResult } from "../../shared/chat-file-link";
 import type { FileService } from "./file-service";
 
 /** The root is supplied by the owning window. Check the current file on every click. */
@@ -53,28 +54,32 @@ export async function chatDelivery(
   return file;
 }
 
-/** Only a foreground link click can request an external open. Never grant renderer read access. */
+/** 链接和菜单共用文件检查。只有工作区内的默认打开动作能授予预览。 */
 export async function handleChatFileClick(
   root: string, candidate: string,
   files: Pick<FileService, "isPathSafe" | "readContent">,
-  shell: Pick<Electron.Shell, "openPath" | "showItemInFolder">,
+  shell: Pick<Electron.Shell, "openPath" | "showItemInFolder" | "openExternal">,
+  action: ChatFileLinkAction = "open",
 ): Promise<ChatFileLinkResult> {
   const restricted = { kind: "error", reason: "restricted" } as const;
-  if (!validLocalPath(candidate)) return restricted;
+  if (!validLocalPath(candidate) || (action === "browser" && !isBrowserFileLink(candidate))) return restricted;
   const absolute = path.resolve(root, candidate);
   const relative = path.relative(root, absolute);
   const external = relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative);
   try {
-    if (!external) return openChatFileLink(root, candidate, files, shell, true) ?? restricted;
-    if (!path.isAbsolute(candidate) || (process.platform === "win32" && !/^[a-z]:[\\/]/i.test(candidate))) return restricted;
-    // Resolve the clicked file again on every open, including each parent directory.
-    const checked = inspectWorkspaceFile(path.parse(absolute).root, absolute, files, true);
+    if (!external && action === "open") return openChatFileLink(root, candidate, files, shell, true) ?? restricted;
+    if (external && (!path.isAbsolute(candidate) || (process.platform === "win32" && !/^[a-z]:[\\/]/i.test(candidate)))) return restricted;
+    const checked = inspectWorkspaceFile(external ? path.parse(absolute).root : root, absolute, files, true);
     if (!checked) return restricted;
-    if (!deliveryDocument.test(absolute)) {
+    if (action === "reveal" || !deliveryDocument.test(absolute)) {
       shell.showItemInFolder(absolute);
       return { kind: "revealed" };
     }
     if (process.platform !== "win32" && (checked.stat.mode & 0o111)) return restricted;
+    if (action === "browser") {
+      await shell.openExternal(pathToFileURL(absolute).href);
+      return { kind: "opened" };
+    }
     return await shell.openPath(absolute) ? { kind: "error", reason: "openFailed" } : { kind: "opened" };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code;

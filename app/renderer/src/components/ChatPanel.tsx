@@ -16,7 +16,7 @@ import { useProcessDisclosure } from "./chat-process-disclosure";
 import { useSandboxDraftPrewarm } from "./use-sandbox-draft-prewarm";
 import { TurnFileChangesCard, turnFileChangeRows, useTurnFileChanges } from "./TurnFileChanges";
 import { ChatDelivery } from "./ChatDelivery";
-import { ChatFileLinkContext, useChatFileLinks } from "./chat-file-link";
+import { ChatFileLinkContext, chatFileMenu, useChatFileLinks } from "./chat-file-link";
 import { HistoryImage, historyAttachment } from "./HistoryImage";
 import { SentAttachmentPreview } from "./SentAttachmentPreview";
 import { acceptSandboxPreparation, type ActiveSandboxPreparation } from "./sandbox-preparation-status";
@@ -738,6 +738,8 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
       if (!t) return;
       const container = t.closest(CONTENT_SELECTOR);
       if (container) lastContainerRef.current = container;
+      // 右键菜单需要读取用户刚选中的文字，macOS 上也支持 Ctrl + 单击。
+      if (e.button !== 0 || e.ctrlKey) return;
       const sel = window.getSelection();
       if (!sel || sel.rangeCount === 0) return;
       if (t.closest(".chat-input, textarea, input, [contenteditable]")) return;
@@ -3464,6 +3466,8 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
   }, []);
 
   const [ctxMenu, setCtxMenu] = useState<ContextMenuData | null>(null);
+  const captureTodo = useRef<((text: string) => void) | null>(null);
+  const todoProjectPath = useSettingsStore(s => projectPath || (projectId ? "" : getWorkspaceDir(s.defaultProjectDir)));
   const menuKeyboardOrigin = useRef<HTMLElement | null>(null);
   const closeMenu = useCallback(() => {
     setCtxMenu(null);
@@ -3554,6 +3558,10 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
         if (!ok) toast(uiText("ui.ChatPanel.thisContentIsAlreadyPinned"));
       } },
     ] : [];
+    const todoText = (selInMsg ? selText : copyText).trim();
+    if (textActions && todoText && todoProjectPath) {
+      items.push({ label: uiText("ui.TodoButton.capture"), onClick: () => captureTodo.current?.(todoText) });
+    }
     const forkPoint = forkPointForMessage(msg);
     if (textActions && forkPoint) {
       items.push({ label: uiText("ui.ChatPanel.branchFromHere"), onClick: () => { void forkFromMessage(forkPoint); } });
@@ -3572,8 +3580,8 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
       items.push({ label: uiText("ui.ChatPanel.restoreOriginalImageToContext"), onClick: () => { void setEntryInContext(msg, true); } });
     }
     if (items.length) setCtxMenu({ x: e.clientX, y: e.clientY, items });
-  }, [forkFromMessage, setEntryInContext, isMlinChat]);
-  useEffect(()=>setCtxMenu(null),[sid,active]);
+  }, [forkFromMessage, setEntryInContext, isMlinChat, todoProjectPath]);
+  useEffect(()=>setCtxMenu(null),[sid,active,todoProjectPath]);
 
   // 输入卡片(空态与非空态共用同一实例,仅外层容器不同)——包裹层做 FLIP 位移测量
   const inputWrapRef = useRef<HTMLDivElement>(null);
@@ -3609,8 +3617,9 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
         predictionCache={predictionCache}
         active={active}
         waiting={!!pendingAsk}
-        showUserTodo={!isMlinChat}
-        projectPath={projectPath}
+        showUserTodo={!isMlinChat && !!todoProjectPath}
+        projectPath={todoProjectPath}
+        captureTodo={captureTodo}
         draftKey={existingSid ? `session:${existingSid}` : newConversationDraftKey}
         newConversationDraftKey={newConversationDraftKey}
         onDraftPresenceChange={setHasDraft}
@@ -3724,6 +3733,15 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
     <ChatFileLinkContext.Provider value={openInlineFile}>
     <WorkView.Provider value={workPresentation}><WorkAnswers.Provider value={askResults}>
     <MlinIdentity.Provider value={isMlinChat ? mlinName : undefined}><div className="chat-workspace absolute inset-0 flex flex-col" data-mlin-chat={isMlinChat || undefined} data-chat-view={workView ? "work" : "code"} data-chat-presentation={isMlinChat ? "mlin" : workView ? "work" : "code"}
+      onContextMenuCapture={event => {
+        if (!active || !openInlineFile) return;
+        const menu = chatFileMenu(event, openInlineFile);
+        if (!menu) return;
+        event.preventDefault();
+        event.stopPropagation();
+        menuKeyboardOrigin.current = event.target instanceof HTMLElement && event.target.matches(":focus-visible") ? event.target : null;
+        setCtxMenu(menu);
+      }}
       onKeyDownCapture={e=>{
         if (!isMlinChat || !(e.key==="ContextMenu" || (e.shiftKey && e.key==="F10"))) return;
         const target = e.target as HTMLElement;

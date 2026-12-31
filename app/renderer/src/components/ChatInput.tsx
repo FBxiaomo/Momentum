@@ -40,6 +40,7 @@ interface ChatInputProps {
   onDraftPresenceChange?: (present: boolean) => void;
   active?: boolean;
   showUserTodo?: boolean;
+  captureTodo?: Ref<(text: string) => void>;
   phase: "idle" | "running" | "interrupted" | "resuming";
   waiting?: boolean;
   hasMessages?: boolean;
@@ -302,7 +303,7 @@ function useComposerLight(active: boolean) {
 }
 
 export const ChatInput = memo(function ChatInput({
-  predictionId, predictionCache, projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, phase, waiting = false, hasMessages = false, attaches, setAttaches, onSend, restoreQueuedDraft, onStop, onContinue, onPaste,
+  predictionId, predictionCache, projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, captureTodo, phase, waiting = false, hasMessages = false, attaches, setAttaches, onSend, restoreQueuedDraft, onStop, onContinue, onPaste,
   imgInputRef, docInputRef, onImgChange, onDocChange, onPreviewImage,
   permissionMode, onPermissionModeChange, chatModel, providerId, onModelChange,
   thinkingLevel, thinkingCapped, thinkingLevels, onThinkingLevelChange,
@@ -426,6 +427,12 @@ export const ChatInput = memo(function ChatInput({
   const historyPosRef = useRef(-1);
   const savedInputRef = useRef("");
   const pendingSubmit = useRef(false);
+
+  const insertTodo = useCallback((text: string) => {
+    historyPosRef.current = -1;
+    setInput(current => [current, text].filter(Boolean).join("\n\n"));
+    textareaRef.current?.focus({ preventScroll: true });
+  }, [setInput]);
 
   useIsomorphicLayoutEffect(() => {
     historyPosRef.current = -1;
@@ -576,8 +583,8 @@ export const ChatInput = memo(function ChatInput({
             </ComposerPopover>
           )}
         </div>
-        {/* 用户待办：想法与计划清单（.momentum/todos.json）——与 Mint 执行追踪(session-todos)是两套 */}
-        {showUserTodo && <TodoButton projectPath={projectPath} active={active} />}
+        {showUserTodo && <TodoButton projectPath={projectPath} active={active} captureTodo={captureTodo}
+          onInsert={insertTodo} draftReady={draftReady} />}
         {active && <Tooltip tip={uiText(optimizing ? "prompt.optimizing" : "prompt.optimize")} className="shrink-0">
           <button type="button" data-composer-action="optimize" className="inp-icon-btn"
             disabled={!input.trim() || optimizing}

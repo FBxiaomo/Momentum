@@ -1,4 +1,6 @@
 import { gitWorkbenchApi } from "./git-workbench-api";
+import { installChatFileActivation } from "./chat-file-activation";
+import type { ChatFileLinkAction, ChatFileLinkResult } from "../shared/chat-file-link";
 import { desktopCodec, type DesktopFrame } from "../shared/desktop-stream";
 import { createStreamMetrics } from "./stream-metrics";
 import type { UiLanguageState } from "../shared/i18n/locale";
@@ -79,17 +81,7 @@ interface WechatStatusShape {
   accounts: Array<{ accountId: string; userId: string; savedAt: string }>;
 }
 
-// Consume a real mouse or keyboard activation for exactly the link that was clicked.
-// A rendered transcript or a programmatic .click() cannot launch a local application.
-let clickedFile: { path: string; event: MouseEvent } | undefined;
-window.addEventListener("click", event => {
-  if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
-  const link = event.target.closest<HTMLAnchorElement>('a.chat-file-link[data-chat-file-path][href="#"]');
-  const path = link?.dataset.chatFilePath;
-  if (!path) return;
-  clickedFile = { path, event };
-  setTimeout(() => { if (clickedFile?.event === event) clickedFile = undefined; }, 0);
-}, true);
+const consumeChatFileActivation = installChatFileActivation(window);
 
 contextBridge.exposeInMainWorld("electronAPI", {
   performanceMetrics: {
@@ -202,10 +194,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   file: {
     chatDelivery: (project: string, path: string, action: import("../shared/project-deliveries").ChatDeliveryAction,sessionId?:string) =>
       ipcRenderer.invoke("file:chatDelivery", { project, path, action,sessionId }),
-    openChatFileLink: async (project: string, path: string,sessionId?:string): Promise<import("../shared/chat-file-link").ChatFileLinkResult> => {
-      if (clickedFile?.path !== path || !clickedFile.event.eventPhase) return { kind: "error", reason: "restricted" };
-      clickedFile = undefined;
-      return ipcRenderer.invoke("file:openChatFileLink", { project, path,sessionId });
+    openChatFileLink: async (project: string, path: string, sessionId?: string, action: ChatFileLinkAction = "open"): Promise<ChatFileLinkResult> => {
+      if (!consumeChatFileActivation(path, action)) return { kind: "error", reason: "restricted" };
+      return ipcRenderer.invoke("file:openChatFileLink", { project, path, sessionId, action });
     },
     readTree: (dirPath: string) => ipcRenderer.invoke("file:readTree", { dirPath }),
     previewDocument: (filePath: string) => ipcRenderer.invoke("file:previewDocument", { filePath }),

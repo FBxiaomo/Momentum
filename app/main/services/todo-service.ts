@@ -1,15 +1,10 @@
 /**
- * 用户待办服务 — .momentum/todos.json（项目级唯一源）
- *
- * 语义：用户的想法与计划清单（跨会话持久），UI 面板（输入卡片「待办」按钮）与 Mint 共读写。
- * 与 task.json（正式执行任务）、session-todos（Mint 执行追踪）三套清单互不混淆。
- *
- * 历史迁移：docs/待办事项.md 存在且 todos.json 不存在时一次性导入（解析 ## 段标题+全文），
- * 原文档改名「待办事项-归档.md」保留可查——之后 md 不再是数据源。
+ * 项目待办由输入框面板和 AI 共同维护，独立于 task.json 和会话执行步骤。
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { atomicWrite, encode, lockConfigDirectory } from "./native-config-storage";
 
 export interface UserTodo {
   id: number;
@@ -24,115 +19,127 @@ export interface UserTodo {
 
 export interface TodosFile {
   updatedAt: number;
+  lastId: number;
   todos: UserTodo[];
 }
 
 export interface TodoResult<T = unknown> {
   ok: boolean;
   error?: string;
-  /** list 时携带：是否刚完成历史迁移 + 导入条数 */
-  migrated?: boolean;
-  migratedCount?: number;
   data?: T;
 }
 
-const EMPTY: TodosFile = { updatedAt: 0, todos: [] };
+const projectError = "项目目录不可用，无法访问待办";
+const readError = "无法读取项目待办，请检查 .momentum/todos.json";
+const writeError = "无法保存项目待办，请重试";
 
-function todosPath(projectPath: string): string {
-  return path.join(projectPath, ".momentum", "todos.json");
-}
-
-function readTodos(projectPath: string): TodosFile {
-  const p = todosPath(projectPath);
-  if (!existsSync(p)) return { ...EMPTY, todos: [] };
-  try {
-    const data = JSON.parse(readFileSync(p, "utf-8")) as Partial<TodosFile>;
-    return {
-      updatedAt: typeof data.updatedAt === "number" ? data.updatedAt : 0,
-      todos: Array.isArray(data.todos)
-        ? (data.todos as UserTodo[]).filter((t) => t && typeof t.id === "number" && typeof t.title === "string")
-        : [],
-    };
-  } catch {
-    // 损坏文件不静默覆盖——备份后按空清单处理
-    try {
-      renameSync(p, `${p}.corrupt-${Date.now()}`);
-    } catch { /* 备份失败忽略 */ }
-    return { ...EMPTY, todos: [] };
+/** 只有文件不存在才视为空清单，解析失败或部分条目损坏时禁止用残缺数据回写。 */
+function readTodos(file: string): TodosFile | null {
+  const info = lstatSync(file, { throwIfNoEntry: false });
+  if (!info) return { updatedAt: 0, lastId: 0, todos: [] };
+  if (!info.isFile() || info.isSymbolicLink()) return null;
+  const data = JSON.parse(readFileSync(file, "utf8")) as Partial<TodosFile>;
+  if (!Array.isArray(data?.todos)) return null;
+  // 旧文件没有 lastId。首次修改前先取最大编号，即使这次删掉最大项也不会复用。
+  let lastId = data.lastId === undefined ? 0 : data.lastId;
+  if (!Number.isSafeInteger(lastId) || lastId < 0) return null;
+  const ids = new Set<number>();
+  for (const item of data.todos) {
+    if (!item || !Number.isSafeInteger(item.id) || item.id <= 0 || ids.has(item.id)
+      || typeof item.title !== "string" || (item.note !== undefined && typeof item.note !== "string")
+      || (item.status !== "open" && item.status !== "done")) return null;
+    ids.add(item.id);
+    lastId = Math.max(lastId, item.id);
   }
+  return { ...data, updatedAt: data.updatedAt ?? 0, lastId, todos: data.todos };
 }
 
-function writeTodos(projectPath: string, data: TodosFile): void {
-  const p = todosPath(projectPath);
-  mkdirSync(path.dirname(p), { recursive: true });
-  writeFileSync(p, JSON.stringify({ ...data, updatedAt: Date.now() }, null, 2));
+function withTodos<T>(projectPath: string, write: boolean, action: (data: TodosFile) => TodoResult<T>): TodoResult<T> {
+  let error = projectError;
+  try {
+    if (!path.isAbsolute(projectPath) || !statSync(projectPath).isDirectory()) return { ok: false, error };
+    const dir = path.join(projectPath, ".momentum");
+    error = readError;
+    const info = lstatSync(dir, { throwIfNoEntry: false });
+    if (info && (!info.isDirectory() || info.isSymbolicLink())) return { ok: false, error };
+    // 读取不建目录。跨进程写入必须在持锁之后重新读取，防止覆盖其他窗口的修改。
+    error = writeError;
+    const release = write ? lockConfigDirectory(dir) : undefined;
+    try {
+      error = readError;
+      const file = path.join(dir, "todos.json");
+      const data = readTodos(file);
+      if (!data) return { ok: false, error };
+      const result = action(data);
+      if (write && result.ok) {
+        error = writeError;
+        atomicWrite(file, encode({ ...data, updatedAt: Date.now() }));
+      }
+      return result;
+    } finally {
+      release?.();
+    }
+  } catch {
+    return { ok: false, error };
+  }
 }
 
 // ── IPC 操作 ─────────────────────────────────────
 
 export function listTodos(projectPath: string): TodoResult<{ todos: UserTodo[] }> {
-  const data = readTodos(projectPath);
-  return {
-    ok: true,
-    data: { todos: data.todos },
-  };
+  return withTodos(projectPath, false, ({ todos }) => ({ ok: true, data: { todos } }));
 }
 
 export function addTodo(projectPath: string, input: { title: string; note?: string; source?: "mlin" }): TodoResult<UserTodo> {
   const title = String(input.title || "").trim();
   if (!title) return { ok: false, error: "待办内容不能为空" };
   if (title.length > 200) return { ok: false, error: "待办内容超长（≤200 字符）" };
-  const data = readTodos(projectPath);
-  const id = data.todos.reduce((m, t) => Math.max(m, t.id), 0) + 1;
-  const todo: UserTodo = {
-    id,
-    title,
-    ...(input.source === "mlin" ? { source: "mlin" as const } : {}),
-    note: input.note ? String(input.note).trim().slice(0, 5000) : undefined,
-    status: "open",
-    createdAt: Date.now(),
-    doneAt: null,
-  };
-  data.todos.push(todo);
-  writeTodos(projectPath, data);
-  return { ok: true, data: todo };
+  return withTodos(projectPath, true, (data) => {
+    if (data.lastId === Number.MAX_SAFE_INTEGER) return { ok: false, error: writeError };
+    const todo: UserTodo = {
+      id: ++data.lastId,
+      title,
+      ...(input.source === "mlin" ? { source: "mlin" as const } : {}),
+      note: input.note ? String(input.note).trim().slice(0, 5000) : undefined,
+      status: "open",
+      createdAt: Date.now(),
+      doneAt: null,
+    };
+    data.todos.push(todo);
+    return { ok: true, data: todo };
+  });
 }
 
 export function updateTodo(projectPath: string, input: { id: number; title?: string; note?: string }): TodoResult<UserTodo> {
-  const data = readTodos(projectPath);
-  const todo = data.todos.find((t) => t.id === input.id);
-  if (!todo) return { ok: false, error: `待办 #${input.id} 不存在` };
-  if (input.title !== undefined) {
-    const title = String(input.title).trim();
-    if (!title) return { ok: false, error: "待办内容不能为空" };
-    if (title.length > 200) return { ok: false, error: "待办内容超长（≤200 字符）" };
-    todo.title = title;
-  }
-  if (input.note !== undefined) todo.note = String(input.note).trim().slice(0, 5000) || undefined;
-  writeTodos(projectPath, data);
-  return { ok: true, data: todo };
+  return withTodos(projectPath, true, ({ todos }) => {
+    const todo = todos.find((t) => t.id === input.id);
+    if (!todo) return { ok: false, error: `待办 #${input.id} 不存在` };
+    if (input.title !== undefined) {
+      const title = String(input.title).trim();
+      if (!title) return { ok: false, error: "待办内容不能为空" };
+      if (title.length > 200) return { ok: false, error: "待办内容超长（≤200 字符）" };
+      todo.title = title;
+    }
+    if (input.note !== undefined) todo.note = String(input.note).trim().slice(0, 5000) || undefined;
+    return { ok: true, data: todo };
+  });
 }
 
 export function toggleTodo(projectPath: string, id: number): TodoResult<UserTodo> {
-  const data = readTodos(projectPath);
-  const todo = data.todos.find((t) => t.id === id);
-  if (!todo) return { ok: false, error: `待办 #${id} 不存在` };
-  if (todo.status === "open") {
-    todo.status = "done";
-    todo.doneAt = Date.now();
-  } else {
-    todo.status = "open";
-    todo.doneAt = null;
-  }
-  writeTodos(projectPath, data);
-  return { ok: true, data: todo };
+  return withTodos(projectPath, true, ({ todos }) => {
+    const todo = todos.find((t) => t.id === id);
+    if (!todo) return { ok: false, error: `待办 #${id} 不存在` };
+    todo.status = todo.status === "open" ? "done" : "open";
+    todo.doneAt = todo.status === "done" ? Date.now() : null;
+    return { ok: true, data: todo };
+  });
 }
 
 export function removeTodo(projectPath: string, id: number): TodoResult<null> {
-  const data = readTodos(projectPath);
-  const idx = data.todos.findIndex((t) => t.id === id);
-  if (idx === -1) return { ok: false, error: `待办 #${id} 不存在` };
-  data.todos.splice(idx, 1);
-  writeTodos(projectPath, data);
-  return { ok: true };
+  return withTodos(projectPath, true, ({ todos }) => {
+    const idx = todos.findIndex((t) => t.id === id);
+    if (idx === -1) return { ok: false, error: `待办 #${id} 不存在` };
+    todos.splice(idx, 1);
+    return { ok: true };
+  });
 }
