@@ -261,13 +261,73 @@ def composer_layout(expanded, draft, *, mlin=False):
     return editor
 
 
-def long_draft():
-    lines = ["DraftingAcrossDevices", "keepThisTextAndEveryLine", "thirdLine", "fourth", "lastLine"]
+def wait_clipboard_preview():
+    # Android 15 的剪贴板预览含「快速分享」，可能盖住输入框。等它自行退出，不点系统按钮。
+    start = time.monotonic()
+    observed = False
+    while time.monotonic() - start < 22:
+        windows = shell("dumpsys", "window", "windows")
+        visible = any("clipboardoverlay" in s.lower().replace(" ", "") and "Window{" in s
+                      for s in windows.splitlines() if "Window #" in s)
+        observed |= visible
+        if not visible and time.monotonic() - start >= (1 if observed else 9):
+            return
+        time.sleep(.45)
+    raise AssertionError("System clipboard preview still covers editor")
+
+
+def clear_fixture_draft(expected):
+    # Android 15 的组合键不一定把 Ctrl 传给编辑器。多行草稿重新聚焦时，光标可能落在中间。
+    # 按固定长度清掉光标左侧，再从真实剩余后缀向右删。不能重新输入或发送原稿。
+    assert expected and expected.isascii() and draft_text() == expected
+    def press(key, count):
+        for i in range(0, count, 12):
+            shell("input", "keyevent", *([key] * min(count-i, 12)))
+    press("KEYCODE_DEL", len(expected))
+    suffix = draft_text()
+    assert expected.endswith(suffix), "Backspace changed the untouched suffix"
+    press("KEYCODE_FORWARD_DEL", len(suffix))
+    assert draft_text() == "", "Fixture editor was not cleared"
+
+
+def prepare_test_image():
+    # 仅在场景开始前向一次性模拟器送入固定素材。ADB 中断时只重新准备相同文件，并读回全部字节。
+    asset = Path("assets/screenshots/momentum-workspace-zh-CN.png")
+    path = "/sdcard/Pictures/qa-image.png"
+    expected = asset.read_bytes()
+    for attempt in range(2):
+        try:
+            shell("mkdir", "-p", "/sdcard/Pictures")
+            adb("push", str(asset), path)
+            assert adb("exec-out", "cat", path) == expected, "ADB fixture image bytes differ"
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            if attempt:
+                raise
+            print("ADB setup interrupted:", type(error).__name__, flush=True)
+            adb("wait-for-device")
+            time.sleep(1)
+
+
+def type_numbered_draft():
+    # 保留真实按键和回车，不让词典在按下回车时把驼峰标识符改成英文短语。
+    lines = ["20261231001500190017", "900105000016350000128003", "000301795", "000004", "82000501"]
     for i, text in enumerate(lines):
         if i:
             shell("input", "keyevent", "ENTER")
         shell("input", "text", text)
-    return "\n".join(lines)
+    expected = "\n".join(lines)
+    assert draft_text() == expected, "Mismatch immediately after typing five lines"
+    return expected
+
+
+def paste_literal_draft():
+    # 期望值来自固定文件，不能用编辑器里实际出现的值作为后续断言基准。
+    expected = Path(__file__).with_name("composer-draft.txt").read_text(encoding="utf-8").removesuffix("\n")
+    assert expected.startswith("DraftingAcrossDevices\n") and expected.count("\n") == 4
+    shell("input", "keyevent", "KEYCODE_PASTE")
+    assert draft_text() == expected, "Code block paste changed the literal draft"
+    return expected
 
 
 def rewrites_only(tmp):
@@ -345,10 +405,12 @@ def composer_only(tmp):
             time.sleep(1.5)
             shell("input","keyevent","BACK")
         assert composer_layout(False, "") == initial
+        tap("复制代码")
+        wait_clipboard_preview()
         focus_editor()
         raised = composer_layout(True, "")
         capture(name+"-03-focused")
-        draft = long_draft()
+        draft = paste_literal_draft()
         large = composer_layout(True, draft)
         assert large[3]-large[1] > raised[3]-raised[1], (large, raised)
         capture(name+"-04-lines")
@@ -367,6 +429,15 @@ def composer_only(tmp):
         draft_top = initial[1] - (large[3] - large[1])
         assert bottom <= draft_top, ("Model menu obscured the draft", bottom, draft_top)
         capture(name+"-06-focused-menu")
+        tap("思考强度")
+        find("高")
+        find("低")
+        capture(name+"-06a-thinking")
+        shell("input","keyevent","BACK")
+        find("当前 · 联调供应商 · Momentum Reasoning Long Model 2026")
+        find("联调供应商")
+        assert not (tmp / "qa-thinking-level").exists()
+        assert not (tmp / "qa-switches").exists()
         shell("input","keyevent","BACK")
         composer_layout(True, draft)
         shell("input","keyevent","BACK")
@@ -380,9 +451,19 @@ def composer_only(tmp):
             capture(name+"-07-attachment")
             tap("移除 qa-image.png")
             composer_layout(False, draft)
+        # 关闭菜单后继续真实按键输入。第二次编辑整段替换，仍逐字核对。
+        focus_editor()
+        composer_layout(True, draft)
+        clear_fixture_draft(draft)
+        typed = type_numbered_draft()
+        composer_layout(True, typed)
+        shell("input", "keyevent", "BACK")
+        composer_layout(False, typed)
+        capture(name+"-08-typed")
         assert not (tmp / "qa-send-attempts").exists()
+        assert not (tmp / "qa-thinking-level").exists() and not (tmp / "qa-switches").exists()
         with (OUT / "composer.txt").open("a", encoding="utf-8") as log:
-            log.write(f"{width}@{density} {mode} empty={initial} focus={raised} long={large} folded={compact} preserved, no send attempts\n")
+            log.write(f"{width}@{density} {mode} empty={initial} focus={raised} long={large} folded={compact} exact five-line mixed-case paste and typed numeric draft preserved; thinking dismissed; no switches or sends\n")
 
 
 def capture(name):
@@ -853,7 +934,7 @@ def assistant_only():
     assert editor[3]-editor[1] > compact[3]-compact[1], (editor, compact)
     focus_editor()
     composer_layout(True, "", mlin=True)
-    draft = long_draft()
+    draft = type_numbered_draft()
     composer_layout(True, draft, mlin=True)
     capture("assistant-03b-expanded")
     shell("input","keyevent","BACK")
@@ -862,9 +943,8 @@ def assistant_only():
     capture("assistant-03c-folded")
     focus_editor()
     composer_layout(True, draft, mlin=True)
-    shell("input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
-    shell("input","keyevent","KEYCODE_DEL")
-    assert draft_text() == "" and not (tmp / "qa-send-attempts").exists()
+    clear_fixture_draft(draft)
+    assert not (tmp / "qa-send-attempts").exists()
     shell("input", "text", "question")
     tap("发送给 Mlin")
     wait_label("本机发起的助手回复", timeout=25)
@@ -1237,8 +1317,7 @@ try:
         real_tasks()
         sys.exit(0)
     # Real image fixture for the system picker used by the attachment checks.
-    shell("mkdir", "-p", "/sdcard/Pictures")
-    adb("push", "assets/screenshots/momentum-workspace-zh-CN.png", "/sdcard/Pictures/qa-image.png")
+    prepare_test_image()
     try:
         shell("content", "call", "--uri", "content://media", "--method", "scan_file", "--arg", "/sdcard/Pictures/qa-image.png")
     except Exception:
@@ -1810,8 +1889,8 @@ try:
         composer_layout(False, "")
         tap("本地文件")
         # 系统剪贴板预览会暂时盖住左下角的按键。这里只把一次性路径贴回草稿，不发送。
-        time.sleep(5)
-        tap("android.widget.EditText")
+        wait_clipboard_preview()
+        focus_editor()
         shell("input", "keyevent", "KEYCODE_PASTE")
         assert draft_text() == "D:/demo/mobile/README.md#L42", draft_text()
         shell("input", "keyevent", "BACK")
@@ -1890,8 +1969,8 @@ try:
         shell("input", "keyevent", "BACK")
         wait_label("添加附件")
         tap("复制代码")
-        time.sleep(5)
-        tap("android.widget.EditText")
+        wait_clipboard_preview()
+        focus_editor()
         shell("input", "keyevent", "KEYCODE_PASTE")
         assert draft_text() == 'val x = "[原始示例](url)"', draft_text()
         sys.exit(0)
