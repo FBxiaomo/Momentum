@@ -669,6 +669,19 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         options = ChatOptions()
     }
 
+    fun removePairing() {
+        val original = device ?: return
+        viewModelScope.launch {
+            val revoked = try {
+                withTimeoutOrNull(3_000L) { assistant.revokeBeforeRemoval() } == true
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { false }
+            if (device !== original) return@launch
+            stop(true)
+            if (!revoked) error = "已移除本机配对。未确认 Mlin 授权是否撤销，请在电脑「连接手机」中核对。"
+        }
+    }
+
     fun stop(forget: Boolean = false) {
         fileAccessGeneration++
         queuedPairing = null
@@ -1178,6 +1191,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             userLine(text, images, declared, files)?.copy(stableKey = stableKey, execution = progress, files = files)
         }
     private fun onEvent(pid: String?, sid: String?, payload: JSONObject) {
+        if (online && payload.optString("channel") == "mlin.chat.revoked") {
+            assistant.revoked()
+            return
+        }
         if (!online || sid.isNullOrBlank()) return
         val channel = payload.optString("channel")
         val event = if (channel == "agent:stream") payload.optJSONObject("data")?.optString("type") else null

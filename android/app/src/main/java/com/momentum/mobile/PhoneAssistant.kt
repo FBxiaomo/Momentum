@@ -9,6 +9,13 @@ import org.json.JSONObject
 internal data class AssistantLine(val user: Boolean, val text: String, val turn: String)
 internal data class GrantedDocs(val project: String, val name: String, val paths: List<String>, val until: Long)
 
+// 旧电脑只返回剩余时间。只有明确声明配对范围的电脑才可省略本地计时器。
+internal fun mlinExpiryMillis(scope: String?, remaining: Long): Long? = when (scope) {
+    "pairing" -> null
+    null -> remaining.coerceIn(0L, 15 * 60_000L)
+    else -> 0L
+}
+
 /** 手机仅保存这条连接获准的消息；文档使用独立的只读授权。 */
 @Stable
 internal class PhoneAssistant(private val scope: CoroutineScope) {
@@ -20,6 +27,11 @@ internal class PhoneAssistant(private val scope: CoroutineScope) {
     private var visible = false
     private var foreground = false
     private var capable: Boolean? = null
+    private var challenge: String? = null
+    var deviceConsent by mutableStateOf<Boolean?>(null)
+        private set
+    var confirmationCode by mutableStateOf<String?>(null)
+        private set
     private var pending: Pair<String, String>? = null
     var granted by mutableStateOf(false)
         private set
@@ -48,6 +60,8 @@ internal class PhoneAssistant(private val scope: CoroutineScope) {
         clearAccess()
         clearDocs()
         capable = null
+        challenge = null
+        deviceConsent = null
         link = next
         if (lost) notice = "连接中断，操作结果尚未确认。请先查看电脑端，不会自动重发。"
         if (next != null) checkStatus()
@@ -70,6 +84,7 @@ internal class PhoneAssistant(private val scope: CoroutineScope) {
         if (value) checkStatus() else clearDocs()
     }
     private fun clearAccess() {
+        confirmationCode = null
         granted = false
         expiry?.cancel()
         working = false
@@ -90,7 +105,7 @@ internal class PhoneAssistant(private val scope: CoroutineScope) {
             command("status")
         }
     }
-    fun authorize() = command("authorize")
+    fun authorize() = command(if (deviceConsent == null) "status" else "authorize")
     fun synchronize() = command("status")
     fun send() {
         val text = draft.trim()
@@ -98,17 +113,52 @@ internal class PhoneAssistant(private val scope: CoroutineScope) {
         pending = UUID.randomUUID().toString() to text
         command("send")
     }
+    fun revoked() {
+        query?.cancel()
+        clearAccess()
+        draft = ""
+        notice = "电脑已撤销本机的 Mlin 对话授权。"
+    }
+    private suspend fun revoke(desktop: DesktopLink, token: String?) {
+        val result = desktop.command("mlin.chat.close", data = token?.let { obj("challenge" to it) }) as JSONObject
+        check(result.opt("authorized") == false)
+    }
+    suspend fun revokeBeforeRemoval(): Boolean {
+        val desktop = link ?: return false
+        query?.cancel()
+        clearAccess()
+        challenge?.let {
+            revoke(desktop, it)
+            return true
+        }
+        // 用户可能从未打开过 Mlin，先确认协议，避免向不支持 Mlin 的电脑发送未知命令。
+        val catalog = desktop.command("capability.models") as JSONObject
+        if (catalog.optJSONObject("features")?.optBoolean("mlinChat") != true) return false
+        val status = desktop.command("mlin.chat.status", data = obj("scope" to "pairing")) as JSONObject
+        if (status.optString("scope") != "pairing") return !status.has("scope")
+        revoke(desktop, status.getString("challenge"))
+        return true
+    }
     fun close() {
         val desktop = link ?: return
         query?.cancel()
         clearAccess()
         draft = ""
-        notice = "已结束本次授权。"
-        scope.launch {
-            try { desktop.command("mlin.chat.close") }
+        working = true
+        notice = "尚未确认撤销，请在电脑端核对。"
+        query = scope.launch {
+            try {
+                revoke(desktop, challenge)
+                if (isActive && link === desktop) notice = "已撤销本机的 Mlin 对话授权。"
+            }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) {
-                if (link === desktop) notice = "未确认电脑端是否关闭授权，请断开连接或稍后检查。"
+                if (link === desktop) {
+                    deviceConsent = null
+                    notice = "撤销未确认，请刷新状态或在电脑「连接手机」中撤销。"
+                }
+            } finally {
+                if (isActive && link === desktop) working = false
             }
         }
     }
@@ -131,19 +181,35 @@ internal class PhoneAssistant(private val scope: CoroutineScope) {
                 }
                 var name = action
                 while (isActive && link === desktop) {
-                    val data = if (name == "send") pending?.let { obj("turn" to it.first, "text" to it.second) } else null
+                    val data = when (name) {
+                        "status" -> obj("scope" to "pairing")
+                        "send" -> pending?.let { obj("turn" to it.first, "text" to it.second, "challenge" to challenge) }
+                        else -> challenge?.let { confirmationCode = it.take(6).uppercase(); obj("challenge" to it) }
+                    }
                     val state = desktop.command("mlin.chat." + name, data = data) as JSONObject
                     ensureActive()
                     if (link !== desktop) return@launch
+                    val accessScope = state.opt("scope") as? String
+                    if (name == "status") {
+                        check(accessScope == null || accessScope == "pairing")
+                        challenge = if (accessScope == "pairing") UUID.fromString(state.getString("challenge")).toString() else null
+                        deviceConsent = challenge != null
+                    }
                     if (!state.optBoolean("authorized")) {
+                        draft = ""
                         if (granted) notice = "授权已结束，请重新请求电脑确认。"
                         clearAccess()
                         return@launch
                     }
+                    val remaining = mlinExpiryMillis(accessScope, state.optLong("remainingMs"))
+                    if ((remaining == null) != (challenge != null) || remaining == 0L) {
+                        clearAccess()
+                        notice = "无法确认 Mlin 授权，请刷新状态。"
+                        return@launch
+                    }
                     granted = true
-                    val remaining = state.optLong("remainingMs").coerceIn(0L, 15 * 60_000L)
                     expiry?.cancel()
-                    expiry = scope.launch {
+                    if (remaining != null) expiry = scope.launch {
                         delay(remaining)
                         query?.cancel()
                         clearAccess()
@@ -191,7 +257,10 @@ internal class PhoneAssistant(private val scope: CoroutineScope) {
                         else (e as? LinkError)?.detail ?: "暂时无法连接 Mlin，请重试。"
                 }
             } finally {
-                if (isActive && link === desktop) working = false
+                if (isActive && link === desktop) {
+                    confirmationCode = null
+                    working = false
+                }
             }
         }
     }

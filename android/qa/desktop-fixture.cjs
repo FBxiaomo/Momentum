@@ -35,7 +35,9 @@ async function main() {
   let relayProcess = startRelay()
   process.on('exit', () => relayProcess?.kill())
   await esbuild.build({
-    entryPoints: ['app/main/services/remote-terminal-service.ts'],
+    stdin: {resolveDir: process.cwd(), contents:
+      'export { RemoteTerminalService } from "./app/main/services/remote-terminal-service.ts";' +
+      'export { RemoteMlinChat } from "./app/main/services/remote-mlin-chat.ts";'},
     platform: 'node', bundle: true, outfile: path.join(tmp, 'desktop.cjs'),
     external: ['ws', 'zod'],
     plugins: [{ name: 'temporary-home', setup(build) {
@@ -43,7 +45,7 @@ async function main() {
       build.onLoad({filter: /.*/, namespace: 'fixture'}, () => ({contents: 'export const emHome = () => process.env.RUNNER_TEMP'}))
     }}]
   })
-  const {RemoteTerminalService} = require(path.join(tmp, 'desktop.cjs'))
+  const {RemoteTerminalService, RemoteMlinChat} = require(path.join(tmp, 'desktop.cjs'))
   const messages = [{type:'assistant', message:{content:'已读取电脑端会话'}}]
   if (process.env.QA_CONVERSATION_ONLY === 'true') {
     messages[0].message.content = [
@@ -67,8 +69,6 @@ async function main() {
   const flag = name => fs.existsSync(path.join(tmp,name))
   let chosenModel = "QA", chosenLevel = "medium", chosenProvider = "qa-provider", chosenPermission = "restricted"
   let secondaryPermission = "standard"
-  let mlinGranted = false
-  let phoneTurn
   let sending = false
   let sendCount = 0
   let projectOpenCount = 0
@@ -82,7 +82,8 @@ async function main() {
   const transferPeer = process.env.QA_TRANSFER_ONLY === "true" ? require("./transfer-fixture.cjs")(tmp) : null
   const appConnections = new Set()
   let uploadConnection
-  const service = new RemoteTerminalService(async (deviceId, {payload,projectId,sessionId,connectionId}, authorized, uploads) => {
+  const service = new RemoteTerminalService(async (deviceId, command, authorized, uploads) => {
+    const {payload,projectId,sessionId,connectionId} = command
     if (!appConnections.has(connectionId)) {
       appConnections.add(connectionId)
       fs.appendFileSync(path.join(tmp, "qa-connections"), "connected\n")
@@ -101,6 +102,7 @@ async function main() {
         return payload.command === "session.file.read" ? transferPeer.read(payload.data) : transferPeer.snapshot()
       }
     }
+    if (payload.command.startsWith("mlin.chat.")) return mlin.handle(deviceId, command)
     switch(payload.command) {
       case 'project.list': return projectRows.map(project => ({...project,open:openedProjects.has(project.id)}))
       case 'project.open':
@@ -158,21 +160,6 @@ async function main() {
         return {features:{backgroundProjects:true,mlinChat:true,sessionProviders:list,autoReview:list},
           currentProvider:'qa-provider',providers}
       }
-      case 'mlin.chat.authorize':
-        mlinGranted = true
-        return {authorized:true,remainingMs:900000}
-      case 'mlin.chat.send':
-        if (!mlinGranted || payload.data.text !== 'question' || phoneTurn) throw Error('Unexpected Mlin send')
-        phoneTurn = payload.data.turn
-        fs.writeFileSync(path.join(tmp,'qa-mlin-sent'),'1')
-        return {authorized:true,remainingMs:880000,latest:{turn:phoneTurn,state:'running'}}
-      case 'mlin.chat.status':
-        return {authorized:mlinGranted,remainingMs:870000,latest:phoneTurn ?
-          {turn:phoneTurn,state:'completed',reply:'本机发起的助手回复'} : undefined}
-      case 'mlin.chat.close':
-        mlinGranted = false
-        phoneTurn = undefined
-        return {authorized:false}
       case 'mlin.documents.list':
         return [{projectId:'pc-project',projectName:'桌面联调项目',paths:['notes.md'],expiresAt: Date.now()+60000}]
       case 'mlin.documents.read':
@@ -335,6 +322,27 @@ async function main() {
       default: throw Error(payload.command)
     }
   }, {port:0,pairedFile:path.join(tmp,'qa-devices.json'),relayFile:desktopConfig})
+  const mlin = new RemoteMlinChat({
+    devices: service,
+    confirm: async () => {
+      fs.appendFileSync(path.join(tmp,'qa-mlin-prompts'),'prompt\n')
+      await gate('qa-mlin-hold')
+      return !flag('qa-mlin-hold')
+    },
+    run: async (text, valid) => {
+      if (text !== 'question' || !valid()) throw Error('Unexpected Mlin send')
+      fs.appendFileSync(path.join(tmp,'qa-mlin-sent'),'sent\n')
+      return '本机发起的助手回复'
+    },
+  })
+  if (process.env.QA_ASSISTANT_ONLY === 'true') {
+    const revokeChat = setInterval(() => {
+      if (!flag('qa-revoke-mlin')) return
+      clearInterval(revokeChat)
+      const [phone] = service.listDevices()
+      if (!phone.mlinChatAuthorized || !service.revokeMlinChat(phone.id, phone.pairedAt)) throw Error('Missing device grant')
+    }, 150)
+  }
   transferPeer?.attach(service)
   const offer = await service.createPairingOffer('10.0.2.2')
   // Terminate the disposable relay process to reproduce a real WSS transport interruption.

@@ -22,7 +22,7 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
                            visible: Boolean, documents: Boolean, showDocuments: (Boolean) -> Unit) {
     val state = pc.assistant
     val colors = MaterialTheme.colorScheme
-    var confirmClose by remember { mutableStateOf(false) }
+    var confirmClose by remember(state.granted) { mutableStateOf(false) }
     val list = rememberLazyListState()
     DisposableEffect(state, visible) {
         if (visible) state.show(true)
@@ -33,9 +33,9 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
         return
     }
     if (confirmClose && visible) AlertDialog(onDismissRequest = { confirmClose = false },
-        title = { Text("结束手机授权？") },
-        text = { Text("本机的 Mlin 消息和草稿会清空，电脑端已开始的任务将继续执行。") },
-        confirmButton = { TextButton(onClick = { confirmClose = false; state.close() }) { Text("结束授权") } },
+        title = { Text("撤销 Mlin 对话授权？") },
+        text = { Text("本机的 Mlin 消息和草稿会清空，下次需电脑重新确认。配对和文档授权保留，电脑端已开始的任务会继续执行。") },
+        confirmButton = { TextButton(onClick = { confirmClose = false; state.close() }) { Text("撤销授权") } },
         dismissButton = { TextButton(onClick = { confirmClose = false }) { Text("返回") } })
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 6.dp),
@@ -47,14 +47,14 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
                 Text(when {
                     !pc.paired -> "尚未连接电脑"
                     !pc.online -> if (pc.connecting) "正在恢复连接" else "电脑离线"
-                    state.granted -> "已授权 · " + pc.name
+                    state.granted -> (if (state.deviceConsent == true) "已长期授权 · " else "临时授权 · ") + pc.name
                     else -> "在线 · " + pc.name
                 }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
             }
             if (pc.online) TextButton(enabled = visible, onClick = { showDocuments(true); state.documents() }) { Text("授权文档") }
             if (state.granted) IconButton(enabled = visible, onClick = { confirmClose = true }) {
-                MomentumIcon(MomentumGlyph.Close, "结束授权", Modifier.size(19.dp))
+                MomentumIcon(MomentumGlyph.Close, "撤销授权", Modifier.size(19.dp))
             }
         }
         if (state.messages.isEmpty()) {
@@ -69,16 +69,23 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
                     Text(when {
                         !pc.paired -> "连接电脑，就能在这里与 Mlin 对话。"
                         !pc.online -> if (pc.connecting) "正在恢复与电脑的连接…" else "连接电脑后继续对话。"
-                        state.granted -> "当前使用电脑端的主会话。这里只显示从本机发起的消息，离开应用后将隐藏正文。"
-                        state.working -> "请在电脑端确认本次请求。"
-                        else -> "电脑确认后可在本次连接中对话 15 分钟。回复可能引用 Mlin 主会话的上下文。"
+                        state.granted -> "使用电脑端的主会话，只显示本次连接中从本机发起的消息。离开应用后隐藏正文。点右上角可撤销授权。"
+                        state.confirmationCode != null -> "请核对电脑上的确认码 ${state.confirmationCode}，一致后再允许。"
+                        state.working -> "正在与电脑核对授权状态…"
+                        state.deviceConsent == false -> "此电脑仅支持本次连接临时授权，最长 15 分钟。更新电脑端可使用长期授权。回复可能引用主会话上下文。"
+                        state.deviceConsent == true -> "电脑确认一次，重连和重启后仍可对话，直到撤销或解除配对。回复可能引用主会话上下文，不开放历史记录。文档需单独授权。"
+                        else -> "先向电脑查询本机的 Mlin 对话授权。"
                     }, color = colors.onSurfaceVariant, textAlign = TextAlign.Center, lineHeight = 23.sp,
                         modifier = Modifier.widthIn(max = 340.dp))
                     Spacer(Modifier.height(24.dp))
                     when {
                         !pc.online -> Button(onClick = devices) { Text(if (pc.paired) "设备管理" else "连接电脑") }
                         !state.granted -> Button(onClick = state::authorize, enabled = visible && !state.working) {
-                            Text(if (state.working) "正在连接…" else "请求电脑确认")
+                            Text(when {
+                                state.working -> "正在连接…"
+                                state.deviceConsent == null -> "刷新状态"
+                                else -> "请求电脑确认"
+                            })
                         }
                     }
                 }

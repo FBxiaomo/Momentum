@@ -3,6 +3,9 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { uiText } from "../../lib/i18n";
+import { confirmDialog } from "../ui/ConfirmDialog";
+
+vi.mock("../ui/ConfirmDialog", () => ({ confirmDialog: vi.fn() }));
 
 // 二维码渲染与业务无关，图直接给个占位
 vi.mock("qrcode", () => ({ default: { toDataURL: async (uri: string) =>
@@ -102,6 +105,29 @@ it("默认只展示连接方式卡片，二维码和端口参数不直接露出�
   expect(port?.closest("[inert]")).not.toBeNull();
   expect(card("phone").textContent).toContain(uiText("ui.MobileTerminalSection.showQr"));
   expect(card("browser").textContent).toContain(uiText("ui.MobileTerminalSection.connectAction"));
+});
+
+it("离线时仍能单独撤销 Mlin，对其他同名设备、文档授权和配对没有操作", async () => {
+  const mobile = window.electronAPI.mobileTerminal;
+  const first = { id: "one", name: "Phone", pairedAt: 11, lastSeen: 22, online: false, mlinChatAuthorized: true };
+  mobile.listDevices = async () => [first, { ...first, id: "two", mlinChatAuthorized: false }, { ...first, id: "web-a" }];
+  mobile.revokeMlinChat = vi.fn(async () => { first.mlinChatAuthorized = false; return { ok: true }; });
+  mobile.revoke = vi.fn();
+  await act(async () => root.render(createElement(MobileTerminalSection, { key: "paired" })));
+  await flush();
+  const label = uiText("ui.MobileTerminalSection.revokeMlin");
+  const buttons = () => [...container.querySelectorAll("button")].filter(node => node.textContent === label);
+  expect(buttons()).toHaveLength(1);
+  expect(container.textContent).toContain(uiText("ui.MobileTerminalSection.mlinGranted"));
+  vi.mocked(confirmDialog).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await act(async () => buttonByText(container, label).click());
+  expect(mobile.revokeMlinChat).not.toHaveBeenCalled();
+  await act(async () => buttonByText(container, label).click());
+  await flush();
+  expect(mobile.revokeMlinChat).toHaveBeenCalledExactlyOnceWith("one", 11);
+  expect(mobile.revoke).not.toHaveBeenCalled();
+  expect(buttons()).toHaveLength(0);
+  expect(container.textContent).toContain(uiText("ui.MobileTerminalSection.mlinDenied"));
 });
 
 it("点击手机浏览器的扫码连接会开启通道并展示浏览器二维码，收起后隐藏", async () => {

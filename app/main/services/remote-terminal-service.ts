@@ -31,6 +31,7 @@ import { emHome } from "../utils/paths";
 import { removeMobileConnection } from "./session-visibility";
 import { MobileRelay, readRelayConfig } from "./mobile-relay";
 import { STREAM_DELTA_CAPABILITY, StreamDeltaEncoder } from "./stream-delta";
+import type { MobileChatPeer } from "./remote-mlin-chat";
 
 const DEFAULT_PORT = 47_778;
 const OFFER_TTL_MS = 60_000;
@@ -71,6 +72,17 @@ interface StoredMobileDevice {
   sharedSecret: string;
   pairedAt: number;
   lastSeen: number;
+  // 旧配对没有这个字段。仅在电脑明确同意后写入，换绑时不复制。
+  mlinChatBinding?: string;
+}
+
+function mlinChatAllowed(device: StoredMobileDevice): boolean {
+  return !device.id.startsWith("web-") && typeof device.mlinChatBinding === "string" &&
+    device.mlinChatBinding === chatBinding(device);
+}
+
+function chatBinding(device: StoredMobileDevice): string {
+  return crypto.createHash("sha256").update(JSON.stringify(["mlin.chat", device.id, device.pairedAt, device.sharedSecret])).digest("hex");
 }
 
 /**
@@ -116,6 +128,7 @@ export interface MobileDeviceSummary {
   pairedAt: number;
   lastSeen: number;
   online: boolean;
+  mlinChatAuthorized: boolean;
 }
 
 export interface MobilePairingOffer {
@@ -170,7 +183,7 @@ interface AuthenticatedConnection {
   receivedSequence: number;
   sentSequence: number;
   pairingBinding?: string;
-  mlinPeer: { readonly name: string };
+  mlinPeer: MobileChatPeer;
   /** 客户端在 mobile-hello 中声明支持增量流：只影响发往本连接的 agent:stream 编码 */
   androidExecution: boolean;
   uploads?: RemoteUploadInbox;
@@ -368,19 +381,51 @@ export class RemoteTerminalService extends EventEmitter {
 
   listDevices(): MobileDeviceSummary[] {
     const online = new Set([...this.connections.values()].map((connection) => connection.deviceId));
-    return this.devices.map(({ sharedSecret: _secret, ...device }) => ({
-      ...device,
+    return this.devices.map(device => ({
+      id: device.id, name: device.name, pairedAt: device.pairedAt, lastSeen: device.lastSeen,
       online: online.has(device.id),
+      mlinChatAuthorized: mlinChatAllowed(device),
     }));
   }
 
-  // 连接级对象随断线销毁，旧的访问许可不带到重新配对或重连。
-  mlinChatPeer(deviceId: string, connectionId: string): Readonly<{ name: string }> | undefined {
+  // 只有已验证且仍匹配当前配对的 App 连接才能使用设备许可。
+  mlinChatPeer(deviceId: string, connectionId: string): MobileChatPeer | undefined {
     if (deviceId.startsWith("web-") || !this.accessPolicy.allowApp) return;
     const connection = [...this.connections.values()].find(c =>
       c.deviceId === deviceId && c.connectionId === connectionId);
-    if (connection?.pairingBinding && connection.pairingBinding === this.mlinDeviceBinding(deviceId))
+    if (connection?.socket.readyState === WebSocket.OPEN && connection.pairingBinding &&
+        connection.pairingBinding === this.mlinDeviceBinding(deviceId))
       return connection.mlinPeer;
+  }
+
+  // 手机命令只接受服务端持有的当前连接对象。桌面 IPC 单独提供撤销，不能授予。
+  setMlinChatAuthorized(deviceId: string, peer: MobileChatPeer, allow: boolean): void {
+    const connection = [...this.connections.values()].find(c => c.mlinPeer === peer);
+    if (!connection || this.mlinChatPeer(deviceId, connection.connectionId) !== peer) throw Error("手机连接已改变。");
+    this.saveMlinChatConsent(deviceId, allow);
+  }
+
+  revokeMlinChat(deviceId: string, pairedAt: number): boolean {
+    const device = this.devices.find(item => item.id === deviceId && item.pairedAt === pairedAt);
+    if (!device || device.id.startsWith("web-")) return false;
+    this.saveMlinChatConsent(deviceId, false);
+    this.sendEvent(deviceId, "mlin.chat.revoked", {});
+    return true;
+  }
+
+  private saveMlinChatConsent(deviceId: string, allow: boolean): void {
+    const next = this.devices.map(device => device.id !== deviceId ? device :
+      { ...device, mlinChatBinding: allow ? chatBinding(device) : undefined });
+    try {
+      this.saveDevices(next);
+    } catch {
+      throw Error(allow ? "电脑未能保存 Mlin 授权，请重试。" : "电脑未能撤销 Mlin 授权，请重试。");
+    }
+    // 换掉对象使旧的确认框、排队请求和回执永久失效，包括同一连接再次获准的情况。
+    for (const connection of this.connections.values()) {
+      if (connection.deviceId === deviceId) connection.mlinPeer = { ...connection.mlinPeer, authorized: allow };
+    }
+    this.emit("devices-changed");
   }
 
   mlinDeviceBinding(deviceId: string): string | undefined {
@@ -402,15 +447,15 @@ export class RemoteTerminalService extends EventEmitter {
     if (!this.isDeviceAllowed(pending.deviceId)) return false;
     clearTimeout(pending.timer);
     this.pendingPairs.delete(requestId);
-    this.devices = this.devices.filter((device) => device.id !== pending.deviceId);
-    this.devices.push({
+    const devices = this.devices.filter((device) => device.id !== pending.deviceId);
+    devices.push({
       id: pending.deviceId,
       name: pending.deviceName,
       sharedSecret: pending.sharedSecret.toString("base64"),
       pairedAt: Date.now(),
       lastSeen: Date.now(),
     });
-    this.saveDevices();
+    this.saveDevices(devices);
     pending.socket.send(JSON.stringify({
       type: "mobile-pair-accepted",
       pcId: this.pcId,
@@ -452,7 +497,7 @@ export class RemoteTerminalService extends EventEmitter {
 
   revokeDevice(deviceId: string): boolean {
     const existed = this.devices.some((device) => device.id === deviceId);
-    this.devices = this.devices.filter((device) => device.id !== deviceId);
+    if (existed) this.saveDevices(this.devices.filter((device) => device.id !== deviceId));
     this.projectSubscriptions.delete(deviceId);
     this.sessionSubscriptions.delete(deviceId);
     this.subscriptionVersions.delete(deviceId);
@@ -464,10 +509,7 @@ export class RemoteTerminalService extends EventEmitter {
       removeMobileConnection(connection.deviceId, connection.connectionId);
       socket.close(1008, "device revoked");
     }
-    if (existed) {
-      this.saveDevices();
-      this.emit("devices-changed");
-    }
+    if (existed) this.emit("devices-changed");
     return existed;
   }
 
@@ -862,7 +904,7 @@ export class RemoteTerminalService extends EventEmitter {
       receivedSequence: 0,
       sentSequence: 0,
       pairingBinding: this.mlinDeviceBinding(deviceId),
-      mlinPeer: { name: device.name },
+      mlinPeer: { name: device.name, authorized: mlinChatAllowed(device), challenge: crypto.randomUUID() },
       androidExecution,
       uploads: uploadNegotiated ? new RemoteUploadInbox() : undefined,
       streamDelta,
@@ -1112,11 +1154,18 @@ export class RemoteTerminalService extends EventEmitter {
     }
   }
 
-  private saveDevices(): void {
+  private saveDevices(devices = this.devices): void {
     const file = this.pairedFile();
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(this.devices, null, 2), { mode: 0o600 });
-    try { fs.chmodSync(file, 0o600); } catch { /* Windows 不支持 POSIX 权限，忽略 */ }
+    const temp = file + "." + crypto.randomUUID() + ".tmp";
+    try {
+      fs.writeFileSync(temp, JSON.stringify(devices, null, 2), { flag: "wx", mode: 0o600, flush: true });
+      fs.renameSync(temp, file);
+      this.devices = devices;
+    } catch (error) {
+      fs.rmSync(temp, { force: true });
+      throw error;
+    }
   }
 
   /** 6 位短码，去掉 0/O/1/I 等易混字符：用户可能得照着念/手输。 */

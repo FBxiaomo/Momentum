@@ -322,16 +322,18 @@ export async function createWindow(hash?: string, isMain = false, background = f
       { port: store.getSettings().mobileAppPort ?? 47_778, relayFile: path.join(emHome(), "mobile-relay.json") },
     );
     const mobileMlin: RemoteMlinChat = new RemoteMlinChat({
-      peer: (device, connection) => remoteTerminalService.mlinChatPeer(device, connection),
-      confirm: async name => {
+      devices: remoteTerminalService,
+      confirm: async (name, code) => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 45_000);
         try {
           const result = await dialog.showMessageBox({
-            type: "question", title: "Momentum · Mlin", message: "允许这部手机与 Mlin 对话？",
-            detail: "设备  " + name.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 64) +
-              "\n\n手机可以在 Mlin 主会话中发送消息，回复可能引用已有上下文。使用电脑当前的模型与权限。授权仅在本次连接有效，15 分钟后到期。",
-            buttons: ["暂不允许", "允许 15 分钟"], defaultId: 0, cancelId: 0,
+            type: "question", title: "Momentum · Mlin", message: "长期允许这部手机与 Mlin 对话？",
+            detail: "设备  " + name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, 64) +
+              "\n请核对手机上的确认码  " + code +
+              "\n\n手机可以在 Mlin 主会话中发送消息，回复可能引用已有上下文。沿用电脑当前的模型与权限，不开放历史记录、文件或文档读取。" +
+              "\n\n重连或重启后仍有效，直至撤销或解除配对。可在电脑「工具箱 → 连接手机」或手机 Mlin 页面撤销。",
+            buttons: ["暂不允许", "允许此设备"], defaultId: 0, cancelId: 0,
             noLink: true, signal: controller.signal,
           });
           return result.response === 1 && !controller.signal.aborted;

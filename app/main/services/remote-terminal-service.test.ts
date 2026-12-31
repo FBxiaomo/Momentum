@@ -6,6 +6,7 @@ import type { RemoteUploadInbox } from "./remote-attachment-upload";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
 import {
   computeRemoteSecret,
@@ -18,6 +19,7 @@ import {
 } from "./remote-crypto";
 import { androidHistoryWireBytes, RemoteTerminalService, unpackPairingPayload, type MobilePairRequest } from "./remote-terminal-service";
 import { appEventBus } from "./app-event-bus";
+import { RemoteMlinChat } from "./remote-mlin-chat";
 
 const cleanup: Array<() => void> = [];
 
@@ -73,10 +75,14 @@ async function connectPhone(
   expect(service.acceptPair(pairRequest.requestId)).toBe(true);
   const accepted = await acceptedMessagePromise;
   expect(accepted.type).toBe("mobile-pair-accepted");
+  pairSocket.close();
+  return resumePhone(offer.port, keys, deviceId, capabilities);
+}
 
+async function resumePhone(port: number, keys: PhoneConnection["keys"], deviceId: string, capabilities?: string[]) {
   const connectionId = "connection-1";
   const nonce = "nonce-1";
-  const socket = new WebSocket(`ws://127.0.0.1:${offer.port}`);
+  const socket = new WebSocket(`ws://127.0.0.1:${port}`);
   await waitForOpen(socket);
   const ackPromise = waitForMessage(socket);
   socket.send(JSON.stringify({
@@ -89,7 +95,6 @@ async function connectPhone(
   }));
   const ack = await ackPromise;
   expect(ack.type).toBe("mobile-hello-ack");
-  pairSocket.close();
   return { socket, keys, connectionId, ack };
 }
 
@@ -140,6 +145,180 @@ function receiveNothing(connection: PhoneConnection, ms: number): Promise<void> 
     connection.socket.on("message", onMessage);
   });
 }
+
+describe("Mlin 配对设备授权", () => {
+  function fixture() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mlin-pair-"));
+    const pairedFile = path.join(dir, "paired.json");
+    const confirm = vi.fn(async (_name: string, _code: string) => true);
+    const run = vi.fn(async (text: string, valid: () => boolean) => valid() ? text + " OK" : "");
+    let now = 0;
+    function start() {
+      const service: RemoteTerminalService = new RemoteTerminalService((id, request) => chat.handle(id, request),
+        { port: 0, pairedFile });
+      const chat = new RemoteMlinChat({ devices: service, confirm, run, now: () => now });
+      cleanup.push(() => service.close());
+      return service;
+    }
+    cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    return { start, confirm, run, pairedFile, advance: () => { now += 900_001; } };
+  }
+
+  function client(phone: PhoneConnection) {
+    let sequence = 0;
+    const call = async (action: string, data: object) => {
+      const result = await sendCommand(phone, ++sequence, { version: 1, kind: "command", sentAt: 1,
+        requestId: "shared-request-id", payload: { command: "mlin.chat." + action, data } });
+      return result.payload as { ok: boolean; data?: { challenge: string; authorized: boolean; latest?: unknown } };
+    };
+    const status = async (authorized: boolean) => {
+      const result = await call("status", { scope: "pairing" });
+      expect(result).toMatchObject({ ok: true, data: { scope: "pairing", authorized, challenge: expect.any(String) } });
+      return result.data!;
+    };
+    const grant = async () => {
+      const { challenge } = await status(false);
+      expect(await call("authorize", { challenge })).toMatchObject({ ok: true, data: { authorized: true } });
+      return challenge;
+    };
+    return { call, status, grant };
+  }
+
+  it("同名设备独立授权，换连接和重启只恢复许可，撤销后不再恢复", async () => {
+    const { start, confirm, run, pairedFile, advance } = fixture();
+    let service = start();
+    const pair = (id: string) => service.createPairingOffer("127.0.0.1").then(offer => connectPhone(service, offer, [], id));
+    const a = await pair("a");
+    const b = await pair("b");
+    const first = client(a);
+    const other = client(b);
+    const challenge = await first.grant();
+    expect(confirm).toHaveBeenCalledWith("Test Phone", challenge.slice(0, 6).toUpperCase());
+    const text = "private phone turn";
+    advance();
+    expect(await first.call("send", { challenge, text, turn: randomUUID() })).toMatchObject({ ok: true });
+    expect((await first.status(true)).latest).toMatchObject({ reply: text + " OK" });
+    expect(fs.readFileSync(pairedFile, "utf8")).not.toContain(text);
+    expect(JSON.stringify(service.listDevices())).not.toMatch(/sharedSecret|mlinChatBinding|challenge/);
+    expect(service.listDevices().map(d => d.mlinChatAuthorized)).toEqual([true, false]);
+    const second = await other.status(false);
+    expect(second.latest).toBeUndefined();
+    for (const token of [challenge, second.challenge]) {
+      expect(await other.call("send", { challenge: token, text, turn: randomUUID() })).toMatchObject({ ok: false });
+    }
+    expect((await client(await pair("web-a")).call("status", { scope: "pairing" })).ok).toBe(false);
+    const again = client(await resumePhone(service.listeningPortNumber(), a.keys, "a"));
+    const resumed = await again.status(true);
+    expect(resumed.latest).toBeUndefined();
+    expect(resumed.challenge).not.toBe(challenge);
+    expect(await again.call("send", { challenge, text, turn: randomUUID() })).toMatchObject({ ok: false });
+    expect(await again.call("close", { challenge })).toMatchObject({ ok: false });
+    expect(run.mock.calls[0]![1]()).toBe(false);
+    service.setAccessPolicy({ allowApp: false, allowWeb: true });
+    expect(service.mlinChatPeer("a", a.connectionId)).toBeUndefined();
+    service.close();
+    service = start();
+    await service.ensureStarted();
+    const restoredPhone = await resumePhone(service.listeningPortNumber(), a.keys, "a");
+    const restored = client(restoredPhone);
+    const current = await restored.status(true);
+    expect(current.latest).toBeUndefined();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(await restored.call("send", { challenge: current.challenge, text, turn: randomUUID() })).toMatchObject({ ok: true });
+    const event = receiveEvent(restoredPhone);
+    const device = service.listDevices().find(d => d.id === "a")!;
+    expect(service.revokeMlinChat("a", device.pairedAt + 1)).toBe(false);
+    expect(service.revokeMlinChat("a", device.pairedAt)).toBe(true);
+    expect((await event).payload.channel).toBe("mlin.chat.revoked");
+    expect(run.mock.calls[1]![1]()).toBe(false);
+    expect((await restored.status(false)).latest).toBeUndefined();
+    expect(await restored.call("send", { challenge: current.challenge, text, turn: randomUUID() })).toMatchObject({ ok: false });
+    service.close();
+    service = start();
+    await service.ensureStarted();
+    await client(await resumePhone(service.listeningPortNumber(), a.keys, "a")).status(false);
+  });
+
+  it("手机撤销、离线撤销、同 ID 换绑及解除配对均不可继承旧授权", async () => {
+    const { start, advance } = fixture();
+    const service = start();
+    const pair = async () => connectPhone(service, await service.createPairingOffer("127.0.0.1"));
+    const phone = await pair();
+    const a = client(phone);
+    const challenge = await a.grant();
+    expect(await a.call("close", { challenge })).toMatchObject({ ok: true, data: { authorized: false } });
+    advance();
+    const again = client(await resumePhone(service.listeningPortNumber(), phone.keys, "phone-1"));
+    await again.grant();
+    service.close();
+    const [paired] = service.listDevices();
+    expect(paired).toMatchObject({ online: false, mlinChatAuthorized: true });
+    expect(service.revokeMlinChat(paired.id, paired.pairedAt)).toBe(true);
+    await service.ensureStarted();
+    advance();
+    await client(await resumePhone(service.listeningPortNumber(), phone.keys, "phone-1")).grant();
+    advance();
+    const replacement = client(await pair());
+    await replacement.grant();
+    expect(service.revokeDevice("phone-1")).toBe(true);
+    expect(service.listDevices()).toEqual([]);
+    await client(await pair()).status(false);
+  });
+
+  it("无有效配对证明不能接管已授权设备，复制许可到另一配对也不能恢复授权", async () => {
+    const { start, pairedFile, confirm, run } = fixture();
+    let service = start();
+    const a = await connectPhone(service, await service.createPairingOffer("127.0.0.1"), [], "a");
+    const b = await connectPhone(service, await service.createPairingOffer("127.0.0.1"), [], "b");
+    const first = client(a);
+    await first.grant();
+    const socket = new WebSocket(`ws://127.0.0.1:${service.listeningPortNumber()}`);
+    await waitForOpen(socket);
+    const closed = new Promise<number>(resolve => socket.once("close", resolve));
+    socket.send(JSON.stringify({ type: "mobile-hello", deviceId: "a", deviceName: "Test Phone",
+      connectionId: a.connectionId, nonce: "test", proof: "invalid" }));
+    expect(await closed).toBe(1008);
+    await first.status(true);
+    service.close();
+    const records = JSON.parse(fs.readFileSync(pairedFile, "utf8"));
+    records[1].mlinChatBinding = records[0].mlinChatBinding;
+    fs.writeFileSync(pairedFile, JSON.stringify(records));
+    service = start();
+    await service.ensureStarted();
+    await client(await resumePhone(service.listeningPortNumber(), b.keys, "b")).status(false);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("旧配对不会自动获准，保存失败不授予，也不向手机误报撤销成功", async () => {
+    const { start, pairedFile, advance } = fixture();
+    let service = start();
+    const phone = await connectPhone(service, await service.createPairingOffer("127.0.0.1"));
+    service.close();
+    expect(fs.readFileSync(pairedFile, "utf8")).not.toContain("mlinChatBinding");
+    service = start();
+    await service.ensureStarted();
+    const a = client(await resumePhone(service.listeningPortNumber(), phone.keys, "phone-1"));
+    const { challenge } = await a.status(false);
+    async function failSave(action: string) {
+      const blocked = pairedFile + ".blocked";
+      fs.renameSync(pairedFile, blocked);
+      fs.mkdirSync(pairedFile);
+      try {
+        expect(await a.call(action, { challenge })).toMatchObject({ ok: false });
+      } finally {
+        fs.rmdirSync(pairedFile);
+        fs.renameSync(blocked, pairedFile);
+      }
+    }
+    await failSave("authorize");
+    advance();
+    await a.grant();
+    await failSave("close");
+    await a.status(true);
+  });
+});
 
 describe("RemoteTerminalService", () => {
   it("Android 快照预算与现有协议帧逐字节一致，包括转义、多字节文字和 Base64 尾部填充", () => {

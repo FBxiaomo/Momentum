@@ -509,6 +509,7 @@ interface ElectronAPI {
       pairedAt: number;
       lastSeen: number;
       online: boolean;
+      mlinChatAuthorized: boolean;
     }>>;
     listPending: () => Promise<Array<{
       requestId: string;
@@ -520,6 +521,7 @@ interface ElectronAPI {
     acceptPair: (requestId: string) => Promise<{ ok: boolean }>;
     rejectPair: (requestId: string) => Promise<{ ok: boolean }>;
     revoke: (deviceId: string) => Promise<{ ok: boolean }>;
+    revokeMlinChat: (deviceId: string, pairedAt: number) => Promise<{ ok: boolean }>;
     rename: (deviceId: string, name: string) => Promise<{ ok: boolean }>;
     onPairRequest: (callback: (data: unknown) => void) => () => void;
     onChanged: (callback: () => void) => () => void;
