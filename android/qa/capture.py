@@ -2,7 +2,7 @@
 from pathlib import Path
 import os
 import re
-from experience_evidence import measure, record_synthetic, render_metrics
+from experience_evidence import inspect_window, measure, record_synthetic, render_metrics
 import shlex
 import struct
 import subprocess
@@ -24,30 +24,7 @@ def shell(*args):
 
 
 def tree():
-    # 刚切换 Activity 时可能返回空根节点，不能读取上一次留下的树。
-    failed = None
-    for attempt in range(4):
-        path = f"/sdcard/momentum-{attempt}.xml"
-        try:
-            result = shell("uiautomator", "dump", path)
-        except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
-            # UiAutomation 有时在新 Activity 接手窗口时连接超时。只重读树，绝不重放触摸或按键。
-            failed = type(error).__name__
-            print(f"Window inspection {attempt + 1} failed: {failed}", flush=True)
-            time.sleep(.4)
-            continue
-        if "dumped to" not in result.lower():
-            failed = "UIAutomator did not capture the window"
-            time.sleep(.35)
-            continue
-        try:
-            root = ET.fromstring(adb("exec-out", "cat", path))
-            if len(root):
-                return root
-        except ET.ParseError as exc:
-            failed = str(exc)
-        time.sleep(.35)
-    raise AssertionError(f"Cannot inspect current UI tree: {failed}")
+    return inspect_window(shell, adb)
 
 
 def bounds(node):

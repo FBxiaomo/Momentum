@@ -1,5 +1,9 @@
 package com.momentum.mobile
 
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.animateTo
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.TargetedFlingBehavior
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -8,10 +12,14 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.remember
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.abs
+import kotlin.math.sign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.semantics.CollectionInfo
@@ -33,56 +41,90 @@ internal fun dockPagePosition(page: Int, offset: Float): Float =
 internal fun homeTint(page: Int, offset: Float): Float =
     (1f - dockPagePosition(page, offset)).coerceIn(0f, 1f)
 
+private const val tabSnapThreshold = .34f
+
+// 低采样手势的最后一段位移可能只出现在 UP 中。仅在它改变了翻页意图时补齐目标，
+// 正常拖动、甩动和子项手势由原生 Pager 处理。正数表示沿导航顺序前进。
+internal fun missedTabTarget(
+    start: Int, move: Float, end: Float, vertical: Float, width: Int, slop: Float
+): Int? {
+    if (width <= 0 || start !in Tab.entries.indices || abs(end - move) <= slop) return null
+    val threshold = width * tabSnapThreshold
+    if (abs(move) >= threshold && abs(end) <= slop && abs(vertical) < abs(move)) return start
+    if (abs(end) < threshold || abs(end) <= abs(vertical) || move * end <= 0f) return null
+    if (abs(move) >= threshold || abs(move) <= slop) return null
+    return (start + end.sign.toInt()).takeIf { it in Tab.entries.indices }
+}
+
+// 只给当前拖动的原生 fling 提供一次目标，不另起翻页任务。新的触摸能随时取消吸附。
+private class TabFling(
+    val pager: PagerState, private val normal: TargetedFlingBehavior
+) : TargetedFlingBehavior {
+    var missed: Int? = null
+
+    override suspend fun ScrollScope.performFling(
+        initialVelocity: Float, onRemainingDistanceUpdated: (Float) -> Unit
+    ): Float {
+        val destination = missed
+        missed = null
+        val stride = pager.layoutInfo.pageSize + pager.layoutInfo.pageSpacing
+        if (destination == null || stride <= 0) {
+            val scroll = this
+            return with(normal) { scroll.performFling(initialVelocity, onRemainingDistanceUpdated) }
+        }
+        val distance = (destination - pager.currentPage - pager.currentPageOffsetFraction) * stride
+        val velocity = (initialVelocity * distance.sign).coerceIn(0f, stride * 4f) * distance.sign
+        var consumed = 0f
+        onRemainingDistanceUpdated(distance)
+        AnimationState(0f, velocity).animateTo(distance, MomMotion.track()) {
+            val step = value.coerceIn(minOf(0f, distance), maxOf(0f, distance)) - consumed
+            consumed += scrollBy(step)
+            onRemainingDistanceUpdated(distance - consumed)
+            if (abs(distance - consumed) < .5f) cancelAnimation()
+        }
+        return 0f
+    }
+}
+
+private fun Modifier.trackTabRelease(fling: TabFling, layoutDirection: LayoutDirection): Modifier = pointerInput(fling, layoutDirection) {
+    val pager = fling.pager
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        fling.missed = null
+        if (down.isConsumed || pager.isScrollInProgress || abs(pager.currentPageOffsetFraction) > .01f) return@awaitEachGesture
+        val start = pager.currentPage
+        val direction = if (layoutDirection == LayoutDirection.Ltr) -1f else 1f
+        var move = 0f
+        while (true) {
+            val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+            if (change.id != down.id || change.isConsumed) break
+            val delta = change.position - down.position
+            if (change.changedToUpIgnoreConsumed()) {
+                fling.missed = missedTabTarget(start, move, delta.x * direction, delta.y, size.width, viewConfiguration.touchSlop)
+                break
+            }
+            move = delta.x * direction
+        }
+    }
+}
+
 @Composable
 internal fun MainTabs(
     pager: PagerState, enabled: Boolean, modifier: Modifier,
     content: @Composable (tab: Tab, selected: Boolean) -> Unit
 ) {
-    // 仅隔离模拟器显式开启。只记录相对位移和换页状态，不读文本、触点位置或设备信息。
-    val probe = if (BuildConfig.QA_FIXTURES && android.util.Log.isLoggable("MomentumSwipe", android.util.Log.DEBUG)) {
-        LaunchedEffect(pager, enabled) {
-            snapshotFlow {
-                "enabled=$enabled scrolling=${pager.isScrollInProgress} page=${pager.currentPage} " +
-                    "settled=${pager.settledPage} target=${pager.targetPage}"
-            }.collect { android.util.Log.d("MomentumSwipe", it) }
-        }
-        Modifier.pointerInput(pager, enabled) {
-            awaitEachGesture {
-                val start = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                val width = size.width.coerceAtLeast(1)
-                val page = pager.currentPage
-                var count = 0
-                var consumed = 0
-                var moved = 0
-                var last = 0
-                var elapsed = 0L
-                try {
-                    do {
-                        val event = awaitPointerEvent(PointerEventPass.Final)
-                        val change = event.changes.firstOrNull { it.id == start.id } ?: break
-                        elapsed = change.uptimeMillis - start.uptimeMillis
-                        last = ((change.position.x - start.position.x) * 1000 / width).toInt()
-                        if (change.pressed && change.previousPressed) {
-                            moved = last
-                            count++
-                            if (change.isConsumed) consumed++
-                        }
-                    } while (change.pressed)
-                } finally {
-                    android.util.Log.d("MomentumSwipe", "from=$page enabled=$enabled ms=$elapsed moves=$count " +
-                        "consumed=$consumed move=$moved end=$last offset=${(pager.currentPageOffsetFraction * 1000).toInt()}")
-                }
-            }
-        }
-    } else Modifier
+    val native = PagerDefaults.flingBehavior(
+        state = pager, snapAnimationSpec = MomMotion.track(), snapPositionalThreshold = tabSnapThreshold
+    )
+    val fling = remember(pager, native, enabled) { TabFling(pager, native) }
+    val reviewed = if (BuildConfig.QA_FIXTURES) modifier.pagerReview(pager, enabled) else modifier
+    val swipe = if (enabled) reviewed.trackTabRelease(fling, LocalLayoutDirection.current) else reviewed
     HorizontalPager(
         state = pager,
         overscrollEffect = null,
-        modifier = modifier.then(probe).semantics { collectionInfo = CollectionInfo(1, Tab.entries.size) },
+        modifier = swipe.semantics { collectionInfo = CollectionInfo(1, Tab.entries.size) },
         userScrollEnabled = enabled,
-        flingBehavior = PagerDefaults.flingBehavior(
-            state = pager, snapAnimationSpec = MomMotion.track(), snapPositionalThreshold = .34f
-        )
+        flingBehavior = fling
     ) { page ->
         val active = pager.settledPage == page
         // 邻页可被原生预取，只有停稳的页面响应返回、参与读屏和激活网络访问。

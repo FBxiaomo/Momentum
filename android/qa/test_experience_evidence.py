@@ -1,5 +1,31 @@
+import subprocess
 import unittest
-from experience_evidence import capture_metrics, parse_frames, summarize
+from unittest.mock import Mock
+
+from experience_evidence import capture_metrics, inspect_window, parse_frames, summarize
+
+
+class WindowInspectionTest(unittest.TestCase):
+    def test_only_inspection_is_retried_after_a_ui_automation_failure(self):
+        for error in [subprocess.TimeoutExpired("uiautomator", 35),
+                      subprocess.CalledProcessError(1, "uiautomator"), "null root"]:
+            with self.subTest(error=type(error).__name__):
+                shell = Mock(side_effect=[error, "UI hierarchy dumped to: /sdcard/momentum-1.xml"])
+                adb = Mock(return_value=b'<hierarchy><node text="fresh"/></hierarchy>')
+                self.assertEqual(inspect_window(shell, adb, Mock())[0].get("text"), "fresh")
+                self.assertEqual([call.args[:2] for call in shell.call_args_list],
+                                 [("uiautomator", "dump")] * 2)
+                adb.assert_called_once_with("exec-out", "cat", "/sdcard/momentum-1.xml")
+
+    def test_invalid_or_empty_windows_cannot_satisfy_an_assertion(self):
+        shell = Mock(return_value="UI hierarchy dumped to: output")
+        adb = Mock(side_effect=[b"<truncated", b"<hierarchy/>",
+                                subprocess.TimeoutExpired("cat", 35), b"<empty/>"])
+        with self.assertRaisesRegex(AssertionError, "Cannot inspect current UI tree"):
+            inspect_window(shell, adb, Mock())
+        self.assertEqual(shell.call_count, 4)
+        self.assertEqual(len({call.args[-1] for call in adb.call_args_list}), 4)
+
 
 class FrameEvidenceTest(unittest.TestCase):
     def test_impossible_gpu_clock_is_not_a_multi_day_frame(self):

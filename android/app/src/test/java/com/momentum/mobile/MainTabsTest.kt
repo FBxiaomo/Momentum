@@ -39,6 +39,27 @@ class MainTabsTest {
         assertEquals(HomePull.Content, homePullDirection(0f, 23f, 10f))
     }
 
+    @Test fun terminalEventCanCompleteAnOtherwiseShortDragOnEitherPage() {
+        // API 36 实测：最后一个 MOVE 只有屏宽 27%，UP 已达 55.5%。
+        assertEquals(1, missedTabTarget(0, 270f, 555f, 0f, 1000, 20f))
+        assertEquals(2, missedTabTarget(1, 220f, 550f, 32f, 1000, 20f))
+        assertEquals(0, missedTabTarget(1, -240f, -490f, 0f, 1000, 20f))
+        assertEquals(1, missedTabTarget(2, -270f, -555f, 0f, 1000, 20f))
+        assertEquals(1, missedTabTarget(1, 480f, -5f, 0f, 1000, 20f))
+    }
+
+    @Test fun ordinaryDragsTapsVerticalMotionAndBothOuterEdgesRemainNative() {
+        assertNull(missedTabTarget(0, -270f, -555f, 0f, 1000, 20f))
+        assertNull(missedTabTarget(2, 270f, 555f, 0f, 1000, 20f))
+        assertNull(missedTabTarget(1, 540f, 555f, 0f, 1000, 20f))
+        assertNull(missedTabTarget(1, 210f, 275f, 0f, 1000, 20f))
+        assertNull(missedTabTarget(1, 210f, 575f, 800f, 1000, 20f))
+        assertNull(missedTabTarget(1, 0f, 0f, 0f, 1000, 20f))
+        assertNull(missedTabTarget(1, -200f, 550f, 0f, 1000, 20f))
+        assertNull(missedTabTarget(1, 12f, 550f, 0f, 1000, 20f))
+        assertNull(missedTabTarget(1, 120f, 550f, 0f, 0, 20f))
+    }
+
     @Test fun leavingTheHomePageKeepsItsScrollAnchorAndFinishesAPartialExpansion() {
         val deck = DeckMotion().apply { travel = 250f; maxScroll = 400f }
         deck.moveTo(88f)

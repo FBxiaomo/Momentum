@@ -5,9 +5,32 @@ import math
 import re
 import subprocess
 import time
+import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 
 END = 2**63 - 1
+
+
+def inspect_window(shell, adb, pause=time.sleep):
+    """Read a fresh UI tree. Retry only inspection, not the gesture that caused the transition."""
+    reason = "empty window"
+    for attempt in range(4):
+        path = f"/sdcard/momentum-{attempt}.xml"
+        try:
+            result = shell("uiautomator", "dump", path)
+            if "dumped to" in result.lower():
+                root = ET.fromstring(adb("exec-out", "cat", path))
+                if len(root):
+                    return root
+                reason = "empty window"
+            else:
+                reason = "window not ready"
+        except (ET.ParseError, subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+            # Activity 切换期间 UiAutomation 偶尔拒绝连接。失败时不解析旧窗口或记录界面内容。
+            reason = type(error).__name__
+        if attempt < 3:
+            pause(.4)
+    raise AssertionError(f"Cannot inspect current UI tree: {reason}")
 
 
 def parse_frames(raw, stages=None):
