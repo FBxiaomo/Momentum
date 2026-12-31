@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ModelRuntime, type AgentSession, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => os.tmpdir() }, BrowserWindow: { getAllWindows: () => [] } }));
 vi.mock("./pi-init", async original => ({ ...await original<object>(), getModelRuntime: vi.fn() }));
@@ -14,6 +14,16 @@ vi.mock("./mcp-runtime", () => ({
 }));
 let root: string;
 let session: AgentSession | undefined;
+
+function expectTodoVisibilityContract(description: string) {
+  // 同义操作应与“不改清单”出现在同一条规则里，不依赖固定分隔符或排列顺序。
+  const rule = description.split(/[。\n]/).find(sentence => sentence.includes("不改清单"));
+  for (const phrase of ["关闭面板", "收起", "隐藏", "关掉", "进度条", "待办条", "不标记完成"]) {
+    expect(rule).toContain(phrase);
+  }
+  expect(description).toContain("只有明确要求重置或结束当前任务进度时才清理执行步骤");
+}
+
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "em-forced-prompt-"));
   vi.stubEnv("MOMENTUM_HOME", root); vi.stubEnv("PI_CODING_AGENT_DIR", path.join(root, "agent")); vi.resetModules();
@@ -32,15 +42,23 @@ it("delivers current project visuals under a forced extension and leaves experie
   const { createTodoWriteTool } = await import("./tools/todo-tool");
   const { createTaskTool } = await import("./task/tool");
   const { saveProjectDesign } = await import("./project-design");
-  const requests: Array<{ prompt: string; payload: string }> = [];
-  faux.setResponses([0, 1].map(() => context => { requests.push({ prompt: getCurrentSystemPrompt(context.messages), payload: JSON.stringify(context.messages) }); return fauxAssistantMessage("done"); }));
+  const requests: Array<{ prompt: string; payload: string; todoDescription: string }> = [];
+  faux.setResponses([0, 1].map(() => context => {
+    const tool = getCurrentTools(context.messages).find(item => item.name === "todo_write");
+    requests.push({
+      prompt: getCurrentSystemPrompt(context.messages),
+      payload: JSON.stringify(context.messages),
+      todoDescription: tool?.description ?? "",
+    });
+    return fauxAssistantMessage("done");
+  }));
   fs.mkdirSync(path.join(root, "agent"));
   fs.writeFileSync(path.join(root, "AGENTS.md"), "FORCED_RULE");
   saveProjectDesign(root, { styleId: "flat" }, "technical", path.resolve("resources"));
   const todo = await createTodoWriteTool(root, "fixture-session");
   const store = new Store(root);
   const task = await createTaskTool({ cwd: root, agentDir: path.join(root, "agent"), store, parentSessionId: "fixture-session" });
-  expect(todo.description).toContain("收起/隐藏/关掉待办条");
+  expectTodoVisibilityContract(todo.description);
   session = await createPiSession({ cwd: root, agentDir: path.join(root, "agent"), store,
     model: runtime.getModel("forced-fixture", "fixture")!, systemPrompt: "HOST_BASE\nEXPERIENCE_SENTINEL",
     permissionMode: "standard", canUseTool: async () => ({ behavior: "allow" }), extraTools: [todo, task],
@@ -52,7 +70,6 @@ it("delivers current project visuals under a forced extension and leaves experie
   expect(reads.mock.calls.filter(isVisualSpec)).toHaveLength(1);
   expect(requests[0].prompt).toContain("EXTENSION_BASE");
   expect(requests[0].prompt).toContain("flat; palette");
-  expect(requests[0].payload).toContain("收起/隐藏/关掉待办条");
   expect(requests[0].payload).toContain("模型与思考级别跟随主会话");
   expect(requests[0].payload).toContain("已有正式 task.json 任务时传 taskId 关联");
   expect(requests[0].payload).not.toContain("用户纠正/推翻某条经验");
@@ -62,7 +79,8 @@ it("delivers current project visuals under a forced extension and leaves experie
   expect(reads.mock.calls.filter(isVisualSpec)).toHaveLength(1);
   expect(requests[1].prompt).toContain("glass; palette");
   expect(requests[1].prompt).not.toContain("flat; palette");
-  for (const { prompt } of requests) {
+  for (const { prompt, todoDescription } of requests) {
+    expectTodoVisibilityContract(todoDescription);
     for (const marker of ["<momentum_delivery_rules>", "<project_context>", "FORCED_RULE", "<momentum_project_visual>"]) {
       expect(prompt.split(marker)).toHaveLength(2);
     }

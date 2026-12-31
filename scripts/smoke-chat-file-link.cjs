@@ -28,7 +28,8 @@ app.whenReady().then(async () => {
     contextIsolation: true, sandbox: true, offscreen: true, backgroundThrottling: false,
   } });
   const wc = win.webContents;
-  const target = "D:/其他文件/想法/UI动画/Encre/语音胶囊/index.html";
+  const project = "C:/ExampleFixtures/示例项目";
+  const target = "C:/ExampleFixtures/外部交付/演示 页面/index.html";
   const calls = [];
   ipcMain.handle("file:openChatFileLink", (_e, data) => {
     calls.push(data);
@@ -48,7 +49,7 @@ app.whenReady().then(async () => {
       document.addEventListener('click', async e => {
         e.preventDefault();
         const action = e.target.closest("button")?.dataset.chatFileAction;
-        const send = (path, requested = action) => window.electronAPI.file.openChatFileLink("D:/My_Mods/shengmo", path, "session", requested);
+        const send = (path, requested = action) => window.electronAPI.file.openChatFileLink(${JSON.stringify(project)}, path, "session", requested);
         const path = link.dataset.chatFilePath;
         const results = await Promise.all([send(path + ".other"), send(path, "reveal"), send(path), send(path)]);
         window.results.push(results.map(r => r.kind));
@@ -62,6 +63,7 @@ app.whenReady().then(async () => {
     assert.equal(results.length, count, JSON.stringify(results));
     assert.deepEqual(results.at(-1), ["error", "error", action ? "opened" : "error", "error"]);
     if (action) {
+      assert.equal(calls.at(-1).project, project);
       assert.equal(calls.at(-1).path, target);
       assert.equal(calls.at(-1).action, action);
     }
