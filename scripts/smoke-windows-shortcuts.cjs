@@ -38,7 +38,7 @@ async function run() {
   header.flags(["updated", "no-desktop-shortcut", "keep-shortcuts", "remove", "customize"]);
   header.include(path.resolve(__dirname, "..", build.nsis.include));
 
-  // v1.7.0 and v1.9.0 both record KeepShortcuts=true, ShortcutName=Momentum.
+  // v1.7.0 and v1.8.0 both record KeepShortcuts=true, ShortcutName=Momentum.
   const decide = fragment("installSection.nsh", "Var /GLOBAL keepShortcuts", "!insertmacro uninstallOldVersion");
   const forward = fragment("include/installUtil.nsh", "!insertMacro setIsTryToKeepShortcuts", "${if} ${isDeleteAppData}");
   const remove = fragment("uninstaller.nsh", "${ifNot} ${isKeepShortcuts}", "# refresh the desktop");
