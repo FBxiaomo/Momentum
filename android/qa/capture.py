@@ -261,13 +261,25 @@ def composer_layout(expanded, draft, *, mlin=False):
     return editor
 
 
-def long_draft():
-    lines = ["DraftingAcrossDevices", "keepThisTextAndEveryLine", "thirdLine", "fourth", "lastLine"]
+def type_numbered_draft():
+    # 保留真实按键和回车，不让词典在按下回车时把驼峰标识符改成英文短语。
+    lines = ["20261231001500190017", "900105000016350000128003", "000301795", "000004", "82000501"]
     for i, text in enumerate(lines):
         if i:
             shell("input", "keyevent", "ENTER")
         shell("input", "text", text)
-    return "\n".join(lines)
+    expected = "\n".join(lines)
+    assert draft_text() == expected, "Mismatch immediately after typing five lines"
+    return expected
+
+
+def paste_literal_draft():
+    # 期望值来自固定文件，不能用编辑器里实际出现的值作为后续断言基准。
+    expected = Path(__file__).with_name("composer-draft.txt").read_text(encoding="utf-8").removesuffix("\n")
+    assert expected.startswith("DraftingAcrossDevices\n") and expected.count("\n") == 4
+    shell("input", "keyevent", "KEYCODE_PASTE")
+    assert draft_text() == expected, "Code block paste changed the literal draft"
+    return expected
 
 
 def rewrites_only(tmp):
@@ -345,10 +357,12 @@ def composer_only(tmp):
             time.sleep(1.5)
             shell("input","keyevent","BACK")
         assert composer_layout(False, "") == initial
+        tap("复制代码")
+        time.sleep(5)  # 系统剪贴板预览浮在未聚焦的输入区上方。
         focus_editor()
         raised = composer_layout(True, "")
         capture(name+"-03-focused")
-        draft = long_draft()
+        draft = paste_literal_draft()
         large = composer_layout(True, draft)
         assert large[3]-large[1] > raised[3]-raised[1], (large, raised)
         capture(name+"-04-lines")
@@ -367,6 +381,15 @@ def composer_only(tmp):
         draft_top = initial[1] - (large[3] - large[1])
         assert bottom <= draft_top, ("Model menu obscured the draft", bottom, draft_top)
         capture(name+"-06-focused-menu")
+        tap("思考强度")
+        find("高")
+        find("低")
+        capture(name+"-06a-thinking")
+        shell("input","keyevent","BACK")
+        find("当前 · 联调供应商 · Momentum Reasoning Long Model 2026")
+        find("联调供应商")
+        assert not (tmp / "qa-thinking-level").exists()
+        assert not (tmp / "qa-switches").exists()
         shell("input","keyevent","BACK")
         composer_layout(True, draft)
         shell("input","keyevent","BACK")
@@ -380,9 +403,21 @@ def composer_only(tmp):
             capture(name+"-07-attachment")
             tap("移除 qa-image.png")
             composer_layout(False, draft)
+        # 关闭菜单后继续真实按键输入。第二次编辑整段替换，仍逐字核对。
+        focus_editor()
+        composer_layout(True, draft)
+        shell("input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+        shell("input", "keyevent", "KEYCODE_DEL")
+        assert draft_text() == ""
+        typed = type_numbered_draft()
+        composer_layout(True, typed)
+        shell("input", "keyevent", "BACK")
+        composer_layout(False, typed)
+        capture(name+"-08-typed")
         assert not (tmp / "qa-send-attempts").exists()
+        assert not (tmp / "qa-thinking-level").exists() and not (tmp / "qa-switches").exists()
         with (OUT / "composer.txt").open("a", encoding="utf-8") as log:
-            log.write(f"{width}@{density} {mode} empty={initial} focus={raised} long={large} folded={compact} preserved, no send attempts\n")
+            log.write(f"{width}@{density} {mode} empty={initial} focus={raised} long={large} folded={compact} exact five-line mixed-case paste and typed numeric draft preserved; thinking dismissed; no switches or sends\n")
 
 
 def capture(name):
@@ -847,7 +882,7 @@ def assistant_only():
     assert editor[3]-editor[1] > compact[3]-compact[1], (editor, compact)
     focus_editor()
     composer_layout(True, "", mlin=True)
-    draft = long_draft()
+    draft = type_numbered_draft()
     composer_layout(True, draft, mlin=True)
     capture("assistant-03b-expanded")
     shell("input","keyevent","BACK")

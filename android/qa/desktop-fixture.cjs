@@ -45,6 +45,11 @@ async function main() {
   })
   const {RemoteTerminalService} = require(path.join(tmp, 'desktop.cjs'))
   const messages = [{type:'assistant', message:{content:'已读取电脑端会话'}}]
+  if (process.env.QA_COMPOSER_ONLY === 'true') {
+    // Paste through the real code block action. The keyboard must not rewrite this case-sensitive sample.
+    const body = fs.readFileSync(path.join(__dirname, 'composer-draft.txt'), 'utf8').replace(/\r\n/g, '\n').replace(/\n$/, '')
+    messages[0].message.content += '\n\n~~~text\n' + body + '\n~~~'
+  }
   if (process.env.QA_CONVERSATION_ONLY === 'true') {
     messages[0].message.content = [
       '## 项目检查结果', '',

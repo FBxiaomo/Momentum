@@ -2,6 +2,11 @@ name: Android UI review
 on:
   workflow_dispatch:
     inputs:
+      both_apis:
+        description: 'Also check focused Android 16 scenarios on Android 15'
+        type: boolean
+        required: false
+        default: false
       api:
         description: 'experience / legacy / minimum: native UX on API 36 / 30 / 24. Select a focused integration or all for API 35 + 36.'
         required: true
@@ -49,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == 'minimum' && '[24]' || inputs.api == 'legacy' && '[30]' || (inputs.api == '36' || inputs.api == 'home' || inputs.api == 'gestures' || inputs.api == 'tasks' || inputs.api == 'assistant' || inputs.api == 'updates' || inputs.api == 'edges' || inputs.api == 'session' || inputs.api == 'search' || inputs.api == 'conversation' || inputs.api == 'composer' || inputs.api == 'rewrites' || inputs.api == 'workspace' || inputs.api == 'transfer' || inputs.api == 'upload' || inputs.api == 'progress' || inputs.api == 'continuity' || inputs.api == 'recovery' || inputs.api == 'experience') && '[36]' || '[35,36]') }}
+        api: ${{ fromJSON((inputs.api == '35' || inputs.api == 'camera') && '[35]' || inputs.api == 'minimum' && '[24]' || inputs.api == 'legacy' && '[30]' || (inputs.both_apis && inputs.api != '36' && inputs.api != 'updates') && '[35,36]' || (inputs.api == '36' || inputs.api == 'home' || inputs.api == 'gestures' || inputs.api == 'tasks' || inputs.api == 'assistant' || inputs.api == 'updates' || inputs.api == 'edges' || inputs.api == 'session' || inputs.api == 'search' || inputs.api == 'conversation' || inputs.api == 'composer' || inputs.api == 'rewrites' || inputs.api == 'workspace' || inputs.api == 'transfer' || inputs.api == 'upload' || inputs.api == 'progress' || inputs.api == 'continuity' || inputs.api == 'recovery' || inputs.api == 'experience') && '[36]' || '[35,36]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -160,7 +165,7 @@ jobs:
             python3 android/qa/capture.py "$RUNNER_TEMP/screens"
           fi
       - name: Decode disposable pairing QR through emulator camera
-        if: matrix.api == 35
+        if: matrix.api == 35 && (inputs.api == '35' || inputs.api == 'all' || inputs.api == 'camera' || github.event_name == 'push')
         timeout-minutes: 10
         env:
           QA_CAMERA_ONLY: ${{ inputs.api == 'camera' }}
