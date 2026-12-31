@@ -99,6 +99,13 @@ add("scan", "Mobile-only QR scan; RoundedIcon family.",
      path(rectangle(7.2,7.2,3.5,3.5,.7)), path(rectangle(13.3,7.2,3.5,3.5,.7)),
      path(rectangle(7.2,13.3,3.5,3.5,.7)), path("M13.3 13.3h2.9v3.2h.6")])
 
+add("chat", "Mobile conversation; RoundedIcon family.",
+    [path("M8.5 18.5 4 21v-4.1q-1.5-1.4-1.5-4.1V9q0-5.5 5.5-5.5h8q5.5 0 5.5 5.5v4q0 5.5-5.5 5.5Z"),
+     path("M7.5 9h9m-9 4h5")])
+add("grid", "Mobile destinations; RoundedIcon family.",
+    [path(rectangle(x,y,6.7,6.7,1.9)) for x in (3.3,14) for y in (3.3,14)])
+add("more", "Mobile session actions.", [path(circle(x,12,1.55), None, True) for x in (5,12,19)])
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--check", action="store_true")
 args = parser.parse_args()

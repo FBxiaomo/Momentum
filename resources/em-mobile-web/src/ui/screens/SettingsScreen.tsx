@@ -46,7 +46,7 @@ export function SettingsScreen({ device, connection, connectionAddress, themeMod
   };
   return (
     <div className="screen">
-      <Header title="我的" />
+      <Header title="更多" />
       <div className="screen-body settings-body">
         <div className="settings-group-label">外观</div>
         <AppearanceSlider value={themeMode} onChange={onThemeMode} />

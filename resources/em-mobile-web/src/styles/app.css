@@ -3,6 +3,7 @@
 @import "misans-vf-4web/dist/result.css";
 @import "../../../../app/renderer/src/motion/tokens.css";
 @import "../../../../app/renderer/src/control-theme.css";
+@import "../../../../app/renderer/src/components/ui/effort-slider.css";
 
 /* Interpolate the index, then bound its painted position to the rail. Older
    engines without typed properties simply select the destination immediately. */
@@ -117,11 +118,23 @@ html[data-platform="ios"] .app { height: var(--vvh, 100vh); }
 .main-navigation button {
   height: 52px;
   display: grid;
+  align-content: center;
+  gap: 1px;
+  font-size: var(--fs-caption);
+  line-height: 1.25;
   place-items: center;
   border-radius: 999px;
   color: var(--text-primary);
 }
 .main-navigation button[aria-current="page"] { color: var(--accent); }
+/* 选中面在两档之间轻微伸展，文字和按钮热区始终不动。 */
+@supports (scale: calc(1 + abs(sin(1rad)))) {
+  .main-navigation::before {
+    --travel: abs(sin(calc(var(--mobile-selection) * 180deg)));
+    transform: translateX(clamp(0%, calc(var(--mobile-selection) * 100%), 200%))
+      scale(calc(1 + var(--travel) * .12), calc(1 - var(--travel) * .04));
+  }
+}
 .main-navigation button:enabled:active { scale: 1; }
 .app[data-main-navigation="true"] .remote-error-banner {
   bottom: var(--main-navigation-space);
@@ -702,6 +715,16 @@ html[data-theme="light"] .composer-glass.has-fine-contour::before {
   box-shadow: var(--shadow-md); font-size: var(--fs-caption); font-weight: 500; z-index: 3;
   animation: md-menu-fade var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast); }
 .composer-menu, .composer-attachment-menu { margin: 4px; max-height: min(240px, 38vh); overflow-y: auto; box-shadow: none; }
+.composer-effort { --color-accent: var(--accent); --color-text-inverse: var(--text-inverse); --radius-md: 14px; }
+.composer-effort .effort-slider-track-hit { height: 50px; padding-inline: max(0px, calc(50% / var(--effort-count) - 10px)); }
+.composer-effort .composer-menu-title { display: flex; align-items: center; justify-content: space-between; padding-block: 0; }
+.composer-effort button { min-width: 0; min-height: 44px; padding: 0; border-radius: 12px; color: var(--text-secondary); }
+.composer-effort .composer-menu-title button { padding-inline: 10px; color: var(--accent); }
+.effort-labels { display: grid; grid-template-columns: repeat(var(--effort-count), minmax(0,1fr)); font-size: var(--fs-caption); }
+.effort-labels button[aria-pressed="true"] { color: var(--md-on-selected); background: var(--mobile-selection-fill); font-weight: 600; }
+@supports not (color: color-mix(in srgb, red, blue)) {
+  .composer-effort { --md-track: var(--border); }
+}
 .composer-menu-title { padding: 6px var(--s2); color: var(--text-secondary); font-size: var(--fs-caption); font-weight: 600; }
 .composer-option { min-height: 44px; justify-content: space-between; overflow-wrap: anywhere; }
 .composer-permission-detail { display: block; margin-top: 2px; color: var(--text-secondary); font-size: var(--fs-caption); font-weight: 400; }

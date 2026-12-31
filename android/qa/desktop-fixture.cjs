@@ -73,6 +73,10 @@ async function main() {
   ].join("\n")
   const flag = name => fs.existsSync(path.join(tmp,name))
   let chosenModel = "QA", chosenLevel = "medium", chosenProvider = "qa-provider", chosenPermission = "restricted"
+  const composerTest = process.env.QA_COMPOSER_ONLY === 'true'
+  const availableLevels = composerTest ? ['low','medium','high','xhigh','max'] : ['low','medium','high']
+  let exampleTitle = '辅助项目会话'
+  let exampleArchived = false
   let secondaryPermission = "standard"
   let sending = false
   let sendCount = 0
@@ -126,7 +130,7 @@ async function main() {
         }
         if (projectId === 'secondary-project') return [
           ...(flag('qa-home-pending') ? [{sessionId:'pending',title:'等待用户确认的测试任务',status:'running',updatedAt:5000,awaitingInput:true}] : []),
-          {sessionId:'secondary-session',title:'辅助项目会话',status:'idle',updatedAt:2000},
+          {sessionId:'secondary-session',title:exampleTitle,status:'idle',updatedAt:2000,archivedAt:exampleArchived ? 1000 : 0},
           {sessionId:'secondary-archive',title:'辅助项目已归档',archivedAt:Date.now(),status:'idle'},
         ]
         if (projectId === 'bulk-project' && flag('qa-search-interrupted')) {
@@ -157,7 +161,7 @@ async function main() {
         }
         const list = payload.data?.scope === 'configured' && authorized()
         const providers = [{id:'qa-provider',name:'联调供应商',currentModel:'QA',models:[
-          {id:'QA',name:process.env.QA_COMPOSER_ONLY === 'true' ? 'Momentum Reasoning Long Model 2026' : 'QA',thinkingLevels:['low','medium','high']},
+          {id:'QA',name:composerTest ? 'Momentum Reasoning Long Model 2026' : 'QA',thinkingLevels:availableLevels},
           {id:'QA-Beta',name:'QA Beta',thinkingLevels:['low','high']},
           ...Array.from({length:7},(_,index)=>({id:'QA-'+index,name:'QA '+index,thinkingLevels:null}))
         ]}]
@@ -180,7 +184,21 @@ async function main() {
         }
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
         return {draftId:'qa-draft',permissionMode:projectId === 'secondary-project' ? 'auto-review' : 'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'}
+      case 'session.rename': {
+        if (process.env.QA_SEARCH_ONLY !== 'true' || projectId !== 'secondary-project' ||
+            sessionId !== 'secondary-session' || !authorized() || !payload.data.title?.includes('newtitle')) throw Error('Unexpected rename')
+        exampleTitle = payload.data.title
+        fs.writeFileSync(path.join(tmp,'qa-renamed'),exampleTitle)
+        return {ok:true}
+      }
       case 'session.archive': {
+        if (process.env.QA_SEARCH_ONLY === 'true' && projectId === 'secondary-project' &&
+            sessionId === 'secondary-session' && payload.data.archived === true && authorized()) {
+          fs.appendFileSync(path.join(tmp,'qa-archive-attempts'),'archive\n')
+          if (!flag('qa-retry-archive')) return {ok:false}
+          exampleArchived = true
+          return {ok:true}
+        }
         if (projectId !== 'pc-project' || sessionId !== 'archived' || payload.data.archived !== false || !authorized())
           throw Error('Unexpected archive operation')
         fs.appendFileSync(path.join(tmp,'qa-restore-request'),'restore\n')
@@ -227,7 +245,7 @@ async function main() {
           cache:sessionId === 'pc-session'
             ? {permissionMode:chosenPermission,model:chosenModel,provider:chosenProvider,thinkingLevel:chosenLevel}
             : {permissionMode:projectId === 'secondary-project' ? secondaryPermission : 'readonly',model:'QA',provider:'qa-provider',thinkingLevel:'medium'},
-          thinking:{level:chosenLevel,available:chosenProvider==='qa-second'?['high']:chosenModel==='QA-Beta'?['low','high']:['low','medium','high']}}
+          thinking:{level:chosenLevel,available:chosenProvider==='qa-second'?['high']:chosenModel==='QA-Beta'?['low','high']:availableLevels}}
       case 'session.setModel': {
         if (!authorized() || projectId !== 'pc-project' || sessionId !== 'pc-session') throw Error('Unexpected model session')
         const {model,provider} = payload.data
@@ -254,6 +272,12 @@ async function main() {
         return {ok:true,permissionMode:mode}
       }
       case 'session.setThinking':
+        if (composerTest && projectId === 'pc-project' && sessionId === 'pc-session' && authorized() &&
+            availableLevels.includes(payload.data.level)) {
+          chosenLevel = payload.data.level
+          fs.appendFileSync(path.join(tmp,'qa-slider-commits'),chosenLevel+'\n')
+          return {ok:true,level:chosenLevel}
+        }
         if (projectId !== 'pc-project' || chosenModel !== 'QA-Beta' || payload.data.level !== 'high') throw Error('Unexpected thinking selection')
         chosenLevel = payload.data.level
         fs.writeFileSync(path.join(tmp,'qa-thinking-level'),chosenLevel)

@@ -77,6 +77,28 @@ class ModelMenuTest {
         assertEquals(emptyList<String>(), selectableThinking(listOf("off")))
     }
 
+    @Test fun thinkingDragUsesTheSameTravelAsItsTicksAndCommitsOnceOnRelease() {
+        val levels = selectableThinking(listOf("max", "medium", "low", "high", "xhigh"))
+        assertEquals(listOf("low", "medium", "high", "xhigh", "max"), levels)
+        for (i in levels.indices) {
+            assertEquals(i.toFloat(), effortPosition(30f + i * 60, 300f, 5), .001f)
+            assertEquals(i.toFloat(), effortPosition(270f - i * 60, 300f, 5, true), .001f)
+        }
+        assertEquals(0f, effortPosition(-30f, 300f, 5), .001f)
+        assertEquals(4f, effortPosition(400f, 300f, 5), .001f)
+        assertEquals(0f, effortPosition(47f, 0f, 1), .001f)
+        assertNull(effortCommit(levels, "low", 3.8f, true))
+        assertNull(effortCommit(levels, "low", .33f, false))
+        assertEquals("max", effortCommit(levels, "low", 3.8f, false))
+        assertEquals("high", effortCommit(listOf("low", "high"), "low", .51f, false))
+    }
+
+    @Test fun invalidSessionNamesCannotBeSent() {
+        assertFalse(validSessionName("   "))
+        assertFalse(validSessionName("a".repeat(201)))
+        assertTrue(validSessionName("新会话"))
+    }
+
     @Test fun popupAlignsRightAndPrefersAboveComposer() {
         assertEquals(IntOffset(72, 160), modelPopoverPosition(IntRect(250, 370, 352, 412),
             IntSize(390, 440), IntSize(280, 202), margin = 12, gap = 8))

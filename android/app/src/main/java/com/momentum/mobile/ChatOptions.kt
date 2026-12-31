@@ -87,7 +87,7 @@ private fun PermissionIcon(mode: Permission, description: String?, tint: Color) 
 
 @Composable
 fun OptionBar(
-    options: ChatOptions, pc: DesktopState?, modelExpanded: Boolean, anchorReady: Boolean,
+    options: ChatOptions, pc: DesktopState?, modelExpanded: Boolean, directEffort: Boolean, anchorReady: Boolean,
     available: Boolean, onPick: (Picker) -> Unit, onOptions: (ChatOptions) -> Unit,
     onModelClose: () -> Unit, editorHeightPx: Int
 ) {
@@ -108,18 +108,19 @@ fun OptionBar(
             })
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-            Box {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                 // 长模型名可以省略，思考强度和操作提示独立留位。
                 val currentModel = directory.label(options)
                 val level = options.displayEffort
+                val separate = pc != null && selectableThinking(pc.thinkingLevels).isNotEmpty()
                 TextButton(onClick = { onPick(Picker.Model) }, enabled = available,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
-                    modifier = Modifier.semantics { contentDescription = "选择模型" },
+                    modifier = Modifier.weight(1f, fill = false).semantics { contentDescription = "选择模型" },
                     colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface)) {
                     Text(currentModel, modifier = Modifier.weight(1f, fill = false),
                         fontSize = 14.sp, lineHeight = 19.sp,
                         fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (level != null) {
+                    if (!separate && level != null) {
                         Text(" · $level", fontSize = 12.sp, lineHeight = 19.sp, color = colors.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -133,7 +134,16 @@ fun OptionBar(
                             colors.onSurfaceVariant)
                     }
                 }
-                ModelPopover(modelExpanded && anchorReady, directory, options, pc, available, onOptions, onModelClose, editorHeightPx)
+                if (separate) {
+                    TextButton(onClick = { onPick(Picker.Thinking) }, enabled = available,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        modifier = Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
+                            .semantics { contentDescription = "调整思考强度" }) {
+                        Text(level?.let { "· $it" } ?: "强度", fontSize = 13.sp, maxLines = 1)
+                    }
+                }
+                ModelPopover(modelExpanded && anchorReady, directEffort, directory, options, pc, available,
+                    onOptions, onModelClose, editorHeightPx)
             }
         }
     }
@@ -143,7 +153,7 @@ private enum class ModelPage { Models, Providers, Thinking }
 
 @Composable
 private fun ModelPopover(
-    expanded: Boolean, catalog: PhoneModelCatalog, options: ChatOptions, pc: DesktopState?,
+    expanded: Boolean, directEffort: Boolean, catalog: PhoneModelCatalog, options: ChatOptions, pc: DesktopState?,
     available: Boolean, onOptions: (ChatOptions) -> Unit, onClose: () -> Unit, editorHeightPx: Int
 ) {
     val visibility = remember { MutableTransitionState(false) }
@@ -170,7 +180,9 @@ private fun ModelPopover(
                 origin = modelPopoverOrigin(anchorBounds, it, popupContentSize)
             }
     } }
-    var page by remember { mutableStateOf(ModelPage.Models) }
+    val initialPage = if (directEffort) ModelPage.Thinking else ModelPage.Models
+    var page by remember { mutableStateOf(initialPage) }
+    val modelList = key(catalog.providerId) { androidx.compose.foundation.lazy.rememberLazyListState() }
     fun changePage(next: ModelPage) { page = next }
     var browsing by remember { mutableStateOf<String?>(null) }
     val current = options.providerId ?: catalog.providerId
@@ -178,12 +190,12 @@ private fun ModelPopover(
     val running = pc?.session?.running == true
     val canChange = available && !running && pc?.catalogFailed != true
     LaunchedEffect(expanded) {
-        if (expanded) { page = ModelPage.Models; browsing = null }
+        if (expanded) { page = initialPage; browsing = null }
     }
     // 焦点属于 Popup 窗口，Activity 的返回回调收不到它消费的返回键。
     // 子页面先回模型列表，根页面再关闭。
     Popup(popupPositionProvider = position, onDismissRequest = {
-        if (page != ModelPage.Models) changePage(ModelPage.Models) else onClose()
+        if (page != ModelPage.Models && !directEffort) changePage(ModelPage.Models) else onClose()
     }, properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true)) {
         AnimatedVisibility(visibleState = visibility,
             enter = fadeIn(MomMotion.effects(quick = true)) + scaleIn(MomMotion.spatial(),
@@ -196,7 +208,7 @@ private fun ModelPopover(
                 key(page, viewed?.id) {
                     val reveal = remember { androidx.compose.animation.core.Animatable(.78f) }
                     LaunchedEffect(Unit) { reveal.animateTo(1f, MomMotion.effects(quick = true)) }
-                    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+                    val list = if (page == ModelPage.Models) modelList else androidx.compose.foundation.lazy.rememberLazyListState()
                     val levels = selectableThinking(pc?.thinkingLevels)
                     val compact = availableHeight < 260.dp
                     val sameProvider = viewed?.id == current
@@ -216,7 +228,12 @@ private fun ModelPopover(
                         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), state = list,
                             verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             if (page == ModelPage.Models && compact) item("provider") { providerRow() }
-                            if (page != ModelPage.Models) item("back") {
+                            if (page == ModelPage.Thinking && directEffort) item("close") {
+                                Row(Modifier.fillMaxWidth().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("思考强度", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                                    TextButton(onClick = onClose) { Text("完成") }
+                                }
+                            } else if (page != ModelPage.Models) item("back") {
                                 MenuRow(if (page == ModelPage.Providers) "供应商" else "思考强度",
                                     leading = MomentumGlyph.Back, emphasized = true, onClick = { changePage(ModelPage.Models) })
                             }
@@ -253,12 +270,14 @@ private fun ModelPopover(
                                 }
                                 ModelPage.Thinking -> {
                                     if (levels.isEmpty()) item("empty") { EmptyMenu("当前模型未提供可选思考等级") }
-                                    items(levels, key = { "level:" + it }) { level ->
-                                        MenuRow(thinkingLabel(level), selected = options.thinkingLevel == level,
-                                            enabled = canChange, onClick = {
-                                                if (options.thinkingLevel != level) onOptions(options.copy(thinkingLevel = level))
-                                                changePage(ModelPage.Models)
-                                            })
+                                    else item("effort") {
+                                        ThinkingEffortSlider(levels, options.thinkingLevel, canChange, pc?.savingSetting == true) {
+                                            if (options.thinkingLevel != it) onOptions(options.copy(thinkingLevel = it))
+                                        }
+                                        pc?.settingNotice?.takeIf { it.failed }?.let {
+                                            Text(it.text, Modifier.padding(8.dp), color = colors.error,
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
                                     }
                                 }
                                 ModelPage.Models -> {

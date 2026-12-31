@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -51,9 +53,11 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlin.math.abs
 
+internal enum class FolderView { Projects, Search, Drafts, Archives }
+
 @Composable
-fun ProjectDrawer(
-    open: Boolean, current: String?, desktop: DesktopState, onClose: () -> Unit,
+internal fun ProjectDrawer(
+    open: Boolean, current: String?, desktop: DesktopState, onClose: () -> Unit, view: FolderView,
     profileSelected: Boolean, onCreate: () -> Unit, enableChatSwipe: Boolean, homePager: PagerState?, onOpen: () -> Unit, onConnect: () -> Unit, onHome: () -> Unit,
     onProfile: () -> Unit, onRemote: (PcItem, PcItem) -> Unit, onProject: (String) -> Unit, content: @Composable (Modifier) -> Unit
 ) {
@@ -67,6 +71,12 @@ fun ProjectDrawer(
     val searchList = rememberLazyListState()
     var search by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<Pair<PcItem, PcItem>?>(null) }
+    editing?.let { (project, row) ->
+        if (open && desktop.paired && desktop.projects.any { it.id == project.id }) {
+            SessionActions(desktop, project, row) { editing = null }
+        } else LaunchedEffect(Unit) { editing = null }
+    }
     fun closeSearch() {
         focus.clearFocus(force = true)
         keyboard?.hide()
@@ -80,6 +90,7 @@ fun ProjectDrawer(
         }
     }
     LaunchedEffect(open) {
+        if (open && view == FolderView.Search) search = true
         if (!open && search) closeSearch()
         desktop.setDrawerVisible(open)
     }
@@ -142,6 +153,10 @@ fun ProjectDrawer(
                 .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
                 .then(if (open && search) Modifier.imePadding() else Modifier)
                 .padding(horizontal = 14.dp)) {
+                if (view == FolderView.Drafts || view == FolderView.Archives) {
+                    SavedConversations(view, desktop, onClose, onConnect, onRemote, onProject)
+                    return@Column
+                }
                 val focusSearch = remember { FocusRequester() }
                 // 打开后固定项目顺序。切换会话、关闭侧栏的同一帧不让列表重新洗牌。
                 var fromProject by remember { mutableStateOf(desktop.project?.id ?: desktop.drawerProjectId) }
@@ -274,7 +289,7 @@ fun ProjectDrawer(
                             val matching = hits[project.id].orEmpty()
                             val expanded = if (searching) searchFolders[project.id] ?: matching.isNotEmpty()
                                 else project.id in desktop.expandedProjects
-                            val selectedProject = (fromProject ?: current) == project.id
+                            val selectedProject = !profileSelected && current != "Mlin" && (fromProject ?: current) == project.id
                             item(folderRowKey(project.id, "project")) {
                                 FolderRow(project, expanded, selectedProject,
                                     canOpen = desktop.canNavigate, opening = desktop.isOpening(project.id, ""),
@@ -286,9 +301,29 @@ fun ProjectDrawer(
                                     },
                                     create = { focus.clearFocus(); onRemote(project, PcItem("", "新会话")) })
                             }
-                            if (expanded) {
-                                val entries = if (searching && matching.isNotEmpty()) matching else desktop.folderItems(project.id)
-                                val failure = desktop.folderFailed(project.id)
+                            val entries = if (searching && matching.isNotEmpty()) matching else desktop.folderItems(project.id)
+                            val failure = desktop.folderFailed(project.id)
+                            val short = !search && !failure && !entries.isNullOrEmpty() && entries.size <= 8
+                            val sessionRow: @Composable (PcItem) -> Unit = { session ->
+                                DrawerSessionRow(session, selectedProject && desktop.session?.id == session.id,
+                                    enabled = expanded && desktop.canNavigate, opening = desktop.isOpening(project.id, session.id),
+                                    running = desktop.online && session.running,
+                                    menu = { focus.clearFocus(); editing = project to session }) {
+                                    focus.clearFocus()
+                                    onRemote(project, session)
+                                }
+                            }
+                            // 少量会话整体裁切展开。搜索切换和长历史仍按稳定键惰性布局。
+                            if (short) item(folderRowKey(project.id, "group")) {
+                                androidx.compose.animation.AnimatedVisibility(visible = expanded, enter = expandVertically(MomMotion.effects(), Alignment.Top),
+                                    exit = shrinkVertically(MomMotion.effects(quick = true), Alignment.Top)) {
+                                    Column(if (expanded) Modifier else Modifier.clearAndSetSemantics {}) {
+                                        entries.orEmpty().forEach { row -> key(row.id) { sessionRow(row) } }
+                                        ArchiveToggle(project, desktop, false)
+                                    }
+                                }
+                            }
+                            if (expanded && !short) {
                                 // 长列表无需先翻过全部会话才能恢复归档。
                                 val archiveFirst = entries.orEmpty().size > 8
                                 if (!search && archiveFirst) archiveSection(project, desktop, onRemote)
@@ -308,14 +343,11 @@ fun ProjectDrawer(
                                     }
                                 }
                                 items(entries.orEmpty(), key = { folderRowKey(project.id, "session|${Uri.encode(it.id)}") }) { session ->
-                                    DrawerSessionRow(session, selectedProject && desktop.session?.id == session.id,
-                                        enabled = desktop.canNavigate, opening = desktop.isOpening(project.id, session.id),
-                                        running = desktop.online && session.running) {
-                                        focus.clearFocus()
-                                        onRemote(project, session)
-                                    }
+                                    sessionRow(session)
                                 }
                                 if (!search && !archiveFirst) archiveSection(project, desktop, onRemote)
+                            } else if (expanded && desktop.archives.projectId == project.id) {
+                                archiveSection(project, desktop, onRemote, showToggle = false)
                             }
                         }
                     }
@@ -334,7 +366,7 @@ fun ProjectDrawer(
                     }
                 }
                 HorizontalDivider()
-                DrawerItem("我的", profileSelected, { MomentumIcon(MomentumGlyph.Profile, null) }, onProfile)
+                DrawerItem("更多", profileSelected, { MomentumIcon(MomentumGlyph.Grid, null) }, onProfile)
             }
         }
     }
@@ -520,7 +552,8 @@ private fun FolderRow(project: PcItem, expanded: Boolean, current: Boolean, canO
 }
 
 @Composable
-private fun DrawerSessionRow(item: PcItem, selected: Boolean, enabled: Boolean, opening: Boolean, running: Boolean, action: () -> Unit) {
+private fun DrawerSessionRow(item: PcItem, selected: Boolean, enabled: Boolean, opening: Boolean, running: Boolean,
+                             menu: () -> Unit, action: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val press = remember { MutableInteractionSource() }
     Surface(onClick = action, enabled = enabled, interactionSource = press,
@@ -530,44 +563,91 @@ private fun DrawerSessionRow(item: PcItem, selected: Boolean, enabled: Boolean, 
         color = if (selected) colors.primaryContainer else Color.Transparent,
         contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .padding(start = folderGap, end = folderEdge, top = 8.dp, bottom = 8.dp),
+            .padding(start = folderGap),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(item.name, Modifier.weight(1f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant)
             // 固定尾部宽度，运行状态变化不会改变标题宽度或省略位置。
-            Box(Modifier.size(trailingSize), Alignment.Center) {
+            Box(Modifier.size(48.dp), Alignment.Center) {
                 if (opening) RunningDots("正在加载会话", colors.primary)
                 else if (item.awaitingInput && enabled) MomentumIcon(MomentumGlyph.Activity, "等待确认", Modifier.size(trailingSize), colors.secondary)
                 else if (running) RunningDots("任务执行中", colors.primary)
+                else IconButton(onClick = menu, enabled = enabled) {
+                    MomentumIcon(MomentumGlyph.More, "${item.name}的操作", Modifier.size(trailingSize), colors.onSurfaceVariant)
+                }
             }
         }
     }
 }
 
-private fun LazyListScope.archiveSection(
-    project: PcItem, desktop: DesktopState, open: (PcItem, PcItem) -> Unit
+@Composable
+private fun ColumnScope.SavedConversations(
+    view: FolderView, desktop: DesktopState, close: () -> Unit, connect: () -> Unit,
+    open: (PcItem, PcItem) -> Unit, choose: (String) -> Unit
 ) {
-    val archive = desktop.archives
-    val expanded = archive.projectId == project.id
-    item(folderRowKey(project.id, "archives")) {
-        val colors = MaterialTheme.colorScheme
-        val angle = animateFloatAsState(if (expanded) 90f else 0f, MomMotion.track(), label = "展开归档")
-        Row(Modifier.fillMaxWidth().padding(start = sessionInset).clip(MomShape.item)
-            .clickable(enabled = desktop.online && archive.restoring == null) {
-                if (expanded) archive.close() else archive.show(project.id)
-            }.heightIn(min = 48.dp).padding(start = folderGap, end = folderEdge)
-            .semantics { stateDescription = if (expanded) "已展开" else "已折叠" },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Icon(painterResource(R.drawable.ic_archive_box), null, Modifier.size(16.dp), colors.onSurfaceVariant)
-            Text("已归档会话", Modifier.weight(1f), fontSize = 13.sp, color = colors.onSurfaceVariant)
-            if (expanded && !archive.loading && archive.error == null) Text(archive.titles.size.toString(),
-                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-            MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(trailingSize).graphicsLayer { rotationZ = angle.value },
-                colors.onSurfaceVariant)
+    val archived = view == FolderView.Archives
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (archived) "已归档" else "草稿", Modifier.weight(1f).padding(start = 10.dp),
+            fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        IconButton(onClick = close) { MomentumIcon(MomentumGlyph.Close, "关闭列表") }
+    }
+    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        if (!desktop.online) item {
+            DrawerItem(if (desktop.paired) "重新连接" else "连接电脑", false,
+                { MomentumIcon(MomentumGlyph.Devices, null) }, connect)
+        } else if (archived) {
+            if (desktop.projects.isEmpty()) item { Text("电脑上暂无项目", Modifier.padding(12.dp)) }
+            desktop.projects.forEach { archiveSection(it, desktop, open, byProject = true) }
+        } else {
+            val drafts = desktop.draftTargets()
+            val assistant = desktop.assistant
+            val hasAssistant = assistant.granted && assistant.draft.isNotBlank()
+            if (hasAssistant) item("assistant") {
+                DrawerItem("Mlin", false, { Icon(painterResource(R.drawable.ic_mai), null) }) { choose("Mlin") }
+            }
+            if (!hasAssistant && drafts.isEmpty()) item {
+                Text("暂无草稿。切换会话时，未发送的内容会留在手机上。", Modifier.padding(12.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(drafts, key = { (project, row) -> folderRowKey(project.id, "draft|" + Uri.encode(row.id)) }) { (project, row) ->
+                ListItem(headlineContent = { Text(row.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text(project.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.clip(MomShape.item).clickable(enabled = desktop.canNavigate) { open(project, row) })
+            }
         }
     }
-    if (!expanded) return
+}
+
+@Composable
+private fun ArchiveToggle(project: PcItem, desktop: DesktopState, byProject: Boolean) {
+    val archive = desktop.archives
+    val expanded = archive.projectId == project.id
+    val colors = MaterialTheme.colorScheme
+    val angle = animateFloatAsState(if (expanded) 90f else 0f, MomMotion.track(), label = "展开归档")
+    Row(Modifier.fillMaxWidth().padding(start = if (byProject) 0.dp else sessionInset).clip(MomShape.item)
+        .clickable(enabled = desktop.online && archive.restoring == null) {
+            if (expanded) archive.close() else archive.show(project.id)
+        }.heightIn(min = 48.dp).padding(start = folderGap, end = folderEdge)
+        .semantics { stateDescription = if (expanded) "已展开" else "已折叠" },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Icon(painterResource(R.drawable.ic_archive_box), null, Modifier.size(16.dp), colors.onSurfaceVariant)
+        Text(if (byProject) project.name else "已归档会话", Modifier.weight(1f), maxLines = 2,
+            overflow = TextOverflow.Ellipsis, fontSize = if (byProject) 16.sp else 13.sp, color = colors.onSurfaceVariant)
+        if (expanded && !archive.loading && archive.error == null) Text(archive.titles.size.toString(),
+            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        MomentumIcon(MomentumGlyph.Chevron, null, Modifier.size(trailingSize).graphicsLayer { rotationZ = angle.value },
+            colors.onSurfaceVariant)
+    }
+}
+
+private fun LazyListScope.archiveSection(
+    project: PcItem, desktop: DesktopState, open: (PcItem, PcItem) -> Unit, byProject: Boolean = false,
+    showToggle: Boolean = true
+) {
+    val archive = desktop.archives
+    if (showToggle) item(folderRowKey(project.id, "archives")) { ArchiveToggle(project, desktop, byProject) }
+    if (archive.projectId != project.id) return
     if (archive.error != null || archive.loading || archive.titles.isEmpty()) {
         item(folderRowKey(project.id, "archive-status")) {
             val error = archive.error

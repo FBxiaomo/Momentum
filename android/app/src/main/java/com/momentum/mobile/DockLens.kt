@@ -206,8 +206,10 @@ internal fun Modifier.dockLens(
         val cell = (size.width - 20.dp.toPx()) / 3f
         val center = Offset(10.dp.toPx() + cell * (x + .5f), size.height / 2f)
         val drift = abs(stretch()).coerceIn(0f, 1f)
-        val half = cell / 2f + (5.dp.toPx() + drift * 5.dp.toPx()) * power
-        val radius = size.height / 2f - 12.dp.toPx() + (7f - drift * 2f).dp.toPx() * power
+        // 两档之间的选中面先拉长再收拢，只动底色。长按时继续由玻璃透镜接管。
+        val travel = dockStretch(x) * (1f - power)
+        val half = cell * (.5f + .06f * travel) + (5.dp.toPx() + drift * 5.dp.toPx()) * power
+        val radius = size.height / 2f - 12.dp.toPx() + (7f - drift * 2f).dp.toPx() * power - 1.5.dp.toPx() * travel
         val lens = center - Offset(half, radius)
         val bounds = Size(half * 2f, radius * 2f)
         val rounding = CornerRadius(radius, radius)

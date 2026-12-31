@@ -91,7 +91,7 @@ internal fun PageHeader(title: String, onHome: () -> Unit, onProjects: () -> Uni
             }
         }
         Box {
-            ChromeButton("更多", { more = true }) {
+            ChromeButton("会话菜单", { more = true }) {
                 Canvas(Modifier.size(22.dp)) {
                     repeat(3) { drawCircle(colors.onSurface, 1.8.dp.toPx(),
                         Offset(size.width * (.19f + it * .31f), size.height / 2f)) }

@@ -356,6 +356,17 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private var pendingDraft: DraftReceipt? = null
     val draft: String get() = drafts[key].orEmpty()
 
+    // 列表只提供仍在本配对项目内的会话入口，不复制草稿、附件正文或文件名。
+    internal fun draftTargets(): List<Pair<PcItem, PcItem>> =
+        (drafts.keys + pendingAttachments.keys).mapNotNull { owner ->
+            if (drafts[owner].isNullOrBlank() && pendingAttachments[owner].isNullOrEmpty()) return@mapNotNull null
+            val target = projects.find { it.id == owner.first } ?: return@mapNotNull null
+            val sid = owner.second ?: return@mapNotNull null
+            val row = if (sid.isEmpty()) PcItem("", "新会话")
+                else folderSessions[target.id]?.find { it.id == sid } ?: session?.takeIf { key == owner }
+            target to (row ?: return@mapNotNull null)
+        }
+
     fun editDraft(text: String, replacedFrom: Int?) {
         val current = key
         pendingDraft?.takeIf { it.owner == current }?.edited(text, replacedFrom)
@@ -500,6 +511,48 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     fun folderItems(id: String): List<PcItem>? = folderSessions[id]
+
+    // 只接受当前配对、当前目录中仍可见的项目和会话。等待回执时不移除原行。
+    internal suspend fun changeSessionTitleOrArchive(target: PcItem, row: PcItem, title: String?): String? {
+        val link = client?.takeIf { online && !busy && drawerVisible }
+            ?: return "连接暂不可用，请稍后重试"
+        val projectId = target.id
+        val item = folderSessions[projectId]?.find { it.id == row.id && it.id.isNotBlank() }
+            ?: return "会话列表已变化，请关闭后重新选择"
+        if (item.running || item.awaitingInput) return "请等任务结束后再操作"
+        if (title != null && !validSessionName(title)) return "名称需为 1 到 200 个字符"
+        if (item.name != row.name) return "会话已改名，请重新打开菜单"
+        val name = title?.trim()
+        val archive = name == null
+        val reply = try {
+            if (name == null) link.command("session.archive", projectId, item.id, obj("archived" to true))
+            else link.command("session.rename", projectId, item.id, obj("title" to name))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: LinkError) {
+            return e.detail
+        } catch (_: Exception) {
+            return "操作未确认，请刷新会话列表后核对"
+        }
+        currentCoroutineContext().ensureActive()
+        if (link !== client || !online || (reply as? JSONObject)?.optBoolean("ok") != true) {
+            return "电脑未确认本次更改，原列表已保留"
+        }
+        if (projects.none { it.id == projectId }) return "项目已不可用"
+        val original = folderSessions[projectId].orEmpty()
+        // 已在传输的摘要可能早于回执。将这些结果留给下一轮刷新纠正，不能覆盖刚确认的值。
+        summaryRequests.remove(projectId)
+        val rows = if (name == null) original.filterNot { it.id == item.id }
+            else original.map { if (it.id == item.id) it.copy(name = name) else it }
+        updateFolder(projectId, rows)
+        if (archive) {
+            recentConversations.remove(WorkRef(projectId, item.id))
+            if (archives.projectId == projectId) archives.close()
+            if (key == (projectId to item.id)) leave()
+        }
+        queueFolders(setOf(projectId))
+        return null
+    }
     fun isFolderLoading(id: String): Boolean = folderLoading[id] == true
     fun folderFailed(id: String): Boolean = folderErrors[id] == true
 
@@ -839,7 +892,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         val read = viewModelScope.async(start = CoroutineStart.LAZY) {
             try {
                 val rows = link.command("session.list", p, data = obj("summaryOnly" to true)) as JSONArray
-                withContext(Dispatchers.Default) { rows.activeSessions() }
+                val parsed = withContext(Dispatchers.Default) { rows.activeSessions() }
+                if (summaryRequests[p] === coroutineContext[Job]) parsed else folderSessions[p].orEmpty()
             } finally {
                 if (summaryRequests[p] === coroutineContext[Job]) summaryRequests.remove(p)
             }

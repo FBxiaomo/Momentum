@@ -464,6 +464,36 @@ def composer_only(tmp):
         assert not (tmp / "qa-thinking-level").exists() and not (tmp / "qa-switches").exists()
         with (OUT / "composer.txt").open("a", encoding="utf-8") as log:
             log.write(f"{width}@{density} {mode} empty={initial} focus={raised} long={large} folded={compact} exact five-line mixed-case paste and typed numeric draft preserved; thinking dismissed; no switches or sends\n")
+    # 底栏切走再从草稿返回，不重新请求会话，不隐式发送。
+    tap("Mlin")
+    wait_label("授权文档")
+    tap("更多")
+    find("新聊天")
+    capture("navigation-more")
+    tap("草稿")
+    tap("跨端连接检查")
+    composer_layout(False, typed)
+    focus_editor()
+    composer_layout(True, typed)
+    tap("调整思考强度")
+    left, top, right, bottom = find("思考强度滑块")
+    assert right - left > 420 and bottom - top >= 100, (left, top, right, bottom)
+    x, y = (left + right) // 2, (top + bottom) // 2
+    commits = tmp / "qa-slider-commits"
+    assert not commits.exists()
+    with measure(shell, OUT, PACKAGE, "effort-max"):
+        shell("input", "swipe", x, y, right-9, y, 620)
+    await_marker(commits, 1)
+    assert commits.read_text().splitlines() == ["max"]
+    capture("effort-max")
+    with record_synthetic(OUT, "effort-drag", adb):
+        shell("input", "swipe", right-20, y, left+9, y, 950)
+    await_marker(commits, 2)
+    assert commits.read_text().splitlines() == ["max", "low"]
+    tap("完成")
+    wait_label("调整思考强度")
+    assert draft_text() == typed and not (tmp / "qa-send-attempts").exists()
+    render_metrics(OUT)
 
 
 def capture(name):
@@ -498,7 +528,7 @@ def runner_region():
     x, y, right, bottom = find("任务执行中")
     if right - x > 100:  # Compose may merge the Canvas semantics with its row.
         density = float(re.findall(r"(\d+)", shell("wm", "density"))[-1]) / 160
-        center_x, center_y = right - 17 * density, (y + bottom) / 2
+        center_x, center_y = right - 24 * density, (y + bottom) / 2
         x, right = round(center_x - 8*density), round(center_x + 8*density)
         y, bottom = round(center_y - 6*density), round(center_y + 6*density)
     edge = find("关闭项目侧栏")[0]
@@ -710,22 +740,22 @@ def check_cached_return(tmp, quick_ms):
 
 def dock_interaction(mode):
     """长按后悬停、拖动、松手切换。只记录未配对的离线工作区。"""
-    x, y = center("首页")
-    end, _ = center("我的")
+    x, y = center("会话")
+    end, _ = center("更多")
     assert y < expected_size[1] - 45
     print("Dock gesture", mode, x, y, end, flush=True)
     with measure(shell, OUT, PACKAGE, f"dock-{mode}"):
         shell("input", "draganddrop", x, y, end, y, 1400)
     find("我的电脑")
     assert not has_label("项目与会话"), "Dock gesture opened the project drawer"
-    tap("首页")
+    tap("会话")
     find("浏览项目")
-    x, y = center("首页")
+    x, y = center("会话")
     # 启动后与重复滑动分开测量，避免把录屏开销计入动画。
     with measure(shell, OUT, PACKAGE, f"dock-repeat-{mode}"):
         shell("input", "draganddrop", x, y, end, y, 1400)
     find("我的电脑")
-    tap("首页")
+    tap("会话")
     find("浏览项目")
     with record_synthetic(OUT, f"dock-{mode}", adb):
         shell("input", "draganddrop", x, y, end, y, 2350)
@@ -783,7 +813,7 @@ def experience_only():
         find("正式版和候选版" if mode == "no" else "正式版")
         capture(f"experience-profile-{mode}")
         shell("input", "keyevent", "BACK")
-        tap("首页")
+        tap("会话")
         open_chat()
         tap("android.widget.EditText")
         x, y, right, bottom = editing_model_bounds()
@@ -810,13 +840,13 @@ def minimum_only():
     find("工作总览")
     tap("收起卡片")
     find("展开工作卡片")
-    tap("我的")
+    tap("更多")
     find("我的电脑")
     tap("关于与更新")
     find("检查更新")
     capture("minimum-updates")
     shell("input", "keyevent", "BACK")
-    tap("首页")
+    tap("会话")
     open_chat()
     tap("android.widget.EditText")
     editing_model_bounds()
@@ -858,7 +888,7 @@ def edges_only():
             if any(key in line for key in ("appearance=", "mAppearance=", "APPEARANCE_", "LIGHT_NAVIGATION_BARS"))))
 
         assert find("浏览项目")[1] >= 42
-        assert find("我的")[3] <= h-(80 if mode == "threebutton" else 38)
+        assert find("更多")[3] <= h-(80 if mode == "threebutton" else 38)
         # 同一行采样对比，防止渐变本身被错认成导航键。
         contrast = [abs(x-y) for a in range(w//2-15, w//2+15) for b in range(h-85, h-5)
                     for x,y in zip(rgb(a,b), rgb(12,b))]
@@ -869,7 +899,7 @@ def edges_only():
         tap("android.widget.EditText")
         editing_model_bounds()
         assert find("发送")[3] < h-220
-        assert not has_label("我的")
+        assert not has_label("更多")
         capture("insets-ime-"+mode+"-"+theme)
         shell("input", "keyevent", "BACK")
         wait_label("选择模型", present=False)
@@ -881,10 +911,12 @@ def edges_only():
     capture("insets-large-font")
     shell("input", "keyevent", "BACK")
     find("展开工作卡片")
-    tap("我的")
+    tap("更多")
     find("我的电脑")
+    if not has_label("通知只显示状态，隐藏项目名和正文。"):
+        shell("input", "swipe", 360, 1140, 360, 370, 470)
     note = find("通知只显示状态，隐藏项目名和正文。")
-    assert note[3] <= find("首页")[1], note
+    assert note[3] <= find("会话")[1], note
     capture("insets-mine-large-font")
     assert all(v[2] >= 65 for v in evidence if v[1] == "system indicator contrast"), evidence
     (OUT / "insets.txt").write_text(str(evidence) + "\nPASS: 3-button, gesture navigation, keyboard, large font, disabled animation.\n")
@@ -898,7 +930,7 @@ def assistant_only():
     find("连接电脑")
     assert not has_label("发送给 Mlin")
     capture("assistant-01-offline")
-    tap("首页")
+    tap("会话")
     shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity",
           "--es", "qaPairingUri", shlex.quote((tmp / "qa-uri").read_text()))
     tap("设备管理")
@@ -997,12 +1029,12 @@ def real_tasks():
     tmp = Path(os.environ["RUNNER_TEMP"])
     start(1080, 440, "no")
     shell("pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
-    tap("我的")
+    tap("更多")
     find("任务动态")
     tap("任务动态")
     find("有任务时通知你")
     assert not has_label("演示任务动态")
-    tap("首页")
+    tap("会话")
     shell("am", "start", "-W", "-n", PACKAGE + "/com.momentum.mobile.MainActivity",
           "--es", "qaPairingUri", shlex.quote((tmp / "qa-uri").read_text()))
     tap("设备管理")
@@ -1056,7 +1088,7 @@ def real_tasks():
     capture("tasks-04-opened")
     assert (tmp / "qa-project-open-count").read_text() == "0"
     tap("浏览项目")
-    tap("我的")
+    tap("更多")
     tap("任务动态")
     find("跟踪运行进度和待确认事项")
     (OUT / "task-state.txt").write_text(shell("logcat", "-d", "-s", "MomentumTasks:I"), encoding="utf-8")
@@ -1086,7 +1118,7 @@ def home_only():
     find("工作总览")
     tap("收起卡片")
     find("展开工作卡片")
-    # 按屏幕位置排序：侧栏、首页、Mlin、我的。两端不循环。
+    # 按屏幕位置排序：侧栏、会话、Mlin、更多。两端不循环。
     shell("input", "swipe", 250, 500, 320, 500, 400)
     time.sleep(.5)
     find("展开工作卡片")
@@ -1101,7 +1133,7 @@ def home_only():
     wait_label("项目与会话", present=False)
     find("展开工作卡片")
     for _ in range(2):
-        # 连续快速拉出、返回；不能误入“我的”，也不能把关闭动作传给横向翻页。
+        # 连续快速拉出、返回；不能误入“更多”，也不能把关闭动作传给横向翻页。
         shell("input", "swipe", 200, 540, 910, 540, 150)
         find("项目与会话")
         shell("input", "keyevent", "BACK")
@@ -1144,7 +1176,7 @@ def home_only():
         shell("input", "swipe", 800, 560, 170, 560, 800)
         time.sleep(.6)
         shell("input", "swipe", 250, 560, 950, 560, 800)
-    tap("首页")
+    tap("会话")
     find("展开工作卡片")
     tap("浏览项目")
     find("项目与会话")
@@ -1242,9 +1274,9 @@ def home_only():
     capture("home-05a-select-project")
     tap("辅助项目")
     find("新会话")
-    find("更多")
+    find("会话菜单")
     assert not has_label("项目与会话")
-    tap("更多")
+    tap("会话菜单")
     tap("回到首页")
     find("浏览项目")
     start(720, 320, "yes")
@@ -1277,7 +1309,7 @@ def home_only():
     await_marker(tmp / "qa-stopped", 1)
     wait_label("停止", present=False)
     assert (tmp / "qa-stopped").read_text().strip() == "1"
-    tap("更多")
+    tap("会话菜单")
     tap("回到首页")
     wait_label("新建会话")
     assert not has_label("查看全部任务 · 2")
@@ -1325,7 +1357,7 @@ try:
     if os.environ.get("QA_SESSION_ONLY") != "true":
         start(1080, 440, "no")
         capture("01-home")
-        left = find("首页")
+        left = find("会话")
         mid = find("Mlin")
         y = (left[1] + left[3]) // 2
         drag = subprocess.Popen(["adb", "-s", "emulator-5554", "shell", "input", "draganddrop",
@@ -1335,7 +1367,7 @@ try:
         assert drag.wait(timeout=10) == 0
         find("随身的 Mlin")
         capture("02-mlin")
-        tap("我的")
+        tap("更多")
         find("我的电脑")
         capture("03-profile")
         tap("我的电脑")
@@ -1365,7 +1397,7 @@ try:
         capture("03c-scanner-return")
         (OUT / "scanner-orientation.txt").write_text("PASS: real camera CaptureActivity opened with portrait 1080x2340 pixels, user rotation locked portrait; Back returned to pairing sheet. Camera frame QR verified separately by camera-image fixture where supported.\n", encoding="utf-8")
         shell("input", "keyevent", "BACK")
-        tap("首页")
+        tap("会话")
         tap("浏览项目")
         find("示例工作区")
         edge = find("关闭项目侧栏")
@@ -1461,14 +1493,14 @@ try:
         start(1080, 440, "no")
         start(720, 320, "yes")
         capture("09b-dark-home")
-        tap("我的")
+        tap("更多")
         find("我的电脑")
         capture("09c-dark-profile")
         tap("我的电脑")
         find("扫码连接")
         capture("09d-dark-pair")
         shell("input", "keyevent", "BACK")
-        tap("首页")
+        tap("会话")
         open_chat()
         capture("09-dark-compact")
         message = find("帮我梳理一下手机聊天页的改进方案。")
@@ -1593,7 +1625,7 @@ try:
         time.sleep(.5)
         capture("continuity-04-floating")
         x,y,r,b = find("浏览项目")
-        assert x < 180 and y > 30 and has_label("更多") and not has_label("选择模型")
+        assert x < 180 and y > 30 and has_label("会话菜单") and not has_label("选择模型")
         composer_layout(False, "")
         assert (tmp / "qa-first-queued").read_text().splitlines() == ["one"]
         assert (tmp / "qa-connections").read_text().splitlines() == ["connected"]
@@ -1801,7 +1833,7 @@ try:
         assert not (tmp / "qa-early-snapshot").exists()
         assert (tmp / "qa-restore-request").read_text().splitlines() == ["restore"]
         capture("workspace-04-restored")
-        tap("更多")
+        tap("会话菜单")
         find("新建会话")
         find("回到首页")
         capture("workspace-05-more")
@@ -1823,7 +1855,9 @@ try:
         tap("辅助项目会话")
         find("正在加载会话…")
         x, y = center("会话加载图标")
-        assert abs(x - 540) <= 5 and abs(y - 1170) < 48, (x,y)
+        # 内容区现在止于底栏上缘，加载图标仍须以可阅读区域为中心。
+        center_y = (find("会话")[1] + 48) // 2
+        assert abs(x - 540) <= 5 and abs(y - center_y) < 48, (x, y, center_y)
         capture("workspace-06-loader")
         with record_synthetic(OUT, "session-loading", adb):
             time.sleep(3.0)
@@ -1854,7 +1888,7 @@ try:
         find("上传文档")
         capture("conversation-02-attachments")
         shell("input", "keyevent", "BACK")
-        tap("更多")
+        tap("会话菜单")
         tap("会话权限")
         find("当前为只读（旧配置）。切换后，无法从此菜单切回只读。")
         find("自动")
@@ -1961,7 +1995,7 @@ try:
         with record_synthetic(OUT, "drawer-dots-dark", adb):
             time.sleep(3.2)
         tap("关闭项目侧栏")
-        tap("更多")
+        tap("会话菜单")
         tap("会话权限")
         find("当前为只读（旧配置）。切换后，无法从此菜单切回只读。")
         find("自动")
@@ -1981,7 +2015,7 @@ try:
         tap("辅助项目")
         find("辅助项目会话")
         previous_rows = check_runner("light")
-        footer = find("我的")
+        footer = find("更多")
         assert footer[1] > expected_size[1] * .8, footer
         capture("expanded")
         # The one missing project is collapsed and does not itself match the query.
@@ -2010,7 +2044,7 @@ try:
                     time.sleep(.84)
             wait_label("辅助项目会话", timeout=16)
             find("搜索项目")
-            assert find("我的") == footer, "Closed search retained a keyboard-sized gap"
+            assert find("更多") == footer, "Closed search retained a keyboard-sized gap"
             capture("search-closed-" + scale)
             tap("搜索项目")
             find("android.widget.EditText")
@@ -2023,7 +2057,7 @@ try:
             # 最终状态需要与初始相同，不依赖特定系统键盘的动画时长。
             project, child = find("辅助项目"), find("辅助项目会话")
             assert project[3] <= child[1], (project, child)
-            assert find("我的") == footer, "Ending a filtered search changed the drawer height"
+            assert find("更多") == footer, "Ending a filtered search changed the drawer height"
         capture("restored")
         shell("settings", "put", "global", "animator_duration_scale", "1")
         (tmp / "qa-task-complete").touch()
@@ -2031,9 +2065,32 @@ try:
         assert find("执行中任务") == previous_rows[1], "Ending the task moved its title"
         assert find("很长很长的历史会话标题，用于验证列表行高不会由于标题长度而变化") == previous_rows[2]
         capture("idle")
+        tap("辅助项目会话的操作")
+        tap("重命名")
+        focus_editor()
+        shell("input", "text", "newtitle")
+        shell("input", "keyevent", "BACK")
+        tap("保存")
+        await_marker(tmp / "qa-renamed", 1)
+        renamed = (tmp / "qa-renamed").read_text()
+        wait_label(renamed)
+        tap(renamed+"的操作")
+        tap("归档")
+        tap("取消")
+        assert not (tmp / "qa-archive-attempts").exists()
+        tap(renamed+"的操作")
+        tap("归档")
+        tap("确认归档")
+        wait_label("重试")
+        capture("archive-failure")
+        (tmp / "qa-retry-archive").touch()
+        tap("重试")
+        wait_label(renamed, present=False)
+        wait_label("暂无会话")
+        assert (tmp / "qa-archive-attempts").read_text().splitlines() == ["archive", "archive"]
         tap("关闭项目侧栏")
         wait_label("展开工作卡片")
-        assert find("我的")[1] > expected_size[1] * .8
+        assert find("更多")[1] > expected_size[1] * .8
         capture("search-closed-home")
         (OUT / "search.txt").write_text("PASS: retry, quick open/close and filtering at 1x and 4x, stable project / session bounds, restored drawer footer and home dock.")
         sys.exit(0)
@@ -2128,7 +2185,7 @@ try:
     tap("辅助项目会话")
     find("辅助项目的会话内容")
     assert marker.read_text() == previous, "Choosing the visible chat needlessly reloaded it"
-    tap("更多")
+    tap("会话菜单")
     tap("回到首页")
     find("展开工作卡片")
     tap("浏览项目")
@@ -2252,9 +2309,12 @@ try:
     find("QA Beta")
     tap("思考强度")
     tap("高")
-    # The desktop-like thinking change stays in the root floating menu.
+    await_marker(tmp / "qa-thinking-level", 1)
+    # 先退回模型列表，再关闭面板返回原草稿。
     find("思考强度")
     assert (tmp / "qa-thinking-level").read_text() == "high"
+    shell("input", "keyevent", "BACK")
+    find("联调供应商")
     shell("input", "keyevent", "BACK")
     permission_button("会话权限，只读（旧配置）")
     tap("会话权限，只读（旧配置）")

@@ -32,16 +32,19 @@ import top.yukonga.miuix.kmp.basic.Card as NativeCard
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 @Composable
-internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -> Unit, projects: () -> Unit,
-                     scroll: ScrollState, onMlin: () -> Unit) {
+internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -> Unit, browse: (FolderView) -> Unit,
+                     scroll: ScrollState, onCreate: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.2f
     var about by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ProjectsButton(projects)
-            Text("我的", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            ProjectsButton { browse(FolderView.Projects) }
+            Text("更多", Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            IconButton(onClick = { browse(FolderView.Search) }) {
+                MomentumIcon(MomentumGlyph.Search, "搜索项目或会话", Modifier.size(22.dp))
+            }
         }
         Column(Modifier.widthIn(max = 580.dp).fillMaxWidth().verticalScroll(scroll)
             .padding(horizontal = if (largeText) 16.dp else 20.dp, vertical = if (largeText) 6.dp else 12.dp),
@@ -74,25 +77,36 @@ internal fun Profile(desktop: DesktopState, updates: UpdateCenter, devices: () -
                     WorkArtwork(WorkKind.Computer, 76.dp)
                 }
             }
-            ProfileLabel("工作")
-            Surface(shape = MomShape.panel, color = colors.surface) {
-                Column {
-                    ProfileLink("Mlin", "我的助手", onMlin) {
-                        Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(24.dp), tint = colors.primary)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Shortcut("项目", colors.primaryContainer, { browse(FolderView.Projects) }) {
+                        MomentumIcon(MomentumGlyph.FolderOpen, null)
                     }
-                    DividerInset()
-                    TaskNotificationSetting(desktop)
+                    Shortcut("新聊天", colors.secondaryContainer, onCreate) {
+                        MomentumIcon(MomentumGlyph.Compose, null)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Shortcut("草稿", colors.tertiaryContainer, { browse(FolderView.Drafts) }) {
+                        MomentumIcon(MomentumGlyph.Chat, null)
+                    }
+                    Shortcut("已归档", colors.surfaceVariant, { browse(FolderView.Archives) }) {
+                        Icon(painterResource(R.drawable.ic_archive_box), null, Modifier.size(21.dp))
+                    }
                 }
             }
-            ProfileLabel("应用")
             Surface(shape = MomShape.panel, color = colors.surface) {
-                ProfileLink("关于与更新", when {
-                    updates.stage == UpdateStage.Fetching -> "正在下载 · " + (updates.progress * 100).toInt() + "%"
-                    updates.ready -> "已准备好安装 " + updates.asset?.tag.orEmpty()
-                    updates.asset != null -> "发现新版本 " + updates.asset?.tag.orEmpty()
-                    else -> "Momentum " + BuildConfig.VERSION_NAME
-                }, { about = true }) {
-                    WorkArtwork(WorkKind.Update, 32.dp)
+                Column {
+                    TaskNotificationSetting(desktop)
+                    DividerInset()
+                    ProfileLink("关于与更新", when {
+                        updates.stage == UpdateStage.Fetching -> "正在下载 · " + (updates.progress * 100).toInt() + "%"
+                        updates.ready -> "已准备好安装 " + updates.asset?.tag.orEmpty()
+                        updates.asset != null -> "发现新版本 " + updates.asset?.tag.orEmpty()
+                        else -> "Momentum " + BuildConfig.VERSION_NAME
+                    }, { about = true }) {
+                        WorkArtwork(WorkKind.Update, 32.dp)
+                    }
                 }
             }
             Text("通知只显示状态，隐藏项目名和正文。",
@@ -119,8 +133,19 @@ private fun ProfileLink(label: String, value: String, onClick: () -> Unit, icon:
 }
 
 @Composable
-private fun ProfileLabel(text: String) = Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, top = 4.dp))
+private fun RowScope.Shortcut(title: String, tone: Color, action: () -> Unit, icon: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val press = remember { MutableInteractionSource() }
+    Surface(onClick = action, modifier = Modifier.weight(1f).momPress(press),
+        interactionSource = press, shape = MomShape.item, color = lerp(colors.surface, tone, .57f),
+        contentColor = colors.onSurface) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            CompositionLocalProvider(LocalContentColor provides colors.primary, content = icon)
+            Text(title, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

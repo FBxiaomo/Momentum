@@ -10,6 +10,7 @@ import androidx.compose.ui.res.painterResource
 
 /** Momentum's own icon family. Geometry is synchronized by android/qa/sync-icons.py. */
 internal enum class MomentumGlyph(@DrawableRes val res: Int) {
+    Chat(R.drawable.mom_chat), Grid(R.drawable.mom_grid), More(R.drawable.mom_more),
     Add(R.drawable.mom_add), Check(R.drawable.mom_check), Close(R.drawable.mom_close),
     Back(R.drawable.mom_back), Search(R.drawable.mom_search), Menu(R.drawable.mom_menu),
     Folder(R.drawable.mom_folder), FolderOpen(R.drawable.mom_folder_open),

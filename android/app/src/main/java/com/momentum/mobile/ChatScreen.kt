@@ -13,8 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -54,7 +52,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -391,9 +388,8 @@ fun ChatScreen(
         acceptPicked(uris, AttachmentKind.Doc)
     }
     val showJump by remember { derivedStateOf { state.canScrollForward } }
-    val dragging by state.interactionSource.collectIsDraggedAsState()
-    var followLatest by remember { mutableStateOf(true) }
     var readingAnchor by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var followLatest by rememberConversationFollow(state) { readingAnchor = null }
     LaunchedEffect(pc?.loadingEarlierMessages, pc?.lines?.size) {
         val anchor = readingAnchor ?: return@LaunchedEffect
         if (pc == null || pc.loadingEarlierMessages) return@LaunchedEffect
@@ -404,39 +400,13 @@ fun ChatScreen(
             state.scrollToItem(at + header, -anchor.second)
         }
     }
-    LaunchedEffect(dragging, showJump) {
-        if (dragging) { followLatest = false; readingAnchor = null }
-        else if (!showJump) followLatest = true
-    }
-    suspend fun jumpToEnd(animate: Boolean = true) {
-        val last = state.layoutInfo.totalItemsCount - 1
-        if (last < 0) return
-        if (animate) state.animateScrollToItem(last)
-        else if (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index != last) state.scrollToItem(last)
-        // Scroll only the remaining pixels, not the entire height of a long assistant message.
-        val info = state.layoutInfo
-        val tail = info.visibleItemsInfo.lastOrNull() ?: return
-        if (tail.index == last) {
-            val delta = tail.offset + tail.size + info.afterContentPadding - info.viewportEndOffset
-            if (delta > 0) state.scrollBy(delta.toFloat())
-        }
-    }
-    LaunchedEffect(state) {
-        // Only follow actual layout changes. Token events that do not add a line must not cancel
-        // pending scrolls, jump ahead of measurement, or recompose the editor on every delta.
-        snapshotFlow {
-            val layout = state.layoutInfo
-            Triple(layout.totalItemsCount, layout.visibleItemsInfo.lastOrNull()?.size, layout.viewportEndOffset - layout.afterContentPadding)
-        }.conflate().collect {
-            if (followLatest && !state.isScrollInProgress && state.canScrollForward) jumpToEnd(animate = false)
-        }
-    }
     val hasLiveReply by remember(pc) { derivedStateOf { !pc?.liveText.isNullOrEmpty() } }
     // 模型和权限都以收起键盘后的输入框为锚点。先给按钮反馈，等窗口稳定后再显示菜单，
     // 避免供应商入口在第一次点按期间随键盘移动。实体键盘无需等待动画。
     val density = LocalDensity.current
     val ime = WindowInsets.ime
-    var anchorReady by remember(picker) { mutableStateOf(picker == Picker.Model && !restoreIme) }
+    val modelOpen = picker == Picker.Model || picker == Picker.Thinking
+    var anchorReady by remember(picker) { mutableStateOf(modelOpen && !restoreIme) }
     fun closePicker() {
         picker = null
         imeRequested = restoreIme
@@ -454,7 +424,7 @@ fun ChatScreen(
         }
     }
     if (picker == Picker.Permission && anchorReady) PermissionSheet(options, onOptions, pc) { closePicker() }
-    val holdEditor = picker == Picker.Model || modelClosing ||
+    val holdEditor = modelOpen || modelClosing ||
         (restoreIme && (picker == Picker.Permission || imeRequested))
     val awaitingAnswer = pc?.question != null && pc.online && !pc.unavailable
     LaunchedEffect(pc?.online, pc?.unavailable, awaitingAnswer) {
@@ -534,11 +504,7 @@ fun ChatScreen(
                 }
                 }
             }
-            if (showJump && !followLatest) Surface(onClick = { scope.launch { jumpToEnd(); followLatest = true } },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = bottomPad + 5.dp).size(46.dp),
-                shape = CircleShape, shadowElevation = 4.dp) {
-                Box(contentAlignment = Alignment.Center) { MomentumIcon(MomentumGlyph.Latest, "回到最新消息") }
-            }
+            if (showJump && !followLatest) LatestMessageButton(state, bottomPad) { followLatest = true }
             if (pc != null && picker != Picker.Permission) {
                 SettingFeedback(pc, Modifier.align(Alignment.BottomCenter)
                     .padding(start = 14.dp, end = if (showJump && !followLatest) 70.dp else 14.dp, bottom = bottomPad + 6.dp))
@@ -622,7 +588,7 @@ fun ChatScreen(
                 holdEditor = holdEditor,
                 actionEnabled = pc == null || (pc.online && !pc.unavailable && !pc.busy && !pc.sendUnconfirmed)) { inputHeight ->
                 OptionBar(options, pc, editorHeightPx = inputHeight,
-                    modelExpanded = picker == Picker.Model, anchorReady = anchorReady,
+                    modelExpanded = modelOpen, directEffort = picker == Picker.Thinking, anchorReady = anchorReady,
                     available = pc == null || (pc.online && !pc.busy && !pc.unavailable),
                     onPick = { next ->
                         if (picker == next) {
@@ -638,7 +604,7 @@ fun ChatScreen(
                     },
                     onOptions = onOptions,
                     onModelClose = {
-                        if (picker == Picker.Model) {
+                        if (modelOpen) {
                             modelClosing = true
                             closePicker()
                         }
@@ -672,7 +638,7 @@ private fun SettingFeedback(pc: DesktopState, modifier: Modifier) {
             modifier = Modifier.widthIn(max = 460.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
             Row(Modifier.padding(start = 12.dp, end = if (feedback.failed) 2.dp else 14.dp).heightIn(min = 42.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MomentumIcon(if (feedback.failed) MomentumGlyph.Activity else MomentumGlyph.Check, null, Modifier.size(17.dp), tint)
+                ResultMark(feedback.failed, tint)
                 Text(feedback.text, Modifier.weight(1f, fill = false).padding(vertical = 7.dp),
                     style = MaterialTheme.typography.bodySmall)
                 if (feedback.failed) IconButton(onClick = pc::dismissSettingNotice) {

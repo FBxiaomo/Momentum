@@ -4,7 +4,7 @@ import { Icon } from './icons';
 const destinations = [
   { id: 'projects', label: '项目' },
   { id: 'mlin', label: 'Mlin' },
-  { id: 'profile', label: '我的' },
+  { id: 'profile', label: '更多' },
 ] as const;
 
 export type Destination = typeof destinations[number]['id'];
@@ -33,7 +33,8 @@ export function MainNavigation({ active, disabled, onNavigate }: {
       {destinations.map(({ id, label }) => (
         <button key={id} type="button" aria-label={label} aria-current={active === id ? 'page' : undefined}
           disabled={disabled} onClick={() => onNavigate(id)}>
-          {id === 'mlin' ? <MaiIcon /> : <Icon name={id === 'projects' ? 'folder' : 'user'} size={24} />}
+          {id === 'mlin' ? <MaiIcon size={23} /> : <Icon name={id === 'projects' ? 'folder' : 'grid'} size={21} />}
+          <span>{label}</span>
         </button>
       ))}
     </nav>

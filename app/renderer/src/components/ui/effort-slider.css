@@ -1,0 +1,180 @@
+/* 思考强度 5 档滑块（加高圆润胶囊轨道 + 按住滑块正圆变椭圆，严格遵循 M3 Motion Physics） */
+.effort-slider {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  user-select: none;
+}
+.effort-slider-track-hit {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding-inline: 14px;
+  cursor: pointer;
+  touch-action: none;
+  border-radius: var(--radius-md);
+}
+.effort-slider-track-hit:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.effort-slider-track {
+  position: relative;
+  width: 100%;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--md-track);
+}
+.effort-slider-fill {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--color-accent);
+  transition: width var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track);
+}
+.effort-slider-stop {
+  position: absolute;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--md-on-selected);
+  opacity: .7;
+  pointer-events: none;
+  transition: opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+.effort-slider-stop.is-reached {
+  background: var(--color-text-inverse);
+  opacity: 0.65;
+}
+.effort-slider-thumb {
+  position: absolute;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: var(--md-surface);
+  border: 2px solid var(--md-primary);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+  transition:
+    left var(--md-spring-spatial-track-dur) var(--md-spring-spatial-track),
+    width var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    height var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    border-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+/* 仅按住滑块按钮本身拖动时：正圆滑块通过 Spatial Fast 物理弹簧舒展为椭圆形胶囊 */
+.effort-slider:not(.md-range).is-thumb-dragging .effort-slider-thumb {
+  width: 36px;
+  height: 22px;
+  border-color: var(--color-accent);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.24);
+}
+/* 拖动时关闭位移过渡以零延迟跟手，松手后恢复弹簧吸附 */
+.effort-slider.is-dragging .effort-slider-thumb {
+  transition:
+    width var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    height var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+    border-color var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+    box-shadow var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+}
+.effort-slider.is-dragging .effort-slider-fill {
+  transition: none;
+}
+/* 字号滑块沿用细轨道和竖条手柄，只共享刻度、拖动和松手吸附。 */
+.md-range .effort-slider-track-hit { height: 32px; padding-inline: 0; }
+.md-range .effort-slider-track { height: 10px; }
+.md-range .effort-slider-fill { border-radius: 999px 0 0 999px; }
+.md-range .effort-slider-stop { width: 3px; height: 3px; }
+.md-range .effort-slider-thumb {
+  width: 5px; height: 24px;
+  background: var(--md-primary);
+  border: 0;
+  box-shadow: 0 0 0 3px var(--md-surface);
+}
+.md-range.is-thumb-dragging .effort-slider-thumb { width: 3.5px; height: 27px; }
+
+/* 最高档（GPT Ultra 风格流光动效）：克制的紫粉极光流光条 + 滑块微光 + 单次抵达涟漪 */
+.effort-slider.is-max {
+  --effort-ultra-a: var(--md-primary);
+  --effort-ultra-b: #df5a74;
+  --effort-ultra-c: #6366f1;
+}
+[data-theme="dark"] .effort-slider.is-max {
+  --effort-ultra-a: var(--md-primary);
+  --effort-ultra-b: #f472b6;
+  --effort-ultra-c: #818cf8;
+}
+.effort-slider.is-max .effort-slider-fill {
+  background: var(--effort-ultra-a);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--effort-ultra-b) 36%, transparent);
+}
+/* 双周期无缝渐变 + GPU translate3d(-50% → 0%)：首尾像素完全一致，零接缝跳帧、全程丝滑流动 */
+.effort-slider.is-max .effort-slider-fill::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 200%;
+  background: linear-gradient(
+    90deg,
+    var(--effort-ultra-a) 0%,
+    var(--effort-ultra-b) 16.67%,
+    var(--effort-ultra-c) 33.33%,
+    var(--effort-ultra-a) 50%,
+    var(--effort-ultra-b) 66.67%,
+    var(--effort-ultra-c) 83.33%,
+    var(--effort-ultra-a) 100%
+  );
+  will-change: transform;
+  /* motion-allow: continuous loop */
+  animation: effort-ultra-flow 2.4s linear infinite;
+}
+.effort-slider.is-max .effort-slider-thumb {
+  border-color: var(--effort-ultra-b);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.2),
+    0 0 0 3px color-mix(in srgb, var(--effort-ultra-b) 18%, transparent),
+    0 0 14px color-mix(in srgb, var(--effort-ultra-a) 42%, transparent);
+}
+.effort-slider-max-ring {
+  position: absolute;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1.5px solid var(--effort-ultra-b);
+  transform: translate(-50%, -50%) scale(1);
+  pointer-events: none;
+  animation:
+    effort-ultra-ring-scale var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default) both,
+    effort-ultra-ring-fade var(--md-spring-effects-slow-dur) var(--md-spring-effects-slow) both;
+}
+@keyframes effort-ultra-flow {
+  from { transform: translate3d(0%, 0, 0); }
+  to { transform: translate3d(-50%, 0, 0); }
+}
+@keyframes effort-ultra-ring-scale {
+  from { transform: translate(-50%, -50%) scale(1); }
+  to { transform: translate(-50%, -50%) scale(1.8); }
+}
+@keyframes effort-ultra-ring-fade {
+  from { opacity: 0.72; }
+  to { opacity: 0; }
+}
+.effort-slider--compact .effort-slider-track-hit {
+  height: 28px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .effort-slider-max-ring { display: none; }
+  .effort-slider.is-max .effort-slider-fill::before {
+    animation: none;
+  }
+}

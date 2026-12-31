@@ -281,18 +281,22 @@ export function useSessionActions(options: SessionActionsOptions): SessionAction
     const nextPermission = kind === 'permission' ? readPermissionMode(value) : undefined;
     if (kind === 'permission' && (!nextPermission || nextPermission === 'readonly')) return;
     if (nextPermission && !session) store.patchRuntime(sessionId, { permission: nextPermission });
-    if (kind === 'thinking') store.patchRuntime(sessionId, { thinking: value });
+    if (kind === 'thinking' && !session) store.patchRuntime(sessionId, { thinking: value });
     if (kind === 'model') store.patchRuntime(sessionId, { model: value });
     if (!client || !project || !session) return;
     try {
       const command = kind === 'permission' ? 'session.setPermission' : kind === 'thinking' ? 'session.setThinking' : 'session.setModel';
       const data = kind === 'permission' ? { mode: nextPermission } : kind === 'thinking' ? { level: value } : { model: value };
-      await client.command(command, { projectId: project.id, sessionId: session.sessionId, data });
+      const result = await client.command<{ ok?: boolean; level?: string }>(command, { projectId: project.id, sessionId: session.sessionId, data });
+      if (kind === 'thinking') {
+        if (!result?.ok || (result.level != null && result.level !== value)) throw Error('电脑未确认思考强度，请重新检查');
+        store.patchRuntime(sessionId, current => current.thinking === thinking ? { thinking: value } : {});
+      }
       if (nextPermission) {
         store.patchRuntime(sessionId, current => current.permission === permission ? { permission: nextPermission } : {});
       }
     } catch (e) { fail(e); }
-  }, [client, fail, permission, project, session, store]);
+  }, [client, fail, permission, project, session, store, thinking]);
 
   const answerAsk = useCallback(async (answers: AskAnswer[] | null) => {
     if (!client || !project || !session || !pendingAsk) return;

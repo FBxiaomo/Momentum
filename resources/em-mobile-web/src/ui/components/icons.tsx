@@ -3,6 +3,7 @@ import type { PermissionMode } from '../../protocol/types';
 
 /** 单色线性图标集：与手机 App components/icons.tsx 的图形语义一致，全部走 currentColor。 */
 const PATHS: Record<string, string> = {
+  grid: 'M5 3.5h3A1.5 1.5 0 0 1 9.5 5v3A1.5 1.5 0 0 1 8 9.5H5A1.5 1.5 0 0 1 3.5 8V5A1.5 1.5 0 0 1 5 3.5ZM16 3.5h3A1.5 1.5 0 0 1 20.5 5v3A1.5 1.5 0 0 1 19 9.5h-3A1.5 1.5 0 0 1 14.5 8V5A1.5 1.5 0 0 1 16 3.5ZM5 14.5h3a1.5 1.5 0 0 1 1.5 1.5v3A1.5 1.5 0 0 1 8 20.5H5A1.5 1.5 0 0 1 3.5 19v-3A1.5 1.5 0 0 1 5 14.5ZM16 14.5h3a1.5 1.5 0 0 1 1.5 1.5v3a1.5 1.5 0 0 1-1.5 1.5h-3a1.5 1.5 0 0 1-1.5-1.5v-3a1.5 1.5 0 0 1 1.5-1.5Z',
   back: 'M15 18l-6-6 6-6',
   chevron: 'M9 18l6-6-6-6',
   chevronDown: 'M6 9l6 6 6-6',

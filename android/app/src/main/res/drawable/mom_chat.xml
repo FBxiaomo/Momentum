@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Mobile conversation; RoundedIcon family. -->
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M8.5 18.5 4 21v-4.1q-1.5-1.4-1.5-4.1V9q0-5.5 5.5-5.5h8q5.5 0 5.5 5.5v4q0 5.5-5.5 5.5Z" />
+    <path android:strokeColor="#FF000000"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M7.5 9h9m-9 4h5" />
+</vector>

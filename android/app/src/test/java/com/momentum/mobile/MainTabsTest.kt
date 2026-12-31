@@ -6,6 +6,7 @@ import org.junit.Test
 class MainTabsTest {
     @Test fun tabsFollowTheDockAndStopAtBothBoundaries() {
         assertEquals(3, tabPageCount)
+        assertEquals(listOf("会话", "Mlin", "更多"), Tab.entries.map { it.title })
         assertEquals(listOf(Tab.Projects, Tab.Mlin, Tab.Profile), (0 until tabPageCount).map(::pageTab))
         assertEquals(Tab.Projects, pageTab(-1))
         assertEquals(Tab.Profile, pageTab(tabPageCount))
@@ -13,6 +14,12 @@ class MainTabsTest {
             assertEquals(tab, pageTab(tab.ordinal))
             assertEquals(tab.ordinal.toFloat(), dockPagePosition(tab.ordinal, 0f), .001f)
         }
+    }
+
+    @Test fun selectionReturnsToRestAndReversesBetweenSlots() {
+        for (i in 0..2) assertEquals(0f, dockStretch(i.toFloat()), .001f)
+        assertEquals(1f, dockStretch(.5f), .001f)
+        assertEquals(dockStretch(.25f), dockStretch(1.75f), .001f)
     }
 
     @Test fun dockAndHeaderTrackContinuousTravelWithoutWrapping() {

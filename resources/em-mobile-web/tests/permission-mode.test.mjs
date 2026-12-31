@@ -101,3 +101,53 @@ test('旧桌面端拒绝自动模式时保持只读，确认成功才更新会�
   await actions.setRemoteSetting('permission', 'auto-review');
   assert.equal(current.permission, 'auto-review');
 });
+
+test('调整思考强度只接受匹配的电脑回执，不覆盖更新的设置', async () => {
+  const current = { thinking: 'medium' };
+  const failures = [];
+  let reply = { ok: true, level: 'low' };
+  let actions;
+  function Harness() {
+    actions = useSessionActions({
+      thinking: current.thinking, session: { sessionId: 's' }, project: { id: 'p' },
+      fail: error => failures.push(error.message),
+      client: { async command(command, request) {
+        assert.equal(command, 'session.setThinking');
+        assert.deepEqual({ ...request.data }, { level: 'high' });
+        return reply;
+      } },
+      store: { patchRuntime(id, patch) {
+        assert.equal(id, 's');
+        Object.assign(current, typeof patch === 'function' ? patch(current) : patch);
+      } },
+    });
+    return null;
+  }
+  renderToStaticMarkup(createElement(Harness));
+  await actions.setRemoteSetting('thinking', 'high');
+  assert.deepEqual(failures, ['电脑未确认思考强度，请重新检查']);
+  assert.equal(current.thinking, 'medium');
+  reply = { ok: true, level: 'high' };
+  const write = actions.setRemoteSetting('thinking', 'high');
+  assert.equal(current.thinking, 'medium');
+  current.thinking = 'max';
+  await write;
+  assert.equal(current.thinking, 'max');
+  renderToStaticMarkup(createElement(Harness));
+  await actions.setRemoteSetting('thinking', 'high');
+  assert.equal(current.thinking, 'high');
+  assert.equal(failures.length, 1);
+});
+
+test('手机端共用桌面滑块，只展示可用档位与明确的提交操作', () => {
+  const render = running => renderToStaticMarkup(createElement(Composer, {
+    running, draft: '', attachments: [], control: 'thinking', thinking: 'high',
+    thinkingOptions: ['low', 'high'], contextWindow: null, contextPercent: null,
+  }));
+  const menu = render(false);
+  assert.match(menu, /role="slider"/);
+  assert.match(menu, /aria-valuemax="1" aria-valuenow="1" aria-valuetext="高"/);
+  assert.match(menu, />完成<\/button>/);
+  assert.doesNotMatch(menu, />中<\/button>/);
+  assert.doesNotMatch(render(true), /role="slider"/);
+});

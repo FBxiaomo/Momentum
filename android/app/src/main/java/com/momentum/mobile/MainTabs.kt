@@ -29,7 +29,7 @@ import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.semantics
 
-internal enum class Tab(val title: String) { Projects("首页"), Mlin("Mlin"), Profile("我的") }
+internal enum class Tab(val title: String) { Projects("会话"), Mlin("Mlin"), Profile("更多") }
 
 // 每个页签只对应一个物理页面。首页左侧交给项目抽屉，末页到边界即停。
 internal val tabPageCount = Tab.entries.size
@@ -40,6 +40,11 @@ internal fun dockPagePosition(page: Int, offset: Float): Float =
 
 internal fun homeTint(page: Int, offset: Float): Float =
     (1f - dockPagePosition(page, offset)).coerceIn(0f, 1f)
+
+internal fun dockStretch(position: Float): Float {
+    val t = position.coerceIn(0f, Tab.entries.lastIndex.toFloat()) % 1f
+    return 4f * t * (1f - t)
+}
 
 private const val tabSnapThreshold = .34f
 

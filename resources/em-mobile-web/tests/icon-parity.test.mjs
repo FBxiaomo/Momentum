@@ -4,7 +4,7 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 const root=fileURLToPath(new URL('../../..',import.meta.url));
-const read=p=>readFileSync(path.join(root,p),'utf8');
+const read=p=>readFileSync(path.join(root,p),'utf8').replace(/\r\n/g, '\n');
 const web=read('resources/em-mobile-web/src/ui/components/icons.tsx');
 const desktop=read('app/renderer/src/components/ChatBlocks.tsx');
 const brain=read('app/renderer/src/components/ThinkingIcon.tsx');

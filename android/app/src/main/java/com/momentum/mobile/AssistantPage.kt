@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -72,7 +75,7 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center, contentPadding = PaddingValues(24.dp)) {
                 item {
-                    WorkArtwork(WorkKind.Assistant, 94.dp)
+                    Image(painterResource(R.drawable.mlin_partner), null, Modifier.width(62.dp).height(50.dp))
                     Spacer(Modifier.height(14.dp))
                     Text(if (state.granted) "今天需要我做什么？" else "随身的 Mlin",
                         fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
@@ -102,23 +105,25 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
                 }
             }
         } else {
-            LaunchedEffect(state.messages.size, state.messages.lastOrNull()) {
-                if (state.messages.isNotEmpty()) list.scrollToItem(state.messages.lastIndex)
-            }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                items(state.messages, key = { it.turn + it.user }) {
-                    if (it.user) SentMessage(it.text)
-                    else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(painterResource(R.drawable.ic_mai), null, Modifier.size(20.dp), colors.primary)
-                            Text("Mlin", style = MaterialTheme.typography.labelMedium, color = colors.primary)
-                        }
-                        AssistantReply(it.text)
+            var following by rememberConversationFollow(list)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(Modifier.fillMaxSize(), state = list,
+                    contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 54.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    items(state.messages, key = { it.turn + it.user }) {
+                        if (it.user) SentMessage(it.text) else AssistantReply(it.text)
                     }
+                    if (state.working) item("typing") { RunningDots("Mlin 正在回复") }
                 }
-                if (state.working) item("typing") { RunningDots("Mlin 正在回复") }
+                // 只给首条消息留起始间距。伙伴不占列表视口，滚过时文字和选择手势可以穿过它。
+                val overlap by remember(list) { derivedStateOf {
+                    list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0
+                } }
+                val opacity = animateFloatAsState(if (overlap) .16f else 1f, MomMotion.effects(quick = true),
+                    label = "Mlin 阅读避让")
+                Image(painterResource(R.drawable.mlin_partner), null,
+                    Modifier.align(Alignment.TopCenter).width(62.dp).height(50.dp).graphicsLayer { alpha = opacity.value })
+                if (!following && list.canScrollForward) LatestMessageButton(list, 0.dp) { following = true }
             }
         }
         state.notice?.let { notice ->

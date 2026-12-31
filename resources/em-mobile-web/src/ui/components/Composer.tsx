@@ -4,6 +4,7 @@ import type { ModelCapabilities } from '../../protocol/types';
 import type { AttachmentKind, DraftAttachment } from '../../core/attachments';
 import type { ComposerControl } from '../../core/types';
 import { THINKING_LABELS } from '../../core/thinking';
+import { ThinkingEffortSlider } from '../../../../../app/renderer/src/components/ui/ThinkingEffortSlider';
 import { Glass } from './Glass';
 import { detectPlatform } from '../../core/platform';
 import { shouldSendOnEnter } from '../composer-keyboard';
@@ -58,6 +59,35 @@ function contextTip(percent: number | null, windowTokens: number | null): string
   if (windowTokens === null) return percent === null ? '上下文用量暂未上报' : `上下文使用率 ${Math.round(percent)}%`;
   const windowLabel = formatTokenWindow(windowTokens);
   return percent === null ? `上下文窗口 ${windowLabel} · 用量暂未上报` : `上下文窗口 ${windowLabel} · 已用 ${Math.round(percent)}%`;
+}
+
+// 拖动只修改未提交的档位，关闭面板丢弃预览，点完成后只向电脑写入一次。
+function EffortMenu({ thinking, thinkingOptions, onSelectThinking, onControlChange, running }:
+  Pick<ComposerProps, 'thinking' | 'thinkingOptions' | 'onSelectThinking' | 'onControlChange' | 'running'>) {
+  const [level, setLevel] = useState(thinking);
+  const origin = useRef(thinking);
+  const options = thinkingOptions.map(value => ({ value, label: THINKING_LABELS[value] ?? value }));
+  return <div className="md-menu composer-menu composer-effort"
+    style={{ '--effort-count': Math.max(1, options.length) } as React.CSSProperties}
+    onKeyDown={event => { if (event.key === 'Escape') onControlChange(null); }}>
+    <div className="composer-menu-title">
+      <span>思考强度 · {THINKING_LABELS[level] ?? level}</span>
+      <button type="button" onClick={() => {
+        if (!running && level !== thinking && thinkingOptions.includes(level)) onSelectThinking(level);
+        onControlChange(null);
+      }}>完成</button>
+    </div>
+    {running ? <p>回复结束后可调整</p> : !options.length ? <p>当前模型未提供可用档位</p> : <>
+      {options.length > 1 && <div onPointerDownCapture={() => { origin.current = level; }}
+        onPointerCancelCapture={() => setLevel(origin.current)}>
+        <ThinkingEffortSlider options={options} value={level} onChange={setLevel} ariaLabel="思考强度" />
+      </div>}
+      <div className="effort-labels">{options.map(option =>
+        <button type="button" key={option.value} aria-pressed={option.value === level}
+          onClick={() => setLevel(option.value)}>{option.label}</button>
+      )}</div>
+    </>}
+  </div>;
 }
 
 /** 输入卡：多行输入 + 工具栏（权限/模型/思考/上下文圆环/发送）+ 卡内工具菜单。 */
@@ -215,17 +245,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
           </div>
         )}
 
-        {control === 'thinking' && (
-          <div className="md-menu composer-menu">
-            {thinkingOptions.map((level) => (
-              <button key={level} type="button" className="md-menu-item composer-option" aria-pressed={thinking === level}
-                onClick={() => { onSelectThinking(level); onControlChange(null); }}>
-                <span>{THINKING_LABELS[level] ?? level}</span>
-                {thinking === level && <Icon name="check" size={iconSize.nav} className="composer-check" />}
-              </button>
-            ))}
-          </div>
-        )}
+        {control === 'thinking' && <EffortMenu key={JSON.stringify([model, thinking, thinkingOptions])} {...props} />}
 
         {compacting && (
           <div className="composer-compact-mask">

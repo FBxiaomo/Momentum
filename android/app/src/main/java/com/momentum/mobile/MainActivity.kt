@@ -193,17 +193,20 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
         save = { it.targetOpen }, restore = { DeckMotion(it) })) { DeckMotion() }
     var viewingDocuments by remember { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
+    var folderView by rememberSaveable { mutableStateOf(FolderView.Projects) }
     var conversation by rememberSaveable { mutableStateOf<String?>(null) }
     val active = conversation
     val homeVisible = tab == Tab.Projects && active == null && desktop.session == null
     var devices by rememberSaveable { mutableStateOf(false) }
     var pickingProject by rememberSaveable { mutableStateOf(false) }
-    val chatVisible = active != null || desktop.session != null
+    val hasChat = active != null || desktop.session != null
+    val chatVisible = tab == Tab.Projects && hasChat
     val pageInteractive = !choosing && !devices && !pickingProject && desktop.error == null
     // 搜索键盘只属于侧栏，不能改变背后首页的卡片高度和底栏位置。
     val pageHasEditor = !choosing && (chatVisible || tab == Tab.Mlin)
     val editingPage = pageHasEditor && WindowInsets.isImeVisible
-    val canSlide = pageInteractive && !editingPage
+    // 对话里的横滚代码、选区和抽屉先处理手势。底栏始终可显式切页。
+    val canSlide = pageInteractive && !editingPage && !chatVisible
     LaunchedEffect(tab, chatVisible) { if (tab != Tab.Mlin || chatVisible) viewingDocuments = false }
     LaunchedEffect(homeVisible) { if (!homeVisible) deck.leavePage() }
     LaunchedEffect(homeVisible, choosing, devices) { desktop.setHomeVisible(homeVisible && !choosing && !devices) }
@@ -240,10 +243,12 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
             conversation = null
         }
     }
-    val openDrawer = {
+    fun browse(view: FolderView) {
         focus.clearFocus()
+        folderView = view
         choosing = true
     }
+    val openDrawer = { browse(FolderView.Projects) }
     val goHome = {
         desktop.leave()
         conversation = null
@@ -256,7 +261,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
             chatVisible -> {
                 desktop.rememberDrawerProject()
                 goHome()
-                choosing = true
+                openDrawer()
             }
             else -> selectTab(Tab.Projects)
         }
@@ -271,20 +276,27 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
     }
     val newChat = { focus.clearFocus(); pickingProject = true }
     if (pickingProject) ProjectPicker(desktop, { pickingProject = false }, openRemote)
-    ProjectDrawer(choosing, desktop.project?.id ?: active ?: if (tab == Tab.Mlin) "Mlin" else null, desktop, onClose = { choosing = false },
+    val current = when (tab) {
+        Tab.Projects -> desktop.project?.id ?: active
+        Tab.Mlin -> "Mlin"
+        Tab.Profile -> null
+    }
+    ProjectDrawer(choosing, current, desktop, view = folderView, onClose = { choosing = false },
         profileSelected = tab == Tab.Profile, onCreate = newChat,
         enableChatSwipe = chatVisible && pageInteractive, onOpen = openDrawer,
         homePager = pager.takeIf { homeVisible && canSlide && !viewingDocuments },
         onConnect = { choosing = false; devices = true },
         onHome = goHome,
-        onProfile = { desktop.leave(); conversation = null; selectTab(Tab.Profile, animate = false); choosing = false },
+        onProfile = { selectTab(Tab.Profile, animate = false); choosing = false },
         onRemote = openRemote,
         onProject = { name ->
-            desktop.leave()
             if (name == "Mlin") {
-                conversation = null
                 selectTab(Tab.Mlin, animate = false)
-            } else if (BuildConfig.QA_FIXTURES) conversation = name
+            } else if (BuildConfig.QA_FIXTURES) {
+                desktop.leave()
+                conversation = name
+                selectTab(Tab.Projects, animate = false)
+            }
             choosing = false
         }) { drawerGesture ->
         val colors = MaterialTheme.colorScheme
@@ -292,7 +304,7 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
             androidx.compose.ui.graphics.lerp(colors.background, colors.primaryContainer, .36f),
             colors.background)) }
         // 原渐变的下半屏是纯底色，直接复用最外层 Surface。仍从状态栏起绘制。
-        if (!chatVisible) Spacer(Modifier.fillMaxWidth().fillMaxHeight(.5f).graphicsLayer {
+        if (!hasChat) Spacer(Modifier.fillMaxWidth().fillMaxHeight(.5f).graphicsLayer {
             compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
             alpha = homeTint(pager.currentPage, pager.currentPageOffsetFraction)
         }.background(backdrop))
@@ -300,34 +312,33 @@ private fun Workspace(workspace: WorkspaceState, noticeRoute: String?, handled: 
             .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
             .then(if (pageHasEditor) Modifier.imePadding() else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            if (desktop.session != null) {
-                DesktopPage(desktop, openDrawer, goHome, drawerGesture)
-                return@Column
-            }
-            if (active != null) {
-                key(active) {
-                    ChatScreen(
-                        title = active, messages = workspace.messages(active),
-                        options = workspace.options(active), onOptions = { workspace.configure(active, it) },
-                        draft = workspace.draft(active), onDraft = { text, _ -> workspace.edit(active, text) },
-                        onSend = { workspace.send(active) },
-                        onHome = goHome, onProjects = openDrawer, modifier = drawerGesture
-                    )
-                }
-                return@Column
-            }
-            MainTabs(pager, canSlide && !viewingDocuments, Modifier.weight(1f).fillMaxWidth().then(drawerGesture)) { page, selected ->
+            MainTabs(pager, canSlide && !viewingDocuments,
+                Modifier.weight(1f).fillMaxWidth().then(if (homeVisible) drawerGesture else Modifier)) { page, selected ->
                 when (page) {
-                    Tab.Projects -> Home(desktop, selected && !choosing && !devices && !pickingProject,
-                        openDrawer, { devices = true }, newChat, openRemote, deck)
+                    Tab.Projects -> when {
+                        desktop.session != null -> DesktopPage(desktop, openDrawer, goHome, drawerGesture)
+                        active != null -> key(active) {
+                            ChatScreen(
+                                title = active, messages = workspace.messages(active),
+                                options = workspace.options(active), onOptions = { workspace.configure(active, it) },
+                                draft = workspace.draft(active), onDraft = { text, _ -> workspace.edit(active, text) },
+                                onSend = { workspace.send(active) },
+                                onHome = goHome, onProjects = openDrawer, modifier = drawerGesture
+                            )
+                        }
+                        else -> Home(desktop, selected && !choosing && !devices && !pickingProject,
+                            openDrawer, { devices = true }, newChat, openRemote, deck)
+                    }
                     Tab.Mlin -> AssistantPage(desktop, { devices = true }, openDrawer,
                         selected, viewingDocuments) { viewingDocuments = it }
-                    Tab.Profile -> Profile(desktop, updates, { devices = true }, openDrawer, profileScroll) {
-                        selectTab(Tab.Mlin)
-                    }
+                    Tab.Profile -> Profile(desktop, updates, { devices = true }, ::browse, profileScroll,
+                        onCreate = { if (desktop.online) newChat() else devices = true })
                 }
             }
-            if (!editingPage) Navigation(tab, pager) { desktop.cancelOpening(); selectTab(it) }
+            if (!editingPage) Navigation(tab, pager) {
+                if (it == Tab.Projects && chatVisible && !pager.isScrollInProgress) openDrawer()
+                else selectTab(it)
+            }
         }
     }
 }
@@ -433,7 +444,12 @@ private fun Navigation(tab: Tab, pager: PagerState, onSelect: (Tab) -> Unit) {
             val interaction = remember(item) { MutableInteractionSource() }
             Box(Modifier.weight(1f).fillMaxHeight().clip(MomShape.capsule).momPress(interaction)
                 .selectable(selected = item == tab, interactionSource = interaction,
-                    indication = null, role = Role.Tab, onClick = { if (item != tab || pager.isScrollInProgress) { drop = null; onSelect(item) } }),
+                    indication = null, role = Role.Tab, onClick = {
+                        if (item != tab || pager.isScrollInProgress || item == Tab.Projects) {
+                            drop = null
+                            onSelect(item)
+                        }
+                    }),
                 contentAlignment = Alignment.Center) {
                 DockLabel(item, item == preview, position, lift)
             }
@@ -458,8 +474,8 @@ private fun DockLabel(item: Tab, active: Boolean, position: () -> Float, lift: S
         val icon = Modifier.size(21.dp)
         when (item) {
             Tab.Mlin -> Icon(painterResource(R.drawable.ic_mai), null, icon, tint.value)
-            Tab.Projects -> MomentumIcon(MomentumGlyph.Home, null, icon, tint.value)
-            Tab.Profile -> MomentumIcon(MomentumGlyph.Profile, null, icon, tint.value)
+            Tab.Projects -> MomentumIcon(MomentumGlyph.Chat, null, icon, tint.value)
+            Tab.Profile -> MomentumIcon(MomentumGlyph.Grid, null, icon, tint.value)
         }
         Text(item.title, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, color = tint.value,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)

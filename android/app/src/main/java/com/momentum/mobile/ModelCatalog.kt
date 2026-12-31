@@ -1,6 +1,6 @@
 package com.momentum.mobile
 
-enum class Picker { Model, Permission }
+enum class Picker { Model, Thinking, Permission }
 
 enum class Permission(val label: String, val detail: String, val wire: String) {
     ReadOnly("只读（旧配置）", "仅查看文件，不能修改文件或执行命令", "readonly"),

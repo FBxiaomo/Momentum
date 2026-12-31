@@ -48,7 +48,8 @@ export default defineConfig({
     },
   },
   worker: { format: 'es' },
-  resolve: { alias },
+  // 共享的桌面控件必须与手机页面使用同一个 React 实例。
+  resolve: { alias, dedupe: ['react', 'react-dom'] },
   server: { host: true },
   // 便于静态托管校验：dev 时 index.html 也用相对入口。
   root: here,
