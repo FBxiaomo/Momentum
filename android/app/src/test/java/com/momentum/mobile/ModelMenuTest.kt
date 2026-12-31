@@ -93,6 +93,14 @@ class ModelMenuTest {
         assertEquals("high", effortCommit(listOf("low", "high"), "low", .51f, false))
     }
 
+    @Test fun dragToLowDoesNotFlashBackToMaxWhileTheSpringOrDesktopTakesOver() {
+        assertEquals(.12f, effortDrawPosition(.12f, null, 4f, 4), .001f)
+        assertEquals(.12f, effortDrawPosition(null, .12f, 4f, 4), .001f)
+        assertEquals(.05f, effortDrawPosition(null, null, .05f, 4), .001f)
+        assertEquals(3.9f, effortDrawPosition(3.9f, .12f, 0f, 4), .001f)
+        assertEquals(1f, effortDrawPosition(null, null, 1.09f, 1), .001f)
+    }
+
     @Test fun invalidSessionNamesCannotBeSent() {
         assertFalse(validSessionName("   "))
         assertFalse(validSessionName("a".repeat(201)))

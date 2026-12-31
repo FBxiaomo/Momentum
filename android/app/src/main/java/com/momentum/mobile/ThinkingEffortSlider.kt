@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -40,6 +41,10 @@ internal fun effortCommit(levels: List<String>, previous: String?, position: Flo
     if (cancelled || !position.isFinite()) return null
     return levels.getOrNull(position.roundToInt())?.takeUnless { it == previous }
 }
+
+// 抬手和 Animatable 接手不一定在同一帧。弹簧未同步前继续用最后一个手指坐标。
+internal fun effortDrawPosition(drag: Float?, release: Float?, settled: Float, last: Int): Float =
+    (drag ?: release ?: settled).coerceIn(0f, last.toFloat())
 
 @Composable
 internal fun ThinkingEffortSlider(
@@ -86,14 +91,19 @@ internal fun ThinkingEffortSlider(
             pulse.animateTo(1f, MomMotion.spatial())
         } else pulse.snapTo(1f)
     }
-    val flow = if (highest) rememberInfiniteTransition(label = "最高档").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "最高档流光"
-    ) else null
+    // 手机上只在抵达最高档时走一遍流光，静置不再持续重绘弹窗。
+    val flow = remember { Animatable(0f) }
+    LaunchedEffect(highest) {
+        if (highest) {
+            flow.snapTo(0f)
+            flow.animateTo(1f, tween(2400, easing = LinearEasing))
+        }
+    }
     val description = thinkingLabel(levels.getOrNull(index) ?: current)
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(description, color = if (highest) colors.secondary else colors.primary,
+            Text(description, Modifier.widthIn(min = 46.dp), color = if (highest) colors.secondary else colors.primary,
                 fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
             if (saving) RunningDots("等待电脑确认", colors.primary)
             Text(when {
@@ -103,7 +113,7 @@ internal fun ThinkingEffortSlider(
                 else -> "共 ${levels.size} 档"
             }, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
-        Canvas(Modifier.fillMaxWidth().height(56.dp)
+        Canvas(Modifier.fillMaxWidth().height(56.dp).graphicsLayer()
             .semantics {
                 contentDescription = "思考强度滑块"
                 stateDescription = description
@@ -131,7 +141,7 @@ internal fun ThinkingEffortSlider(
                     val width = size.width.toFloat()
                     val start = down.position
                     fun at(x: Float) = effortPosition(x, width, levels.size, rtl)
-                    val thumbX = width * (position.value + .5f) / levels.size
+                    val thumbX = width * (effortDrawPosition(drag, release, position.value, last) + .5f) / levels.size
                     val onHandle = abs(start.x - (if (rtl) width - thumbX else thumbX)) <= 18.dp.toPx()
                     var commit: Float? = null
                     down.consume()
@@ -161,7 +171,7 @@ internal fun ThinkingEffortSlider(
             }) {
             val step = size.width / levels.size
             val y = size.height / 2f
-            val x = (drag ?: position.value).coerceIn(0f, last.toFloat())
+            val x = effortDrawPosition(drag, release, position.value, last)
             fun center(i: Float): Float = if (rtl) size.width - (i + .5f) * step else (i + .5f) * step
             val cx = center(x)
             val track = 10.dp.toPx()
@@ -173,7 +183,7 @@ internal fun ThinkingEffortSlider(
                 val offset = Offset(if (rtl) cx - track else start, y - track)
                 val filled = Size(x * step + 2 * track, 2 * track)
                 if (highest) {
-                    val shift = -size.width * (flow?.value ?: 0f)
+                    val shift = -size.width * flow.value
                     drawRoundRect(Brush.horizontalGradient(listOf(colors.primary, colors.secondary, colors.tertiary, colors.primary),
                         startX = shift, endX = shift + size.width, tileMode = TileMode.Repeated), offset, filled, radius)
                 } else drawRoundRect(colors.primary, offset, filled, radius)
@@ -207,7 +217,7 @@ internal fun ThinkingEffortSlider(
                     contentColor = if (chosen) colors.onPrimaryContainer else colors.onSurfaceVariant) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(thinkingLabel(level), style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal)
+                            fontWeight = FontWeight.Medium)
                     }
                 }
             }

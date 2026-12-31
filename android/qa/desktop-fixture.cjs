@@ -363,8 +363,17 @@ async function main() {
       return !flag('qa-mlin-hold')
     },
     run: async (text, valid) => {
-      if (text !== 'question' || !valid()) throw Error('Unexpected Mlin send')
+      if (!['question', 'walk'].includes(text) || !valid()) throw Error('Unexpected Mlin send')
       fs.appendFileSync(path.join(tmp,'qa-mlin-sent'),'sent\n')
+      if (text === 'walk') return [
+        '海边散步手记',
+        ...Array.from({length:18},(_,i)=>'第 '+(i+1)+' 站　'+[
+          '从旧车站沿小路走向海堤，在转角的面包店买两只可颂。',
+          '木栈道尽头有一片小沙滩，站在栏杆旁就能看到白色灯塔。',
+          '傍晚的海面渐渐变成金色，坐在长椅上给朋友写一张明信片。'
+        ][i%3]),
+        '散步结束，沿原路回到车站。'
+      ].join('\n\n')
       return '本机发起的助手回复'
     },
   })

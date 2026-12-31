@@ -490,6 +490,14 @@ def composer_only(tmp):
         shell("input", "swipe", right-20, y, left+9, y, 950)
     await_marker(commits, 2)
     assert commits.read_text().splitlines() == ["max", "low"]
+    for i, level in enumerate(("max","low","max"), 1):
+        wait_label("等待电脑确认", present=False)
+        a, b = (left+12,right-12) if level == "max" else (right-12,left+12)
+        with measure(shell, OUT, PACKAGE, "effort-repeat-" + str(i)):
+            shell("input", "swipe", a, y, b, y, 700)
+        await_marker(commits, i+2)
+        assert commits.read_text().splitlines() == ["max","low","max","low","max"][:i+2]
+    wait_label("等待电脑确认", present=False)
     tap("完成")
     wait_label("调整思考强度")
     assert draft_text() == typed and not (tmp / "qa-send-attempts").exists()
@@ -983,7 +991,21 @@ def assistant_only():
     find("question")
     capture("assistant-04-chat")
     assert (tmp / "qa-send-attempts").read_text().splitlines() == ["mlin.chat.send"]
+    focus_editor()
+    shell("input", "text", "walk")
+    tap("发送给 Mlin")
+    wait_label("散步结束，沿原路回到车站。", timeout=25)
     shell("input", "keyevent", "BACK")
+    wait_label("会话")
+    with record_synthetic(OUT, "mlin-reading", adb):
+        shell("input", "swipe", 420, 660, 420, 1680, 860)
+    wait_label("回到最新消息")
+    capture("assistant-04a-reading")
+    assert not has_label("会话权限") and not has_label("选择模型")
+    tap("回到最新消息")
+    wait_label("回到最新消息", present=False)
+    find("散步结束，沿原路回到车站。")
+    assert (tmp / "qa-send-attempts").read_text().splitlines() == ["mlin.chat.send"] * 2
     (tmp / "qa-cut-relay").touch()
     await_marker(tmp / "qa-relay-cut", 1)
     wait_label("发送给 Mlin", present=False)
@@ -996,7 +1018,7 @@ def assistant_only():
     wait_label("发送给 Mlin")
     assert any("已长期授权" in node.get("text", "") for node in tree().iter("node"))
     assert (tmp / "qa-mlin-prompts").read_text().splitlines() == ["prompt"]
-    assert (tmp / "qa-mlin-sent").read_text().splitlines() == ["sent"]
+    assert (tmp / "qa-mlin-sent").read_text().splitlines() == ["sent", "sent"]
     capture("assistant-05-restored")
     (tmp / "qa-revoke-mlin").touch()
     wait_label("电脑已撤销本机的 Mlin 对话授权。")
@@ -1022,7 +1044,7 @@ def assistant_only():
     wait_label("配对已失效，请重新扫码")
     tap("知道了")
     find("连接电脑")
-    (OUT / "assistant.txt").write_text("PASS: isolated pairing, document privacy, consent, one message, relay reconnect, app restart, independent desktop and phone revocation, unpair.\n")
+    (OUT / "assistant.txt").write_text("PASS: isolated pairing, document privacy, consent, two explicit sends, long reply scroll and return, relay reconnect, app restart, independent desktop and phone revocation, unpair.\n")
 
 
 def real_tasks():
