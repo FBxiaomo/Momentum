@@ -2,6 +2,7 @@ package com.momentum.mobile
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -431,23 +432,30 @@ fun ChatScreen(
         }
     }
     val hasLiveReply by remember(pc) { derivedStateOf { !pc?.liveText.isNullOrEmpty() } }
-    picker?.takeIf { it == Picker.Permission }?.let { activePicker ->
-        // Let the activity finish its IME resize before the modal takes window focus.
-        val ime = WindowInsets.ime
-        val density = androidx.compose.ui.platform.LocalDensity.current
-        var ready by remember(activePicker) { mutableStateOf(false) }
-        LaunchedEffect(activePicker) {
-            keyboard?.hide()
-            withTimeoutOrNull(320) { snapshotFlow { ime.getBottom(density) }.first { it == 0 } }
+    // 模型和权限都以收起键盘后的输入框为锚点。先给按钮反馈，等窗口稳定后再显示菜单，
+    // 避免供应商入口在第一次点按期间随键盘移动。实体键盘无需等待动画。
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    var anchorReady by remember(picker) { mutableStateOf(picker == Picker.Model && !restoreIme) }
+    fun closePicker() {
+        picker = null
+        imeRequested = restoreIme
+    }
+    if (picker != null && !anchorReady) {
+        BackHandler { closePicker() }
+        LaunchedEffect(picker) {
+            if (restoreIme || ime.getBottom(density) > 0) {
+                keyboard?.hide()
+                // 部分输入法不报告动画终点，设上限避免菜单永久等待。
+                withTimeoutOrNull(700) { snapshotFlow { ime.getBottom(density) }.first { it == 0 } }
+            }
             withFrameNanos { }
-            ready = true
-        }
-        if (ready) PermissionSheet(options, onOptions, pc) {
-            picker = null
-            imeRequested = restoreIme
+            anchorReady = true
         }
     }
-    val holdEditor = restoreIme && (picker != null || modelClosing || imeRequested)
+    if (picker == Picker.Permission && anchorReady) PermissionSheet(options, onOptions, pc) { closePicker() }
+    val holdEditor = picker == Picker.Model || modelClosing ||
+        (restoreIme && (picker == Picker.Permission || imeRequested))
     val awaitingAnswer = pc?.question != null && pc.online && !pc.unavailable
     LaunchedEffect(pc?.online, pc?.unavailable, awaitingAnswer) {
         if (pc != null && (!pc.online || pc.unavailable || awaitingAnswer)) {
@@ -457,7 +465,6 @@ fun ChatScreen(
             picker = null
         }
     }
-    val density = LocalDensity.current
     var headerPx by remember { mutableIntStateOf(0) }
     var footerPx by remember { mutableIntStateOf(0) }
     val topPad = with(density) { if (headerPx == 0) 68.dp else headerPx.toDp() }
@@ -615,20 +622,25 @@ fun ChatScreen(
                 holdEditor = holdEditor,
                 actionEnabled = pc == null || (pc.online && !pc.unavailable && !pc.busy && !pc.sendUnconfirmed)) { inputHeight ->
                 OptionBar(options, pc, editorHeightPx = inputHeight,
-                    modelExpanded = picker == Picker.Model,
+                    modelExpanded = picker == Picker.Model, anchorReady = anchorReady,
                     available = pc == null || (pc.online && !pc.busy && !pc.unavailable),
                     onPick = { next ->
-                        restoreIme = imeVisible
-                        pc?.dismissSettingNotice()
-                        picker = if (picker == next) null else next
-                        if (picker == Picker.Model) pc?.refreshModelCatalog()
+                        if (picker == next) {
+                            closePicker()
+                        } else {
+                            if (picker == null) restoreIme = imeVisible || imeRequested
+                            imeRequested = false
+                            modelClosing = false
+                            pc?.dismissSettingNotice()
+                            picker = next
+                            if (next == Picker.Model) pc?.refreshModelCatalog()
+                        }
                     },
                     onOptions = onOptions,
                     onModelClose = {
                         if (picker == Picker.Model) {
                             modelClosing = true
-                            picker = null
-                            imeRequested = restoreIme
+                            closePicker()
                         }
                     })
             }

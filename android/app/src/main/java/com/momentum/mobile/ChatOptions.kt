@@ -87,7 +87,7 @@ private fun PermissionIcon(mode: Permission, description: String?, tint: Color) 
 
 @Composable
 fun OptionBar(
-    options: ChatOptions, pc: DesktopState?, modelExpanded: Boolean,
+    options: ChatOptions, pc: DesktopState?, modelExpanded: Boolean, anchorReady: Boolean,
     available: Boolean, onPick: (Picker) -> Unit, onOptions: (ChatOptions) -> Unit,
     onModelClose: () -> Unit, editorHeightPx: Int
 ) {
@@ -133,7 +133,7 @@ fun OptionBar(
                             colors.onSurfaceVariant)
                     }
                 }
-                ModelPopover(modelExpanded, directory, options, pc, available, onOptions, onModelClose, editorHeightPx)
+                ModelPopover(modelExpanded && anchorReady, directory, options, pc, available, onOptions, onModelClose, editorHeightPx)
             }
         }
     }
