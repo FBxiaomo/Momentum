@@ -137,7 +137,7 @@ def render_metrics(out):
 
 @contextmanager
 def record_synthetic(out, name, adb):
-    """Record an independent replay of the unpaired synthetic home only; wait for MP4 finalization."""
+    """Replay only disposable fixture screens, never pairing or user data. Wait for MP4 finalization."""
     folder = out/"motion"
     folder.mkdir(exist_ok=True)
     remote = f"/sdcard/{name}.mp4"

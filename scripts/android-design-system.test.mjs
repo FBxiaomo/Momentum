@@ -85,6 +85,7 @@ test('the idle composer reserves only its plus and send buttons, providers stay 
  assert.match(shell,/start = if \(stacked\) 12\.dp else 48\.dp,\s*end = if \(stacked\) 12\.dp else 48\.dp/)
  assert.doesNotMatch(toolbar,/providerLabel|pairLabel|供应商/)
  assert.match(toolbar,/directory\.label\(options\)/)
- assert.match(toolbar,/thinkingLevel/)
+ assert.match(toolbar,/options\.displayEffort/)
+ assert.doesNotMatch(src('ConversationChrome'),/providerLabel|pairLabel/)
  assert.match(src('ChatOptions'),/catalog\.pairLabel\(options\)/)
 })

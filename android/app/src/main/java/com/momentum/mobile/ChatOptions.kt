@@ -40,6 +40,12 @@ internal fun thinkingLabel(level: String?): String = when (level) {
     "off" -> "关闭"; "minimal" -> "极低"; "low" -> "低"; "medium" -> "中"; "high" -> "高"
     "xhigh" -> "极高"; "max" -> "最高"; null -> "未确认"; else -> level
 }
+internal val ChatOptions.displayEffort: String?
+    get() = thinkingLevel?.takeIf { it.isNotBlank() }?.let(::thinkingLabel)
+
+internal fun PhoneModelCatalog.modelSummary(options: ChatOptions): String =
+    listOfNotNull(label(options), options.displayEffort).joinToString(" · ")
+
 // 仅隔离测试工作区使用，正式客户端从电脑读取目录。
 private val previewCatalog = PhoneModelCatalog("preview", listOf(PhoneProvider("preview", "本地预览", "自动",
     listOf("自动", "GPT-5", "Claude Sonnet", "Gemini Pro").map { PhoneModel(it, it, null) })))
@@ -105,7 +111,7 @@ fun OptionBar(
             Box {
                 // 长模型名可以省略，思考强度和操作提示独立留位。
                 val currentModel = directory.label(options)
-                val level = options.thinkingLevel?.takeIf { it.isNotBlank() }?.let(::thinkingLabel)
+                val level = options.displayEffort
                 TextButton(onClick = { onPick(Picker.Model) }, enabled = available,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
                     modifier = Modifier.semantics { contentDescription = "选择模型" },

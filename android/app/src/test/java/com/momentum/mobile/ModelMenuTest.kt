@@ -63,6 +63,14 @@ class ModelMenuTest {
         assertEquals(0f, modelPopoverOrigin(IntRect(1, 2, 4, 8), IntOffset(12,12), size).pivotFractionX,.001f)
     }
 
+    @Test fun modelSummaryOnlyUsesTheChosenModelAndAvailableEffort() {
+        val directory = phoneCatalog("p1", listOf(first, second), true, true)
+        assertEquals("乙 · 高", directory.modelSummary(chosen.copy(thinkingLevel = "high")))
+        assertEquals("乙", directory.modelSummary(chosen.copy(thinkingLevel = " ")))
+        assertEquals("甲", directory.modelSummary(chosen.copy(providerId = "p1")))
+        assertEquals("自选 · 乙", directory.pairLabel(chosen))
+    }
+
     @Test fun supportedThinkingShowsOnlyRealDesktopOptionsInOrder() {
         assertEquals(listOf("low", "high"), selectableThinking(listOf("high", "unknown", "off", "low", "minimal")))
         assertEquals(emptyList<String>(), selectableThinking(null))

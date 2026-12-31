@@ -83,12 +83,12 @@ async function main() {
   const appConnections = new Set()
   let uploadConnection
   const service = new RemoteTerminalService(async (deviceId, {payload,projectId,sessionId,connectionId}, authorized, uploads) => {
-    if (payload.command === 'session.send' || payload.command === 'mlin.chat.send') {
-      fs.appendFileSync(path.join(tmp, 'qa-send-attempts'), payload.command + '\n')
-    }
     if (!appConnections.has(connectionId)) {
       appConnections.add(connectionId)
       fs.appendFileSync(path.join(tmp, "qa-connections"), "connected\n")
+    }
+    if (payload.command === 'session.send' || payload.command === 'mlin.chat.send') {
+      fs.appendFileSync(path.join(tmp, 'qa-send-attempts'), payload.command + '\n')
     }
     if (process.env.QA_UPLOAD_ONLY === "true") {
       if (uploadConnection && uploadConnection !== connectionId) fs.writeFileSync(path.join(tmp,"qa-reconnected"),"1")

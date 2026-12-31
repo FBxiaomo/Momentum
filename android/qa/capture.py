@@ -806,12 +806,14 @@ def assistant_only():
     assert not has_label("限时授权文档内容")
     tap("返回")
     tap("请求电脑确认")
-    find("发送给 Mlin")
-    compact = composer_layout(False, "", mlin=True)
-    capture("assistant-03a-empty")
     focus_editor()
     editor = composer_layout(True, "", mlin=True)
+    shell("input", "keyevent", "BACK")
+    compact = composer_layout(False, "", mlin=True)
+    capture("assistant-03a-empty")
     assert editor[3]-editor[1] > compact[3]-compact[1], (editor, compact)
+    focus_editor()
+    composer_layout(True, "", mlin=True)
     draft = long_draft()
     composer_layout(True, draft, mlin=True)
     capture("assistant-03b-expanded")
@@ -829,8 +831,8 @@ def assistant_only():
     wait_label("本机发起的助手回复", timeout=25)
     find("question")
     assert (tmp / "qa-mlin-sent").read_text() == "1"
-    assert (tmp / "qa-send-attempts").read_text().splitlines() == ["mlin.chat.send"]
     capture("assistant-04-chat")
+    assert (tmp / "qa-send-attempts").read_text().splitlines() == ["mlin.chat.send"]
     shell("input", "keyevent", "BACK")
     tap("结束授权")
     find("结束手机授权？")
@@ -1633,6 +1635,12 @@ try:
         find("新建会话")
         find("回到首页")
         capture("workspace-05-more")
+        tap("会话详情")
+        find("关闭")
+        details = [n.get("text","") for n in tree().iter("node") if n.get("package") == PACKAGE]
+        assert any(label == "QA" or label.startswith("QA · ") for label in details), details[:8]
+        assert not any("联调供应商" in label or "qa-provider" in label for label in details)
+        capture("workspace-05a-details")
         shell("input", "keyevent", "BACK")
         find("恢复后才显示的会话正文")
         shell("input", "keyevent", "BACK")
