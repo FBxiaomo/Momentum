@@ -373,14 +373,33 @@ def freezer_events():
     return [line for line in rows if PACKAGE in line and "am_freeze" in line]
 
 
+def effective_background_policy():
+    # 只解析当前模拟器应用的有效限制，原始 dumpsys 和系统 UID 不写入产物。
+    app = shell("cmd", "package", "list", "packages", "-U", PACKAGE)
+    uid = re.search(r"package:" + re.escape(PACKAGE) + r"\s+uid:(\d+)", app)
+    if not uid:
+        return "UNKNOWN"
+    current = shell("dumpsys", "netpolicy").partition("Status for all known UIDs:")[2]
+    for row in current.splitlines():
+        if re.match(r"^\s*UID\s*[=: ]\s*" + uid[1] + r"\b", row):
+            if "blocked_state=null" in row:
+                return "NO_ENTRY"
+            match = re.search(r"effective=([A-Z_|0-9]+)", row)
+            if match:
+                return match[1]
+    return "UNKNOWN"
+
+
 def check_cached_return(tmp, quick_ms):
     tap("浏览项目")
     tap("跨端连接检查")
     find("电脑只收到首条消息")
     assert draft_text() == "next"
     before = set(freezer_events())
+    visible_policy = effective_background_policy()
     paused = pause_activity()
     time.sleep(17)
+    background_policy = effective_background_policy()
     frozen = len(set(freezer_events()) - before)
     frozen_list = shell("dumpsys", "activity", "processes").partition("Apps frozen:")[2]
     listed = PACKAGE in frozen_list.split("\n\n", 1)[0]
@@ -388,6 +407,7 @@ def check_cached_return(tmp, quick_ms):
     (tmp / "qa-resume-read").touch()
     duration = foreground_again(paused)
     await_marker(tmp / "qa-resume-ok", 1, timeout=30)
+    restored_policy = effective_background_policy()
     find("电脑只收到首条消息")
     assert draft_text() == "next"
     assert (tmp / "qa-first-queued").read_text().splitlines() == ["one"]
@@ -397,11 +417,15 @@ def check_cached_return(tmp, quick_ms):
     count = len((tmp / "qa-connections").read_text().splitlines())
     (OUT / "background.txt").write_text(
         f"quick_ms={quick_ms} cached_ms={duration} system_freezes={frozen} frozen_list={listed} "
-        f"closed={len(lost)} opens_after_pause={len(opened)} authenticated_total={count}\n")
+        f"closed={len(lost)} opens_after_pause={len(opened)} authenticated_total={count}\n"
+        f"visible={visible_policy} background={background_policy} restored={restored_policy}\n")
     assert all("foreground=true" in s for s in opened), "Redialed in background without a task"
     if lost:
-        assert (frozen or listed) and len(lost) == 1 and "socket-aborted" in lost[0], "Unexplained transport loss"
-        assert len(opened) == 1 and count == 2, "Expected a single recovery after system freeze"
+        blocked = ("APP_BACKGROUND" in background_policy.split("|")
+                   and visible_policy in {"NONE", "NO_ENTRY"} and restored_policy in {"NONE", "NO_ENTRY"})
+        assert frozen or listed or blocked, "No system freeze or background network restriction observed"
+        assert len(lost) == 1 and "socket-aborted" in lost[0] and "foreground=false" in lost[0], lost
+        assert len(opened) == 1 and count == 2, "Expected a single recovery after the system restriction"
     else:
         assert not opened and count == 1, "Healthy transport replaced"
     capture("continuity-05-resumed")
@@ -1187,7 +1211,7 @@ try:
         assert (tmp / "qa-first-queued").read_text().splitlines() == ["one"]
         assert (tmp / "qa-connections").read_text().splitlines() == ["connected"]
         check_cached_return(tmp, quick_ms)
-        (OUT / "continuity.txt").write_text("PASS six online tab swipes, verified desktop heartbeat, quick return, in-code horizontal scroll, IME drawer and one send on one connection. Long background separately checked for system freeze, no redial while stopped, retained draft and one submission.")
+        (OUT / "continuity.txt").write_text("PASS six online tab swipes, verified desktop heartbeat, quick return, in-code horizontal scroll, IME drawer and one send on one connection. Long background separately checked for system freeze or background network restriction, no redial while stopped, retained draft and one submission.")
         sys.exit(0)
 
     if os.environ.get("QA_UPLOAD_ONLY") == "true":
