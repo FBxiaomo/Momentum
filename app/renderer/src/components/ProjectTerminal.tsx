@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { appText, uiText, useUiLocale } from "../lib/i18n";
+import { useUiPatchBlocker } from "../lib/ui-patch-state";
 import { RoundedIcon } from "./ui/RoundedIcon";
 
 type Entry = { text: string; kind: "out" | "err" | "cmd" | "status" };
@@ -11,6 +12,7 @@ export function ProjectTerminal({ project, active, onRunning }: {
   useUiLocale();
   const [command, setCommand] = useState("");
   const [running, setRunning] = useState(false);
+  useUiPatchBlocker(!!command || running);
   const [lines, setLines] = useState<Entry[]>([]);
   const run = useRef<string | null>(null);
   const history = useRef<string[]>([]);

@@ -550,6 +550,19 @@ contextBridge.exposeInMainWorld("electronAPI", {
   app: {
     getVersion: () => ipcRenderer.invoke("app:get-version") as Promise<string>,
     support: {
+      uiPatch: {
+        ready: () => ipcRenderer.invoke("app:ui-patch-ready"),
+        onPrepare: prepare => {
+          const handler = async (_event: Electron.IpcRendererEvent, ticket: string) => {
+            let safe = false;
+            try { safe = await prepare() === true; }
+            catch { safe = false; }
+            ipcRenderer.send("app:ui-patch-prepared", ticket, safe);
+          };
+          ipcRenderer.on("app:ui-patch-prepare", handler);
+          return () => { ipcRenderer.removeListener("app:ui-patch-prepare", handler); };
+        },
+      },
       updatePreferences: patch => ipcRenderer.invoke("app:update-preferences", patch),
       diagnostics: action => ipcRenderer.invoke("app:diagnostics", action),
       exportLogs: (hours, note) => ipcRenderer.invoke("app:export-logs", hours, note),

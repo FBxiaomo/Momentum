@@ -32,7 +32,7 @@ Momentum 把项目文件、AI 会话、运行命令和交付结果放在一个�
 | macOS Apple Silicon | `.dmg` |
 | Linux x64 | `.AppImage`、`.deb`、`.tar.gz` |
 
-已安装的桌面版可从设置的「关于与更新」入口检查版本。Windows ZIP 免安装版和 Linux 可以从发布页手动下载新版。应用以 GitHub 上的公开 Release 为准，发布流水线完成后才会提供新版本和更新清单。
+已安装的桌面版可从设置的「关于与更新」入口检查版本。Windows ZIP 免安装版和 Linux 可以从发布页手动下载新版。完整版本以 GitHub 上的公开 Release 为准。支持[界面补丁](docs/ui-patches.md)的桌面版还会在后台下载与当前版本匹配的签名资源，等窗口空闲时刷新。生效的补丁号显示在版本号旁。
 
 ## 快速开始
 

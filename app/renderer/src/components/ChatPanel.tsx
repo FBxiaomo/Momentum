@@ -4,6 +4,7 @@ import { SubagentIcon } from "./ui/SubagentIcon";
 import { predictionModelKey } from "@shared/composer-prediction";
 import { logPredictionUi, type PredictionCache } from "../lib/use-composer-prediction";
 import { subscribeChatStream } from "../lib/chat-stream";
+import { useUiPatchBlocker } from "../lib/ui-patch-state";
 import { measureChatMarkdown, monitorChatRendering, recordChatCommit, sampleChatPaint } from "../lib/render-metrics";
 import { ProjectWorktreeAction, useInterruptedTask } from "./TaskRecovery";
 import type { WorkspaceManagementOpener } from "./settings/git-workspaces-events";
@@ -3205,6 +3206,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
     || s.shellTasks.some(t => t.sessionId === sid));
   const hasUnfinishedInput = !!(editingMsg || pendingAsk || attaches.length || uploading || hasDraft
     || pendingQueue.length || imageRecovery || squadReference.selected || replyQuote || sentAttachment);
+  useUiPatchBlocker(hasUnfinishedInput || busy || sessionLoading || compacting || preparingWorkspace);
   const predictionsEnabled = useSettingsStore(s => s.composerPredictions);
   const predictionAllowed = predictionsEnabled && !isMlinChat && !hasUnfinishedInput
     && !historyFailed && !preparingWorkspace && phase !== "interrupted";

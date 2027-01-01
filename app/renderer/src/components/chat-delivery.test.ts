@@ -38,6 +38,10 @@ it.each([
   ["交付文件：\x60example.json\x60", "example.json"],
   ["已生成：\x60报告.md\x60，如果要 PDF 也可以。", "报告.md"],
   ["[下载](temp/drafts/one%20two.json)", "temp/drafts/one two.json"],
+  ["[下载](/D:/project/年度 报告 (终稿).pdf)", "D:/project/年度 报告 (终稿).pdf"],
+  ["已生成：[报告](<docs/年度 报告.md#L2-L8>)", "docs/年度 报告.md"],
+  ['[下载](docs/报告.md "文件说明")', "docs/报告.md"],
+  ["[下载][doc]\n\n[doc]: <docs/年度 报告.md#L12>", "docs/年度 报告.md"],
   ["temp/drafts/test.md", "temp/drafts/test.md"],
 ])("recognizes %s only on settlement", (text, file) => {
   expect(rows(answer(text)).get(1)).toEqual({ paths: [file] });
@@ -46,7 +50,8 @@ it.each([
 
 it("does not promote examples, source references, failed writes or private output", () => {
   for (const text of ["\x60\x60\x60md\n交付文件：\x60example.md\x60\n\x60\x60\x60", "参考 \x60domain-guidance.md\x60",
-    "[参考资料](doc.md)", "已生成：\x60draft.mjs\x60", "未生成：\x60a.md\x60"]) expect(rows(answer(text)).size).toBe(0);
+    "[参考资料](doc.md)", "[下载](https://example.test/report.pdf)", "[下载](//server/share/file.md)",
+    "已生成：\x60draft.mjs\x60", "未生成：\x60a.md\x60"]) expect(rows(answer(text)).size).toBe(0);
   expect(rows(tool(), answer("文件未生成，验证失败。")).size).toBe(0);
   expect(rows(tool("write", { path: "a.md" }, true), answer("")).get(2)).toEqual({ paths: [], receipt: "toolFailed" });
   expect(rows(tool("read", { path: "secret.md" }), answer("")).get(2)).toEqual({ paths: [], receipt: "noSummary" });

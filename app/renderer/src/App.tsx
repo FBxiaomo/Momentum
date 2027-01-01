@@ -27,8 +27,9 @@ import { useSettingsStore } from "./stores/settings-store";
 import { shouldToastExtensionError } from "./lib/pi-extension-error";
 import { restoreWorkspaceTabs, useTabStore } from "./stores/tab-store";
 import { useDelegationStore } from "./stores/delegation-store";
+import { UiPatchBridge } from "./lib/ui-patch";
 
-export function App(): JSX.Element {
+export function App({ restoredWorkspace = false }: { restoredWorkspace?: boolean } = {}): JSX.Element {
   useUiLocale();
   useEffect(() => window.electronAPI.piExtension.onError((error) => {
     // 初始化阶段的扩展失败（加载/注册）每个会话都会重报一次，属于后台状态：只进「设置 → 插件 → 扩展」
@@ -160,16 +161,18 @@ export function App(): JSX.Element {
               <Routes>
                 <Route path="*" element={<OnboardingPage />} />
               </Routes>
+              <UiPatchBridge setupComplete={false} />
             </Suspense>
           ) : (
             <Suspense fallback={null}>
               <Routes>
-                <Route path="/" element={<ProjectPage />} />
-                <Route path="/project/:projectId" element={<ProjectPage />} />
+                <Route path="/" element={<ProjectPage restoredWorkspace={restoredWorkspace} />} />
+                <Route path="/project/:projectId" element={<ProjectPage restoredWorkspace={restoredWorkspace} />} />
                 {/* Mlin 独立聊天窗（主进程 window:open-mlin 打开） */}
                 <Route path="/mlin/task/:projectId/:todoId/:createdAt" element={<MlinTaskPage />} />
                 <Route path="/mlin" element={<MlinWindowPage />} />
               </Routes>
+              <UiPatchBridge setupComplete />
             </Suspense>
           )}
         </HashRouter>

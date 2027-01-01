@@ -125,6 +125,8 @@ export function protectedCredentialPaths(platform: NodeJS.Platform = process.pla
 export function protectedPersistencePaths(cwd: string, platform: NodeJS.Platform = process.platform): string[] {
   const home = os.homedir();
   const paths = [
+    // 热补丁资源和本地防回退记录只能由宿主更新器替换。
+    path.join(emHome(), "electron", "ui-patches"),
     // MCP 配置：决定"下次会话能启动哪些本地进程 / 连哪些远端"，属后续执行能力的载体。
     // 新位置（agent/ 下，与 Pi 同层）；旧位置一并列出——迁移未完成时 readUserMcpServers 仍回落读它。
     path.join(emAgentDir(), "mcp.json"),

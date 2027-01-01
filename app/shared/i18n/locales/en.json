@@ -1159,6 +1159,7 @@
   "about.remindLater": "Remind me later",
   "about.skipVersion": "Skip this version",
   "about.updateProgress": "Update download progress",
+  "about.uiPatch": "UI patch {{revision}}",
   "about.updateReady": "Download complete. Click Install now to update Momentum.",
   "about.installUpdate": "Install now",
   "about.cancelDownload": "Cancel download",

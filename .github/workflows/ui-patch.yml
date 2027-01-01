@@ -1,0 +1,103 @@
+name: Publish desktop UI patch
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_tag:
+        description: 'Desktop release with patch support (vX.Y.Z or vX.Y.Z-rc.N)'
+        required: true
+        type: string
+      source_commit:
+        description: 'Reviewed full commit SHA on main or ui-fix/* (defaults to this main commit)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  BASE_TAG: ${{ inputs.base_tag }}
+  SOURCE_COMMIT: ${{ inputs.source_commit || github.sha }}
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Check the entire change against the tagged desktop build
+        run: |
+          set -euo pipefail
+          node scripts/ui-patch.mjs check "$BASE_TAG" "$SOURCE_COMMIT"
+          git checkout --detach "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+      - run: npm ci
+        env:
+          npm_config_replace_registry_host: always
+          npm_config_registry: https://registry.npmjs.org/
+          ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+      - run: node node_modules/typescript/bin/tsc --noEmit -p app/renderer/tsconfig.json
+      - run: node node_modules/vitest/vitest.mjs run app/renderer/src --pool=threads --maxWorkers=2
+      - run: npm run build:renderer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-ui
+          path: app/renderer/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    environment: ui-patch-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: momentum-ui-patches
+      cancel-in-progress: false
+    steps:
+      # 签名任务只运行 main 的发布脚本和共享校验器，不执行补丁代码、测试或依赖安装。
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-ui
+          path: ${{ runner.temp }}/renderer-dist
+      - name: Validate and sign the exact renderer files
+        env:
+          UI_PATCH_PUBLIC_KEY: ${{ vars.UI_PATCH_PUBLIC_KEY }}
+          UI_PATCH_PRIVATE_KEY: ${{ secrets.UI_PATCH_PRIVATE_KEY }}
+        run: |
+          node --experimental-strip-types scripts/ui-patch.mjs stage "$BASE_TAG" "$SOURCE_COMMIT" \
+            "$RUNNER_TEMP/renderer-dist" "$RUNNER_TEMP/ui-staged"
+      - name: Atomically update the patch feed without changing tags or releases
+        run: |
+          set -euo pipefail
+          # 独立索引保留旧清单和所有历史资源，首次发布生成无父提交的新分支。
+          git_dir="$(git rev-parse --absolute-git-dir)"
+          export GIT_DIR="$git_dir" GIT_WORK_TREE="$RUNNER_TEMP/ui-staged" GIT_INDEX_FILE="$RUNNER_TEMP/ui-index"
+          cd "$GIT_WORK_TREE"
+          parents=()
+          if git show-ref --verify --quiet refs/remotes/origin/ui-patches; then
+            git read-tree refs/remotes/origin/ui-patches
+            parents=(-p refs/remotes/origin/ui-patches)
+          else
+            git read-tree --empty
+          fi
+          find . -type f -printf '%P\0' | git -c core.autocrlf=false update-index --add -z --stdin
+          tree="$(git write-tree)"
+          commit="$(git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit-tree "$tree" "${parents[@]}" -m "UI patch $BASE_TAG from $SOURCE_COMMIT")"
+          git push origin "$commit:refs/heads/ui-patches"

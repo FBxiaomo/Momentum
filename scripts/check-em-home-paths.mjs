@@ -64,6 +64,7 @@ const DECLARED = [
   { entry: "agent/auth.json", klass: "credential", why: "模型供应商登录凭据" },
 
   // ── persistence：完全访问也禁止改写（改一次 = 绕过整个判定层或影响模型行为）──
+  { entry: "electron/ui-patches", klass: "persistence", why: "签名界面资源、已激活版本及防回退记录" },
   { entry: "agent/mcp.json", klass: "persistence", why: "决定下次会话启动哪些本地进程；已归位到 agent 层（与 Pi 同层）" },
   { entry: "mcp.json", klass: "persistence", why: "上面的旧位置，只作迁移来源与回落读取期间的兜底" },
   { entry: "agent/mcp-instructions.json", klass: "persistence", why: "已停用的历史服务器自述；保留写保护，兼容旧版应用回退" },

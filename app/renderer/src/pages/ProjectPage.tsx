@@ -1,4 +1,5 @@
 import { subscribeChatStream } from "../lib/chat-stream";
+import { useUiPatchBlocker } from "../lib/ui-patch-state";
 import { MlinApprovalNotice } from "../components/mlin/MlinLocalActivity";
 import { ProjectDock, type ProjectDockHandle } from "../components/ProjectDock";
 import { ActivityCenter } from "../components/ActivityCenter";
@@ -53,13 +54,14 @@ const ImageViewer = React.lazy(() =>
   import("../components/ImageViewer").then((mod) => ({ default: mod.ImageViewer })),
 );
 
-export function ProjectPage(): JSX.Element {
+export function ProjectPage({ restoredWorkspace = false }: { restoredWorkspace?: boolean } = {}): JSX.Element {
   const locale = useUiLocale();
   // 重命名弹窗遮罩完整点击:仅 mousedown 也在遮罩上才关闭(拖选输入文字移出遮罩松开不误关)
   const renameOverlayDownRef = useRef(false);
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
+  const restoredRoute = useRef(restoredWorkspace ? location : null);
   const [mlinSettingsOpen, setMlinSettingsOpen] = useState(false);
   const [mlinStatus, setMlinStatus] = useState<MlinStatus | null>(null);
   const [mlinApiUnavailable, setMlinApiUnavailable] = useState(false);
@@ -224,6 +226,9 @@ export function ProjectPage(): JSX.Element {
   // 挂进 ChatPanel 时「没有聊天 tab / 多个聊天 tab」两种情况下会分别失效与重复挂载
   const viewerImage = useViewerStore((s) => s.image);
   const closeViewer = useViewerStore((s) => s.closeImage);
+  useUiPatchBlocker(!!(showSettings || mlinSettingsOpen || showNewProject || showOpenProject || showRenameDialog ||
+    windowChoiceTarget || relocatingId || showFolderDropOverlay || dockOpen || viewerImage || delegation || squadActive ||
+    (projectId && loadedProject !== projectId)));
 
   const [activeSessionId, setActiveSessionId] = useState<string | undefined>();
   const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
@@ -273,7 +278,11 @@ export function ProjectPage(): JSX.Element {
     // 切换项目时仅清理其他项目的空闲标签，保留运行中会话与目标项目已有标签，支持多项目并发执行
     let current = true;
     const ts = useTabStore.getState();
-    ts.switchProjectTabs(projectId);
+    const restored = location === restoredRoute.current && !projectReload;
+    if (!restored) {
+      restoredRoute.current = null;
+      ts.switchProjectTabs(projectId);
+    }
     if (projectId) {
       window.electronAPI.project.get(projectId).then((p) => {
         if (!current) return;
@@ -302,6 +311,7 @@ export function ProjectPage(): JSX.Element {
               tabStore.updateTab(t.id, { projectPath: p.path });
             }
           }
+          if (restored) return;
           if (urlSessionId) {
             setActiveSessionId(urlSessionId);
             const fallbackTitle = isNewProject ? uiText("ui.ProjectPage.newProject") : uiText("ui.App.newSession");

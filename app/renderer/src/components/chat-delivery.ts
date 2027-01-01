@@ -1,5 +1,8 @@
 import { deliveryDocument } from "@shared/project-deliveries";
 import { hasVisibleText } from "@shared/empty-reply";
+import { marked } from "marked";
+import { chatLinkDefinitions, chatMarkdownLexer } from "../lib/chat-markdown-lexer";
+import { markdownFileLink } from "../lib/markdown-file-link";
 import type { ChatMessage } from "./chat-utils";
 import type { StreamEntry } from "./StreamPanel";
 
@@ -15,8 +18,11 @@ const parsed = new WeakMap<StreamEntry, string[]>();
 function answerPaths(text: string): string[] {
   if (!text.includes(".")) return [];
   const paths = new Set<string>();
+  const source = text.slice(0, 65536);
+  const references = chatLinkDefinitions(source);
+  const lexer = references || source.includes("](") ? chatMarkdownLexer(references) : undefined;
   let fence = "";
-  for (const raw of text.slice(0, 65536).split(/\r?\n/)) {
+  for (const raw of source.split(/\r?\n/)) {
     const line = raw.trim().replace(/^[-*]\s+/, "");
     const marker = /^(\x60{3,}|~{3,})/.exec(line)?.[1];
     if (marker) {
@@ -30,15 +36,21 @@ function answerPaths(text: string): string[] {
     };
     const prefix = line.split(/[\x60[]/, 1)[0]!;
     if (negative.test(prefix) && !/^交付文件\s*[:：]/.test(prefix)) continue;
-    for (const match of line.matchAll(/\[([^\]\n]{1,256})\]\(([^)\n]{1,4096})\)/g)) {
-      if (!cue.test(line) && !deliveryDocument.test(match[1]!)) continue;
-      try { add(decodeURIComponent(match[2]!)); } catch { /* malformed link */ }
+    const hasLinks = line.includes("](") || (references && line.includes("["));
+    if (lexer && hasLinks) {
+      const explicit = cue.test(line);
+      marked.walkTokens(lexer.inlineTokens(line), token => {
+        if (token.type !== "link" && token.type !== "image") return;
+        if (!explicit && !deliveryDocument.test(token.text)) return;
+        const file = markdownFileLink(token.href);
+        if (file) add(file.path);
+      });
     }
     if (line.includes("\x60")) {
       if (cue.test(prefix) || /^\x60[^\x60]+\x60[。.!！]?$/.test(line)) {
         for (const match of line.matchAll(/\x60([^\x60\n]+)\x60/g)) add(match[1]!);
       }
-    } else if (!line.includes("](")) {
+    } else if (!hasLinks) {
       if (/^file:/i.test(line) && !/^file:\s+/i.test(line)) continue;
       const plain = line.replace(/^.*?(?:交付文件|已(?:生成|保存|导出|复制)|文件(?:路径|位置|在)?|generated|saved|file|download)(?:至|到)?\s*[：:]\s*/i, "")
         .replace(/^(?:已生成|已保存至|文件在)\s*/, "").replace(/[。.!！]$/, "")

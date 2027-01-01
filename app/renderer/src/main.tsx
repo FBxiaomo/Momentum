@@ -3,6 +3,7 @@ import { useSettingsStore } from "./stores/settings-store";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./App";
+import { restoreUiPatchWorkspace } from "./lib/ui-patch";
 import { initTheme } from "./stores/theme-store";
 import { applyPerformanceTier } from "./stores/settings-store";
 import "./index.css";
@@ -39,9 +40,10 @@ async function mount(): Promise<void> {
   } catch (error) {
     console.error("[i18n] Failed to load UI language; using Chinese", error);
   }
+  const restoredWorkspace = restoreUiPatchWorkspace();
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
-      <App />
+      <App restoredWorkspace={restoredWorkspace} />
     </React.StrictMode>
   );
 }

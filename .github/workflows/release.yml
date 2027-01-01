@@ -125,6 +125,8 @@ jobs:
           git diff --exit-code HEAD
       - name: Build Momentum
         shell: bash
+        env:
+          UI_PATCH_PUBLIC_KEY: ${{ vars.UI_PATCH_PUBLIC_KEY }}
         run: |
           args=(--${{ matrix.arch }})
           if [[ "$RUNNER_OS" == "macOS" ]]; then args+=(-c.mac.identity=-); fi
@@ -132,6 +134,9 @@ jobs:
       - name: Verify automatic downloads
         if: runner.os == 'Windows' && matrix.arch == 'x64'
         run: node scripts/smoke-updater-electron.cjs
+      - name: Verify desktop UI patch activation and rollback
+        if: runner.os == 'Windows' && matrix.arch == 'x64' && inputs.recover_rc == ''
+        run: node scripts/smoke-ui-patch.cjs
       - name: Collect installers and legacy update manifest
         shell: bash
         env:

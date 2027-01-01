@@ -32,7 +32,7 @@ Download the package for your operating system. [GitHub Releases](https://github
 | macOS Apple Silicon | `.dmg` |
 | Linux x64 | `.AppImage`, `.deb`, or `.tar.gz` |
 
-To check for updates, open **About & updates** in Settings. Windows portable ZIP and Linux users can download new builds from the release page. A version becomes available to the app when the workflow publishes the GitHub Release and its update manifests.
+To check for updates, open **About & updates** in Settings. Windows portable ZIP and Linux users can download new builds from the release page. Full versions come from GitHub Releases. Desktop builds with [UI patch support](docs/ui-patches.md) also download signed assets for the installed version and refresh idle windows. The active patch number appears beside the version.
 
 ## Quick start
 

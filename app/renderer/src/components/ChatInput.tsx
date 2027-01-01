@@ -3,6 +3,7 @@ import { useComposerHeight, ComposerSendButton, PermissionModePicker, type Permi
 export type { PermissionMode } from "./ComposerControls";
 import { VoiceInputButton } from "./VoiceInputButton";
 import { useVoiceTranscript } from "../lib/use-voice-transcript";
+import { useUiPatchBlocker } from "../lib/ui-patch-state";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { memo, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, useId, useImperativeHandle, type Ref } from "react";
 
@@ -389,6 +390,7 @@ export const ChatInput = memo(function ChatInput({
 
   const [composing, setComposing] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
+  useUiPatchBlocker(!draftReady || composing || voiceBusy || optimizing || attachMenuOpen);
   const { text: prediction, dismiss } = useComposerPrediction(predictionId, sessionId,
     JSON.stringify([draftKey, providerId, chatModel]), phase !== "idle" || waiting || compacting
       || hasDraft || attaches.length > 0 || attachMenuOpen || optimizing || composing, active, draftReady, predictionCache);

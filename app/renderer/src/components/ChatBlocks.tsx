@@ -6,7 +6,9 @@ import { uiText, useUiLocale } from "../lib/i18n";
 import { WorkView } from "./chat-work-context";
 import { ChatFileLinkContext, chatFileLine } from "./chat-file-link";
 import { chatFileLinkSelector } from "@shared/chat-file-link";
-import { useContext, useState, useMemo, useEffect, useLayoutEffect, useRef, memo } from "react";
+import { createContext, useContext, useState, useMemo, useEffect, useLayoutEffect, useRef, memo } from "react";
+import type { Links } from "marked";
+import { chatLinkDefinitions } from "../lib/chat-markdown-lexer";
 import { burstFrame, packetWindow, planProseBurst, type ProseBurst } from "./stream-burst-paint";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { knowledgeToolLabel } from "./tool-activity";
@@ -291,18 +293,23 @@ const LANG_LABELS: Record<string, string> = {
 //  - 流式尾块:rAF 帧合并 + 已渲染前缀冻结,每帧只 parse 新增的开放尾部(不再每帧全文重 parse)
 //    完成态输出与静态全文 parse 一致(冻结边界=段落边界/闭合围栏,不切断跨段 markdown 结构)
 
+// 引用定义可能晚于使用它的段落到达，已冻结的正文也需要接收更新。
+const MarkdownReferences = createContext<Links | undefined>(undefined);
+
 /** markdown 单段 HTML 渲染(parse 按 content 字符串缓存);管线与编辑器预览共用(见 lib/markdown)。
  *  fadeTail > 0 时把末尾这几个可见字符包成渐隐 span(流式尾块专用,见 fadeTailChars)。 */
 const MarkdownHtml = memo(function MarkdownHtml({ content, fadeTail }: { content: string; fadeTail?: number }): JSX.Element {
   const openFile = useContext(ChatFileLinkContext);
+  const definitions = useContext(MarkdownReferences);
+  const references = definitions && content.includes("[") ? definitions : undefined;
   const fileLinks = !!openFile;
   // 普通段落直接更新文本节点，含 Markdown、自动链接或 HTML 的内容仍走完整净化管线。
   const plain = !!fadeTail && !!content && !/^[\s+=>-]|[\r\n\x60*_[\]\\|<>#~&@:]|^\d+[.)]\s|\bwww\./iu.test(content);
   const inner = useMemo(() => {
     if (plain) return null;
-    const raw = measureChatMarkdown(() => renderMarkdownToHtml(content, { fileLinks }));
+    const raw = measureChatMarkdown(() => renderMarkdownToHtml(content, { fileLinks, references }));
     return { __html: fadeTail ? fadeTailChars(raw, fadeTail) : raw };
-  }, [plain, content, fadeTail, fileLinks]);
+  }, [plain, content, fadeTail, fileLinks, references]);
   if (inner) return <div className="chat-markdown-part" dangerouslySetInnerHTML={inner}
     onClick={openFile && (event => {
       const anchor = inlineFileAnchor(event.target);
@@ -325,6 +332,22 @@ function inlineFileAnchor(target: EventTarget): HTMLAnchorElement | null {
 }
 
 type MdRawPart = { start: number; type: "html" | "code"; content: string; lang?: string; preview?: boolean; diagram?: boolean; openFence?: boolean };
+
+/** 只在新增的正文中查找定义。沿用 marked 的块级规则及首个定义，避免把代码示例当成目标。 */
+function collectReferences(parts: MdRawPart[], previous?: Links): Links | undefined {
+  let next: Links | undefined;
+  for (const part of parts) {
+    if (part.type !== "html") continue;
+    const definitions = chatLinkDefinitions(part.content);
+    if (!definitions) continue;
+    for (const [key, value] of Object.entries(definitions)) {
+      if (previous?.[key]) continue;
+      next ??= Object.assign(Object.create(null) as Links, previous);
+      next[key] ??= value;
+    }
+  }
+  return next ?? previous;
+}
 
 function fenceLanguage(raw: string | undefined): string {
   const key = raw?.toLowerCase() ?? "";
@@ -448,7 +471,7 @@ function renderMdPart(p: MdRawPart, key: string, fadeChars?: number): JSX.Elemen
 function findStableEnd(text: string, from: number): number {
   const len = text.length;
   let end = from;
-  let inFence = false;
+  let fence = "";
   // 自上一个冻结边界以来当前块是否为列表(列表跨空行继续时边界必须后延)
   let curList = false;
   let candidate = -1; // 最近空行后下一个内容行的起点(=冻结候选)
@@ -459,18 +482,20 @@ function findStableEnd(text: string, from: number): number {
     const raw = text.slice(pos, nl);
     const isBlank = raw.trim() === "";
     if (isBlank) {
-      if (!inFence) candidate = nl + 1;
+      if (!fence) candidate = nl + 1;
     } else {
       const isMarker = /^\s{0,3}(?:[-+*]|\d{1,9}[.)])\s/.test(raw);
       const indented = /^\s{2,}/.test(raw);
-      if (candidate >= 0 && !inFence) {
+      if (candidate >= 0 && !fence) {
         // 空行前的块已完结;若它是列表且新块以列表项/缩进续行开头 → 同属一个松列表,暂不冻结
         const merges = curList && (isMarker || indented);
         if (!merges) { end = Math.max(end, candidate); curList = false; }
         candidate = -1;
       }
-      if (!inFence && /^\s*```/.test(raw)) { inFence = true; candidate = -1; }
-      else if (inFence && raw.includes("```")) inFence = false;
+      // 波浪线围栏由 marked 渲染，也不能从中间冻结，否则示例中的定义会泄漏到正文。
+      const marker = /^\s*(`{3,}|~{3,})/.exec(raw)?.[1];
+      if (!fence && marker) { fence = marker; candidate = -1; }
+      else if (fence && marker?.startsWith(fence) && raw.trim() === marker) fence = "";
       // 块级列表跟踪:列表标记行使本块成为列表;普通非缩进行结束列表
       if (isMarker) curList = true;
       else if (!indented) curList = false;
@@ -478,7 +503,7 @@ function findStableEnd(text: string, from: number): number {
     pos = nl + 1;
   }
   // 尾随空行:末段已结束可冻结——但末块若是列表(可能继续)则留作开放尾部,等下个非列表块
-  if (candidate >= 0 && !inFence && !curList) end = Math.max(end, candidate);
+  if (candidate >= 0 && !fence && !curList) end = Math.max(end, candidate);
   return end;
 }
 
@@ -487,8 +512,8 @@ function findStableEnd(text: string, from: number): number {
 const LARGE_STREAM_CODE_CHARS = 8192;
 const LARGE_STREAM_CODE_INTERVAL_MS = 64;
 
-interface StreamCache { covered: number; coveredText: string; els: JSX.Element[]; largeOpenCode: boolean; }
-interface StreamDisp { text: string; els: JSX.Element[]; }
+interface StreamCache { covered: number; coveredText: string; els: JSX.Element[]; largeOpenCode: boolean; references?: Links; }
+interface StreamDisp { text: string; els: JSX.Element[]; references?: Links; }
 
 function buildStreamDisp(text: string, cache: StreamCache | null, prefix: string, tail?: boolean): { disp: StreamDisp; cache: StreamCache } {
   // 内容帧快照原则上只增(累计全文);若回退/改写(非纯追加)→ 前缀缓存失效,整体重建
@@ -496,9 +521,11 @@ function buildStreamDisp(text: string, cache: StreamCache | null, prefix: string
   const covered0 = reset ? 0 : cache.covered;
   const end = findStableEnd(text, covered0);
   const els = reset ? [] : [...cache.els];
+  let references = reset ? undefined : cache.references;
   if (end > covered0) {
     // 冻结区段:边界在段落/闭合围栏之后,按静态规则分段并固化为元素(此后不再变化)
     const parts = splitMarkdownParts(text.slice(covered0, end), false);
+    references = collectReferences(parts, references);
     for (const p of parts) els.push(renderMdPart(p, `${prefix}:${p.type}:${covered0+p.start}`));
   }
   const covered = Math.max(covered0, end);
@@ -515,7 +542,10 @@ function buildStreamDisp(text: string, cache: StreamCache | null, prefix: string
   });
   const lastPart = tailParts.at(-1);
   const largeOpenCode = lastPart?.type === "code" && !!lastPart.openFence && lastPart.content.length >= LARGE_STREAM_CODE_CHARS;
-  return { disp: { text, els: dispEls }, cache: { covered, coveredText: text.slice(0, covered), els, largeOpenCode } };
+  return {
+    disp: { text, els: dispEls, references: collectReferences(tailParts, references) },
+    cache: { covered, coveredText: text.slice(0, covered), els, largeOpenCode, references },
+  };
 }
 
 /** 只对正在增长的尾块分帧，原始消息不排队，复制、中断和结束始终能拿到完整快照。 */
@@ -591,9 +621,16 @@ function BurstMarkdown({ text, prefix, tail, streaming }: { text: string; prefix
     raf.current = null;
     burst.current = undefined;
   }, []);
-  const full = useMemo(() => streaming ? null : splitMarkdownParts(text, false).map(p =>
-    renderMdPart(p, `${prefix}:${p.type}:${p.start}`)), [streaming, text, prefix]);
-  return <>{full ?? disp.els}</>;
+  const full = useMemo(() => {
+    if (streaming) return null;
+    const parts = splitMarkdownParts(text, false);
+    return {
+      els: parts.map(p => renderMdPart(p, `${prefix}:${p.type}:${p.start}`)),
+      references: parts.length > 1 ? collectReferences(parts) : undefined,
+    };
+  }, [streaming, text, prefix]);
+  const { els, references } = full ?? disp;
+  return <MarkdownReferences.Provider value={references}>{els}</MarkdownReferences.Provider>;
 }
 
 /** 文本块。tail = 流式中且本块是消息尾块（正文正在逐字增长）：末尾几个可见字符渐隐

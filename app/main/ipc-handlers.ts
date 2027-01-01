@@ -162,7 +162,7 @@ interface Services {
   remoteTerminalService: RemoteTerminalService;
 }
 
-export function registerIpcHandlers({ projectService, fileService, agentService, store, remoteTerminalService }: Services): void {
+export function registerIpcHandlers({ projectService, fileService, agentService, store, remoteTerminalService }: Services): () => boolean {
   const shellJobs = new Map<number, { id: string; root: string; controller: AbortController }>();
   const assertProjectAvailable = (directory: string) => {
     if (projectService.isTrashingDirectory(directory)) throw new Error(t("messages.projectRemovalInProgress"));
@@ -1836,4 +1836,8 @@ const filePath = p.join(projectPath, "task.json");
   // 启动时:已配对设备自动连接（保持常驻心跳）
   net.startKeepalive();
 
+  // 热补丁只重载窗口，仍需等手机发起的对话、待授权任务及后台命令结束。
+  const anyProject = () => true;
+  return () => agentService.getRunningSessionIds().length > 0 || agentService.hasRunningProjectWork(anyProject)
+    || squad.hasRunningProjectWork(anyProject) || shellJobs.size > 0 || hasRunningProjectProcess(anyProject);
 }

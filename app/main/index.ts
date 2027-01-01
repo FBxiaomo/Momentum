@@ -17,6 +17,7 @@ import { closeAssetPreviews } from "./services/asset-preview-service";
 import { CHAT_PREVIEW_SCHEME, ownsChatHtmlPreview, releaseChatHtmlPreview, serveChatHtmlPreview } from "./services/chat-html-preview";
 import { EditorFileAccess } from "./services/editor-file-access";
 import { registerUpdateWindow, startAutoUpdater } from "./services/auto-updater";
+import { startUiPatches, type UiPatchRuntime } from "./services/ui-patch-runtime";
 import { initialWindowBounds, readWindowState, syncWindowLimits, trackWindowState } from "./services/window-state";
 
 // 统一配置目录：所有 Pi SDK 和 EM 数据都在 ~/.momentum/ 下
@@ -130,6 +131,8 @@ import { snapshotProcessPids, stopAllProcesses } from "./services/process-servic
 import { signalTrackedChildren, snapshotTrackedChildren } from "./services/process-registry";
 
 const isDev = !app.isPackaged;
+let uiPatches: UiPatchRuntime | undefined;
+let patchBusy = () => true;
 let desktopTray:DesktopTray|undefined;
 /** 就绪前经 macOS open-file 或 second-instance 到达的待打开目录队列 */
 const pendingOpenDirs: string[] = [];
@@ -376,7 +379,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
     // NOTE: Orphan session cleanup — Pi SDK manages sessions via its own SessionManager
     // No automatic cleanup needed; old Claude SDK cache cleanup removed
 
-    registerIpcHandlers(sharedServices);
+    patchBusy = registerIpcHandlers(sharedServices);
     registerVoiceInput(store, window.webContents.session, rendererEntry());
     registerDesktopNotify(store, rendererEntry());
     registerWebAccessSettings(store, rendererEntry(), () => agentService.scheduleWebToolRebuild());
@@ -479,7 +482,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
     registerWechatIpc();
     void wechatController.bootstrap();
 
-    startAutoUpdater(window);
+    startAutoUpdater(window, () => { void uiPatches?.check(); });
 
     // tab 状态主进程备份（macOS 合盖 GPU 恢复时渲染进程 localStorage 不可靠）
     ipcMain.handle("tab:save", (event, data) => {
@@ -543,6 +546,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
   });
   desktopTray.attach(window);
   registerUpdateWindow(window, [rendererEntry(), builtRendererEntry()]);
+  uiPatches?.track(window.webContents);
   loadApp(window, hash);
 
   watchRendererGone(window);
@@ -706,6 +710,7 @@ app.whenReady().then(async () => {
     if (lastId) startHash = `/project/${lastId}`;
   }
   const background = app.isPackaged && process.platform === "win32" && process.argv.includes("--mlin-background");
+  uiPatches = await startUiPatches(builtRendererEntry(), () => patchBusy());
   const mainWindow = await createWindow(startHash, true, background);
   if (background && !desktopTray?.canRestore()) mainWindow.show();
   appReadyForOpenDir = true;

@@ -67,7 +67,8 @@ function mainOptions(overrides = {}) {
     // 提示词含大量中文：默认 ASCII 转义会膨胀约 110KB。Node 原生读取 UTF-8，
     // 保留中文原字节即可降到 1MiB 提示线内，也保留未压缩产物的可读堆栈。
     charset: "utf8",
-    define: { __MOMENTUM_COMMIT__: JSON.stringify(process.env.GITHUB_SHA || (() => {
+    define: { __MOMENTUM_UI_PATCH_KEY__: JSON.stringify(process.env.UI_PATCH_PUBLIC_KEY?.trim() || ""),
+      __MOMENTUM_COMMIT__: JSON.stringify(process.env.GITHUB_SHA || (() => {
       try { return require("node:child_process").execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim(); }
       catch { return "unknown"; }
     })()) },

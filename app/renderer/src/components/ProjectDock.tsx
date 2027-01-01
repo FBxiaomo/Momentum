@@ -5,6 +5,7 @@ import { isImagePath } from "@shared/image-files";
 import { uiText, useUiLocale } from "../lib/i18n";
 import { useViewerStore } from "../stores/viewer-store";
 import { useMountedEditors } from "../lib/use-mounted-editors";
+import { useUiPatchBlocker } from "../lib/ui-patch-state";
 import { confirmDialog } from "./ui/ConfirmDialog";
 import { RoundedIcon } from "./ui/RoundedIcon";
 import { ProjectDeliveries } from "./ProjectDeliveries";
@@ -90,6 +91,7 @@ export const ProjectDock = forwardRef<ProjectDockHandle, Props>(function Project
   const [creating, setCreating] = useState(false);
   const [running, setRunning] = useState(false);
   const [resizing, setResizing] = useState(false);
+  useUiPatchBlocker(creating || running || resizing || documents.some(file => file.dirty));
   const panel = useRef<HTMLElement>(null);
   const currentTab = useRef<HTMLButtonElement>(null);
   const files = documents.filter(doc => doc.project === project);

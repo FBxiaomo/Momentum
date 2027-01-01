@@ -298,7 +298,11 @@ export function registerUpdateWindow(window: BrowserWindow, entryUrls: string[])
   window.webContents.once("destroyed", () => windows.delete(id));
 }
 
-export function startAutoUpdater(window: BrowserWindow): void {
+export function currentUpdateSource(): UpdatePreferences["source"] {
+  return preferences?.source ?? "auto";
+}
+
+export function startAutoUpdater(window: BrowserWindow, checkPatch?: () => void): void {
   const mockOrigin = mockUpdateOrigin(app.isPackaged, process.env.MOMENTUM_UPDATE_MOCK_URL);
   const file = skipFile(!!mockOrigin).replace("skips.json", "preferences.json");
   preferences = readPreferences(file, app.getVersion());
@@ -335,6 +339,7 @@ export function startAutoUpdater(window: BrowserWindow): void {
   ipcMain.handle("app:check-update", event => {
     if (!owned(event)) return "disabled";
     manualRequested = true;
+    checkPatch?.();
     return controller.check(event.sender.id);
   });
   ipcMain.handle("app:get-update-state", event => owned(event) ? controller.snapshot(event.sender.id) : { offer: null, visible: false });

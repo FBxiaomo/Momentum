@@ -6,6 +6,7 @@ import "../../lib/i18n";
 import "./about-page.css";
 import { resetOnboardingProgress } from "../../lib/onboarding-progress";
 import { useAppUpdate } from "../../lib/use-app-update";
+import { useUiPatchRevision } from "../../lib/ui-patch-state";
 import { useThemeStore } from "../../stores/theme-store";
 import { confirmDialog } from "../ui/ConfirmDialog";
 import { toast } from "../ui/Toast";
@@ -23,6 +24,7 @@ export function AboutTab(): JSX.Element {
   const [saving, setSaving] = useState(false);
   const [prefError, setPrefError] = useState(false);
   const [appVersion, setAppVersion] = useState("");
+  const patchRevision = useUiPatchRevision();
   const [result, setResult] = useState<UpdateCheckResult | "checking">();
   const [copiedKey, setCopiedKey] = useState<"email" | "qq" | null>(null);
 
@@ -205,6 +207,7 @@ export function AboutTab(): JSX.Element {
                   </g>
                 </svg>
                 <span className="about-version-pill">v{appVersion || "..."}</span>
+                {patchRevision > 0 && <span className="about-version-pill">{t("about.uiPatch", { revision: patchRevision })}</span>}
                 {isRcBuild && <span className="about-channel-tag">{t("about.rc")}</span>}
               </div>
               <p className="about-tagline">{t("about.tagline")}</p>

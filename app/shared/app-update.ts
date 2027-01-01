@@ -12,6 +12,10 @@ export interface DiagnosticExport {
   name: string;
 }
 export interface SupportApi {
+  uiPatch?: {
+    ready: () => Promise<number>;
+    onPrepare: (handler: () => Promise<boolean>) => () => void;
+  };
   updatePreferences: (patch?: Partial<UpdatePreferences>) => Promise<UpdatePreferences>;
   diagnostics: (action?: "verbose" | "normal" | "clear") => Promise<DiagnosticState>;
   exportLogs: (hours?: number, note?: string) => Promise<DiagnosticExport | null>;

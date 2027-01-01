@@ -74,6 +74,9 @@ enter the model context. Their parameters come from the conversation and may con
 #### 2.4 Update checks and downloads
 
 The desktop app checks GitHub Releases for updates and can use the Momentum site as a fallback.
+Desktop builds with UI patches enabled also request a signed manifest and changed assets from
+raw.githubusercontent.com or GH-Proxy. Requests reveal the IP address, installed desktop version,
+its release channel and requested asset hashes. They contain no chat messages or project paths.
 Android checks when you request an update or enable checks on startup. The phone reads public
 release metadata from GitHub or the Momentum site. Downloads go to GitHub or, if selected, GH-Proxy.
 The chosen service receives the network request, including your IP address and the requested file.
@@ -237,7 +240,9 @@ OpenRouter，或你自己填的 OpenAI / Anthropic 兼容接口）。项目方�
 
 #### 2.4 版本更新检查与下载
 
-电脑端通过 GitHub Releases 检查更新，可回退到 Momentum 官网。Android 默认由你手动检查，
+电脑端通过 GitHub Releases 检查更新，可回退到 Momentum 官网。启用界面补丁的电脑端还会向
+raw.githubusercontent.com 或 GH-Proxy 请求签名清单和变更资源。服务方可看到 IP 地址、
+已安装版本及其渠道、请求的资源哈希值。补丁请求不包含对话内容或项目路径。Android 默认由你手动检查，
 也可以开启启动时检查。版本信息来自 GitHub 或 Momentum 官网。下载安装包时，手机访问 GitHub
 或你选择的 GH-Proxy 镜像，服务方会收到网络请求中的 IP 地址与文件名。安装前需由你在系统界面确认。
 从 URL 安装 skill 时，也会从 GitHub / GitLab / Gitee 拉取该仓库。

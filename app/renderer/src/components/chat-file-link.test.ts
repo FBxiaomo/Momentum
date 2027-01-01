@@ -47,6 +47,11 @@ it.each([
   ["file:///D:/workspace/docs/%E4%BA%A4%E4%BB%98%20%E6%8A%A5%E5%91%8A.md", "D:/workspace/docs/交付 报告.md", undefined],
   ["file:///home/me/workspace/README.md", "/home/me/workspace/README.md", undefined],
   ["src/App.tsx:42", "src/App.tsx", 42],
+  ["/D:/workspace/src/App.tsx:42:7", "D:/workspace/src/App.tsx", 42],
+  ["src/App.tsx#L42-L56", "src/App.tsx", 42],
+  ["docs/年度 报告 (终稿).md#小结", "docs/年度 报告 (终稿).md", undefined],
+  ['docs/年度 报告.md "文件说明"', "docs/年度 报告.md", undefined],
+  ["docs/预算%23表.md#L5", "docs/预算#表.md", 5],
 ])("routes %s from assistant prose to the preview", async (href, path, line) => {
   openChatFileLink.mockResolvedValue({ kind: "preview", path, name: "fixture" });
   await act(async () => root.render(createElement(Message, { text: 'See [**Source**](' + href + ') here.' })));
@@ -56,6 +61,32 @@ it.each([
   await act(async () => anchor.querySelector("strong")!.click());
   expect(openChatFileLink).toHaveBeenCalledWith(project, path,"session");
   expect(preview).toHaveBeenCalledWith(path, "fixture", line);
+});
+
+it("流式回复中的空标签显示实际目标，点击仍通过文件预览", async () => {
+  const text = "下载 [](docs/年度 报告.pdf) 或 [](https://example.test/a?x=1&y=2)";
+  await act(async () => root.render(createElement(Message, { text, streaming: true })));
+  const [file, web] = container.querySelectorAll<HTMLAnchorElement>("a");
+  expect(file?.textContent).toBe("docs/年度 报告.pdf");
+  expect(web?.textContent).toBe("https://example.test/a?x=1&y=2");
+  expect(web?.getAttribute("href")).toBe(web?.textContent);
+  openChatFileLink.mockResolvedValueOnce({ kind: "preview", path: "docs/年度 报告.pdf", name: "年度 报告.pdf" });
+  await act(async () => file!.click());
+  expect(openChatFileLink).toHaveBeenCalledExactlyOnceWith(project, "docs/年度 报告.pdf", "session");
+});
+
+it("中文句子内只截断裸网址，保留显式链接里的标点、标题和代码原文", async () => {
+  const code = "[示例](docs/年度 报告.md)";
+  const text = "见（https://example.test/指南），再看https://example.test/a(b)。\n"
+    + '[官网](https://example.test/中文，标点 "说明") 和 [手册](docs/manual.md "说明") \x60' + code + "\x60";
+  await act(async () => root.render(createElement(Message, { text })));
+  const links = [...container.querySelectorAll<HTMLAnchorElement>("a")];
+  expect(links.map(a => a.dataset.chatFilePath ?? a.getAttribute("href"))).toEqual([
+    "https://example.test/指南", "https://example.test/a(b)", "https://example.test/中文，标点", "docs/manual.md",
+  ]);
+  expect(links[2]?.title).toBe("说明");
+  expect(container.textContent).toContain("见（https://example.test/指南），再看https://example.test/a(b)。");
+  expect(container.querySelector("code")?.textContent).toBe(code);
 });
 
 it("passes external HTML links from saved delivery lists through without opening an internal preview", async () => {
@@ -96,7 +127,9 @@ it("allows clicks while streaming and shows a toast when a local file disappears
   expect(toast).toHaveBeenCalledOnce();
 });
 
-it.each(["javascript:alert%281%29", "file://server/a.md", "//example.test/a.md", "\\\\host\\a.md", "file:////server/a.md", "src/a.md%00", "#L42"])(
+it.each(["javascript:alert%281%29", "file://server/a.md", "//example.test/a.md", "\\\\host\\a.md", "file:////server/a.md", "src/a.md%00", "#L42",
+  "file://server/my report.md", "//server/my report.md", "javascript:bad file.md", "src/%00 file.md", "https://example.test/a b.md",
+  "javascript:123:4", "file:123:4", "not a path"])(
   "does not render %s as a local file link", href => {
     expect(renderMarkdownToHtml("[unsafe](" + href + ")", { fileLinks: true })).not.toContain("data-chat-file-path");
   },

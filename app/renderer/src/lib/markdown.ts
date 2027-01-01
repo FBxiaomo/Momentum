@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
-import { marked } from "marked";
+import { marked, type Links, type Tokens } from "marked";
+import { chatMarkdownLexer } from "./chat-markdown-lexer";
 import { markdownFileLink } from "./markdown-file-link";
 
 /**
@@ -26,23 +27,25 @@ function safeHref(href: string): string | null {
   return /^(https?:|mailto:)/i.test(trimmed) ? trimmed : null;
 }
 
-mdRenderer.link = ({ href, title, tokens }) => {
-  const text = tokens.map((t) => t.raw).join("");
+function renderLink({ href, title }: Tokens.Link, text: string, showEmptyTarget = false) {
   const safe = safeHref(href);
   if (!safe) return text; // 协议不在白名单 → 渲染纯文本,不生成可点击链接
+  if (showEmptyTarget && !text.trim()) text = escapeHtmlAttr(safe);
   const titleAttr = title ? ` title="${escapeHtmlAttr(title)}"` : "";
   return `<a href="${escapeHtmlAttr(safe)}" target="_blank" rel="noopener noreferrer"${titleAttr}>${text}</a>`;
-};
+}
+mdRenderer.link = token => renderLink(token, token.tokens.map(t => t.raw).join(""));
 
 const chatMdRenderer = new marked.Renderer();
 chatMdRenderer.link = function(token) {
   const file = !safeHref(token.href) && markdownFileLink(token.href);
-  if (!file) return mdRenderer.link(token);
+  const label = this.parser.parseInline(token.tokens);
+  if (!file) return renderLink(token, label, true);
   const path = escapeHtmlAttr(file.path);
   const line = file.line === undefined ? "" : ' data-chat-file-line="' + file.line + '"';
   const title = path + (file.line === undefined ? "" : ":" + file.line);
   return '<a href="#" class="chat-file-link" data-chat-file-path="' + path + '"' + line
-    + ' title="' + title + '">' + this.parser.parseInline(token.tokens) + '</a>';
+    + ' title="' + title + '">' + (label.trim() ? label : path) + '</a>';
 };
 
 const MD_CACHE_MAX_ENTRIES = 200;
@@ -81,8 +84,8 @@ function writeMdCache(key: string, value: string): void {
 
 /** markdown → 净化后的 HTML。marked 输出统一经 DOMPurify 净化——AI 输出/被读取的项目文件
  *  可含 <script>/<img onerror> 等载荷,直接进 dangerouslySetInnerHTML 会执行 */
-export function renderMarkdownToHtml(text: string, options?: { textOnly?: boolean; links?: boolean; fileLinks?: boolean }): string {
-  const canCache = text.length <= MD_CACHE_ENTRY_LIMIT;
+export function renderMarkdownToHtml(text: string, options?: { textOnly?: boolean; links?: boolean; fileLinks?: boolean; references?: Links }): string {
+  const canCache = !options?.references && text.length <= MD_CACHE_ENTRY_LIMIT;
   const cacheKey = canCache
     ? `${options?.textOnly ? 1 : 0}${options?.links === false ? 0 : 1}${options?.fileLinks ? 1 : 0}:${text}`
     : "";
@@ -91,7 +94,13 @@ export function renderMarkdownToHtml(text: string, options?: { textOnly?: boolea
     if (cached !== undefined) return cached;
   }
   const renderer = options?.fileLinks && !options.textOnly ? chatMdRenderer : mdRenderer;
-  const html = marked.parse(text, { breaks: true, renderer }) as string;
+  let html: string;
+  if (renderer === chatMdRenderer || options?.references) {
+    const lexer = chatMarkdownLexer(options?.references);
+    html = marked.parser(lexer.lex(text), { breaks: true, renderer });
+  } else {
+    html = marked.parse(text, { breaks: true, renderer }) as string;
+  }
   const sanitized = options?.textOnly
     ? DOMPurify.sanitize(html, {
         ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "pre", "code", "ul", "ol", "li", "blockquote", "hr",

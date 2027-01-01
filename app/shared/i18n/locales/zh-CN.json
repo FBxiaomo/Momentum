@@ -1159,6 +1159,7 @@
   "about.remindLater": "稍后提醒",
   "about.skipVersion": "跳过此版本",
   "about.updateProgress": "更新下载进度",
+  "about.uiPatch": "界面补丁 {{revision}}",
   "about.updateReady": "更新包已下载，点击立即安装继续更新。",
   "about.installUpdate": "立即安装",
   "about.cancelDownload": "取消下载",

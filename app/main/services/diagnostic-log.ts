@@ -15,6 +15,7 @@ const kinds = [
   "agent:chat-queue", "agent:model-changed", "agent:exit", "agent:sandbox-preparation",
   "check.rc", "check.stable", "check.mirror", "update.found", "update.current", "check.failed",
   "download.github", "download.proxy", "download.verified", "transport.failed", "download.failed",
+  "patch.staged", "patch.active", "patch.rollback", "patch.failed",
   "request.connectMs", "request.headersMs", "request.queueMs", "request.inputTokens", "request.firstTokenMs", "request.outputTokens", "request.start", "request.response", "request.failed", "request.retry", "mcp.connect", "mcp.failed",
   "prediction.eligible", "prediction.test", "prediction.start", "prediction.dispatch", "prediction.ready",
   "prediction.inputTokens", "prediction.outputTokens", "prediction.thinkingTokens", "prediction.timeout",

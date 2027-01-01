@@ -2,6 +2,7 @@ import { MlinApprovalNotice, MlinTaskSettings } from "../components/mlin/MlinLoc
 import { SquadNotice } from "../components/squad/SquadNotice";
 import { useEffect, useState, type CSSProperties } from "react";
 import { appText, uiText, useUiLocale } from "../lib/i18n";
+import { useUiPatchBlocker } from "../lib/ui-patch-state";
 import { ChatPanel } from "../components/ChatPanel";
 import { WindowControls } from "../components/WindowControls";
 import { toast } from "../components/ui/Toast";
@@ -19,6 +20,7 @@ export function MlinWindowPage(): JSX.Element {
   const [unavailable, setUnavailable] = useState(false);
   const [taskSettingsOpen, setTaskSettingsOpen] = useState(false);
   const [topic, setTopic] = useState<{ token: number; sessionId?: string }>();
+  useUiPatchBlocker(!!topic || taskSettingsOpen);
   const [topics, setTopics] = useState<Array<{ sessionId: string; title: string }>>([]);
   // 独立窗没有标签条，固定一个本地 tabId 供 ChatPanel 回绑会话
   const [tabId] = useState(() => `mlin-window-${Date.now()}`);

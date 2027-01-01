@@ -137,6 +137,32 @@ async function renderDeliveryAnswer(text: string) {
   return { preview, openChatFileLink, rightClick, choose };
 }
 
+it("恢复普通对话的 AI 回复后，带空格或行列号的文件链接仍能点击", async () => {
+  const { openChatFileLink } = await renderDeliveryAnswer(
+    "请看 [报告](docs/年度 报告.md) 和 [源码](/D:/项目/src/main.ts:12:3)。",
+  );
+  const files = [...host.querySelectorAll<HTMLAnchorElement>(".msg-conclusion a.chat-file-link")];
+  expect(files.map(file => file.textContent)).toEqual(["报告", "源码"]);
+  expect(files[1]!.dataset.chatFileLine).toBe("12");
+  await act(async () => files[0]!.click());
+  await act(async () => files[1]!.click());
+  expect(openChatFileLink.mock.calls).toEqual([
+    ["/fixture", "docs/年度 报告.md", sessionId],
+    ["/fixture", "D:/项目/src/main.ts", sessionId],
+  ]);
+});
+
+it("恢复普通对话的 AI 回复后，裸网址不吞中文正文，空标签链接显示网址", async () => {
+  await renderDeliveryAnswer("详情 https://example.test/guide，备用 [](https://example.test/mirror)");
+  const answer = host.querySelector(".msg-conclusion")!;
+  const urls = [...answer.querySelectorAll<HTMLAnchorElement>('a[target="_blank"]')];
+  expect(urls.map(a => [a.getAttribute("href"), a.textContent])).toEqual([
+    ["https://example.test/guide", "https://example.test/guide"],
+    ["https://example.test/mirror", "https://example.test/mirror"],
+  ]);
+  expect(answer.textContent).toContain("详情 https://example.test/guide，备用 https://example.test/mirror");
+});
+
 it("交付清单右键只操作选中的文件，保留行号，正文仍使用消息菜单", async () => {
   const { preview, openChatFileLink, rightClick, choose } = await renderDeliveryAnswer([
     "交付文件：", "",
