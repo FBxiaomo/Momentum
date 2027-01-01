@@ -99,7 +99,9 @@ it.each(["拒绝", "空结果", "目录缺失"])("项目读取%s时保留原草�
   if (reason === "拒绝") get.mockRejectedValueOnce(new Error("读取失败"));
   else get.mockResolvedValueOnce(reason === "空结果" ? null : { ...project("b"), exists: false });
   await click("b1");
-  expect(host.querySelector(".project-split[inert]")).not.toBeNull();
+  const background = host.querySelector<HTMLElement>(".project-split[inert]")!;
+  expect(background.style.visibility).toBe("hidden");
+  expect(background.style.display).not.toBe("none");
   expect(input.isConnected).toBe(true);
   expect(hasUiPatchBlockers()).toBe(true);
   await click("a1");

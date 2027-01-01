@@ -860,9 +860,9 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
         onEnvironmentRepair={id => { setEnvironmentTarget(id); setSettingsTab("maintenance"); setShowSettings(true); }}
       />
 
-      <main className="main-area" inert={switchingProject} aria-busy={switchingProject}>
+      <main className="main-area relative" inert={switchingProject} aria-busy={switchingProject}>
         {projectId && missingProject && (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-sm text-text-secondary">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-4 text-sm text-text-secondary">
             <p>{uiText("ui.ProjectPage.directoryDeleted2")}</p>
             <button type="button" className="settings-action" data-tone="accent"
               disabled={relocatingId !== null} onClick={() => void handleRelocate(projectId)}>
@@ -871,8 +871,8 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
           </div>
         )}
         {!missingProject && <TabBar projectName={projectName} />}
-        {/* 暂时读不到目标目录时不卸载其他标签，保留附件、编辑器及热更新保护。 */}
-        <div className="project-split" style={missingProject ? { display: "none" } : undefined} inert={missingProject}>
+        {/* 目录异常时保留附件与热更新保护。虚拟列表仍需真实布局，隐藏后不能把整段历史测成零高。 */}
+        <div className="project-split" style={missingProject ? { visibility: "hidden", marginTop: "var(--shell-title-height)" } : undefined} inert={missingProject}>
         <div className="project-chat-column" data-project-tools={toolsAvailable || undefined}>
 
         {/* 标签身份保持稳定，由聊天面板和文件编辑器分别管理空闲回收。 */}
