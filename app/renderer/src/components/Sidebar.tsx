@@ -1,4 +1,4 @@
-import { RoundedIcon } from "./ui/RoundedIcon";
+import { RoundedIcon, themeIconNames } from "./ui/RoundedIcon";
 import { navigateMenu, useAnchoredPanel } from "./ui/menu";
 import { useTranslation } from "react-i18next";
 import "../lib/i18n";
@@ -414,13 +414,7 @@ export function Sidebar({
                   <RoundedIcon name="toolbox" size={17} />
                 </button>
                 <button type="button" className="sb-foot-btn" title={themeLabel} aria-label={themeLabel} onClick={toggleTheme}>
-                  {mode === "light" ? (
-                    <RoundedIcon name="sun" />
-                  ) : mode === "dark" ? (
-                    <RoundedIcon name="moon" />
-                  ) : (
-                    <RoundedIcon name="autoTheme" />
-                  )}
+                  <RoundedIcon name={themeIconNames[mode]} size={17} />
                 </button>
               </>
             )}

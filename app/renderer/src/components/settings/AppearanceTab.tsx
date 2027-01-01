@@ -3,6 +3,7 @@ import { useSettingsStore } from "../../stores/settings-store";
 import { useThemeStore } from "../../stores/theme-store";
 import { DiscreteSlider } from "../ui/ThinkingEffortSlider";
 import { SelectionIndicator } from "../ui/SelectionIndicator";
+import { RoundedIcon, themeIconNames } from "../ui/RoundedIcon";
 
 const fontStops = Array.from({ length: 9 }, (_, index) => {
   const percent = 90 + index * 5;
@@ -45,7 +46,9 @@ export function AppearanceTab(): JSX.Element {
             <div className="settings-segments" role="group" aria-labelledby="settings-theme">
               <SelectionIndicator value={themeMode} className="settings-segment-indicator" />
               {(["auto", "light", "dark"] as const).map(mode => (
-                <button key={mode} type="button" aria-pressed={themeMode === mode} onClick={() => setThemeMode(mode)}>
+                <button key={mode} type="button" className="inline-flex items-center justify-center gap-1.5"
+                  aria-pressed={themeMode === mode} onClick={() => setThemeMode(mode)}>
+                  <RoundedIcon name={themeIconNames[mode]} />
                   {uiText(mode === "auto" ? "settings.followSystem" : mode === "light" ? "ui.AppearanceTab.light" : "ui.AppearanceTab.dark")}
                 </button>
               ))}

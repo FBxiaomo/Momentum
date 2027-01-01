@@ -73,8 +73,14 @@ const icons = {
     <path d="M9.55 3.9c.97-2.32 3.93-2.32 4.9 0 .42 1 1.26 1.49 2.34 1.36 2.5-.3 3.98 2.27 2.47 4.3-.64.88-.64 1.88 0 2.76 1.51 2.03.03 4.6-2.47 4.3-1.08-.13-1.92.36-2.34 1.36-.97 2.32-3.93 2.32-4.9 0-.42-1-1.26-1.49-2.34-1.36-2.5.3-3.98-2.27-2.47-4.3.64-.88.64-1.88 0-2.76-1.51-2.03-.03-4.6 2.47-4.3 1.08.13 1.92-.36 2.34-1.36Z" transform="translate(12 12) scale(1.1) translate(-12 -10.94)" />
     <circle cx="12" cy="12" r="3.15" />
   </>,
-  sun: <><circle cx="12" cy="12" r="4.95" /><path d="M12 2v1.7m0 16.6V22M2 12h1.7m16.6 0H22M4.93 4.93l1.2 1.2m11.74 11.74 1.2 1.2M4.93 19.07l1.2-1.2M17.87 6.13l1.2-1.2" /></>,
-  moon: <path d="M20.6 14.14c-5.9 1.06-10.99-3.68-10.44-9.67.1-1.12-.5-1.6-1.54-1.16a9.28 9.28 0 1 0 13.01 12.27c.39-.93-.07-1.61-1.03-1.44Z" />,
+  sun: <>
+    <circle cx="12" cy="12" r="4.9" fill="currentColor" stroke="none" />
+    <path d="M12 1.9v2.5M12 19.6v2.5M1.9 12h2.5M19.6 12h2.5M4.86 4.86l1.76 1.76M17.38 17.38l1.76 1.76M4.86 19.14l1.76-1.76M17.38 6.62l1.76-1.76" strokeWidth="2" />
+  </>,
+  moon: <>
+    <path fill="currentColor" fillOpacity=".18" d="M9.46 3.27a.57.57 0 0 1 .7.76 8.18 8.18 0 0 0 9.81 10.52.57.57 0 0 1 .72.75A9.25 9.25 0 1 1 9.46 3.27Z" />
+    <path fill="currentColor" strokeWidth="1.15" d="M17.4 2.4q.55 3.35 3.9 3.9-3.35.55-3.9 3.9-.55-3.35-3.9-3.9 3.35-.55 3.9-3.9Z" />
+  </>,
   dock: <><path d={panel} /><path d="M15.2 4.4v15.2" /><rect x="16" y="5" width="4.6" height="14" rx="2" stroke="none" fill="currentColor" opacity=".18" /></>,
   terminal: <><path d={panel} /><path d="m6.8 9.2 2.4 2.3q.55.5 0 1l-2.4 2.3m5.7.2h4.4" /></>,
   code: <path d="m7.2 7.5-4 4q-.5.5 0 1l4 4m9.6-9 4 4q.5.5 0 1l-4 4M14 4.5l-4 15" />,
@@ -82,7 +88,11 @@ const icons = {
   restore: <path d="M9 4v3q0 2-2 2H4m11-5v3q0 2 2 2h3m0 6h-3q-2 0-2 2v3m-6 0v-3q0-2-2-2H4" />,
   back: <path d="M20 12H4.5m6-6-5.45 5.45q-.55.55 0 1.1L10.5 18" />,
   fold: <path d="m6 9 5.4-5.4q.6-.6 1.2 0L18 9M6 15l5.4 5.4q.6.6 1.2 0L18 15" />,
-  autoTheme: <><circle cx="12" cy="12" r="9.4" /><path d="m8.3 16.1 2.94-7.55q.76-1.95 1.52 0l2.94 7.55M9.6 13.35h4.8" /></>,
+  autoTheme: <>
+    <rect x="2.2" y="3.3" width="19.6" height="13.8" rx="3.6" />
+    <path fill="currentColor" stroke="none" d="M12 3.3h6.2a3.6 3.6 0 0 1 3.6 3.6v6.6a3.6 3.6 0 0 1-3.6 3.6H12Z" />
+    <path d="M12 17.1v3.6M8 20.7h8" />
+  </>,
   palette: <><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2.2-.8 2.2-1.8 0-.6-.3-1-.3-1.5 0-.9.7-1.7 1.8-1.7H18a4 4 0 0 0 4-4c0-4.9-4.5-9-10-9Z" /><circle cx="7.4" cy="11.4" r="1.15" fill="currentColor" stroke="none" /><circle cx="10.2" cy="7.4" r="1.15" fill="currentColor" stroke="none" /><circle cx="15" cy="7.8" r="1.15" fill="currentColor" stroke="none" /></>,
   bell: <><path d="M17.8 8.6a5.8 5.8 0 0 0-11.6 0c0 6.8-2.4 8.4-2.4 8.4h16.4s-2.4-1.6-2.4-8.4Z" /><path d="M13.7 20.4a2 2 0 0 1-3.4 0" /></>,
   flask: <><path d="M9 3.2h6M10.4 3.2v5.3l-5.5 9.6a2 2 0 0 0 1.74 3h10.72a2 2 0 0 0 1.74-3l-5.5-9.6V3.2" /><path d="M7.1 14.8h9.8" /></>,
@@ -95,6 +105,7 @@ const icons = {
 };
 
 export type RoundedIconName = keyof typeof icons;
+export const themeIconNames = { auto: "autoTheme", light: "sun", dark: "moon" } as const;
 
 export function RoundedIcon({ name, size = 16, className }: {
   name: RoundedIconName;
