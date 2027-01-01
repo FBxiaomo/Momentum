@@ -203,6 +203,8 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
   /** 当前前台标签页是否就是 Mlin（侧栏高亮 + 未读清零共用） */
   const mlinTabActive = tabs.some((tab) => tab.id === activeTabId && tab.isMlin);
   const squadActive = tabs.some(tab => tab.id === activeTabId && tab.type === "squad");
+  const missingProject = !!projectId && !projectExists && !squadActive && !mlinTabActive;
+  const selection = useRef(0);
   const delegation = useSquad(state => state.dialog);
   const tabViewport = useRef<HTMLDivElement>(null);
   // Tab identity stays stable when the first message receives its session ID.
@@ -277,25 +279,27 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
     });
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     // 切换项目时仅清理其他项目的空闲标签，保留运行中会话与目标项目已有标签，支持多项目并发执行
     let current = true;
+    const route = window.location.hash;
+    const request = ++selection.current;
+    const ownsRoute = () => current && window.location.hash === route;
     const restored = location === restoredRoute.current && !projectReload;
     if (!restored) restoredRoute.current = null;
     if (projectId) {
       window.electronAPI.project.get(projectId).then((p) => {
-        if (!current) return;
-        // 目标路径就绪后再切换标签。读盘期间保留上一帧，过期请求不清理正在看的项目。
-        if (!restored) useTabStore.getState().switchProjectTabs(projectId);
+        if (!ownsRoute()) return;
         setLoadedProject(projectId);
         setProjectExists(p?.exists ?? false);
-        if (p) {
-          if (!p.exists) {
-            setProjectPath("");
-            setProjectName(p.name);
-            document.title = uiText("ui.ProjectPage.projectDeletedMomentum");
-            return;
-          }
+        if (!p?.exists) {
+          setProjectPath("");
+          setProjectName(p?.name ?? "");
+          document.title = uiText("ui.ProjectPage.projectDeletedMomentum");
+        } else {
+          // 目标路径就绪后再切换标签。读盘期间的新选择（包括 Mlin 和 Squad）优先于旧 URL。
+          const applySelection = !restored && request === selection.current;
+          if (applySelection) useTabStore.getState().switchProjectTabs(projectId);
           setDeferSandboxPrewarm(p.creationKind === "blank");
           setProjectPath(p.path);
           setProjectName(p.name);
@@ -312,7 +316,7 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
               tabStore.updateTab(t.id, { projectPath: p.path });
             }
           }
-          if (restored) return;
+          if (!applySelection) return;
           if (urlSessionId) {
             const fallbackTitle = isNewProject ? uiText("ui.ProjectPage.newProject") : uiText("ui.App.newSession");
             const fallbackKey = isNewProject ? "ui.ProjectPage.newProject" : "ui.App.newSession";
@@ -330,9 +334,9 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
             useTabStore.getState().closeEmptyTab(projectId);
             if (!isNewProject) {
               void window.electronAPI.conv.get(urlSessionId, p.path).then((info) => {
-                if (current && info?.title) {
+                if (ownsRoute() && info?.title) {
                   const target = useTabStore.getState().tabs.find((t) => t.type === "chat" && t.sessionId === urlSessionId);
-                  if (target) useTabStore.getState().updateTab(target.id, { title: info.title, titleKey: undefined });
+                  if (target?.titleKey) useTabStore.getState().updateTab(target.id, { title: info.title, titleKey: undefined });
                 }
               }).catch(() => {});
             }
@@ -368,10 +372,11 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
           }
         }
       }).catch((error: unknown) => {
-        if (!current) return;
+        if (!ownsRoute()) return;
         setLoadedProject(projectId);
         setProjectExists(false);
         setProjectPath("");
+        setProjectName("");
         toast(error instanceof Error ? error.message : String(error));
       });
     } else {
@@ -385,7 +390,7 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
       }
     }
     return () => { current = false; };
-  }, [projectId, projectReload, location.search]);
+  }, [projectId, projectReload, location.key]);
 
   useEffect(() => {
     if (projectId && !projectExists && projectName) document.title = uiText("ui.ProjectPage.projectDeletedMomentum");
@@ -424,11 +429,12 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
 
   const handleSessionClick = useCallback(
     (sessionId: string) => {
-      if (switchingProject) {
+      if (switchingProject || !projectExists) {
         navigate(`/project/${projectId}?session=${encodeURIComponent(sessionId)}`);
         return;
       }
       if (sessionId !== activeSessionId) setDockOpen(false);
+      selection.current++;
       const path = projectPath || getWorkspaceDir();
       useTabStore.getState().openSession(sessionId, undefined, projectId, path);
       // 迟到的标题仅替换原标签上的占位文字，不能重新激活、复活或覆盖已改名的会话。
@@ -439,16 +445,17 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
         if (tab?.titleKey && info?.title) store.updateTab(tab.id, { title: info.title });
       }).catch(() => { /* 保留当前标题。 */ });
     },
-    [projectId, projectPath, activeSessionId, switchingProject, navigate]
+    [projectId, projectPath, activeSessionId, switchingProject, projectExists, navigate]
   );
 
   // 再次点击当前空白会话的“新聊天”只更新欢迎图，保留编辑中的草稿和附件。
   const [welcomeRefresh, setWelcomeRefresh] = useState({ tabId: "", revision: 0 });
   const handleNewSession = useCallback(() => {
-    if (switchingProject) {
+    if (switchingProject || (projectId && !projectExists)) {
       navigate(`/project/${projectId}?new=1`);
       return;
     }
+    selection.current++;
     setDockOpen(false);
     const ts = useTabStore.getState();
     // 已有本项目的空会话 tab(无 sessionId)→ 激活它,不重复新建
@@ -464,7 +471,7 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
     const tabId = `new-${Date.now()}`;
     // sessionId undefined = ChatPanel treats as brand-new session, not resume
     ts.openTab({ id: tabId, type: "chat" as const, title: uiText("ui.App.newSession"), titleKey: "ui.App.newSession", projectId, projectPath });
-  }, [projectId, projectPath, switchingProject, navigate]);
+  }, [projectId, projectPath, switchingProject, projectExists, navigate]);
 
   const handleOpenProject = useCallback(async () => {
     const projects = await window.electronAPI.project.list();
@@ -629,15 +636,18 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
       return;
     }
     let currentStatus = mlinStatus;
+    const requested = selection.current;
     if (!currentStatus) {
       try {
         currentStatus = await mlinApi.getStatus();
+        if (requested !== selection.current) return;
         setMlinStatus(currentStatus);
       } catch (error) {
         toast(error instanceof Error ? error.message : String(error ?? ""));
         return;
       }
     }
+    selection.current++;
     const ts = useTabStore.getState();
     const existing = ts.tabs.find((t) => t.isMlin);
     const primaryId = currentStatus.config.primarySessionId ?? undefined;
@@ -734,7 +744,7 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
     return (
       <>
         {tabs.map((tab) => {
-          const isActive = tab.id === activeTabId;
+          const isActive = !missingProject && tab.id === activeTabId;
           if (tab.type === "squad") {
             return <div key={tab.id} className="md-workspace-pane absolute inset-0" data-workspace-tab={tab.id}
               inert={!isActive} aria-hidden={!isActive}>
@@ -822,7 +832,7 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
         mlinStatus={mlinStatus}
         mlinActive={mlinTabActive}
         squadActive={squadActive}
-        onOpenSquad={openSquad}
+        onOpenSquad={() => { selection.current++; openSquad(); }}
         onOpenMlin={() => void handleOpenMlin()}
         onOpenMlinSettings={() => setMlinSettingsOpen(true)}
         onResetMlinPrimary={() => void handleResetMlinPrimary()}
@@ -851,7 +861,7 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
       />
 
       <main className="main-area" inert={switchingProject} aria-busy={switchingProject}>
-        {projectId && !projectExists && !squadActive ? (
+        {projectId && missingProject && (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-sm text-text-secondary">
             <p>{uiText("ui.ProjectPage.directoryDeleted2")}</p>
             <button type="button" className="settings-action" data-tone="accent"
@@ -859,9 +869,10 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
               {uiText(relocatingId === projectId ? "ui.ProjectPage.relocatingProject" : "ui.ProjectPage.relocateProject")}
             </button>
           </div>
-        ) : <>
-        <TabBar projectName={projectName} />
-        <div className="project-split">
+        )}
+        {!missingProject && <TabBar projectName={projectName} />}
+        {/* 暂时读不到目标目录时不卸载其他标签，保留附件、编辑器及热更新保护。 */}
+        <div className="project-split" style={missingProject ? { display: "none" } : undefined} inert={missingProject}>
         <div className="project-chat-column" data-project-tools={toolsAvailable || undefined}>
 
         {/* 标签身份保持稳定，由聊天面板和文件编辑器分别管理空闲回收。 */}
@@ -872,7 +883,6 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
         <ProjectDock ref={dock} project={toolsAvailable ? projectPath : ""} visible={showTools && dockOpen}
           onVisible={setDockOpen} onSession={handleSessionClick} />
         </div>
-        </>}
       </main>
 
       {delegation && <DelegateDialog request={delegation} />}
