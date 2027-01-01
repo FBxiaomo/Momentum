@@ -6,6 +6,7 @@ import { Modal } from "../ui/Modal";
 import { DialogCloseButton } from "../ui/DialogCloseButton";
 import { Toggle } from "../ui/Toggle";
 import { Select } from "../Select";
+import { useUiPatchBlocker } from "../../lib/ui-patch-state";
 
 function formatCountdown(ms: number): string {
   const totalSec = Math.max(0, Math.ceil(ms / 1000));
@@ -24,6 +25,7 @@ export function DiagnosticSettings(): JSX.Element | null {
   const [result, setResult] = useState<DiagnosticExport>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  useUiPatchBlocker(open || busy);
   const [now, setNow] = useState(() => Date.now());
 
   const remainingMs = Math.max(0, (status?.until ?? 0) - now);

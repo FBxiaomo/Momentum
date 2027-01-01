@@ -154,7 +154,8 @@ function SettingsPanel({
 
   return (
     <Modal onClose={() => void requestClose()} overlayClose={false} overlayClassName="settings-overlay-v3">
-      <div className="settings-panel-v3" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div className="settings-panel-v3" role="dialog" aria-modal="true" aria-labelledby={titleId}
+        data-ui-patch-about={activeTab === "about" && !saving && !dirty || undefined}>
         <header className="settings-header">
           <h1 id={titleId}>{t("environment.settings")}</h1>
           <select className="settings-page-select em-input" aria-label={t("settings.navigation.choosePage")} value={activeTab}

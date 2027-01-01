@@ -8,11 +8,14 @@ const snapshotKey = "momentum.ui-patch.workspace";
 const rollbackMs = 35_000;
 const idleMs = 15_000;
 const activity = ["keydown", "pointerdown", "wheel", "input", "compositionstart", "drop", "hashchange"] as const;
-interface WorkspaceSnapshot {
+export interface RestoredWorkspace {
+  about: boolean;
+}
+interface WorkspaceSnapshot extends RestoredWorkspace {
   url: string;
   at: number;
   tabs: Tab[];
-  activeTabId: string;
+  activeTabId: string | null;
   restored?: boolean;
 }
 
@@ -32,10 +35,10 @@ function saveSnapshot(snapshot: WorkspaceSnapshot, timeout: number) {
 }
 
 /** 在首帧挂载前恢复，防止 fresh / session 等首次进入项目的参数覆盖当前标签。 */
-export function restoreUiPatchWorkspace(): boolean {
+export function restoreUiPatchWorkspace(): RestoredWorkspace | undefined {
   try {
     const json = sessionStorage.getItem(snapshotKey);
-    if (!json) return false;
+    if (!json) return;
     sessionStorage.removeItem(snapshotKey);
     const saved: WorkspaceSnapshot = JSON.parse(json);
     const age = Date.now() - saved.at;
@@ -46,33 +49,41 @@ export function restoreUiPatchWorkspace(): boolean {
         !(age >= 0 && age < rollbackMs) || !Array.isArray(saved.tabs) ||
         !saved.tabs.every(t => t && typeof t.id === "string" && typeof t.title === "string" &&
           ["chat", "file", "squad"].includes(t.type) && !t.dirty) ||
-        !saved.tabs.some(t => t.id === saved.activeTabId)) return false;
+        !validActiveTab(saved.tabs, saved.activeTabId)) return;
     // 第一轮可能因其他窗口启动失败而回退。第二轮或用户开始操作后不再复用。
     if (!saved.restored) saveSnapshot({ ...saved, restored: true }, rollbackMs - age);
     useTabStore.setState({ tabs: saved.tabs, activeTabId: saved.activeTabId });
-    return true;
+    return { about: saved.about === true };
   } catch {
-    return false;
+    return;
   }
+}
+
+function validActiveTab(tabs: Tab[], activeTabId: string | null) {
+  if (!tabs.length && activeTabId === null) return !location.hash || /^#\/?(?:\?|$)/.test(location.hash);
+  return !!activeTabId && tabs.some(tab => tab.id === activeTabId);
 }
 
 function prepareWorkspace() {
   const { tabs, activeTabId, runningSessions } = useTabStore.getState();
   const { agentTasks, shellTasks } = useDelegationStore.getState();
   const field = document.activeElement;
+  // 等待检查结果的用户通常会留在关于页。只放行可恢复的这一层，仍检查其上方的弹窗和菜单。
+  const about = document.querySelector('body > .settings-overlay-v3[data-modal-overlay] > .settings-panel-v3[data-ui-patch-about="true"]');
+  const overlays = document.querySelectorAll('[role="dialog"],[role="alertdialog"],[aria-modal="true"],.modal-overlay,[data-modal-overlay]');
   // 聊天输入框会自动获得焦点。空闲判定、输入法与草稿保护仍然生效。
   const emptyComposer = field instanceof HTMLTextAreaElement && field.matches(".chat-input") && !field.value;
   if (hasUiPatchBlockers() || runningSessions.size || agentTasks.length || shellTasks.length ||
       Object.keys(useAskStore.getState().asks).length || tabs.some(tab => tab.dirty) ||
-      document.querySelector('[role="dialog"],[role="alertdialog"],[aria-modal="true"],[aria-busy="true"],.modal-overlay,[data-context-menu]') ||
+      [...overlays].some(element => element !== about && element !== about?.parentElement) ||
+      document.querySelector('[aria-busy="true"],[data-context-menu],[role="listbox"]') ||
       (document.hasFocus() && !emptyComposer && field?.matches("textarea,input,[contenteditable=true]")) ||
       window.getSelection()?.isCollapsed === false) return false;
   if (/^#\/mlin(?:[/?]|$)/.test(location.hash)) return true;
-  if (!tabs.length && !activeTabId) return !location.hash || /^#\/?(?:\?|$)/.test(location.hash);
-  if (!activeTabId || !tabs.some(tab => tab.id === activeTabId)) return false;
+  if (!validActiveTab(tabs, activeTabId)) return false;
   try {
     // 多窗口中任一窗口拒绝时，本窗口仍在运行，几秒后主动废弃本轮快照。
-    saveSnapshot({ tabs, activeTabId, at: Date.now(), url: location.href }, 6_000);
+    saveSnapshot({ tabs, activeTabId, about: !!about, at: Date.now(), url: location.href }, 6_000);
     return true;
   } catch {
     return false;

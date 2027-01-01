@@ -62,25 +62,62 @@ it("首次有效挂载只确认一次，当前窗口标签不被其他窗口覆�
   for (const elapsed of [200, 20_000]) {
     vi.advanceTimersByTime(elapsed);
     useTabStore.setState({ tabs: [], activeTabId: null });
-    expect(restoreUiPatchWorkspace()).toBe(true);
+    expect(restoreUiPatchWorkspace()).toEqual({ about: false });
     expect(useTabStore.getState()).toMatchObject({ tabs, activeTabId: "b" });
     vi.mocked(performance.getEntriesByType).mockReturnValue([{ type: "navigate" } as PerformanceNavigationTiming]);
   }
-  expect(restoreUiPatchWorkspace()).toBe(false);
+  expect(restoreUiPatchWorkspace()).toBeUndefined();
 });
 
 it("多窗口准备被取消、路由不符或继续输入后不重用快照", async () => {
   await mount();
   expect(await prepare()).toBe(true);
   vi.advanceTimersByTime(7_000);
-  expect(restoreUiPatchWorkspace()).toBe(false);
+  expect(restoreUiPatchWorkspace()).toBeUndefined();
   expect(await prepare()).toBe(true);
   window.history.replaceState(null, "", "#/project/q");
-  expect(restoreUiPatchWorkspace()).toBe(false);
+  expect(restoreUiPatchWorkspace()).toBeUndefined();
   expect(await prepare()).toBe(true);
   window.dispatchEvent(new Event("input"));
   expect(await prepare()).toBe(false);
-  expect(restoreUiPatchWorkspace()).toBe(false);
+  expect(restoreUiPatchWorkspace()).toBeUndefined();
+});
+
+it("停在关于与更新时空闲后自动切换，恢复原标签及关于页，其他设置和叠加弹窗仍阻止刷新", async () => {
+  await mount();
+  const overlay = document.body.appendChild(document.createElement("div"));
+  overlay.className = "settings-overlay-v3";
+  overlay.dataset.modalOverlay = "";
+  const panel = overlay.appendChild(document.createElement("div"));
+  panel.className = "settings-panel-v3";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  expect(await prepare()).toBe(false);
+  panel.dataset.uiPatchAbout = "true";
+  panel.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  expect(await prepare()).toBe(false);
+  vi.advanceTimersByTime(16_000);
+  const nested = document.body.appendChild(document.createElement("section"));
+  nested.setAttribute("role", "dialog");
+  expect(await prepare()).toBe(false);
+  nested.setAttribute("role", "listbox");
+  expect(await prepare()).toBe(false);
+  nested.remove();
+  useTabStore.getState().setDirty("c", true);
+  expect(await prepare()).toBe(false);
+  useTabStore.getState().setDirty("c", false);
+  useTabStore.getState().setSessionRunning("old", true);
+  expect(await prepare()).toBe(false);
+  useTabStore.getState().setSessionRunning("old", false);
+  await mount(true);
+  expect(await prepare()).toBe(false);
+  await mount();
+  expect(await prepare()).toBe(true);
+  useTabStore.setState({ tabs: [], activeTabId: null });
+  expect(restoreUiPatchWorkspace()).toEqual({ about: true });
+  expect(useTabStore.getState()).toMatchObject({ tabs, activeTabId: "b" });
+  window.dispatchEvent(new Event("input"));
+  expect(restoreUiPatchWorkspace()).toBeUndefined();
 });
 
 it("有本地未保存内容、后台会话、编辑器、弹窗或等待中的任务时延后", async () => {
@@ -127,7 +164,7 @@ it("窗口存储不可用或输入框仍在使用时不刷新", async () => {
   } finally {
     vi.stubGlobal("sessionStorage", storage);
   }
-  expect(restoreUiPatchWorkspace()).toBe(false);
+  expect(restoreUiPatchWorkspace()).toBeUndefined();
 });
 
 it("无项目首页或自动聚焦的空输入框在空闲后允许刷新", async () => {

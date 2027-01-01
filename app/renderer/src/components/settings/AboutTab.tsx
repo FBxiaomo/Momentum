@@ -6,7 +6,7 @@ import "../../lib/i18n";
 import "./about-page.css";
 import { resetOnboardingProgress } from "../../lib/onboarding-progress";
 import { useAppUpdate } from "../../lib/use-app-update";
-import { useUiPatchRevision } from "../../lib/ui-patch-state";
+import { useUiPatchBlocker, useUiPatchRevision } from "../../lib/ui-patch-state";
 import { useThemeStore } from "../../stores/theme-store";
 import { confirmDialog } from "../ui/ConfirmDialog";
 import { toast } from "../ui/Toast";
@@ -122,6 +122,7 @@ export function AboutTab(): JSX.Element {
 
   const isChecking = result === "checking";
   const isDownloading = offer?.status === "downloading";
+  useUiPatchBlocker(saving || isChecking || isDownloading);
   const isDownloaded = offer?.status === "downloaded";
   const downloadPercent = Math.round(offer?.progress?.percent ?? 0);
   const isRcBuild = appVersion.includes("-rc.");

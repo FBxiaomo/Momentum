@@ -27,9 +27,9 @@ import { useSettingsStore } from "./stores/settings-store";
 import { shouldToastExtensionError } from "./lib/pi-extension-error";
 import { restoreWorkspaceTabs, useTabStore } from "./stores/tab-store";
 import { useDelegationStore } from "./stores/delegation-store";
-import { UiPatchBridge } from "./lib/ui-patch";
+import { UiPatchBridge, type RestoredWorkspace } from "./lib/ui-patch";
 
-export function App({ restoredWorkspace = false }: { restoredWorkspace?: boolean } = {}): JSX.Element {
+export function App({ restoredWorkspace }: { restoredWorkspace?: RestoredWorkspace } = {}): JSX.Element {
   useUiLocale();
   useEffect(() => window.electronAPI.piExtension.onError((error) => {
     // 初始化阶段的扩展失败（加载/注册）每个会话都会重报一次，属于后台状态：只进「设置 → 插件 → 扩展」

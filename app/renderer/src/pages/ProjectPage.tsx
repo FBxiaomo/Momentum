@@ -1,5 +1,6 @@
 import { subscribeChatStream } from "../lib/chat-stream";
 import { useUiPatchBlocker } from "../lib/ui-patch-state";
+import type { RestoredWorkspace } from "../lib/ui-patch";
 import { MlinApprovalNotice } from "../components/mlin/MlinLocalActivity";
 import { ProjectDock, type ProjectDockHandle } from "../components/ProjectDock";
 import { ActivityCenter } from "../components/ActivityCenter";
@@ -54,7 +55,7 @@ const ImageViewer = React.lazy(() =>
   import("../components/ImageViewer").then((mod) => ({ default: mod.ImageViewer })),
 );
 
-export function ProjectPage({ restoredWorkspace = false }: { restoredWorkspace?: boolean } = {}): JSX.Element {
+export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: RestoredWorkspace } = {}): JSX.Element {
   const locale = useUiLocale();
   // 重命名弹窗遮罩完整点击:仅 mousedown 也在遮罩上才关闭(拖选输入文字移出遮罩松开不误关)
   const renameOverlayDownRef = useRef(false);
@@ -65,9 +66,9 @@ export function ProjectPage({ restoredWorkspace = false }: { restoredWorkspace?:
   const [mlinSettingsOpen, setMlinSettingsOpen] = useState(false);
   const [mlinStatus, setMlinStatus] = useState<MlinStatus | null>(null);
   const [mlinApiUnavailable, setMlinApiUnavailable] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
+  const [showSettings, setShowSettings] = useState(restoredWorkspace?.about === true);
   const [environmentTarget, setEnvironmentTarget] = useState<string>();
-  const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(restoredWorkspace?.about ? "about" : undefined);
   const [workspaceManagementSeed,setWorkspaceManagementSeed]=useState<WorkspaceManagementRequest>();
   const openWorkspaceManagement = useCallback((request:WorkspaceManagementRequest)=>{
     if(!projectId||request.projectId!==projectId||showSettings)return false;
@@ -226,7 +227,7 @@ export function ProjectPage({ restoredWorkspace = false }: { restoredWorkspace?:
   // 挂进 ChatPanel 时「没有聊天 tab / 多个聊天 tab」两种情况下会分别失效与重复挂载
   const viewerImage = useViewerStore((s) => s.image);
   const closeViewer = useViewerStore((s) => s.closeImage);
-  useUiPatchBlocker(!!(showSettings || mlinSettingsOpen || showNewProject || showOpenProject || showRenameDialog ||
+  useUiPatchBlocker(!!(mlinSettingsOpen || showNewProject || showOpenProject || showRenameDialog ||
     windowChoiceTarget || relocatingId || showFolderDropOverlay || dockOpen || viewerImage || delegation || squadActive ||
     (projectId && loadedProject !== projectId)));
 
