@@ -5,6 +5,47 @@ export const CHAT_FOLLOW_THRESHOLD_PX = 24;
 // 输入区占用独立布局空间；滚动区底部仅留渐隐过渡的高度。
 export const CHAT_DOCK_FADE_PX = 54;
 
+export type ReadingAnchor = { kind: "control" | "row"; key: string; offset: number }[];
+
+/** 只保留稳定标识与相对位置，不让已离开虚拟窗口的节点留在内存中。 */
+export function captureReadingAnchor(el: HTMLElement, inspecting: boolean): ReadingAnchor {
+  const { top, bottom } = el.getBoundingClientRect();
+  const anchors: ReadingAnchor = [];
+  const button = inspecting ? document.activeElement : null;
+  const id = button?.getAttribute("aria-controls");
+  if (button && id && button.hasAttribute("aria-expanded") && el.contains(button)) {
+    anchors.push({ kind: "control", key: id, offset: button.getBoundingClientRect().top - top });
+  }
+  // 首行在结算时可能折成零高，或从待发队列中移除。第二个可见行仍能定位原文。
+  const limit = anchors.length + 2;
+  for (const row of el.querySelectorAll<HTMLElement>("[data-reader-key]")) {
+    const rect = row.getBoundingClientRect();
+    if (rect.top >= bottom) break;
+    if (rect.height <= 0 || rect.bottom <= top + 1) continue;
+    anchors.push({ kind: "row", key: row.dataset.readerKey!, offset: rect.top - top });
+    if (anchors.length === limit) break;
+  }
+  return anchors;
+}
+
+export function restoreReadingAnchor(el: HTMLElement, anchors: ReadingAnchor): void {
+  let rows: HTMLElement[] | undefined;
+  for (const anchor of anchors) {
+    let row: HTMLElement | undefined;
+    if (anchor.kind === "control") {
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && el.contains(focused) && focused.getAttribute("aria-controls") === anchor.key) row = focused;
+    } else {
+      rows ??= Array.from(el.querySelectorAll<HTMLElement>("[data-reader-key]"));
+      row = rows.find(candidate => candidate.dataset.readerKey === anchor.key);
+    }
+    if (!row || !row.offsetHeight) continue;
+    const diff = row.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.offset;
+    if (Math.abs(diff) > 1) el.scrollBy({ top: diff, behavior: "instant" });
+    return;
+  }
+}
+
 export function showTailButton(el: Pick<HTMLElement, "scrollHeight" | "clientHeight" | "scrollTop">, visible: boolean) {
   if (!(el.clientHeight > 0)) return false;
   const gap = el.scrollHeight - el.clientHeight - Math.max(0, el.scrollTop);

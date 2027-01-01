@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { uiText, useUiLocale } from "../lib/i18n";
+import { motionAllowed, motionTiming } from "../lib/material-motion";
 import { providerDisplayName, providerIcon } from "../lib/provider-brands";
 import { ProviderMark } from "./ui/ProviderLogo";
 import { extraModelLabels, officialModelLabels, useSettingsStore } from "../stores/settings-store";
-import { navigateMenu } from "./ui/menu";
+import { isCompositionKey, navigateMenu } from "./ui/menu";
 
 export type ChooseModel = (model: string, provider?: string, label?: string, previousLabel?: string) => void | Promise<void>;
 
@@ -49,6 +50,7 @@ export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelC
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState(false);
   const section = useRef<HTMLDivElement>(null);
+  const size = useRef<{ height: number; transition?: Animation }>(undefined);
   const providers = Object.values(data?.configs ?? {});
   const current = providerId ?? data?.current ?? undefined;
   const provider = (preview && data?.configs[preview]) || (current && data?.configs[current]) || providers[0];
@@ -64,13 +66,31 @@ export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelC
   const rows = directory ? providers.filter(p => matches(providerDisplayName(p), p.id)) : [];
   const options = directory ? [] : models.filter(id => matches(names[id] ?? id, id));
 
-  useEffect(() => {
+  // 目录切换仅过渡外框高度。筛选复用同一个滚动区，输入每个字不再重播入场。
+  useLayoutEffect(() => {
+    const popup = section.current?.closest<HTMLElement>(".model-thinking-popover");
+    if (!popup || popup.inert) return;
+    const previous = size.current;
+    const from = previous?.transition?.playState === "running" ? popup.offsetHeight : previous?.height;
+    previous?.transition?.cancel();
+    const height = popup.offsetHeight;
+    size.current = { height };
+    if (from && from !== height && motionAllowed(popup)) {
+      size.current.transition = popup.animate([{ height: `${from}px` }, { height: `${height}px` }], motionTiming(popup).spatialTrack);
+    }
+  }, [directory, provider?.id]);
+  useLayoutEffect(() => () => size.current?.transition?.cancel(), []);
+
+  useLayoutEffect(() => {
     const panel = section.current;
-    if (!panel || pending) return;
+    if (!panel || pending || panel.closest("[inert]")) return;
     const target = panel.querySelector<HTMLElement>('[aria-selected="true"], [aria-current="true"]')
       ?? panel.querySelector<HTMLElement>(".model-thinking-list button") ?? panel.querySelector("button");
     target?.focus({ preventScroll: true });
-    target?.scrollIntoView?.({ block: "nearest" });
+    const list = panel.querySelector<HTMLElement>(".model-thinking-list");
+    if (list && target && list.contains(target)) {
+      list.scrollTop = Math.max(0, target.offsetTop + target.offsetHeight - list.clientHeight);
+    }
   }, [directory, provider?.id, pending]);
 
   function showDirectory(show: boolean) {
@@ -92,7 +112,7 @@ export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelC
 
   return <>
     <div ref={section} className="model-thinking-section" aria-busy={pending} onKeyDown={event => {
-      if (event.key === "Escape" && (query || directory || browsing)) {
+      if (event.key === "Escape" && !isCompositionKey(event.nativeEvent) && (query || directory || browsing)) {
         event.preventDefault();
         event.stopPropagation();
         if (query) setQuery("");
@@ -112,12 +132,12 @@ export function ProviderModelMenu({ chatModel, providerId, modelLabels, onModelC
       {(directory ? providers.length : models.length) > 7 && <input type="search" className="provider-search"
         placeholder={search} aria-label={search} value={query} readOnly={pending}
         onChange={event => { if (!pending) setQuery(event.target.value); }} onKeyDown={event => {
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          if (isCompositionKey(event.nativeEvent) || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
           event.preventDefault();
           const buttons = section.current?.querySelectorAll<HTMLButtonElement>(".model-thinking-list button");
           buttons?.[event.key === "ArrowDown" ? 0 : buttons.length - 1]?.focus();
         }} />}
-      <div key={directory ? "providers" : "models-" + provider?.id} className="model-thinking-list"
+      <div className="model-thinking-list"
         role={directory ? "group" : "listbox"} onKeyDown={navigateMenu} aria-label={directory ? title : uiText("settings.providers")}>
         {rows.map(p => <button key={p.id} type="button" className="md-menu-item provider-row" title={providerDisplayName(p)}
           aria-current={p.id === provider?.id} aria-disabled={pending || undefined}

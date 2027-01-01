@@ -49,6 +49,28 @@ afterEach(async () => {
 });
 
 describe("project tree session list loading", () => {
+  it("后返回的旧列表和刷新失败都不撤销已显示的项目", async () => {
+    let resolve!: (rows: typeof projects) => void;
+    const slow = new Promise<typeof projects>(done => { resolve = done; });
+    const next = { ...projects[0]!, name: "新名称" };
+    const list = vi.fn().mockReturnValueOnce(slow).mockResolvedValueOnce([next])
+      .mockRejectedValueOnce(new Error("不可用"));
+    vi.stubGlobal("electronAPI", { project: { list }, conv: { list: async () => [] } });
+    const focus = () => { window.dispatchEvent(new Event("focus")); };
+    await act(async () => { focus(); focus(); });
+    const row = group(next.id);
+    expect(row.textContent).toContain(next.name);
+    await act(async () => resolve(projects));
+    expect(group(next.id)).toBe(row);
+    expect(row.textContent).toContain(next.name);
+    const warn = vi.spyOn(console, "warn").mockImplementation(noOp);
+    try {
+      await act(async () => focus());
+      expect(warn).toHaveBeenCalledOnce();
+      expect(group(next.id)).toBe(row);
+    } finally { warn.mockRestore(); }
+  });
+
   it("does not flash an empty state while a newly opened folder is still loading", async () => {
     const list = (screen as HTMLDivElement & { listMock: ReturnType<typeof vi.fn> }).listMock;
     const resolveLazy = (screen as HTMLDivElement & { resolveLazy: (rows: typeof lazySessions) => void }).resolveLazy;

@@ -1,8 +1,9 @@
-import { navigateMenu } from "./ui/menu";
+import { isCompositionKey, navigateMenu } from "./ui/menu";
 import { appText, useUiLocale } from "../lib/i18n";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { ChatFileLinkAction } from "@shared/chat-file-link";
 import { RoundedIcon } from "./ui/RoundedIcon";
+import { useLayerPresence } from "./ui/use-layer-presence";
 
 const fileIcons = { open: "file", browser: "external", reveal: "folderOpen" } as const;
 
@@ -31,6 +32,8 @@ export function contextMenuPosition(x: number, y: number, width: number, height:
 export function ContextMenu({ menu, onClose }: { menu: ContextMenuData | null; onClose: () => void }): JSX.Element | null {
   const locale = useUiLocale();
   const ref = useRef<HTMLDivElement>(null);
+  const restore = useRef<HTMLElement | null>(null);
+  const { value: shown, layerProps } = useLayerPresence(menu, ref);
   const [position, setPosition] = useState({ left: menu?.x ?? 0, top: menu?.y ?? 0 });
   useLayoutEffect(() => {
     if (!menu) return;
@@ -45,17 +48,27 @@ export function ContextMenu({ menu, onClose }: { menu: ContextMenuData | null; o
       setPosition(contextMenuPosition(left, top, rect.offsetWidth, rect.offsetHeight, window.innerWidth, window.innerHeight));
     };
     place();
+    if (document.activeElement instanceof HTMLElement && !ref.current?.contains(document.activeElement)) {
+      restore.current = document.activeElement;
+    }
     ref.current?.querySelector("button")?.focus({ preventScroll: true });
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [menu, locale]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!menu) return;
     const onDown = (e: MouseEvent) => {
       if ((e.target as HTMLElement).closest("[data-context-menu]")) return;
       onClose();
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || isCompositionKey(e) || e.defaultPrevented) return;
+      e.preventDefault();
+      if (ref.current?.contains(document.activeElement) && restore.current?.isConnected) {
+        restore.current.focus({ preventScroll: true });
+      }
+      onClose();
+    };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     window.addEventListener("blur", onClose);
@@ -66,13 +79,15 @@ export function ContextMenu({ menu, onClose }: { menu: ContextMenuData | null; o
     };
   }, [menu, onClose]);
 
-  if (!menu) return null;
-  const filename = menu.filePath?.split(/[\\/]/).pop();
+  if (!shown) return null;
+  const filename = shown.filePath?.split(/[\\/]/).pop();
   return (
     <div
       ref={ref}
-      data-context-menu
-      data-chat-file-path={menu.filePath}
+      {...layerProps}
+      data-context-menu={menu ? true : undefined}
+      data-overlay-escape={menu ? true : undefined}
+      data-chat-file-path={shown.filePath}
       role="menu"
       aria-label={filename}
       onKeyDown={navigateMenu}
@@ -80,10 +95,10 @@ export function ContextMenu({ menu, onClose }: { menu: ContextMenuData | null; o
       style={position}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {filename && <div role="presentation" className="max-w-64 truncate px-2.5 py-1.5 text-[length:var(--text-caption)] text-text-muted" title={menu.filePath}>
+      {filename && <div role="presentation" className="max-w-64 truncate px-2.5 py-1.5 text-[length:var(--text-caption)] text-text-muted" title={shown.filePath}>
         {filename}
       </div>}
-      {menu.items.map((item, i) => (
+      {shown.items.map((item, i) => (
         <button
           key={i}
           type="button"

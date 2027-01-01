@@ -1,7 +1,8 @@
-import { useState, useEffect, useRef, useId } from "react";
+import { useState, useLayoutEffect, useRef, useId } from "react";
 import { createPortal } from "react-dom";
-import { navigateMenu, useAnchoredPanel } from "./ui/menu";
+import { isCompositionKey, navigateMenu, useAnchoredPanel } from "./ui/menu";
 import { ProviderLogo } from "./ui/ProviderLogo";
+import { useLayerPresence } from "./ui/use-layer-presence";
 
 export interface SelectOption {
   value: string;
@@ -40,8 +41,9 @@ export function Select({ id, "aria-describedby": describedBy, value, onChange, o
   const focusTrigger = () => ref.current?.focus({ preventScroll: true });
   const toggle = () => { if (options.length) setOpen(current => !current); };
 
+  const presence = useLayerPresence(open ? true : null, panelRef);
   useAnchoredPanel(open, ref, panelRef, align === "center" ? "center" : "start");
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     if (disabled || !options.length) { close(); return; }
     const selected = panelRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
@@ -51,14 +53,14 @@ export function Select({ id, "aria-describedby": describedBy, value, onChange, o
   // 点击外部 / Escape / 失焦关闭
   // 注意:面板 Portal 到 body,须把 panelRef 也视为内部——否则点击面板 option 会先触发
   // mousedown 的 close(option 不在触发器 ref 内)卸载面板,导致后续 click 的 onChange 丢失
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
       const inTrigger = ref.current?.contains(e.target as Node);
       const inPanel = panelRef.current?.contains(e.target as Node);
       if (!inTrigger && !inPanel) close();
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); focusTrigger(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !isCompositionKey(e)) { close(); focusTrigger(); } };
     const onBlur = () => close();
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -82,6 +84,7 @@ export function Select({ id, "aria-describedby": describedBy, value, onChange, o
         aria-describedby={describedBy}
         aria-haspopup="listbox"
         aria-expanded={open}
+        data-overlay-escape={open || undefined}
         disabled={disabled}
         className={block
           ? `em-select-trigger w-full flex items-center justify-between px-3 py-2 rounded-[var(--radius-lg)] bg-surface border border-border text-text-primary text-sm outline-none ${disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`
@@ -100,9 +103,10 @@ export function Select({ id, "aria-describedby": describedBy, value, onChange, o
         </span>
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="md-select-arrow shrink-0" aria-hidden="true"><path d="M2 3.5l3 3 3-3" /></svg>
       </button>
-      {open && createPortal(
+      {presence.value && createPortal(
         <div
           ref={panelRef}
+          {...presence.layerProps}
           role="listbox"
           id={panelId}
           aria-labelledby={triggerId}

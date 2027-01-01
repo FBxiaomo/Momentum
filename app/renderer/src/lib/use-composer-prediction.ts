@@ -1,5 +1,6 @@
 import { predictionModelKey } from "@shared/composer-prediction";
 import { useSettingsStore } from "../stores/settings-store";
+import { motionAllowed, motionTiming } from "./material-motion";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
 export function logPredictionUi(sessionId: string, state: import("@shared/composer-prediction").PredictionUiEvent) {
@@ -33,6 +34,7 @@ export function useComposerPrediction(id: string | undefined, sessionId: string,
   const [ignored, setIgnored] = useState<string>();
   const [result, setResult] = useState(() => cache?.current?.text ? cache.current : undefined);
   const shown = useRef(result?.shown ? result.id : undefined);
+  const predictionLayer = useRef<HTMLDivElement>(null);
   const dismiss = useCallback(() => {
     if (!id) return;
     if (cache?.current?.id === id) cache.current = undefined;
@@ -88,8 +90,13 @@ export function useComposerPrediction(id: string | undefined, sessionId: string,
   useLayoutEffect(() => {
     if (!text || !result || shown.current === result.id) return;
     shown.current = result.id;
+    // 只在本轮建议首次到达时显现；标签切回和录音取消后直接恢复原建议。
+    const layer = predictionLayer.current;
+    if (layer && motionAllowed(layer)) {
+      layer.animate([{ opacity: 0.35 }, { opacity: 1 }], motionTiming(layer).effectsFast);
+    }
     if (cache) cache.current = { ...result, shown: true };
     logPredictionUi(sessionId, "shown");
   }, [text, result, sessionId, cache]);
-  return { text, dismiss };
+  return { text, dismiss, predictionLayer };
 }

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { animateSharedAxis, motionAllowed } from "../../lib/material-motion";
+import { animateSharedAxis } from "../../lib/material-motion";
 
 /** Visited steps retain their forms and preview state. Only the active pane accepts input. */
 export function CreationStepViewport({ step, pages }: {
@@ -9,6 +9,8 @@ export function CreationStepViewport({ step, pages }: {
   const visited = useRef(new Set<number>());
   const panes = useRef(new Map<number, HTMLDivElement>());
   const previous = useRef(step);
+  const endAxis = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => () => endAxis.current?.(), []);
   const current = useRef(step);
   current.current = step;
   visited.current.add(step);
@@ -21,12 +23,8 @@ export function CreationStepViewport({ step, pages }: {
     if (!outgoing || !incoming) return;
     // Move focus before animating. A later click in the new form must keep its focus.
     incoming.closest(".creation-wizard")?.querySelector<HTMLElement>(".creation-wizard-step-title")?.focus({ preventScroll: true });
-    if (!motionAllowed(incoming)) {
-      outgoing.hidden = true;
-      return;
-    }
     outgoing.hidden = false;
-    return animateSharedAxis({
+    endAxis.current = animateSharedAxis({
       viewport: incoming.parentElement!,
       outgoing,
       incoming,

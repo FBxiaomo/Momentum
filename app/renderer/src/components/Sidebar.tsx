@@ -2,7 +2,7 @@ import { RoundedIcon, themeIconNames } from "./ui/RoundedIcon";
 import { navigateMenu, useAnchoredPanel } from "./ui/menu";
 import { useTranslation } from "react-i18next";
 import "../lib/i18n";
-import { useState, useCallback, useEffect, useRef, type CSSProperties } from "react";
+import { useState, useCallback, useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
 import {
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
@@ -113,7 +113,7 @@ export function Sidebar({
   useEffect(() => {
     if (!isOverlayOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) setCollapsed(true);
+      if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229) setCollapsed(true);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -136,8 +136,8 @@ export function Sidebar({
   const creationGuide = useProjectCreationGuide(projectId);
   const mobileGuide = useMobileConnectionGuide(collapsed || creationGuide.active || toolboxOpen || devicePanelOpen || mobilePanelOpen || menuOpen);
 
-  useEffect(() => {
-    if (searchOpen) window.setTimeout(() => searchInputRef.current?.focus(), 0);
+  useLayoutEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus({ preventScroll: true });
     else setSearchQuery("");
   }, [searchOpen]);
 
@@ -199,7 +199,7 @@ export function Sidebar({
     <>
       {/* 窄窗下常驻 48px 占位，侧边栏始终悬浮固定定位，避免展开/收起过渡时挤动对话页面 */}
       {narrowViewport && <div className="sidebar-overlay-spacer" aria-hidden="true" />}
-      {isOverlayOpen && <div className="sidebar-overlay-scrim" aria-hidden="true" onClick={() => setCollapsed(true)} />}
+      {narrowViewport && <div className="sidebar-overlay-scrim" aria-hidden="true" inert={!isOverlayOpen} onClick={() => setCollapsed(true)} />}
       <aside
         ref={sidebarRef}
         className={`sidebar${narrowViewport ? " sidebar-narrow" : ""}${collapsed ? " sidebar-collapsed" : ""}${isOverlayOpen ? " sidebar-overlay" : ""}`}
@@ -207,7 +207,8 @@ export function Sidebar({
         style={sidebarWidth !== undefined ? ({ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties) : undefined}
       >
         <div className="sb-drag-strip">
-          <span role="img" aria-label="Momentum" className={collapsed ? "sb-brand sb-brand-mark" : "sb-brand sb-brand-wordmark"} />
+          <span role="img" aria-label="Momentum" className="sb-brand sb-brand-wordmark" />
+          <span aria-hidden="true" className="sb-brand sb-brand-mark" />
         </div>
 
         {/* 顶部工作区标题 + 搜索 / 项目菜单 / 收起 */}
@@ -296,7 +297,7 @@ export function Sidebar({
 
         {!mlinActive && !squadActive && creationGuide.active && <ProjectCreationGuide target={menuOpen ? newProjectRef : menuButtonRef} menuOpen={menuOpen} onClose={creationGuide.dismiss} />}
 
-        <div id="workspace-sidebar-body" className="sb-body-layout" hidden={collapsed}>
+        <div id="workspace-sidebar-body" className="sb-body-layout" inert={collapsed} aria-hidden={collapsed}>
           {/* 工作区快捷入口：新聊天 / Mlin / Squad */}
           <div className="sb-actions">
             <button type="button" className="sb-action" onClick={() => { onNewSession?.(); if (narrowViewport) setCollapsed(true); }}>
@@ -334,7 +335,10 @@ export function Sidebar({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") setSearchOpen(false);
+                  if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    e.preventDefault();
+                    setSearchOpen(false);
+                  }
                 }}
               />
               {searchQuery && (

@@ -1,8 +1,9 @@
 import { appText } from "../../lib/i18n";
 import { useTranslation } from "react-i18next";
 import "../../lib/i18n";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Modal } from "./Modal";
+import { useLayerPresence } from "./use-layer-presence";
 
 /**
  * 通用确认对话框（替换 window.confirm）。
@@ -65,7 +66,9 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
 export function ConfirmHost(): JSX.Element | null {
   const { t } = useTranslation();
   const id = useId();
-  const [pending, setPendingLocal] = useState<PendingConfirm | null>(null);
+  const [current, setPendingLocal] = useState<PendingConfirm | null>(null);
+  const overlay = useRef<HTMLDivElement>(null);
+  const { value: pending } = useLayerPresence(current, overlay);
   useEffect(() => {
     listenerRef = (p) => setPendingLocal(p);
     return () => { listenerRef = null; };
@@ -81,7 +84,7 @@ export function ConfirmHost(): JSX.Element | null {
   };
 
   return (
-    <Modal tier="modal" overlayClassName="bg-black/40 backdrop-blur-sm" onClose={() => close(false)}>
+    <Modal open={!!current} overlayRef={overlay} tier="modal" overlayClassName="bg-black/40 backdrop-blur-sm" onClose={() => close(false)}>
       <div role="alertdialog" aria-modal="true" aria-labelledby={`${id}-title`} aria-describedby={`${id}-body`}
         className="frost-dialog-surface bg-[var(--modal-fill)] rounded-[var(--radius-lg)] p-5 max-w-md w-full shadow-2xl mx-4">
         <h2 id={`${id}-title`} className="text-sm font-medium text-text-primary mb-1.5">{appText(pending.title)}</h2>

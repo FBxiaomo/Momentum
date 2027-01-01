@@ -1,8 +1,41 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { motionTiming } from "./material-motion";
+import { animateSharedAxis, motionTiming } from "./material-motion";
 import { M3_SPRINGS, solveSpring, springToCssLinear } from "../motion/tokens";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("反向切换按两层各自的呈现值接续，过期清理不能结束新一轮", async () => {
+  const dataset = { perfTier: "full" };
+  vi.stubGlobal("document", { documentElement: { dataset } });
+  vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+  const animate = vi.fn((_keys: Keyframe[]) => ({
+    cancel: vi.fn(), finished: new Promise<void>(() => {}),
+  }));
+  const pane = () => ({ animate, dataset: {} }) as unknown as HTMLElement;
+  const viewport = pane(), a = pane(), b = pane();
+  vi.stubGlobal("getComputedStyle", (element: HTMLElement) => ({
+    translate: element === a ? "-8px" : "22px", opacity: element === a ? "0.6" : "0.4",
+    getPropertyValue: () => "",
+  }));
+  const first = vi.fn(), second = vi.fn();
+  const stop = animateSharedAxis({ viewport, incoming: b, outgoing: a, direction: 1, onSettled: first });
+  animate.mockClear();
+  animateSharedAxis({ viewport, incoming: a, outgoing: b, direction: -1, onSettled: second });
+  expect(animate.mock.calls.map(([frames]) => frames[0])).toEqual([
+    { translate: "-8px" }, { opacity: "0.6" }, { translate: "22px" }, { opacity: "0.4" },
+  ]);
+  stop?.();
+  await Promise.resolve();
+  expect(first).toHaveBeenCalledOnce();
+  expect(second).not.toHaveBeenCalled();
+  expect(a.dataset.axisIncoming).toBe("");
+  expect(b.dataset.axisOutgoing).toBe("");
+  dataset.perfTier = "lite";
+  animateSharedAxis({ viewport, incoming: b, outgoing: a, direction: 1 });
+  expect(second).toHaveBeenCalledOnce();
+  expect(animate).toHaveBeenCalledTimes(4);
+  expect([viewport.dataset, a.dataset, b.dataset]).toEqual([{}, {}, {}]);
+});
 
 it("reads both authored and minified CSS durations in Web Animations milliseconds", () => {
   const tokens: Record<string, string> = {

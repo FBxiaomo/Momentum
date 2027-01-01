@@ -4,14 +4,17 @@ import { catLook } from "./cat-gaze";
 import { setCatLook } from "./cat-animation";
 import { CatVisual, useMlinIdentity } from "./CatVisual";
 import { catActivity } from "./cat-state";
-import { PartnerPicker } from "./PartnerPicker";
+import { PartnerDialog } from "./PartnerPicker";
 import { appText, uiText, useUiLocale } from "../../../lib/i18n";
 import { useStatusStore } from "../../../stores/status-store";
+import { useSettingsStore } from "../../../stores/settings-store";
 import { useCatId } from "../../../stores/mlin-launcher-layout";
 import { toast } from "../../ui/Toast";
-import { Modal } from "../../ui/Modal";
 import { RoundedIcon } from "../../ui/RoundedIcon";
 import "./cat-stage.css";
+import "../../mlin-state.css";
+
+const captions = ["listening", "thinking", "replying", "done", "error", "stopped", "stopping"] as const;
 
 export function CatStage({ sid, busy, waiting, active, model, popout = false }: {sid: string; busy: boolean; waiting: boolean; active: boolean; model?: string; popout?: boolean}) {
   useUiLocale();
@@ -20,13 +23,15 @@ export function CatStage({ sid, busy, waiting, active, model, popout = false }: 
   const motion = useActivityMotion(active ? sid : undefined, busy, waiting);
   const activity = useStatusStore(s => catActivity(s.bySession[sid]?.signals, busy, waiting));
   const stopping = useStatusStore(s => s.bySession[sid]?.signals.some(signal => signal.id === "stopping") ?? false);
+  const caption = stopping && activity === "stopped" ? "stopping" : activity;
+  const lite = useSettingsStore(s => s.performanceProfile.tier === "lite");
   const [choosing, setChoosing] = useState(false);
   const stage = useRef<HTMLElement>(null);
   const pet = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // The overlay itself is click-through. Listen on the pane, never on the whole window.
     const area = stage.current?.closest<HTMLElement>(".chat-workspace") ?? stage.current, target = pet.current;
-    if (!area || !target || !active) return;
+    if (!area || !target || !active || lite) return;
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
     let bounds: DOMRect | undefined;
@@ -79,7 +84,7 @@ export function CatStage({ sid, busy, waiting, active, model, popout = false }: 
       document.removeEventListener("visibilitychange", clear);
       window.removeEventListener("blur", clear);
     };
-  }, [active, cat]);
+  }, [active, cat, lite]);
   useEffect(() => { if (!active) setChoosing(false); }, [active]);
   const chooseLabel = uiText("mlin.cat.choose");
   return <section ref={stage} className="mlin-cat-stage" data-activity={activity} aria-label={uiText("mlin.cat.companion")}>
@@ -90,7 +95,12 @@ export function CatStage({ sid, busy, waiting, active, model, popout = false }: 
       </button>
       <div className="mlin-cat-stage-copy">
         <button type="button" className="mlin-cat-nameplate" title={chooseLabel} aria-haspopup="dialog" onClick={() => setChoosing(true)}>{assistantName}</button>
-        <span data-visible={activity !== "idle"} className="mlin-cat-stage-caption" aria-live="polite" aria-atomic="true">{uiText("mlin.cat." + "state." + (stopping && activity === "stopped" ? "stopping" : activity))}</span>
+        <span className="mlin-cat-stage-caption" aria-live="polite" aria-atomic="true">
+          <span className="sr-only">{uiText("mlin.cat.state." + caption)}</span>
+          {captions.map(state => <span key={state} aria-hidden="true" data-current={state === caption}>
+            {uiText("mlin.cat.state." + state)}
+          </span>)}
+        </span>
       </div>
     </div>
     {popout && <div className="mlin-cat-stage-tools">
@@ -105,11 +115,6 @@ export function CatStage({ sid, busy, waiting, active, model, popout = false }: 
         </svg>
       </button>
     </div>}
-    {active && choosing && <Modal onClose={() => setChoosing(false)} overlayClassName="bg-black/35 p-4">
-      <section role="dialog" aria-modal="true" aria-label={chooseLabel} className="mlin-cat-picker">
-        <button type="button" className="mlin-picker-close" aria-label={uiText("common.close")} onClick={() => setChoosing(false)}>×</button>
-        <PartnerPicker model={model} />
-      </section>
-    </Modal>}
+    {active && <PartnerDialog open={choosing} onClose={() => setChoosing(false)} title={chooseLabel} model={model} />}
   </section>;
 }

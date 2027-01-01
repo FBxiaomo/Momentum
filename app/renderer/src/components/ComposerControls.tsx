@@ -10,34 +10,28 @@ import "./composer-send.css";
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
-export function useComposerHeight(textareaRef: RefObject<HTMLTextAreaElement | null>, input: string, hasInlineAttaches = false, showingPrediction = false) {
+export function useComposerHeight(textareaRef: RefObject<HTMLTextAreaElement | null>, input: string) {
   const uiFontScale = useSettingsStore((s) => s.uiFontScale);
 
   // 输入框自适应行高（默认 1 行紧凑起步，随内容/折行/缩放平滑增高至上限后再内部滚动）
   const syncTextareaHeight = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
-    // 预测文字和 Tab 按钮共同撑开网格，空输入框跟随它的实际高度。
     el.style.height = "auto";
-    if (showingPrediction) {
-      el.style.overflowY = "hidden";
-      return;
-    }
     const maxHeight = 240;
     const measured = el.scrollHeight;
     const nextHeight = Math.min(measured, maxHeight);
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = measured > maxHeight ? "auto" : "hidden";
-  }, [textareaRef, showingPrediction]);
+  }, [textareaRef]);
 
   useIsomorphicLayoutEffect(() => {
     syncTextareaHeight();
-  }, [input, uiFontScale, hasInlineAttaches, syncTextareaHeight]);
+  }, [input, uiFontScale, syncTextareaHeight]);
 
-  // 切为预测时，在下一帧前同步撤掉草稿的测高任务，避免回写旧高度。
   useIsomorphicLayoutEffect(() => {
     const el = textareaRef.current;
-    if (showingPrediction || !el || typeof ResizeObserver === "undefined") return;
+    if (!el || typeof ResizeObserver === "undefined") return;
     let lastWidth = el.clientWidth;
     let resizeFrame = 0;
     const ro = new ResizeObserver(() => {
@@ -51,7 +45,7 @@ export function useComposerHeight(textareaRef: RefObject<HTMLTextAreaElement | n
     });
     ro.observe(el);
     return () => { ro.disconnect(); cancelAnimationFrame(resizeFrame); };
-  }, [syncTextareaHeight, textareaRef, showingPrediction]);
+  }, [syncTextareaHeight, textareaRef]);
 }
 
 const PERMISSION_DESCRIPTION_DELAY_MS = 400;
@@ -90,10 +84,16 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
   const tooltipId = useId();
   const activeDescription = open && !disabled && activeMode ? permissionDescription(activeMode) : null;
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
+    // 切到别的会话时，Portal 不会随旧会话一起变成 inert。
+    if (open && disabled) {
+      resetActive();
+      setOpen(false);
+      return;
+    }
     const panel = panelRef.current;
     if (open && panel) (panel.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? panel.querySelector("button"))?.focus();
-  }, [open]);
+  }, [disabled, open]);
 
   useEffect(() => () => {
     if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
@@ -181,8 +181,8 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
         <PermissionShieldIcon mode={value} />
         <span className="permission-mode-trigger-label">{current}</span>
       </button>
-      {open && !disabled && (
-        <ComposerPopover
+      <ComposerPopover
+          open={open && !disabled}
           anchor={triggerRef}
           panel={panelRef}
           align="center"
@@ -203,6 +203,7 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
             navigateMenu(event);
           }}
         >
+        {() => <>
           {value === "readonly" && <p role="note" className="max-w-52 px-2 py-1.5 text-xs text-text-secondary">{permissionDescription(value)}</p>}
           {permissionChoices.map(mode => {
             const selected = mode === value;
@@ -237,8 +238,8 @@ export function PermissionModePicker({ value, onChange, disabled }: { value: Per
               </button>
             );
           })}
-        </ComposerPopover>
-      )}
+        </>}
+      </ComposerPopover>
       {open && !disabled && activeDescription && createPortal(
         <div ref={tooltipRef} role="tooltip" id={tooltipId} className="md-tip permission-mode-tip">{activeDescription}</div>,
         document.body,

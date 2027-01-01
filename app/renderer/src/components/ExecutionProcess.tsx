@@ -59,7 +59,7 @@ export function ExecutionProcess({ id, chunks, active, interrupted, onInspect, o
     </button> : live && <StatusBar sessionId={liveStatusSessionId ?? id} presentation={liveStatus} expanded={open} showCompletedOutcome={false}
       fallback={fallback} onToggle={toggleProcess} />}
     {collapsible ? <div id={groupsId} {...fold.panelProps}>
-      <div key={fold.revision}>{groupsVisible && <div className={live ? "execution-live-groups" : undefined}>{groupsContent}</div>}</div>
+      <div>{groupsVisible && <div className={live ? "execution-live-groups" : undefined}>{groupsContent}</div>}</div>
     </div> : <div>{groupsContent}</div>}
   </section>;
 }
@@ -109,7 +109,7 @@ function ProcessGroupView({ group, id, onInspect, onContextMenu }: ProcessIntera
       <ProcessChevron open={open} />
     </button>
     <div id={detailId} {...fold.panelProps}>
-      <div key={fold.revision}>{fold.bodyMounted && (single ? <RecordDetails record={first} disclosureId={firstRecordId} onContextMenu={onContextMenu} />
+      <div>{fold.bodyMounted && (single ? <RecordDetails record={first} disclosureId={firstRecordId} onContextMenu={onContextMenu} />
         : <div className="execution-process-steps">
           {group.records.map(record => <ProcessRecordView key={record.key} record={record}
             disclosureId={`${disclosureId}:record:${record.key}`} onInspect={onInspect} onContextMenu={onContextMenu} />)}
@@ -157,7 +157,7 @@ function ProcessRecordView({ record, disclosureId, onInspect, onContextMenu }: P
       <ProcessChevron open={fold.open} />
     </button>
     <div id={detailId} {...fold.panelProps}>
-      <div key={fold.revision}>{fold.bodyMounted && <RecordDetails record={record} disclosureId={disclosureId} onContextMenu={onContextMenu} />}</div>
+      <div>{fold.bodyMounted && <RecordDetails record={record} disclosureId={disclosureId} onContextMenu={onContextMenu} />}</div>
     </div>
   </div>;
 }

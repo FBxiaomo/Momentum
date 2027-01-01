@@ -29,7 +29,7 @@ import { continuation, isHiddenMessage, readContinuationModelChange } from "../.
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, memo } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { createRowKeySelector, createHiddenRowSelector, foldableIndices } from "./chat-virtual-layout";
-import { CHAT_DOCK_FADE_PX, CHAT_FOLLOW_THRESHOLD_PX, createChatTailMotion, showTailButton } from "./chat-tail-motion";
+import { CHAT_DOCK_FADE_PX, CHAT_FOLLOW_THRESHOLD_PX, captureReadingAnchor, createChatTailMotion, restoreReadingAnchor, showTailButton, type ReadingAnchor } from "./chat-tail-motion";
 import { motionAllowed, motionTiming } from "../lib/material-motion";
 import { AttachItem, ChatMessage, PendingUserBubble, displayCompactionSummary, newMsgBubbleEmergeOffset, newMsgBubbleState, piBlocksToEntries, mergeConsecutiveText, piEventToEntries, displayToolAction, applyNestedToolEvent, toolResultEntry, mapSessionMessages, modelChangeTarget, getMsgCopyText, acceptStreamEvent, claimEntryBubble, needsEditConfirm, rewindUnavailableReason, contextEditAction, retryStatusText, BUSY_PROBE_INTERVAL_MS, BUSY_PROBE_CLEAR_STREAK, stepBusyProbe, stopTarget, needsDeferredStop, shouldSteerSend, resolveSendSessionId } from "./chat-utils";
 import { confirmDialog } from "./ui/ConfirmDialog";
@@ -56,7 +56,7 @@ import { WelcomeStage } from "./light-field/WelcomeStage";
 import { TypewriterGreeting } from "./ui/TypewriterGreeting";
 import { useDelegationStore } from "../stores/delegation-store";
 import { classifyApiError, type ErrorTone } from "../../../shared/api-errors";
-import { ChatInput, AttachPreview, type PermissionMode } from "./ChatInput";
+import { ChatInput, type PermissionMode } from "./ChatInput";
 import { TodoStrip } from "./TodoStrip";
 import { SessionStatsPopup } from "./SessionStatsPopup";
 import { getWorkspaceDir } from "../lib/getWorkspaceDir";
@@ -1008,7 +1008,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
   const lastUserInputRef = useRef(-Infinity);
   const pointerDownRef = useRef(false);
   const pendingJumpRef = useRef<number | null>(null);
-  const readingAnchorRef = useRef<{row:string; offset:number} | null>(null);
+  const readingAnchorRef = useRef<ReadingAnchor | null>(null);
   const acknowledgeTail = useCallback(() => {
     readingAnchorRef.current = null;
     if (awayFromBottomRef.current) { awayFromBottomRef.current = false; setAwayFromBottom(false); }
@@ -1024,32 +1024,18 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
     write: top => containerRef.current?.scrollTo({top,behavior:"instant"}),
     reached: acknowledgeTail,
   }),[acknowledgeTail]);
-  const rememberReadingAnchor = useCallback(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const top = el.getBoundingClientRect().top;
-    for (const row of el.querySelectorAll<HTMLElement>("[data-reader-row]")) {
-      const rect = row.getBoundingClientRect();
-      if (rect.height > 0 && rect.bottom > top+1) {
-        readingAnchorRef.current = {row:row.dataset.readerRow!,offset:rect.top-top}; return;
-      }
-    }
-    readingAnchorRef.current = null;
-  }, []);
-  const detachReader = useCallback(() => {
+  const detachReader = useCallback((inspecting = false) => {
     autoScrollRef.current = false; tailMotion.cancel();
     syncTailButton();
-    rememberReadingAnchor();
-  }, [tailMotion,rememberReadingAnchor,syncTailButton]);
+    const el = containerRef.current;
+    readingAnchorRef.current = el ? captureReadingAnchor(el, inspecting) : null;
+  }, [tailMotion,syncTailButton]);
   const refreshTail = useCallback(() => {
     if (autoScrollRef.current) { if (!pointerDownRef.current) tailMotion.request(); return; }
     syncTailButton();
     const anchor=readingAnchorRef.current, el=containerRef.current;
     if (!el || !anchor || pointerDownRef.current || pendingJumpRef.current!==null || Date.now()-lastUserInputRef.current<150) return;
-    const row=el.querySelector<HTMLElement>(`[data-reader-row="${anchor.row}"]`);
-    if (!row || !row.offsetHeight) return;
-    const diff=row.getBoundingClientRect().top-el.getBoundingClientRect().top-anchor.offset;
-    if (Math.abs(diff)>1) el.scrollBy({top:diff,behavior:"instant"});
+    restoreReadingAnchor(el, anchor);
   }, [tailMotion,syncTailButton]);
   const handleScroll = useCallback(() => {
     if (!pointerDownRef.current && Date.now()-lastUserInputRef.current>500) {
@@ -1173,6 +1159,25 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
     return -1;
   }, [messages]);
   const writingAtTail = hasLiveReply && !isMlinChat && !pendingAsk && !liveProcess && streamIndex === messages.length - 1;
+  // 一轮只在首次看到正文时轻显一次。由面板记住本轮，虚拟行重挂、回看历史或切回标签都不重播。
+  const replyUser = messages[lastUserIndex]?.id;
+  const replyId = hasLiveReply ? messages[streamIndex]?.id : undefined;
+  const continuing = !!messages[streamIndex]?.continuationPrefix;
+  const replyReady = active && !sessionLoading;
+  const replyEntrance = useRef({ sid, user: replyUser, seen: false, ready: false });
+  useLayoutEffect(() => {
+    const previous = replyEntrance.current;
+    const seen = previous.sid === sid && previous.user === replyUser && previous.seen;
+    replyEntrance.current = { sid, user: replyUser, seen: seen || replyId !== undefined, ready: replyReady };
+    if (replyId === undefined || seen || continuing || previous.sid !== sid || !replyReady || !previous.ready ||
+        reducedMotion || liteMotion || document.hidden || !autoScrollRef.current) return;
+    const paragraph = containerRef.current?.querySelector<HTMLElement>(
+      `[data-reader-row="${replyId}"] .msg-ai-flow .chat-markdown-part:not(.execution-process *)`,
+    );
+    if (!paragraph || !motionAllowed(paragraph)) return;
+    const entrance = paragraph.animate([{ opacity: .68 }, { opacity: 1 }], motionTiming(paragraph).effectsDefault);
+    return () => { if (entrance.playState === "running") entrance.finish(); };
+  }, [sid, replyUser, replyId, continuing, replyReady, reducedMotion, liteMotion]);
   const showExecutionRunway = !isMlinChat && lastUserIndex >= 0 && (busy || Boolean(liveProcess));
   const turnOutput = useMemo(() => turnHasOutput(messages) || hasLiveReply || Boolean(liveProcess), [messages, hasLiveReply, liveProcess]);
   const workingLabel = useMemo(() => workingIndicatorLabel({
@@ -1268,7 +1273,12 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
     }
     return true;
   };
-  const inspectProcess = detachReader;
+  const inspectProcess = useCallback(() => {
+    // 点击折叠产生的布局滚动不能被当成用户重新滚回末尾；滚轮与键盘仍可立即接管。
+    pendingJumpRef.current = null;
+    lastUserInputRef.current = -Infinity;
+    detachReader(true);
+  }, [detachReader]);
   const workPresentation = useMemo(() => workView ? { onInspect: inspectProcess } : null, [workView, inspectProcess]);
   // Waiting, retries and tool progress belong to the current answer, even
   // before its first token. Keep queued and delivered rows under one parent.
@@ -1381,7 +1391,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
   useLayoutEffect(() => {
     updateRunwayHeight();
     refreshTail();
-  }, [virtualContentHeight, messages.length, updateRunwayHeight, refreshTail, busy, pendingAsk]);
+  }, [virtualContentHeight, rowKeys, updateRunwayHeight, refreshTail, busy, pendingAsk]);
 
   // 仅在滚动容器重挂时丢弃旧尺寸。视图切换由可见行的 ResizeObserver
   // 局部重测，清空整段历史的测量值会把正在阅读的行挤出虚拟窗口。
@@ -3827,6 +3837,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
                   <div
                     key={vi.key}
                     data-reader-row={pending ? undefined : msg.id}
+                    data-reader-key={vi.key}
                     data-highlighted={msg.id === highlightMsgId || undefined}
                     data-writing={writingAtTail && vi.index === streamIndex || undefined}
                     data-index={vi.index}
@@ -3938,11 +3949,6 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
 
       {/* 输入区占据独立的实际布局空间，渐隐与回底按钮仍悬浮在其上沿。 */}
       <div ref={composerDockRef} className="chat-composer-dock">
-        {/* Attach preview — above thinking when busy;左右边距与输入卡片(--chat-content-inset)一致,条与卡片同宽,内部 px-4 对齐 input-top 的 --s4 内边距;
-            复用 ChatInput 胶囊式组件(busy/非 busy 视觉一致,不再有 64px 放大缩略图) */}
-        {busy && attaches.length > 0 && (
-          <div className="ml-[var(--chat-content-inset)] mr-[var(--chat-content-inset-right)] px-4 py-2 bg-surface-alt/30 border-t border-border/50 shrink-0"><AttachPreview attaches={attaches} setAttaches={setAttaches} onPreview={openViewer} /></div>
-        )}
         {renderChatInput}
         {/* 回底/新消息气泡:悬浮在输入卡片上方居中,不属于卡片 DOM。按实际离底距离显示。
             三态(data-state):idle 静止=圆形箭头;running 运动中(思考/执行)=箭头+引力波;unread=「新消息」胶囊带箭头。

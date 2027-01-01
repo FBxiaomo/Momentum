@@ -45,7 +45,7 @@ export const CompletedExecution = memo(function CompletedExecution(props: Comple
       {turn && <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" style={{transform:open ? "rotate(90deg)" : undefined}}><path d="m6 3 5 5-5 5" stroke="currentColor" strokeWidth="1.5" /></svg>}
     </button>
     {turn && <div id={contentId} {...fold.panelProps}>
-      <div key={fold.revision}>{fold.bodyMounted && <ExecutionTranscript {...props} turn={turn} />}</div>
+      <div>{fold.bodyMounted && <ExecutionTranscript {...props} turn={turn} />}</div>
     </div>}
   </section>;
 });

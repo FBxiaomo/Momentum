@@ -1,0 +1,29 @@
+/* 留出原生输入框的完整排版高度。空白时仍按 rows=1 排版，不用隐藏的 placeholder 撑高。 */
+.input-card[data-turn-phase] {
+  & .chat-input-field { flex: none; }
+  & .chat-input:not(:placeholder-shown) {
+    field-sizing: content;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  & .input-top-attaches { padding-top: var(--s2); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-perf-tier="lite"]) .input-card[data-turn-phase] {
+    /* 只过渡外框。高度变化时发送键仍在原位；转写阶段完全交还给语音动画。 */
+    & .composer-files,
+    & .input-top:not(:has(.voice-reveal, .voice-waveform, .voice-handoff)) {
+      height: var(--composer-height, auto);
+      transition: height var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default);
+      overflow: clip;
+    }
+    & .input-top[data-tail] {
+      justify-content: flex-end;
+    }
+    & .composer-attachment {
+      transition: opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+      @starting-style { opacity: .25; }
+    }
+  }
+}

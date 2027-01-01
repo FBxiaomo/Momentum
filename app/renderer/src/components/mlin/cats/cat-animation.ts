@@ -44,7 +44,8 @@ export function createCatAnimation(svg: SVGSVGElement, cat: PetId): CatAnimation
   let activity: CatActivity = "idle";
   let gesture: PetGesture | undefined;
   let paused = false;
-  let reduced = preference.matches;
+  const reducedMotion = () => preference.matches || doc.documentElement.dataset.perfTier === "lite";
+  let reduced = reducedMotion();
   let look: [number, number] = [0, 0];
 
   function paint(elapsed: number, snap: boolean) {
@@ -105,7 +106,7 @@ export function createCatAnimation(svg: SVGSVGElement, cat: PetId): CatAnimation
 
   function syncPlayback() {
     stopFrame();
-    reduced = preference.matches;
+    reduced = reducedMotion();
     svg.dataset.paused = String(paused || doc.hidden);
     svg.dataset.reduced = String(reduced);
     if (reduced) {
@@ -137,11 +138,14 @@ export function createCatAnimation(svg: SVGSVGElement, cat: PetId): CatAnimation
     },
     destroy() {
       stopFrame();
+      tierObserver.disconnect();
       doc.removeEventListener("visibilitychange", syncPlayback);
       preference.removeEventListener("change", syncPlayback);
       activeAnimations.delete(svg);
     },
   };
+  const tierObserver = new MutationObserver(syncPlayback);
+  tierObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-perf-tier"] });
   activeAnimations.set(svg, animation);
   svg.dataset.activity = activity;
   paint(0, true);

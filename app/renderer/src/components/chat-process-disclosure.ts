@@ -1,6 +1,5 @@
-import { useRef, useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
-import { useFoldBody } from "./ui/useFoldBody";
 
 /** Renderer memory only: switching tabs retains intent; restarting restores defaults. */
 export const useProcessDisclosure = create<{
@@ -39,28 +38,30 @@ export function useProcessFold(key: string, onChange?: (open: boolean) => void) 
   const setOpen = useProcessDisclosure(state => state.setOpen);
   const ref = useRef<HTMLDivElement>(null);
   const [exitHeight, setExitHeight] = useState<number>();
-  const [revision, setRevision] = useState(0);
-  const reopeningDuringExit = useRef(false);
-  const fold = useFoldBody(open, next => {
-    // 反向操作时收起动画可能尚未卸载内容，重新挂载以丢弃仍在退场的子详情。
-    if (next && reopeningDuringExit.current) setRevision(value => value + 1);
-    setOpen(key, next, next);
-    onChange?.(next);
-  });
+  // 外层网格常驻，首次点击即可同步切换 aria-expanded 与 inert。只在退场期间保留详情。
+  const exiting = !open && exitHeight !== undefined;
+  useLayoutEffect(() => {
+    if (!exiting) return;
+    const transitions = document.hidden ? [] : ref.current?.getAnimations?.() ?? [];
+    if (!transitions.length) { setExitHeight(undefined); return; }
+    let current = true;
+    void Promise.allSettled(transitions.map(animation => animation.finished)).then(() => {
+      if (current) setExitHeight(undefined);
+    });
+    return () => { current = false; };
+  }, [exiting]);
   const toggle = () => {
-    reopeningDuringExit.current = !open && fold.bodyMounted;
-    // 子级仍在展开时，用收起瞬间的可见高度限制父级，防止退场先向下撑开页面。
-    if (open) setExitHeight(ref.current?.getBoundingClientRect().height);
-    else if (!fold.bodyMounted) setExitHeight(undefined);
-    fold.toggle();
+    const next = !useProcessDisclosure.getState().expanded[key];
+    // 子级还在展开时，父级不能在收起途中变高。反向时保留同一棵详情树与局部状态。
+    setExitHeight(next ? undefined : ref.current?.getBoundingClientRect().height);
+    setOpen(key, next, next && !exiting);
+    onChange?.(next);
   };
-  const exiting = !open && fold.bodyMounted && exitHeight !== undefined;
   const panelProps = {
     ref,
     className: "md-fold execution-fold",
     inert: !open,
-    "data-exiting": exiting || undefined,
-    style: exiting ? { "--execution-exit-height": `${exitHeight}px` } as CSSProperties : undefined,
+    style: exiting ? { maxBlockSize: exitHeight } : undefined,
   };
-  return { open, bodyMounted: fold.bodyMounted, revision, toggle, panelProps };
+  return { open, bodyMounted: open || exiting, toggle, panelProps };
 }
