@@ -5,11 +5,10 @@ import { record, traceFor } from "./diagnostic-log";
 import { isSafeSessionId } from "../../shared/session-id";
 import { predictionUiEvents, type PredictionResult, predictionModelKey } from "../../shared/composer-prediction";
 import type { ModelReference } from "../../shared/native-ai";
-import { getNativeConfig } from "./native-config";
-import type { TitleBackend } from "./session-title";
 import type { AgentService } from "./agent-service";
 import type { Store } from "./store";
 import { predictionContext, runPrediction, type PredictionInput } from "./composer-prediction";
+import { fixedAuxBackend } from "./aux-text";
 import { cancellable } from "./form-assist-service";
 
 interface InFlightPrediction {
@@ -29,20 +28,6 @@ function sameConversation(manager: SessionManager, leaf: string): boolean {
     id = entry.parentId;
   }
   return id === leaf;
-}
-
-// 指定模型只查询运行时目录，不调用 setModel，也不借用默认模型兜底。
-async function fixedBackend(store: Store, target: ModelReference): Promise<TitleBackend> {
-  const config = await getNativeConfig(store);
-  const revision = config.modelConfigRevision();
-  const routeRevision = config.modelConfigRevision(false);
-  const runtime = await config.getRuntime();
-  const selected = runtime.getPhysicalModel(target.provider, target.model);
-  const model = selected && runtime.hasConfiguredAuth(target.provider) ? selected : null;
-  return {
-    runtime, model,
-    isCurrent: before => config.modelConfigRevision(before) === (before ? revision : routeRevision),
-  };
 }
 
 export function registerPredictionIpc(agent: AgentService, store: Store): void {
@@ -159,7 +144,7 @@ export function registerPredictionIpc(agent: AgentService, store: Store): void {
         // 手动测试不读取会话正文，也不占用该轮预测标识。
         input = "user: 帮我看看为什么点一次保存会生成两份文件。\nassistant: 已经修复了重复写入，还没跑回归测试。";
       }
-      const backend = () => fixed ? fixedBackend(store, fixed) : agent.getSessionBackend(sessionId!);
+      const backend = () => fixed ? fixedAuxBackend(store, fixed) : agent.getSessionBackend(sessionId!);
       const result = runPrediction(input, backend, model => current()
         && (!target || (model.id === target.model && model.provider === target.provider)), controller, reserve, trace)
         .finally(() => {

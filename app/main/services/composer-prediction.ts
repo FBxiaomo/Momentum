@@ -3,7 +3,8 @@ import { record } from "./diagnostic-log";
 import type { SessionProjection } from "@earendil-works/pi-coding-agent";
 import { IMAGE_PARTIAL_PATH_NOTE, IMAGE_PATH_ONLY_NOTE } from "../../shared/image-context";
 import { cancellable } from "./form-assist-service";
-import { pause, requestScope } from "./request-scheduler";
+import { dispatchAuxText } from "./aux-text";
+import { pause } from "./request-scheduler";
 import type { TitleBackend } from "./session-title";
 
 function completionPrompt(context: string) {
@@ -228,23 +229,26 @@ export async function runPrediction(input: PredictionInput, backend: () => Promi
     if (content === undefined) return finish("stale");
     if (!content) return finish("skipped");
     record("prediction.start", trace);
-    const { runtime, model, isCurrent } = await cancellable(backend(), signal);
+    const resolved = await cancellable(backend(), signal);
+    const { model, isCurrent } = resolved;
     if (!model) return finish("unavailable");
     details.model = model.id;
-    const beforeDispatch = () => {
-      signal.throwIfAborted();
-      if (!current(model) || !isCurrent(true)) {
-        stale = true;
-        throw new Error("Stale prediction");
-      }
-    };
-    beforeDispatch();
-    const reply = await cancellable(requestScope.run({ priority: 3, signal, singleAttempt: true, retryLimit: 0, reserveForegroundRpm,
-      beforeDispatch: () => { beforeDispatch(); record("prediction.dispatch", trace); } },
-      () => runtime.completeSimple(model, completionPrompt(content), {
-        signal, reasoning: undefined, onPayload: predictionPayload, maxTokens: 128, maxRetries: 0,
-        disableContinuation: true, cacheRetention: "none",
-      })), signal);
+    const reply = await dispatchAuxText(resolved, model, {
+      signal,
+      context: completionPrompt(content),
+      maxTokens: 128,
+      priority: 3, singleAttempt: true, retryLimit: 0, reserveForegroundRpm,
+      maxRetries: 0, disableContinuation: true, cacheRetention: "none",
+      onPayload: predictionPayload,
+      ensureCurrent: isCurrentCheck => {
+        if (!current(model) || !isCurrentCheck(true)) {
+          stale = true;
+          return false;
+        }
+        return true;
+      },
+      onDispatch: () => record("prediction.dispatch", trace),
+    });
     if (reply.usage?.totalTokens) {
       details.inputTokens = reply.usage.input + reply.usage.cacheRead + reply.usage.cacheWrite;
       details.outputTokens = reply.usage.output;

@@ -1,4 +1,5 @@
 import { bindWorkspace, readWorkspaceBinding, resolveSessionWorkspacePath } from "./project-workspace-bindings";
+import { namingBackend } from "./aux-text";
 import { existingWorkspacePath } from "./history-workspaces";
 import { ensureGitBinary } from "./windows-toolchain";
 import { continuation, type ContinuationModel, type ContinuationPayload } from "../../shared/continuation";
@@ -155,7 +156,7 @@ export class AgentService {
     }, ABORT_SETTLEMENT_TIMEOUT_MS);
     this.usageStats = new UsageStats({ findActiveChat: id => this.findActiveChat(id) });
     this.promptBridge = new PromptBridgeController({
-      getSessionBackend: id => this.getSessionBackend(id),
+      getNamingBackend: id => this.getNamingBackend(id),
       activePromptSessions: this.activePromptSessions,
       memory: this.memory,
       memoryContext: (id, projectPath) => this.memoryContext(id, projectPath),
@@ -245,6 +246,11 @@ export class AgentService {
           && now?.model === preferred?.model && now?.provider === preferred?.provider;
       },
     };
+  }
+
+  /** 自动命名与下一句预测共用辅助模型；指定模型不可用时回退到目标会话的模型。 */
+  async getNamingBackend(id: string) {
+    return namingBackend(this.store, id, sessionId => this.getSessionBackend(sessionId));
   }
 
   private async buildExtraTools(

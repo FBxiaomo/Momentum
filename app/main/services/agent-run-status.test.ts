@@ -148,7 +148,7 @@ it("starts naming on the first persisted message before the reply finishes and s
   const write = vi.fn();
   setLiveSessionLookup(() => ({ sessionManager: manager, setSessionName: write }) as never);
   const completeSimple = vi.fn(async () => fauxAssistantMessage("商品库存整理"));
-  vi.spyOn(service, "getSessionBackend").mockResolvedValue({
+  vi.spyOn(service, "getNamingBackend").mockResolvedValue({
     model: { id: "selected" }, runtime: { completeSimple }, isCurrent: () => true,
   } as never);
   let release!: () => void;

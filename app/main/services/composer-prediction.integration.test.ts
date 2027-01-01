@@ -59,7 +59,7 @@ it.each(["session", "fixed"])("%s 模式独立预测，不切换聊天模型、�
     const activePromptSessions = new Set<string>();
     const getSessionBackend = vi.fn(async () => ({ runtime, model, isCurrent: () => true }));
     const bridge = new PromptBridgeController({
-      activePromptSessions, getSessionBackend, isShuttingDown: () => false, consumeDeferredModelRefresh: () => false,
+      activePromptSessions, getNamingBackend: getSessionBackend, isShuttingDown: () => false, consumeDeferredModelRefresh: () => false,
       memory: { frontActivity: vi.fn(), frontIdle: vi.fn() } as never, memoryContext: vi.fn(),
       isTrackedProject: () => false, onPersistedMessage: () => false, bufferEvent: vi.fn(), onPromptSettled: vi.fn(),
       refreshActiveSessionsModel: vi.fn(), assertAcceptingWork: vi.fn(), broadcastPostCompactionUsage: vi.fn(),
@@ -117,7 +117,7 @@ it.each(["session", "fixed"])("%s 模式独立预测，不切换聊天模型、�
     expect(payload.messages).toHaveLength(1);
     expect(payload.messages[0]?.role).toBe("user");
     expect(options?.sessionId).toBeUndefined();
-    expect(options?.reasoning).toBeUndefined();
+    expect(options?.reasoning).toBe("off");
     expect(options).toMatchObject({ disableContinuation: true, maxRetries: 0, cacheRetention: "none" });
     expect(reserved).toBe(!fixed);
     expect(session.model?.provider).toBe("prediction-fixture");

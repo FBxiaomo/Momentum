@@ -20,7 +20,7 @@ import { beginTurnFileChanges } from "../turn-file-changes";
 import { resetReviewStreak } from "../permission/auto-review";
 
 export interface AgentPromptBridgeHost {
-  getSessionBackend(id: string): Promise<TitleBackend>;
+  getNamingBackend(id: string): Promise<TitleBackend>;
   activePromptSessions: Set<string>;
   memory: MemoryService;
   memoryContext(id: string, projectPath?: string): MemorySessionContext;
@@ -129,7 +129,7 @@ export class PromptBridgeController {
       if (!chat?.firstUserMessage || systemPayload || promptAbortSignal?.aborted || this.host.isShuttingDown()) return;
       const firstMessage = chat.firstUserMessage;
       chat.firstUserMessage = "";
-      void requestScope.exit(() => autoNameSession(sessionId, chat.projectPath, () => this.host.getSessionBackend(sessionId),
+      void requestScope.exit(() => autoNameSession(sessionId, chat.projectPath, () => this.host.getNamingBackend(sessionId),
         { firstMessage, signal: chat.abortController.signal }));
     };
     const startFileChanges = () => {

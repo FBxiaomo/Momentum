@@ -1246,7 +1246,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
       !projectService.list().some(project => project.exists !== false && p.resolve(resolveHome(project.path)) === root))) {
       return { ok: false, reason: "failed" };
     }
-    const result = await autoNameSession(id, root, () => agentService.getSessionBackend(id));
+    const result = await autoNameSession(id, root, () => agentService.getNamingBackend(id));
     if (result.ok) agentService.onSessionRenamed(id);
     return result;
   });
