@@ -650,7 +650,7 @@ html[data-chat-width="wide"] .main-area {
 }
 .sb-drag-strip {
   height: var(--shell-title-height); flex-shrink: 0; position: relative;
-  display: grid; place-items: center; overflow: hidden;
+  display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; overflow: hidden;
 }
 .sb-brand {
   grid-area: 1 / 1;
