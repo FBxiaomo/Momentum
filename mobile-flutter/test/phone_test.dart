@@ -371,6 +371,7 @@ void main() {
         home: const Scaffold(body: AnswerText(sample, key: ValueKey('dark'))),
       ),
     );
+    await tester.pumpAndSettle();
     final darkSpan = tester
         .widget<SelectableText>(find.byType(SelectableText))
         .textSpan;
