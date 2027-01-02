@@ -175,6 +175,17 @@ void main() {
     ]);
     expect(merged.length, 2);
     expect(merged.last['text'], 'original');
+  });
+  test('回到底部按钮离开底部半屏才显示，回到 80px 内收起', () {
+    // 视口 800：超过 400 显示；80 以内收起；中间区间保持原状态。
+    expect(showJumpButton(visible: false, offset: 0, viewport: 800), isFalse);
+    expect(showJumpButton(visible: false, offset: 401, viewport: 800), isTrue);
+    expect(showJumpButton(visible: false, offset: 400, viewport: 800), isFalse);
+    expect(showJumpButton(visible: true, offset: 80, viewport: 800), isFalse);
+    expect(showJumpButton(visible: true, offset: 81, viewport: 800), isTrue);
+    expect(showJumpButton(visible: false, offset: 200, viewport: 800), isFalse);
+    expect(showJumpButton(visible: true, offset: 200, viewport: 800), isTrue);
+    expect(showJumpButton(visible: true, offset: 0, viewport: 0), isFalse);
     expect(amount(0), '0');
     expect(amount(null), '—');
     expect(amount(1234567), '1,234,567');

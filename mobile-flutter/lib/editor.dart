@@ -416,31 +416,20 @@ class _Composer extends State<Composer> with WidgetsBindingObserver {
                       : s.numOf('progress') / 100,
                 ),
               ),
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: c.surface,
-                borderRadius: BorderRadius.circular(27),
-                border: Border.all(
-                  color: focused
-                      ? c.primary.withValues(alpha: .34)
-                      : c.outlineVariant,
-                ),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x14292255),
-                    blurRadius: 14,
-                    offset: Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: AnimatedSize(
-                duration: context.reduced
-                    ? Duration.zero
-                    : const Duration(milliseconds: 230),
-                curve: Curves.easeOutCubic,
-                alignment: Alignment.bottomCenter,
-                child: Stack(
+            Frost(
+              27,
+              edge: focused
+                  ? c.primary.withValues(alpha: .34)
+                  : null,
+              Padding(
+                padding: const EdgeInsets.all(4),
+                child: AnimatedSize(
+                  duration: context.reduced
+                      ? Duration.zero
+                      : const Duration(milliseconds: 230),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.bottomCenter,
+                  child: Stack(
                   alignment: Alignment.bottomCenter,
                   children: [
                     Padding(
@@ -613,6 +602,7 @@ class _Composer extends State<Composer> with WidgetsBindingObserver {
                         ),
                       ),
                   ],
+                  ),
                 ),
               ),
             ),

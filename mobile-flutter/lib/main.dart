@@ -248,7 +248,6 @@ class _Shell extends State<Shell> with SingleTickerProviderStateMixin {
     final dark = c.brightness == Brightness.dark;
     final inset = math.max(m.viewInsets.bottom, m.viewPadding.bottom);
     final cover = m.viewInsets.bottom > m.viewPadding.bottom;
-    final reserve = math.max(0.0, 86 - (inset - m.viewPadding.bottom));
     final reduce = context.reduced;
     final overlay =
         (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
@@ -285,9 +284,9 @@ class _Shell extends State<Shell> with SingleTickerProviderStateMixin {
             bottom: false,
             child: Padding(
               padding: EdgeInsets.only(bottom: inset),
-              child: Column(
+              child: Stack(
                 children: [
-                  Expanded(
+                  Positioned.fill(
                     child: Stack(
                       fit: StackFit.expand,
                       clipBehavior: Clip.hardEdge,
@@ -320,9 +319,12 @@ class _Shell extends State<Shell> with SingleTickerProviderStateMixin {
                     ),
                   ),
                   if (!cover)
-                    Dock(position, tab, select, beginDrag)
-                  else
-                    SizedBox(height: reserve),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: Dock(position, tab, select, beginDrag),
+                    ),
                 ],
               ),
             ),

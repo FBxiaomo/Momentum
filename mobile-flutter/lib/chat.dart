@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'phone.dart';
+import 'dock.dart';
 import 'panels.dart';
 import 'workspace.dart';
 import 'design.dart';
@@ -24,6 +25,7 @@ class _Chat extends State<Chat> {
   List<Fields>? frozen;
   Fields? frozenLive;
   bool jumping = false;
+  bool jumpVisible = false;
   bool get paused => frozen != null;
   bool get stale => phone.chat?.str('unavailable').isNotEmpty == true;
   @override
@@ -44,20 +46,44 @@ class _Chat extends State<Chat> {
     if (stale || phone.chat == null) {
       frozen = null;
       frozenLive = null;
+      jumpVisible = false;
     }
     if (paused) frozen = mergeReadingWindow(frozen!, phone.history);
   }
 
   void checkAnchor() {
-    if (!paused &&
-        !jumping &&
-        reader.position.isScrollingNotifier.value &&
-        reader.offset > 32) {
-      setState(() {
-        frozen = phone.history;
-        frozenLive = phone.reply.value;
-      });
+    if (jumping || !reader.hasClients) return;
+    final offset = reader.offset;
+    final viewport = reader.position.viewportDimension;
+    if (!paused) {
+      if (reader.position.isScrollingNotifier.value && offset > 32) {
+        setState(() {
+          frozen = phone.history;
+          frozenLive = phone.reply.value;
+          jumpVisible = showJumpButton(
+            visible: false,
+            offset: offset,
+            viewport: viewport,
+          );
+        });
+      }
+      return;
     }
+    // 手动滑回底部附近时恢复跟随，不再停留在阅读态。
+    if (offset <= followBottomDistance) {
+      setState(() {
+        frozen = null;
+        frozenLive = null;
+        jumpVisible = false;
+      });
+      return;
+    }
+    final next = showJumpButton(
+      visible: jumpVisible,
+      offset: offset,
+      viewport: viewport,
+    );
+    if (next != jumpVisible) setState(() => jumpVisible = next);
   }
 
   Future<void> resume({bool force = false}) async {
@@ -78,6 +104,7 @@ class _Chat extends State<Chat> {
     setState(() {
       frozen = null;
       frozenLive = null;
+      jumpVisible = false;
     });
   }
 
@@ -297,14 +324,13 @@ class _Chat extends State<Chat> {
                             },
                           ),
                         ),
-                        if (paused)
+                        if (paused && jumpVisible)
                           Positioned(
                             bottom: 11,
                             right: 1,
                             child: Tap(
                               resume,
-                              card(
-                                c.surface,
+                              Frost(
                                 24,
                                 SizedBox(
                                   height: 48,
@@ -336,7 +362,6 @@ class _Chat extends State<Chat> {
                                     ),
                                   ),
                                 ),
-                                lift: 6,
                               ),
                             ),
                           ),
@@ -355,9 +380,25 @@ class _Chat extends State<Chat> {
           QuestionBox(phone, question, key: ValueKey(question.str('request')))
         else
           Composer(phone, () => resume(force: true)),
+        SizedBox(height: dockClearance(context)),
       ],
     );
   }
+}
+
+// 与电脑端回底气泡一致：离开底部超过半屏才显示，回到 80px 内收起，中间区间保持原状态。
+const double jumpHideDistance = 80;
+const double followBottomDistance = 24;
+
+bool showJumpButton({
+  required bool visible,
+  required double offset,
+  required double viewport,
+}) {
+  if (!(viewport > 0)) return false;
+  if (offset > viewport / 2) return true;
+  if (offset <= jumpHideDistance) return false;
+  return visible;
 }
 
 // 新一页只应加在已冻结历史的前面，最新回复等用户回到底部时再替换。
@@ -373,7 +414,8 @@ List<Fields> mergeReadingWindow(List<Fields> frozen, List<Fields> incoming) {
 class Bubble extends StatelessWidget {
   final String text;
   final bool mine;
-  const Bubble(this.text, this.mine, {super.key});
+  final bool replyBubble;
+  const Bubble(this.text, this.mine, {this.replyBubble = false, super.key});
   @override
   Widget build(BuildContext context) {
     final c = context.c;
@@ -402,6 +444,22 @@ class Bubble extends StatelessWidget {
                         color: c.onPrimaryContainer,
                       ),
                     ),
+                  ),
+                ),
+              )
+            : replyBubble
+            ? ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * .86,
+                ),
+                child: Frost(
+                  21,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 15,
+                      vertical: 10,
+                    ),
+                    child: AnswerText(text),
                   ),
                 ),
               )

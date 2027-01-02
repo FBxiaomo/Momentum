@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
-import 'chat.dart' show Bubble;
+import 'chat.dart' show Bubble, followBottomDistance, showJumpButton;
 import 'design.dart';
+import 'dock.dart';
 import 'editor.dart';
 import 'panels.dart';
 import 'phone.dart';
@@ -18,6 +22,7 @@ class _Assistant extends State<Assistant> {
   final reader = ScrollController();
   final opacity = ValueNotifier<double>(1);
   bool reading = false;
+  bool jumpVisible = false;
   @override
   void initState() {
     super.initState();
@@ -25,11 +30,26 @@ class _Assistant extends State<Assistant> {
   }
 
   void moved() {
-    opacity.value = (1 - reader.offset / 98).clamp(0.0, 1.0);
-    if (reader.position.isScrollingNotifier.value &&
-        reader.offset > 36 &&
-        !reading)
-      setState(() => reading = true);
+    if (!reader.hasClients) return;
+    final offset = reader.offset;
+    opacity.value = (1 - offset / 98).clamp(0.0, 1.0);
+    final nextReading =
+        reading && offset > followBottomDistance ||
+        !reading &&
+            reader.position.isScrollingNotifier.value &&
+            offset > 36;
+    final nextJump = nextReading
+        ? showJumpButton(
+            visible: jumpVisible,
+            offset: offset,
+            viewport: reader.position.viewportDimension,
+          )
+        : false;
+    if (nextReading != reading || nextJump != jumpVisible)
+      setState(() {
+        reading = nextReading;
+        jumpVisible = nextJump;
+      });
   }
 
   @override
@@ -41,7 +61,11 @@ class _Assistant extends State<Assistant> {
 
   void bottom() {
     if (reader.hasClients) reader.jumpTo(0);
-    if (mounted) setState(() => reading = false);
+    if (mounted)
+      setState(() {
+        reading = false;
+        jumpVisible = false;
+      });
   }
 
   Future<void> options() async {
@@ -190,18 +214,15 @@ class _Assistant extends State<Assistant> {
                     itemCount: rows.length + (working ? 1 : 0),
                     itemBuilder: (ctx, i) {
                       if (working && i == 0)
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: label(
-                            'Mlin 正在回复…',
-                            size: 14,
-                            color: c.onSurfaceVariant,
-                          ),
+                        return const Padding(
+                          padding: EdgeInsets.only(top: 12),
+                          child: TypingBubble(),
                         );
                       final row = rows[rows.length - 1 - i + (working ? 1 : 0)];
                       return Bubble(
                         row.str('text'),
                         row.yes('user'),
+                        replyBubble: true,
                         key: ValueKey('${row.str("turn")}/${row.yes("user")}'),
                       );
                     },
@@ -236,15 +257,13 @@ class _Assistant extends State<Assistant> {
                       ),
                     ),
                   ),
-                if (reading)
+                if (reading && jumpVisible)
                   Positioned(
                     right: 16,
                     bottom: 8,
-                    child: card(
-                      c.surface,
+                    child: Frost(
                       24,
                       action('arrow', '回到底部', bottom, color: c.primary),
-                      lift: 4,
                     ),
                   ),
               ],
@@ -256,8 +275,98 @@ class _Assistant extends State<Assistant> {
               child: const Text('同步后核对回复'),
             ),
           Composer(p, bottom, mlin: true),
+          SizedBox(height: dockClearance(context)),
         ],
       ],
     );
+  }
+}
+
+/// Mlin 待回复气泡：三点依次起伏，表示正在回复。
+class TypingBubble extends StatefulWidget {
+  const TypingBubble({super.key});
+  @override
+  State<TypingBubble> createState() => _TypingBubbleState();
+}
+
+class _TypingBubbleState extends State<TypingBubble>
+    with SingleTickerProviderStateMixin {
+  late final controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1150),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (context.reduced) {
+      controller.stop();
+    } else if (!controller.isAnimating) {
+      controller.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final reduce = context.reduced;
+    return Semantics(
+      liveRegion: true,
+      label: 'Mlin 正在回复',
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ExcludeSemantics(
+          child: Frost(
+            21,
+            SizedBox(
+              height: 42,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: AnimatedBuilder(
+                  animation: controller,
+                  builder: (ctx, _) => Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (int i = 0; i < 3; i++)
+                        Padding(
+                          padding: EdgeInsets.only(left: i == 0 ? 0 : 6),
+                          child: Transform.translate(
+                            offset: Offset(
+                              0,
+                              -4 * _bounce(controller.value, i, reduce),
+                            ),
+                            child: Opacity(
+                              opacity: 0.4 + 0.6 * _bounce(controller.value, i, reduce),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: c.primary,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const SizedBox.square(dimension: 7),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  double _bounce(double t, int index, bool reduce) {
+    if (reduce) return 0.5;
+    final phase = (t - index * 0.16) % 1.0;
+    return math.sin(phase * math.pi).clamp(0.0, 1.0).toDouble();
   }
 }

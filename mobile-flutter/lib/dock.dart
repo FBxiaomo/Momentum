@@ -6,6 +6,13 @@ import 'design.dart';
 
 const tabs = ['会话', 'Mlin', '更多'];
 
+/// 悬浮 Dock 需要页面避让的高度：Dock 本体 66 + 上下留白 20，键盘弹出时 Dock 隐藏。
+/// 页面滚动内容与输入区据此让出底部空间，让 Dock 浮在内容上方而不遮挡操作。
+double dockClearance(BuildContext context) {
+  final m = MediaQuery.of(context);
+  return m.viewInsets.bottom > m.viewPadding.bottom ? 0 : 86;
+}
+
 /// 两个分界点划出三页可见区域。点按跨页时，两个边界一起移动，
 /// 因此不会在会话和更多之间露出 Mlin 的内容。
 class PageEdges {
@@ -342,8 +349,7 @@ class _Dock extends State<Dock> with TickerProviderStateMixin {
                 Positioned.fill(
                   // 外层隔离圆角裁剪与大阴影底板，内层隔离每帧胶囊与图标缩放重绘。
                   child: RepaintBoundary(
-                    child: card(
-                      c.surface,
+                    child: Frost(
                       36,
                       Padding(
                         padding: const EdgeInsets.all(5),
@@ -449,7 +455,6 @@ class _Dock extends State<Dock> with TickerProviderStateMixin {
                           ),
                         ),
                       ),
-                      lift: 6,
                     ),
                   ),
                 ),

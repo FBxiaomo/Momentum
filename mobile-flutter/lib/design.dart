@@ -128,6 +128,75 @@ Widget label(
     height: (height ?? size + 6) / size,
   ),
 );
+/// 流光磨砂（中性半透明玻璃）：只保留半透明主题底色与柔和纵深阴影，
+/// 不叠加紫/玫色光，也不加内沿高光/倒影。以后接入自定义背景时，
+/// 底层颜色可透过气泡与悬浮控件显现。不做背景模糊采样，
+/// 仅当调用方显式传 edge（如输入框聚焦描边）时才画边框。
+class Frost extends StatelessWidget {
+  final double radius;
+  final Widget child;
+  final Color? edge;
+  const Frost(
+    this.radius,
+    this.child, {
+    this.edge,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final radiusValue = BorderRadius.circular(radius);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radiusValue,
+        color: dark ? const Color(0xC2212124) : const Color(0xCCFFFFFF),
+        boxShadow: dark
+            ? const [
+                BoxShadow(
+                  color: Color(0x55000000),
+                  blurRadius: 25,
+                  spreadRadius: -12,
+                  offset: Offset(0, 8),
+                ),
+              ]
+            : const [
+                BoxShadow(
+                  color: Color(0x2927233b),
+                  blurRadius: 24,
+                  spreadRadius: -12,
+                  offset: Offset(0, 8),
+                ),
+                BoxShadow(
+                  color: Color(0x0527233b),
+                  blurRadius: 5,
+                  offset: Offset(0, 2),
+                ),
+              ],
+      ),
+      child: ClipRRect(
+        borderRadius: radiusValue,
+        child: Stack(
+          children: [
+            child,
+            if (edge != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: radiusValue,
+                      border: Border.all(color: edge!),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 Widget card(Color color, double radius, Widget child, {double lift = 0}) =>
     DecoratedBox(
       decoration: BoxDecoration(
@@ -257,8 +326,7 @@ class Header extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10),
       child: Row(
         children: [
-          card(
-            context.c.surface,
+          Frost(
             24,
             action(
               lead,
@@ -292,8 +360,7 @@ class Header extends StatelessWidget {
               ),
             ),
           ),
-          card(
-            context.c.surface,
+          Frost(
             24,
             action(
               trail,

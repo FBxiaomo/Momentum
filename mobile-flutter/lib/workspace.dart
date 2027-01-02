@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
+import 'dock.dart';
 import 'panels.dart';
 import 'phone.dart';
 
@@ -72,7 +73,12 @@ class Home extends StatelessWidget {
               await phone.call('refresh');
             },
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+              padding: EdgeInsets.fromLTRB(
+                18,
+                4,
+                18,
+                24 + dockClearance(context),
+              ),
               physics: const AlwaysScrollableScrollPhysics(),
               children: [
                 Tap(
@@ -329,7 +335,12 @@ class Pairing extends StatelessWidget {
           child: LayoutBuilder(
             builder: (ctx, b) {
               return SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 26),
+                padding: EdgeInsets.fromLTRB(
+                  26,
+                  0,
+                  26,
+                  dockClearance(context),
+                ),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: b.maxHeight),
                   child: Column(
@@ -980,7 +991,12 @@ class More extends StatelessWidget {
         ),
         Expanded(
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+            padding: EdgeInsets.fromLTRB(
+              18,
+              0,
+              18,
+              16 + dockClearance(context),
+            ),
             children: [
               section(context, '电脑连接'),
               card(
