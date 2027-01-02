@@ -65,7 +65,7 @@ html:root[data-labs-fluid-frost="true"] {
     .gc-panes, .gc-msg textarea,
     .qh-preview-card, .dock-delivery, .dock-console, .md-toast, textarea.em-input
   ) { border-radius: var(--frost-radius-card); }
-  & :is(.msg-bubble-user, .sq-message > .sq-text) { border-radius: var(--frost-radius-card) var(--frost-radius-card) 8px var(--frost-radius-card); }
+  & :is(.msg-bubble-user, .sq-message > .sq-text) { border-radius: var(--frost-radius-card); }
 
   /* 反光仅覆盖输入卡片底板，保留工具栏原有布局。 */
   & .input-card {

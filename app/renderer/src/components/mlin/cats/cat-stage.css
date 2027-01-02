@@ -25,7 +25,7 @@
 .mlin-stage-tool:hover,.mlin-cat-stage-select:hover { background:var(--mlin-plate,var(--color-surface-hover)); color:var(--color-text-primary); }
 .mlin-cat-stage-pet:focus-visible,.mlin-stage-tool:focus-visible,.mlin-cat-stage-select:focus-within { outline:2px solid var(--color-accent); outline-offset:2px; }
 .chat-workspace[data-mlin-chat] .input-card { border-radius:22px; }
-.chat-workspace[data-mlin-chat] .msg-bubble-user { border-radius:19px 19px 6px 19px; }
+.chat-workspace[data-mlin-chat] .msg-bubble-user { border-radius:19px; }
 .chat-workspace[data-mlin-chat] .qh-trigger-btn { border-radius:50%; }
 .mlin-title-topics { display:flex; align-items:center; min-width:0; gap:2px; margin-inline-start:6px; -webkit-app-region:no-drag; font-size:12px; }
 .mlin-title-topics .em-input { border:0; background:var(--color-surface-alt); border-radius:var(--radius-full); padding-inline:10px; width:auto; max-width:clamp(96px,22vw,158px); white-space:nowrap; text-overflow:ellipsis; color:var(--color-text-secondary); }
@@ -44,7 +44,7 @@
 
 /* 正文从输出到结算保持同一气泡边距，过程和工具仍独立展示。 */
 .chat-workspace[data-mlin-chat] :is(.msg-conclusion.msg-bubble-agent, [data-mlin-reply]) {
-  width:fit-content; max-width:100%; min-width:0; padding:10px 14px; border-radius:18px 18px 18px 6px;
+  width:fit-content; max-width:100%; min-width:0; padding:10px 14px; border-radius:18px;
   background:color-mix(in srgb,var(--color-chat-surface) 93%,var(--color-chat-text)); box-shadow:none;
 }
 .chat-workspace[data-mlin-chat] [data-mlin-reply] .prose { color:var(--color-chat-text); }
