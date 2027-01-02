@@ -114,6 +114,8 @@
 
 ## release 发版 SOP
 
+**Android 发布签名（所有 Agent 必读）**：先读 [固定签名与升级验收](docs/mobile/android-signing.md)，运行只读预检。Android APK 必须复用原证书；云端未签名产物不能直接发布。
+
 在 Momentum 仓库中，“执行 release”“发布 Momentum”或 `/release [版本号]` 表示运行本流程，并授权提交、创建版本标签和推送到项目的 `origin`。用户限定为审查、预演或编写规范时，以该限定为准。默认发布分支为 `main`，用户明确指定时使用指定分支。执行前核对当前分支及 `origin` 是否指向 `FBxiaomo/Momentum`。分支不符或存在无法确定归属的待推送提交时，查清范围后再发版。
 
 ### 渠道与编号
