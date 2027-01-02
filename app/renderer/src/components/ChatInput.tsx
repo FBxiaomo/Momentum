@@ -281,16 +281,25 @@ function useComposerLayout(active: boolean, owner: string, input: React.RefObjec
     const text = area?.parentElement;
     const strip = files.current;
     if (!active || reduced || lite || !area || !text || !strip || typeof ResizeObserver === "undefined") return;
+    // 侧栏折叠/展开会逐帧改变宽度；高度未变时跳过样式与属性写入，避免无意义的布局与过渡重排。
+    let lastTextHeight = -1;
+    let lastStripHeight = -1;
     const observer = new ResizeObserver(entries => {
       for (const entry of entries) {
         const shell = entry.target.parentElement;
         const height = entry.borderBoxSize[0]?.blockSize;
         if (!shell || height === undefined) continue;
         if (entry.target === text) {
+          if (height === lastTextHeight) continue;
+          lastTextHeight = height;
           // 在尺寸改变的这一帧选择锚点。末尾续写时保住新行，编辑开头则不裁掉光标；
           // 过渡途中点击菜单失焦，也不在两种对齐方式间跳动。
-          shell.toggleAttribute("data-tail", document.activeElement === area
-            && area.value.length > 0 && area.selectionEnd === area.value.length);
+          const stickTail = document.activeElement === area
+            && area.value.length > 0 && area.selectionEnd === area.value.length;
+          if (shell.hasAttribute("data-tail") !== stickTail) shell.toggleAttribute("data-tail", stickTail);
+        } else {
+          if (height === lastStripHeight) continue;
+          lastStripHeight = height;
         }
         shell.style.setProperty("--composer-height", `${height}px`);
       }

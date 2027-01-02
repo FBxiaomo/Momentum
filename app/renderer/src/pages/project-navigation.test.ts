@@ -14,7 +14,7 @@ vi.mock("../components/ActivityCenter", () => ({ ActivityCenter: () => null }));
 vi.mock("../components/TabBar", () => ({ TabBar: () => null }));
 vi.mock("../components/Sidebar", () => ({
   Sidebar: ({ onSelectProjectSession }: ComponentProps<typeof Sidebar>) =>
-    ["a1", "a2", "a3", "b1"].map(id => createElement("button", {
+    ["a1", "a2", "a3", "b1", "b2"].map(id => createElement("button", {
       key: id, id, onClick: () => onSelectProjectSession?.(id[0]!, "/" + id[0], id),
     }, id)),
 }));
@@ -82,6 +82,17 @@ it("跨项目折返时，两个仍在途的项目读取都不能抢回用户最�
   expect(selected()).toBe("a3");
   await act(async () => finishA(project("a")));
   expect(selected()).toBe("a3");
+});
+
+it("项目切换加载期间再切同项目会话时，不作废在途 project.get 且就绪后打开最新会话", async () => {
+  let finishB!: (p: Project) => void;
+  get.mockImplementationOnce(() => new Promise(resolve => { finishB = resolve; }));
+  await click("b1");
+  // switchingProject 期间点击同项目另一会话，复用同一条在途 project.get
+  await click("b2");
+  expect(get.mock.calls.map(([id]) => id)).toEqual(["a", "b"]);
+  await act(async () => finishB(project("b")));
+  expect(selected()).toBe("b2");
 });
 
 it.each(["拒绝", "空结果", "目录缺失"])("项目读取%s时保留原草稿、附件和热更新保护", async reason => {

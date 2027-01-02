@@ -273,6 +273,257 @@ function ModelSwitchNoticeView({ notice }: { notice: ModelSwitchNotice }) {
   );
 }
 
+/** 独立管理运行留白高度，脱离 ChatPanel 作用域以避免与发送闭包形成 V8 共享 Context 乒乓链表。 */
+function useExecutionRunway(
+  scrollEl: HTMLDivElement | null,
+  runwayRef: React.RefObject<HTMLDivElement | null>,
+  contentRef: React.RefObject<HTMLDivElement | null>,
+  tailRef: React.RefObject<HTMLDivElement | null>,
+  showExecutionRunway: boolean,
+  lastUserIndex: number,
+  hasPendingQueue: boolean,
+) {
+  const updateRunwayHeight = useCallback(() => {
+    const el = scrollEl;
+    const runwayEl = runwayRef.current;
+    if (!el || !runwayEl) return;
+    if (!showExecutionRunway || lastUserIndex < 0) {
+      if (runwayEl.style.height !== "0px") runwayEl.style.height = "0px";
+      return;
+    }
+    const targetSpace = Math.round(el.clientHeight * 0.65);
+    const userRow = el.querySelector<HTMLElement>(`[data-index="${lastUserIndex}"]`);
+    if (!userRow) {
+      if (runwayEl.style.height !== "0px") runwayEl.style.height = "0px";
+      return;
+    }
+    const currentTurnHeight = Math.max(0, runwayEl.getBoundingClientRect().top - userRow.getBoundingClientRect().top);
+    const remaining = Math.max(0, Math.round(targetSpace - currentTurnHeight));
+    const nextHeight = `${remaining}px`;
+    if (runwayEl.style.height !== nextHeight) runwayEl.style.height = nextHeight;
+  }, [scrollEl, runwayRef, showExecutionRunway, lastUserIndex]);
+  useLayoutEffect(() => {
+    if (!scrollEl) return;
+    updateRunwayHeight();
+    // 在观察回调内写高度会触发同帧的下一轮尺寸通知，造成滚动区重复布局。
+    let frame: number | undefined;
+    const observer = new ResizeObserver(() => {
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined;
+        updateRunwayHeight();
+      });
+    });
+    observer.observe(scrollEl);
+    if (contentRef.current) observer.observe(contentRef.current);
+    if (tailRef.current) observer.observe(tailRef.current);
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [scrollEl, contentRef, tailRef, updateRunwayHeight, hasPendingQueue]);
+  return updateRunwayHeight;
+}
+
+interface PendingSendEntry {
+  preservePromptOnStop: boolean;
+  continuation?: boolean;
+  sourceMsgId?: number;
+  stopRequested: boolean;
+  abortIssued: boolean;
+  awaitingChatId: boolean;
+  resolvedSessionId?: string;
+  stopSid?: string;
+  stopVersion?: number;
+  generation?: number;
+  ready: Promise<void>;
+  resolveReady: () => void;
+}
+
+interface LaunchTurnConfig {
+  projectPath: string;
+  projectId?: string;
+  thinkingLevel?: string;
+  chatModel: string;
+  providerId?: string;
+  tabId?: string;
+  isMlinChat: boolean;
+  reportMlinSession: (id: string) => void;
+  onFirstSendReceipt?: (sessionId: string) => void;
+  applyStopRewind: (
+    result: { rewound: boolean; stopTimedOut?: boolean; resumable?: boolean },
+    sourceMsgId: number | undefined,
+    stoppedSid: string,
+    stopVersion: number,
+    generation: number | undefined,
+  ) => Promise<void>;
+  transition: (next: TurnState) => void;
+  setBusy: (v: boolean) => void;
+  setCurrentRunId: (id: string | null) => void;
+  showFlowError: (
+    kind: FlowErrorCard["kind"],
+    message: string,
+    opts?: { sourceMsgId?: number; anchorMsgId?: number; tone?: ErrorTone; hint?: string; afterRewind?: boolean; errorKind?: FlowErrorCard["errorKind"] },
+  ) => void;
+  pendingSendRef: React.RefObject<PendingSendEntry | null>;
+  pendingManualCompactRef: React.RefObject<string | null>;
+  sidRef: React.RefObject<string>;
+  runStatusRevisionRef: React.RefObject<number>;
+  statusRevisionRef: React.RefObject<number>;
+  busyRef: React.RefObject<boolean>;
+  pendingFirstTurnRef: React.RefObject<boolean>;
+  currentChatRef: React.RefObject<string | null>;
+  pendingModel: React.RefObject<Promise<boolean | undefined> | undefined>;
+  permissionChangePendingRef: React.RefObject<Promise<void> | null>;
+  sessionHydrationRef: React.RefObject<Promise<void>>;
+  memoryHydration: React.RefObject<Promise<void>>;
+  activeRef: React.RefObject<boolean>;
+  choiceRef: React.RefObject<{ model: string; provider?: string } | undefined>;
+  sessionModelOwnedRef: React.RefObject<boolean>;
+  sessionThinkingOwnedRef: React.RefObject<boolean>;
+  permissionModeRef: React.RefObject<PermissionMode>;
+  awaitingModel: React.RefObject<{
+    sessionId: string; model: string; provider?: string; target: string;
+    originalModel: string; originalProvider?: string; previous?: string;
+  } | null>;
+  memoryModeRef: React.RefObject<MemoryMode>;
+  abortedRunPendingRef: React.RefObject<boolean>;
+  stoppedRef: React.RefObject<boolean>;
+  nextContinuation: React.RefObject<string | undefined>;
+  desiredThinkingRef: React.RefObject<string | null>;
+  thinkingLevelRef: React.RefObject<string>;
+}
+
+/** 独立管理回合派发回调，通过 configRef 读取最新状态，避免随模型/服务商切换重建并锁死 ChatPanel 历史作用域。 */
+function useLaunchTurn(config: LaunchTurnConfig) {
+  const configRef = useRef(config);
+  configRef.current = config;
+  return useCallback(async (
+    sendSessionId: string | null,
+    agentText: string,
+    images: ReturnType<typeof encodeAttachedImages>["images"],
+    sentMsgId: number | null,
+    opts?: { skipAppend?: boolean; afterRewind?: boolean },
+    resume?: { continuationOfTurnId?: string; taskCheckpointId?: string },
+    workspaceKey?: string,
+  ) => {
+    const startCfg = configRef.current;
+    let resolveReady: () => void = () => {};
+    const ready = new Promise<void>((resolve) => { resolveReady = resolve; });
+    const pendingSend: PendingSendEntry = {
+      preservePromptOnStop: opts?.skipAppend === true,
+      continuation: !!resume,
+      sourceMsgId: sentMsgId ?? undefined,
+      stopRequested: false,
+      abortIssued: false,
+      awaitingChatId: true,
+      ready,
+      resolveReady,
+    };
+    startCfg.pendingSendRef.current = pendingSend;
+    startCfg.pendingManualCompactRef.current = null;
+    if (!useStatusStore.getState().bySession[startCfg.sidRef.current]?.compacting) useStatusStore.getState().popSignal(startCfg.sidRef.current, "compact");
+    startCfg.runStatusRevisionRef.current++;
+    startCfg.statusRevisionRef.current++;
+    if (!startCfg.busyRef.current) applyPiRunStatus(startCfg.sidRef.current, { type: "turn_start" });
+    startCfg.busyRef.current = true;
+    startCfg.setBusy(true);
+    useStatusStore.getState().pushSignal(startCfg.sidRef.current, "request", uiText("ui.ChatPanel.waitingForModel"));
+    // 新会话首条消息窗口开启：onChatSession 回绑真实 sid 后关闭（见订阅处）
+    if (!sendSessionId) startCfg.pendingFirstTurnRef.current = true;
+
+    try {
+      startCfg.currentChatRef.current = null;
+      const effectivePath = startCfg.projectPath || getWorkspaceDir();
+      // Cache ownership decides whether values may override the transcript. Wait for that small
+      // local read so a very fast first send cannot race hydration and discard an explicit choice.
+      const modelChange = startCfg.pendingModel.current;
+      if (resume) while (startCfg.permissionChangePendingRef.current) await startCfg.permissionChangePendingRef.current;
+      await startCfg.sessionHydrationRef.current;
+      await startCfg.memoryHydration.current;
+      const switched = await (startCfg.pendingModel.current ?? modelChange);
+      if (resume && (switched === false || startCfg.sidRef.current !== sendSessionId || !startCfg.activeRef.current || pendingSend.stopRequested)) {
+        throw new Error("Continuation cancelled before dispatch");
+      }
+      const latestCfg = configRef.current;
+      const choice = latestCfg.choiceRef.current;
+      const overrides = sessionOverrides({
+        existingSession: !!sendSessionId,
+        modelOwned: latestCfg.sessionModelOwnedRef.current,
+        thinkingOwned: latestCfg.sessionThinkingOwnedRef.current,
+        model: choice?.model ?? (latestCfg.chatModel || undefined),
+        provider: choice ? choice.provider : latestCfg.providerId,
+        thinkingLevel: resume ? desiredThinkingRefValue(latestCfg) : latestCfg.thinkingLevel ?? "medium",
+      });
+      const mode = latestCfg.permissionModeRef.current;
+      if (resume && latestCfg.awaitingModel.current?.sessionId === sendSessionId) latestCfg.awaitingModel.current = null;
+      const systemPayload = resume ? { ...continuation, details: { ...continuation.details, ...resume } } : undefined;
+      const result = await window.electronAPI.agent.sendMessage(effectivePath, agentText, { ...(workspaceKey ? { workspaceKey, workspaceProjectId: latestCfg.projectId } : {}), systemPayload, sessionId: sendSessionId, permissionMode: mode ?? "standard", memoryMode: latestCfg.memoryModeRef.current, images: images.length > 0 ? images : undefined, thinkingLevel: overrides.thinkingLevel, model: overrides.model, provider: overrides.provider, tabId: latestCfg.tabId });
+      pendingSend.resolvedSessionId = result.sessionId;
+      const receiptCfg = configRef.current;
+      if (!sendSessionId && result.sessionId) {
+        receiptCfg.onFirstSendReceipt?.(result.sessionId);
+        if (receiptCfg.isMlinChat) receiptCfg.reportMlinSession(result.sessionId);
+      }
+      receiptCfg.setCurrentRunId(result.chatId);
+      receiptCfg.currentChatRef.current = result.chatId;
+      if (needsDeferredStop(pendingSend)) {
+        pendingSend.abortIssued = true;
+        const stopSid = pendingSend.stopSid?.startsWith("__new_") ? result.sessionId : pendingSend.stopSid;
+        void window.electronAPI.agent.abort(result.chatId, { clearQueue: true, allowContinue: true, rewind: !pendingSend.preservePromptOnStop })
+          .then((abortResult) => configRef.current.applyStopRewind(abortResult, pendingSend.sourceMsgId, stopSid ?? configRef.current.sidRef.current, pendingSend.stopVersion ?? 0, pendingSend.generation))
+          .catch((e) => { console.error("[chat] 延迟打断失败:", e); })
+          .finally(() => {
+            pendingSend.awaitingChatId = false;
+            pendingSend.resolveReady();
+            const cur = configRef.current;
+            if (cur.pendingSendRef.current !== pendingSend) return;
+            cur.pendingSendRef.current = null;
+            cur.abortedRunPendingRef.current = false;
+            cur.stoppedRef.current = false;
+          });
+      } else {
+        pendingSend.awaitingChatId = false;
+        pendingSend.resolveReady();
+      }
+    } catch {
+      const errCfg = configRef.current;
+      pendingSend.awaitingChatId = false;
+      pendingSend.resolveReady();
+      if (errCfg.pendingSendRef.current === pendingSend) errCfg.pendingSendRef.current = null;
+      errCfg.abortedRunPendingRef.current = false;
+      if (resume) {
+        if (sendSessionId !== errCfg.sidRef.current) {
+          if (sendSessionId) useTabStore.getState().setSessionRunning(sendSessionId, false);
+          return;
+        }
+        errCfg.stoppedRef.current = false;
+        errCfg.nextContinuation.current = undefined;
+        if (errCfg.activeRef.current && !resume.taskCheckpointId) {
+          errCfg.transition({ phase: "interrupted", sessionId: sendSessionId, turnId: resume.continuationOfTurnId });
+        }
+        clearPiRunSignals(sendSessionId);
+        useStatusStore.getState().popSignal(sendSessionId, "request");
+        useStatusStore.getState().popSignal(sendSessionId, "stopping");
+      }
+      errCfg.pendingFirstTurnRef.current = false;
+      errCfg.busyRef.current = false;
+      errCfg.setBusy(false);
+      errCfg.currentChatRef.current = null;
+      if (resume && (pendingSend.stopRequested || !errCfg.activeRef.current)) return;
+      const errText = uiText("ui.ChatPanel.sendFailedCheckYourConnectionAndTry");
+      useStatusStore.getState().pushSignal(errCfg.sidRef.current, "error", errText, 8000);
+      // 同步写入消息流持久错误卡片(锚定刚追加/重试的用户消息,可点重试重新发送)。
+      // afterRewind（编辑重发 / 重新生成）：撤回已经生效——这条（新）消息还没进上下文，重试就是把它发进去；
+      // 不说这一句的话用户只看到「发送失败」，不知道上下文已经被截断了
+      if (sentMsgId != null) errCfg.showFlowError("send", errText, { sourceMsgId: sentMsgId, anchorMsgId: sentMsgId, tone: "warn", ...(opts?.afterRewind ? { hint: uiText("ui.ChatPanel.thisMessageHasLeftTheContextSelect"), afterRewind: true } : {}) });
+    }
+  }, []);
+}
+
+function desiredThinkingRefValue(cfg: LaunchTurnConfig): string {
+  return cfg.desiredThinkingRef.current ?? cfg.thinkingLevelRef.current;
+}
+
 /** 后台历史标签仅保留唤醒入口和本轮建议。运行中、首次激活和新建会话都同步挂载面板。 */
 export function WorkspaceChatPanel(props: ChatPanelProps): JSX.Element | null {
   const { sessionId, active = true } = props;
@@ -1084,8 +1335,12 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
   const tailRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (!scrollEl) return;
+    let lastWidth = -1;
     const measureScrollbar = () => {
-      scrollEl.style.setProperty("--chat-scrollbar-width", `${scrollEl.offsetWidth - scrollEl.clientWidth}px`);
+      const width = scrollEl.offsetWidth - scrollEl.clientWidth;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      scrollEl.style.setProperty("--chat-scrollbar-width", `${width}px`);
     };
     measureScrollbar();
     const observer = new ResizeObserver(measureScrollbar);
@@ -1192,50 +1447,24 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
     ? { startedAt: activeTurnFirst === undefined ? undefined : turnTimings.get(activeTurnFirst)?.startedAt }
     : undefined;
   // 动态计算给模型输出预留的剩余空间：目标阅读区（可视区 65%）减去当前轮次已占高度，输出填满后自然归 0
-  const updateRunwayHeight = useCallback(() => {
-    const el = scrollEl;
-    const runwayEl = runwayRef.current;
-    if (!el || !runwayEl) return;
-    if (!showExecutionRunway || lastUserIndex < 0) {
-      runwayEl.style.height = "0px";
-      return;
-    }
-    const targetSpace = Math.round(el.clientHeight * 0.65);
-    const userRow = el.querySelector<HTMLElement>(`[data-index="${lastUserIndex}"]`);
-    if (!userRow) {
-      runwayEl.style.height = "0px";
-      return;
-    }
-    const currentTurnHeight = Math.max(0, runwayEl.getBoundingClientRect().top - userRow.getBoundingClientRect().top);
-    const remaining = Math.max(0, Math.round(targetSpace - currentTurnHeight));
-    runwayEl.style.height = `${remaining}px`;
-  }, [scrollEl, showExecutionRunway, lastUserIndex]);
-  useLayoutEffect(() => {
-    if (!scrollEl) return;
-    updateRunwayHeight();
-    // 在观察回调内写高度会触发同帧的下一轮尺寸通知，造成滚动区重复布局。
-    let frame: number | undefined;
-    const observer = new ResizeObserver(() => {
-      frame ??= requestAnimationFrame(() => {
-        frame = undefined;
-        updateRunwayHeight();
-      });
-    });
-    observer.observe(scrollEl);
-    if (contentRef.current) observer.observe(contentRef.current);
-    if (tailRef.current) observer.observe(tailRef.current);
-    return () => {
-      observer.disconnect();
-      if (frame !== undefined) cancelAnimationFrame(frame);
-    };
-  }, [scrollEl, updateRunwayHeight, pendingQueue.length > 0]);
+  const updateRunwayHeight = useExecutionRunway(scrollEl, runwayRef, contentRef, tailRef, showExecutionRunway, lastUserIndex, pendingQueue.length > 0);
   const hasScrollMessages=messages.length>0;
   useLayoutEffect(()=>{
     if(!scrollEl)return;
     refreshTail();
-    const observer=new ResizeObserver(refreshTail);
+    // 侧栏过渡逐帧改变容器尺寸时按 rAF 合并尾部对齐测量，避免同帧重复同步布局。
+    let frame: number | undefined;
+    const observer=new ResizeObserver(()=>{
+      frame ??= requestAnimationFrame(()=>{
+        frame = undefined;
+        refreshTail();
+      });
+    });
     for(const el of [scrollEl,contentRef.current,tailRef.current,runwayRef.current]) if(el)observer.observe(el);
-    return ()=>observer.disconnect();
+    return ()=>{
+      observer.disconnect();
+      if(frame !== undefined) cancelAnimationFrame(frame);
+    };
   },[scrollEl,refreshTail,hasScrollMessages,pendingQueue.length > 0]);
   // 仅从当前屏幕上的执行态延续公开内容。重新打开的历史记录沿用折叠偏好。
   const visibleRun = useRef<{ sid: string; first: number; key: string } | undefined>(undefined);
@@ -1258,12 +1487,6 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
       disclosure.setOpen(id, true);
     }
   }, [active, activeTurnFirst, isMlinChat, messages, turnPresentations, sid]);
-  const hasSupplementalCard = (index: number): boolean => {
-    const message = messages[index];
-    return !!message && (workHumanActions?.has(index) || deliveries.has(index) || fileChangeCards.has(index) || errorsByAnchor.has(message.id) || modelSwitchesByAnchor.has(message.id) ||
-      index === 0 && modelSwitchesByAnchor.has(undefined) || delegationList.length > 0 &&
-      (anchorMsgId === message.id || anchorMsgId === undefined && index === messages.length - 1 && message.role === "ai"));
-  };
   const isProcessHidden = (index: number): boolean => {
     const turn = turnPresentations.get(index);
     if (!turn || turn.finalEntries.has(index)) return false;
@@ -1287,8 +1510,51 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
   const selectRowKeys = useMemo(createRowKeySelector, [sid]);
   const rowKeys = useMemo(() => selectRowKeys(messages, pendingQueue), [selectRowKeys, messages, pendingQueue]);
   const foldCandidates = useMemo(() => foldableIndices(turnPresentations), [turnPresentations]);
+  const hasDelegations = delegationList.length > 0;
   const selectHiddenRows = useMemo(createHiddenRowSelector, [sid]);
-  const hiddenRows = selectHiddenRows(foldCandidates, rowKeys, i => isProcessHidden(i) && !hasSupplementalCard(i));
+  const hiddenRows = useMemo(() => selectHiddenRows(
+    foldCandidates,
+    rowKeys,
+    i => {
+      const turn = turnPresentations.get(i);
+      let processHidden = false;
+      if (turn && !turn.finalEntries.has(i)) {
+        if (turn.active || turn.preserveSegments) {
+          processHidden = messages[i]?.customType !== "system_message"
+            && !(runningSlices.get(i) ?? []).some(slice => slice.key !== liveProcess?.key || !slice.key);
+        } else {
+          processHidden = true;
+        }
+      }
+      if (!processHidden) return false;
+      const message = messages[i];
+      const supplemental = !!message && (
+        workHumanActions?.has(i)
+        || deliveries.has(i)
+        || fileChangeCards.has(i)
+        || errorsByAnchor.has(message.id)
+        || modelSwitchesByAnchor.has(message.id)
+        || (i === 0 && modelSwitchesByAnchor.has(undefined))
+        || (hasDelegations && (anchorMsgId === message.id || (anchorMsgId === undefined && i === messages.length - 1 && message.role === "ai")))
+      );
+      return !supplemental;
+    },
+  ), [
+    selectHiddenRows,
+    foldCandidates,
+    rowKeys,
+    turnPresentations,
+    messages,
+    runningSlices,
+    liveProcess,
+    workHumanActions,
+    deliveries,
+    fileChangeCards,
+    errorsByAnchor,
+    modelSwitchesByAnchor,
+    hasDelegations,
+    anchorMsgId,
+  ]);
   const virtualizer = useVirtualizer({
     count: queueStart + pendingQueue.length,
     getItemKey: rowKeys.at,
@@ -2814,113 +3080,46 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
   }, []);
 
   // Common Pi transport. Only sendText owns user bubbles, drafts, attachments and FIFO.
-  const launchTurn = useCallback(async (
-    sendSessionId: string | null, agentText: string, images: ReturnType<typeof encodeAttachedImages>["images"],
-    sentMsgId: number | null, opts?: { skipAppend?: boolean; afterRewind?: boolean },
-    resume?: { continuationOfTurnId?: string; taskCheckpointId?: string },
-    workspaceKey?:string,
-  ) => {
-    let resolveReady: () => void = () => {};
-    const ready = new Promise<void>((resolve) => { resolveReady = resolve; });
-    const pendingSend: NonNullable<typeof pendingSendRef.current> = {
-      preservePromptOnStop: opts?.skipAppend === true,
-      continuation: !!resume,
-      sourceMsgId: sentMsgId ?? undefined,
-      stopRequested: false,
-      abortIssued: false,
-      awaitingChatId: true,
-      ready,
-      resolveReady,
-    };
-    pendingSendRef.current = pendingSend;
-    pendingManualCompactRef.current = null;
-    if (!useStatusStore.getState().bySession[sidRef.current]?.compacting) useStatusStore.getState().popSignal(sidRef.current, "compact");
-    runStatusRevisionRef.current++;
-    statusRevisionRef.current++;
-    if (!busyRef.current) applyPiRunStatus(sidRef.current, { type: "turn_start" });
-    busyRef.current = true; setBusy(true); useStatusStore.getState().pushSignal(sidRef.current, "request", uiText("ui.ChatPanel.waitingForModel"));
-    // 新会话首条消息窗口开启：onChatSession 回绑真实 sid 后关闭（见订阅处）
-    if (!sendSessionId) pendingFirstTurnRef.current = true;
-
-    try {
-      currentChatRef.current = null;
-      const effectivePath = projectPath || getWorkspaceDir();
-      // Cache ownership decides whether values may override the transcript. Wait for that small
-      // local read so a very fast first send cannot race hydration and discard an explicit choice.
-      const modelChange = pendingModel.current;
-      if (resume) while (permissionChangePendingRef.current) await permissionChangePendingRef.current;
-      await sessionHydrationRef.current;
-      await memoryHydration.current;
-      const switched = await (pendingModel.current ?? modelChange);
-      if (resume && (switched === false || sidRef.current !== sendSessionId || !activeRef.current || pendingSend.stopRequested)) {
-        throw new Error("Continuation cancelled before dispatch");
-      }
-      const choice = choiceRef.current;
-      const overrides = sessionOverrides({
-        existingSession: !!sendSessionId,
-        modelOwned: sessionModelOwnedRef.current,
-        thinkingOwned: sessionThinkingOwnedRef.current,
-        model: choice?.model ?? (chatModel || undefined),
-        provider: choice ? choice.provider : providerId,
-        thinkingLevel: resume ? desiredThinkingRef.current ?? thinkingLevelRef.current : thinkingLevel ?? "medium",
-      });
-      const mode = permissionModeRef.current;
-      if (resume && awaitingModel.current?.sessionId === sendSessionId) awaitingModel.current = null;
-      const systemPayload = resume ? { ...continuation, details: { ...continuation.details, ...resume } } : undefined;
-      const result = await window.electronAPI.agent.sendMessage(effectivePath, agentText, { ...(workspaceKey ? {workspaceKey,workspaceProjectId:projectId} : {}), systemPayload, sessionId: sendSessionId, permissionMode: mode ?? "standard", memoryMode: memoryModeRef.current, images: images.length > 0 ? images : undefined, thinkingLevel: overrides.thinkingLevel, model: overrides.model, provider: overrides.provider, tabId });
-      pendingSend.resolvedSessionId = result.sessionId;
-      if (!sendSessionId && result.sessionId) {
-        onFirstSendReceipt?.(result.sessionId);
-        if (isMlinChat) reportMlinSession(result.sessionId);
-      }
-      setCurrentRunId(result.chatId); currentChatRef.current = result.chatId;
-      if (needsDeferredStop(pendingSend)) {
-        pendingSend.abortIssued = true;
-        const stopSid = pendingSend.stopSid?.startsWith("__new_") ? result.sessionId : pendingSend.stopSid;
-        void window.electronAPI.agent.abort(result.chatId, { clearQueue: true, allowContinue: true, rewind: !pendingSend.preservePromptOnStop })
-          .then((result) => applyStopRewind(result, pendingSend.sourceMsgId, stopSid ?? sidRef.current, pendingSend.stopVersion ?? 0, pendingSend.generation))
-          .catch((e) => { console.error("[chat] 延迟打断失败:", e); })
-          .finally(() => {
-            pendingSend.awaitingChatId = false;
-            pendingSend.resolveReady();
-            if (pendingSendRef.current !== pendingSend) return;
-            pendingSendRef.current = null;
-            abortedRunPendingRef.current = false;
-            stoppedRef.current = false;
-          });
-      } else {
-        pendingSend.awaitingChatId = false;
-        pendingSend.resolveReady();
-      }
-    } catch {
-      pendingSend.awaitingChatId = false;
-      pendingSend.resolveReady();
-      if (pendingSendRef.current === pendingSend) pendingSendRef.current = null;
-      abortedRunPendingRef.current = false;
-      if (resume) {
-        if (sendSessionId !== sidRef.current) {
-          if (sendSessionId) useTabStore.getState().setSessionRunning(sendSessionId, false);
-          return;
-        }
-        stoppedRef.current = false;
-        nextContinuation.current = undefined;
-        if (activeRef.current && !resume.taskCheckpointId) {
-          transition({ phase: "interrupted", sessionId: sendSessionId, turnId: resume.continuationOfTurnId });
-        }
-        clearPiRunSignals(sendSessionId);
-        useStatusStore.getState().popSignal(sendSessionId, "request");
-        useStatusStore.getState().popSignal(sendSessionId, "stopping");
-      }
-      pendingFirstTurnRef.current = false; busyRef.current = false; setBusy(false); currentChatRef.current = null;
-      if (resume && (pendingSend.stopRequested || !activeRef.current)) return;
-      const errText = uiText("ui.ChatPanel.sendFailedCheckYourConnectionAndTry");
-      useStatusStore.getState().pushSignal(sidRef.current, "error", errText, 8000);
-      // 同步写入消息流持久错误卡片(锚定刚追加/重试的用户消息,可点重试重新发送)。
-      // afterRewind（编辑重发 / 重新生成）：撤回已经生效——这条（新）消息还没进上下文，重试就是把它发进去；
-      // 不说这一句的话用户只看到「发送失败」，不知道上下文已经被截断了
-      if (sentMsgId != null) showFlowError("send", errText, { sourceMsgId: sentMsgId, anchorMsgId: sentMsgId, tone: "warn", ...(opts?.afterRewind ? { hint: uiText("ui.ChatPanel.thisMessageHasLeftTheContextSelect"), afterRewind: true } : {}) });
-    }
-  }, [projectPath, projectId, permissionMode, thinkingLevel, chatModel, providerId, tabId, isMlinChat, reportMlinSession, onFirstSendReceipt, applyStopRewind, transition]);
+  const launchTurn = useLaunchTurn({
+    projectPath,
+    projectId,
+    thinkingLevel,
+    chatModel,
+    providerId,
+    tabId,
+    isMlinChat,
+    reportMlinSession,
+    onFirstSendReceipt,
+    applyStopRewind,
+    transition,
+    setBusy,
+    setCurrentRunId,
+    showFlowError,
+    pendingSendRef,
+    pendingManualCompactRef,
+    sidRef,
+    runStatusRevisionRef,
+    statusRevisionRef,
+    busyRef,
+    pendingFirstTurnRef,
+    currentChatRef,
+    pendingModel,
+    permissionChangePendingRef,
+    sessionHydrationRef,
+    memoryHydration,
+    activeRef,
+    choiceRef,
+    sessionModelOwnedRef,
+    sessionThinkingOwnedRef,
+    permissionModeRef,
+    awaitingModel,
+    memoryModeRef,
+    abortedRunPendingRef,
+    stoppedRef,
+    nextContinuation,
+    desiredThinkingRef,
+    thinkingLevelRef,
+  });
 
   const resumeTurn = (emptyReplyId?: number) => {
     const state = turnRef.current;
@@ -4099,6 +4298,32 @@ interface MemoChatMessageProps {
   sid: string;
 }
 
+/** 独立管理悬浮/焦点操作条显隐，避免 showActions 闭包与 MemoChatMessage 的 onRegenerate 共享 V8 Context 而钉住历史 ChatPanel 作用域 */
+function useHoverActions() {
+  const [actionsVisible, setActionsVisible] = useState(false);
+  const hideTimerRef = useRef<number | null>(null);
+  const [actionsFocused, setActionsFocused] = useState(false);
+  const showActions = useCallback(() => {
+    if (hideTimerRef.current) { clearTimeout(hideTimerRef.current); hideTimerRef.current = null; }
+    setActionsVisible(true);
+  }, []);
+  const scheduleHideActions = useCallback(() => {
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = window.setTimeout(() => setActionsVisible(false), 1000);
+  }, []);
+  const onFocusCapture = useCallback(() => setActionsFocused(true), []);
+  const onBlurCapture = useCallback((event: React.FocusEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setActionsFocused(false);
+  }, []);
+  useEffect(() => () => { if (hideTimerRef.current) clearTimeout(hideTimerRef.current); }, []);
+  return {
+    visible: actionsVisible || actionsFocused,
+    showActions,
+    scheduleHideActions,
+    actionFocusProps: { tabIndex: 0, onFocusCapture, onBlurCapture },
+  };
+}
+
 export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclusionsOnly, runningSlices, omitProcessKey, onInspectProcess, processActive, processInterrupted, conclusions, failedVisibleEntries, streaming, busy, pendingQueueItem, onQueueAction, userBubble, onPin, onRegenerate, onFork, onContextMenu, sid }: MemoChatMessageProps) {
   useUiLocale();
   const mlinDisplayName = useMlinIdentity();
@@ -4135,25 +4360,7 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclus
   const copyText = useMemo(() => getMsgCopyText(msg.role === "ai" ? conclusionMessage : msg), [msg, conclusionMessage]);
 
   // 操作条显隐：hover 消息立即显示；离开消息后 1s 缓冲（期间鼠标移到按钮上则继续显示）
-  const [actionsVisible, setActionsVisible] = useState(false);
-  const hideTimerRef = useRef<number | null>(null);
-  const [actionsFocused, setActionsFocused] = useState(false);
-  const actionFocusProps = {
-    tabIndex: 0,
-    onFocusCapture: () => setActionsFocused(true),
-    onBlurCapture: (event: React.FocusEvent<HTMLDivElement>) => {
-      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setActionsFocused(false);
-    },
-  };
-  const showActions = useCallback(() => {
-    if (hideTimerRef.current) { clearTimeout(hideTimerRef.current); hideTimerRef.current = null; }
-    setActionsVisible(true);
-  }, []);
-  const scheduleHideActions = useCallback(() => {
-    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = window.setTimeout(() => setActionsVisible(false), 1000);
-  }, []);
-  useEffect(() => () => { if (hideTimerRef.current) clearTimeout(hideTimerRef.current); }, []);
+  const { visible: actionsShown, showActions, scheduleHideActions, actionFocusProps } = useHoverActions();
 
   if (msg.role === "user") {
     // 系统消息:统一左侧系统卡片(系统图标 + kind 标签 + 内容),
@@ -4318,7 +4525,7 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclus
              max-w-[60%]：超长文本钳制宽度后由内部 overflow-wrap 换行 */}
           <div className="user-message-frame relative shrink-0 max-w-[60%] min-w-0" {...actionFocusProps} onMouseEnter={showActions} onMouseLeave={scheduleHideActions}>
             {userBubble(msg, {
-              text: copyText, visible: actionsVisible || actionsFocused, pending: pendingQueueItem,
+              text: copyText, visible: actionsShown, pending: pendingQueueItem,
               onQueueAction: pendingQueueItem && !pendingQueueItem.submitting && onQueueAction
                 ? action => onQueueAction(pendingQueueItem.id, action) : undefined,
             })}
@@ -4350,7 +4557,7 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclus
             actions={!mlinDisplayName && hasConclusion && <BubbleActions
             text={copyText}
             pin={{ onPin, sid }}
-            visible={actionsVisible || actionsFocused}
+            visible={actionsShown}
             fork={fork}
             metadata={(msg.durationMs !== undefined || msg.usage) && (
               <div className="msg-output-meta flex flex-wrap items-center gap-x-2 text-[length:var(--text-2xs)] text-text-muted tabular-nums">

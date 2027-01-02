@@ -279,100 +279,148 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
     });
   }, []);
 
+  const mountedRef = useRef(true);
   useLayoutEffect(() => {
-    // 切换项目时仅清理其他项目的空闲标签，保留运行中会话与目标项目已有标签，支持多项目并发执行
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const loadingProjectRef = useRef<string | null>(null);
+  const projectMetaRef = useRef<{ id: string; path: string; name: string; exists: boolean } | null>(null);
+  const prevProjectReloadRef = useRef(projectReload);
+  const pendingRouteRef = useRef<{
+    projectId: string | undefined;
+    search: string;
+    hash: string;
+    request: number;
+    restored: boolean;
+  } | null>(null);
+
+  const applyProjectRoute = useCallback((
+    targetProjectId: string,
+    meta: { path: string; name: string; exists: boolean },
+    route: { search: string; hash: string; request: number; restored: boolean },
+  ) => {
+    if (!meta.exists) return;
+    // 目标路径就绪后再切换标签。读盘期间的新选择（包括 Mlin 和 Squad）优先于旧 URL。
+    const applySelection = !route.restored && route.request === selection.current;
+    if (applySelection) useTabStore.getState().switchProjectTabs(targetProjectId);
+    if (shouldRememberProject(route.search)) window.electronAPI.settings.setLastProject(targetProjectId);
+    const params = new URLSearchParams(route.search);
+    const urlSessionId = params.get("session");
+    const isNewProject = params.get("init") === "1";
+    const forceNewSession = params.get("new") === "1";
+    const tabStore = useTabStore.getState();
+    // 补齐本项目已有标签缺失的 projectPath
+    for (const t of tabStore.tabs) {
+      if (t.projectId === targetProjectId && !t.isMlin && !t.projectPath) {
+        tabStore.updateTab(t.id, { projectPath: meta.path });
+      }
+    }
+    if (!applySelection) return;
+    if (urlSessionId) {
+      const fallbackTitle = isNewProject ? uiText("ui.ProjectPage.newProject") : uiText("ui.App.newSession");
+      const fallbackKey = isNewProject ? "ui.ProjectPage.newProject" : "ui.App.newSession";
+      tabStore.openTab({
+        id: urlSessionId,
+        type: "chat",
+        title: fallbackTitle,
+        titleKey: fallbackKey,
+        sessionId: urlSessionId,
+        isNewProject,
+        projectId: targetProjectId,
+        projectPath: meta.path,
+      });
+      // URL 直达真实会话 → 关掉本项目补建的空 tab
+      useTabStore.getState().closeEmptyTab(targetProjectId);
+      if (!isNewProject) {
+        const expectedHash = route.hash;
+        void window.electronAPI.conv.get(urlSessionId, meta.path).then((info) => {
+          if (mountedRef.current && window.location.hash === expectedHash && info?.title) {
+            const target = useTabStore.getState().tabs.find((t) => t.type === "chat" && t.sessionId === urlSessionId);
+            if (target?.titleKey) useTabStore.getState().updateTab(target.id, { title: info.title, titleKey: undefined });
+          }
+        }).catch(() => {});
+      }
+    } else if (forceNewSession) {
+      const existingEmpty = tabStore.tabs.find((t) => t.type === "chat" && !t.sessionId && !t.isMlin && t.projectId === targetProjectId);
+      if (existingEmpty) {
+        tabStore.setActiveTab(existingEmpty.id);
+      } else {
+        tabStore.openTab({
+          id: `new-${Date.now()}`,
+          type: "chat",
+          title: uiText("ui.App.newSession"),
+          titleKey: "ui.App.newSession",
+          projectId: targetProjectId,
+          projectPath: meta.path,
+        });
+      }
+    } else {
+      const existingForProject = tabStore.tabs.find(t => t.id === tabStore.activeTabId && t.projectId === targetProjectId)
+        ?? tabStore.tabs.find((t) => t.projectId === targetProjectId && !t.isMlin);
+      if (existingForProject) {
+        tabStore.setActiveTab(existingForProject.id);
+      } else {
+        tabStore.openTab({
+          id: `new-${Date.now()}`,
+          type: "chat",
+          title: uiText("ui.App.newSession"),
+          titleKey: "ui.App.newSession",
+          projectId: targetProjectId,
+          projectPath: meta.path,
+        });
+      }
+    }
+  }, []);
+
+  // 按 projectId / projectReload 加载项目元数据：同项目切换会话（仅 location.key 变化）不作废在途请求、不重发 IPC
+  useLayoutEffect(() => {
     let current = true;
-    const route = window.location.hash;
-    const request = ++selection.current;
-    const ownsRoute = () => current && window.location.hash === route;
-    const restored = location === restoredRoute.current && !projectReload;
-    if (!restored) restoredRoute.current = null;
+    const reloadChanged = prevProjectReloadRef.current !== projectReload;
+    prevProjectReloadRef.current = projectReload;
+    if (reloadChanged) restoredRoute.current = null;
     if (projectId) {
+      loadingProjectRef.current = projectId;
+      projectMetaRef.current = null;
+      if (reloadChanged) {
+        pendingRouteRef.current = {
+          projectId,
+          search: location.search,
+          hash: window.location.hash,
+          request: ++selection.current,
+          restored: false,
+        };
+      }
       window.electronAPI.project.get(projectId).then((p) => {
-        if (!ownsRoute()) return;
+        if (!current) return;
+        loadingProjectRef.current = null;
         setLoadedProject(projectId);
-        setProjectExists(p?.exists ?? false);
-        if (!p?.exists) {
+        const exists = p?.exists ?? false;
+        setProjectExists(exists);
+        if (!p || !exists) {
+          projectMetaRef.current = { id: projectId, path: "", name: p?.name ?? "", exists: false };
           setProjectPath("");
           setProjectName(p?.name ?? "");
           document.title = uiText("ui.ProjectPage.projectDeletedMomentum");
-        } else {
-          // 目标路径就绪后再切换标签。读盘期间的新选择（包括 Mlin 和 Squad）优先于旧 URL。
-          const applySelection = !restored && request === selection.current;
-          if (applySelection) useTabStore.getState().switchProjectTabs(projectId);
-          setDeferSandboxPrewarm(p.creationKind === "blank");
-          setProjectPath(p.path);
-          setProjectName(p.name);
-          document.title = `${p.name} — Momentum`;
-          if (shouldRememberProject(location.search)) window.electronAPI.settings.setLastProject(projectId);
-          const params = new URLSearchParams(location.search);
-          const urlSessionId = params.get("session");
-          const isNewProject = params.get("init") === "1";
-          const forceNewSession = params.get("new") === "1";
-          const tabStore = useTabStore.getState();
-          // 补齐本项目已有标签缺失的 projectPath
-          for (const t of tabStore.tabs) {
-            if (t.projectId === projectId && !t.isMlin && !t.projectPath) {
-              tabStore.updateTab(t.id, { projectPath: p.path });
-            }
-          }
-          if (!applySelection) return;
-          if (urlSessionId) {
-            const fallbackTitle = isNewProject ? uiText("ui.ProjectPage.newProject") : uiText("ui.App.newSession");
-            const fallbackKey = isNewProject ? "ui.ProjectPage.newProject" : "ui.App.newSession";
-            tabStore.openTab({
-              id: urlSessionId,
-              type: "chat",
-              title: fallbackTitle,
-              titleKey: fallbackKey,
-              sessionId: urlSessionId,
-              isNewProject,
-              projectId,
-              projectPath: p.path,
-            });
-            // URL 直达真实会话 → 关掉本项目补建的空 tab
-            useTabStore.getState().closeEmptyTab(projectId);
-            if (!isNewProject) {
-              void window.electronAPI.conv.get(urlSessionId, p.path).then((info) => {
-                if (ownsRoute() && info?.title) {
-                  const target = useTabStore.getState().tabs.find((t) => t.type === "chat" && t.sessionId === urlSessionId);
-                  if (target?.titleKey) useTabStore.getState().updateTab(target.id, { title: info.title, titleKey: undefined });
-                }
-              }).catch(() => {});
-            }
-          } else if (forceNewSession) {
-            const existingEmpty = tabStore.tabs.find((t) => t.type === "chat" && !t.sessionId && !t.isMlin && t.projectId === projectId);
-            if (existingEmpty) {
-              tabStore.setActiveTab(existingEmpty.id);
-            } else {
-              tabStore.openTab({
-                id: `new-${Date.now()}`,
-                type: "chat",
-                title: uiText("ui.App.newSession"),
-                titleKey: "ui.App.newSession",
-                projectId,
-                projectPath: p.path,
-              });
-            }
-          } else {
-            const existingForProject = tabStore.tabs.find(t => t.id === tabStore.activeTabId && t.projectId === projectId)
-              ?? tabStore.tabs.find((t) => t.projectId === projectId && !t.isMlin);
-            if (existingForProject) {
-              tabStore.setActiveTab(existingForProject.id);
-            } else {
-              tabStore.openTab({
-                id: `new-${Date.now()}`,
-                type: "chat",
-                title: uiText("ui.App.newSession"),
-                titleKey: "ui.App.newSession",
-                projectId,
-                projectPath: p.path,
-              });
-            }
-          }
+          pendingRouteRef.current = null;
+          return;
+        }
+        const meta = { id: projectId, path: p.path, name: p.name, exists: true };
+        projectMetaRef.current = meta;
+        setDeferSandboxPrewarm(p.creationKind === "blank");
+        setProjectPath(p.path);
+        setProjectName(p.name);
+        document.title = `${p.name} — Momentum`;
+        const pending = pendingRouteRef.current;
+        if (pending && pending.projectId === projectId) {
+          pendingRouteRef.current = null;
+          applyProjectRoute(projectId, meta, pending);
         }
       }).catch((error: unknown) => {
-        if (!ownsRoute()) return;
+        if (!current) return;
+        loadingProjectRef.current = null;
+        projectMetaRef.current = { id: projectId, path: "", name: "", exists: false };
+        pendingRouteRef.current = null;
         setLoadedProject(projectId);
         setProjectExists(false);
         setProjectPath("");
@@ -380,17 +428,43 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
         toast(error instanceof Error ? error.message : String(error));
       });
     } else {
-      if (!restored) useTabStore.getState().switchProjectTabs(projectId);
+      loadingProjectRef.current = null;
+      projectMetaRef.current = null;
       setLoadedProject(undefined);
       setProjectPath("");
       setProjectName("");
       document.title = "Momentum";
+    }
+    return () => { current = false; };
+  }, [projectId, projectReload, applyProjectRoute]);
+
+  // 按 URL（?session= / ?new=）同步选中标签；若项目元数据仍在途，仅更新待执行意图并等待其返回
+  useLayoutEffect(() => {
+    const restored = location === restoredRoute.current && !projectReload;
+    if (!restored) restoredRoute.current = null;
+    const route = {
+      projectId,
+      search: location.search,
+      hash: window.location.hash,
+      request: ++selection.current,
+      restored,
+    };
+    if (!projectId) {
+      pendingRouteRef.current = null;
+      if (!restored) useTabStore.getState().switchProjectTabs(projectId);
       if (!useTabStore.getState().activeTabId) {
         useTabStore.getState().openTab({ id: `new-${Date.now()}`, type: "chat", title: uiText("ui.App.newSession"), titleKey: "ui.App.newSession" });
       }
+      return;
     }
-    return () => { current = false; };
-  }, [projectId, projectReload, location.key]);
+    const meta = projectMetaRef.current;
+    if (loadingProjectRef.current !== projectId && meta?.id === projectId && meta.exists) {
+      pendingRouteRef.current = null;
+      applyProjectRoute(projectId, meta, route);
+    } else {
+      pendingRouteRef.current = route;
+    }
+  }, [projectId, location.key, applyProjectRoute]);
 
   useEffect(() => {
     if (projectId && !projectExists && projectName) document.title = uiText("ui.ProjectPage.projectDeletedMomentum");
