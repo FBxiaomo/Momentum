@@ -135,7 +135,6 @@ const isDev = !app.isPackaged;
 let uiPatches: UiPatchRuntime | undefined;
 let patchBusy = () => true;
 let desktopTray:DesktopTray|undefined;
-let disposeMlinCoordination: (() => void) | undefined;
 /** 就绪前经 macOS open-file 或 second-instance 到达的待打开目录队列 */
 const pendingOpenDirs: string[] = [];
 let appReadyForOpenDir = false;
@@ -445,14 +444,22 @@ export async function createWindow(hash?: string, isMain = false, background = f
     const mlinRemote = registerMlinCapabilities(emHome(), () => store.getProjects(), remoteTerminalService);
     const mlinCoordination = registerMlinCoordination({
       entry: rendererEntry(),
-      getProjects: () => store.getProjects(),
+      getProjects: () => projectService.list().filter(project => project.exists),
       getSessionRuntimeState: id => agentService.getBusyState(id),
     });
     agentService.configureMlinCoordination({
       store: mlinCoordination.store,
       projection: mlinCoordination.projection,
+      configRevision: () => !closingManaged ? modelConfig?.modelConfigRevision() : undefined,
+      confirm: async (detail, signal) => {
+        if (signal.aborted || closingManaged || window.isDestroyed()) return false;
+        const answer = await dialog.showMessageBox({
+          type: "question", title: "Momentum · Mlin", message: "确认本次会话操作？", detail,
+          buttons: ["取消", "仅允许本次"], defaultId: 0, cancelId: 0, noLink: true, signal,
+        });
+        return answer.response === 1 && !signal.aborted && !closingManaged && !window.isDestroyed();
+      },
     });
-    disposeMlinCoordination = mlinCoordination.dispose;
     void getNativeConfig(store).then(repo=>{
       if(closingManaged) return;
       modelConfig=repo; managed.start(); mlinController.primeManaged();
@@ -832,7 +839,6 @@ async function runQuitCleanup(): Promise<void> {
   const assetCleanup = step("资产预览服务", () => closeAssetPreviews());
   const mobileCleanup = step("手机网页静态服务", () => stopMobileWebService());
   // Mlin 调度器 + 微信通道：先停调度器与长轮询再发 notifystop，让服务端尽快知道本端下线（失败不影响退出）。
-  disposeMlinCoordination?.();
   mlinController.dispose();
   const wechatCleanup = step("微信 ClawBot 通道", () => wechatController.dispose());
   await step("运行面板进程", () => { stopAllProcesses("SIGTERM", processPids); });

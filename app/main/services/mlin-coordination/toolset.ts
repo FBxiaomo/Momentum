@@ -9,6 +9,8 @@
  * 每次查询执行前与异步结果返回前均复核授权代次与有效期，防撤销竞态。
  */
 
+import { randomUUID } from "node:crypto";
+import { validSettingsParams, type MlinSettingsCoordinator } from "./settings";
 import { getDefineToolFn, type ToolDefinition } from "../pi-sdk";
 import type { CanUseToolOptions, PermissionResult } from "../permission/agent-permission-service";
 import type {
@@ -56,6 +58,8 @@ export interface MlinCoordinationToolsetOptions {
   store?: MlinCoordinationStore;
   /** 无副作用只读投影服务。 */
   projection?: MlinCoordinationProjection;
+  settings?: MlinSettingsCoordinator;
+  isCurrent?: () => boolean;
 }
 
 interface MlinSkeletonToolSpec {
@@ -112,27 +116,32 @@ const MLIN_TOOL_SPECS: readonly MlinSkeletonToolSpec[] = [
   },
   {
     name: "mlin_model_options",
-    label: "模型选项（P3 未开放）",
-    description: "P3 预留：模型选项查询与配置事务尚未开放。",
-    promptSnippet: "模型选项查询（P3 未开放）",
-    properties: {},
+    label: "查看会话模型",
+    description: "仅在用户明确要求查看或修改指定会话模型时，申请查看可选模型和实际支持档位。",
+    promptSnippet: "经电脑确认后查看指定会话模型选项",
+    properties: {
+      projectRef: { type: "string", description: "已授权项目引用" },
+      sessionRef: { type: "string", description: "已选中的会话引用" },
+    },
   },
   {
     name: "mlin_propose_settings",
-    label: "设置提议（P3 未开放）",
-    description: "P3 预留：模型与思考强度设置修改提案将在 P3 开放，当前严格关闭。",
-    promptSnippet: "设置提议（P3 未开放）",
+    label: "提议修改会话设置",
+    description: "向用户提出单个会话的模型和档位变更。需要独立确认。pending 仅表示已排队，不能声称已生效。",
+    promptSnippet: "按精确选项提案，费用和跨供应商路由必须经用户确认",
     properties: {
-      sessionRef: { type: "string", description: "脱敏会话引用（P3 前不执行变更）" },
-      modelRef: { type: "string", description: "拟提议的模型标识（P3 前不执行变更）" },
+      projectRef: { type: "string", description: "同一项目引用" },
+      sessionRef: { type: "string", description: "同一会话引用" },
+      optionRef: { type: "string", description: "本次模型查询返回的临时选项引用" },
+      thinkingLevel: { type: "string", description: "所选模型实际支持且用户指定的档位" },
     },
   },
   {
     name: "mlin_operation_status",
     label: "协调状态查询",
     description: "仅返回调用主体自身相关的当前授权代次与有效只读授权数量，不泄露未授权项目或他端数据。",
-    promptSnippet: "查看当前主体只读授权状态",
-    properties: {},
+    promptSnippet: "查看当前授权状态或本会话的设置回执",
+    properties: { operation: { type: "string", description: "可选的本次设置操作号" } },
   },
 ] as const;
 
@@ -157,6 +166,7 @@ export async function createMlinCoordinationToolset(
   const defineTool = await getDefineToolFn();
   const resolvePrincipal: () => MlinPrincipal = options.getPrincipal ?? (() => ({ kind: "desktop-tab" as const }));
 
+  const owner = randomUUID();
   return MLIN_TOOL_SPECS.map(spec => defineTool({
     name: spec.name,
     label: spec.label,
@@ -164,7 +174,7 @@ export async function createMlinCoordinationToolset(
     promptSnippet: spec.promptSnippet,
     promptGuidelines: [
       "仅基于工具返回的结构化事实回答；无授权时引导用户在独立 Mlin 窗口授权，绝不猜测项目数量、进度百分比或测试是否通过。",
-      "模型与设置修改提案（P3）当前仍关闭，不得声称已修改任何设置。",
+      options.settings ? "模型改动先查询再提案。只有 applied 表示读回成功。只报告结果，不输出内部引用、工具过程或日志。" : "当前不支持调整设置。",
     ],
     parameters: {
       type: "object" as const,
@@ -173,9 +183,13 @@ export async function createMlinCoordinationToolset(
     },
     async execute(_toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<MlinToolResult> {
       const principal = resolvePrincipal();
+      const blocked = (message: string): MlinToolResult => ({ content: [{ type: "text", text: message }],
+        details: { available: false, outcome: "denied", reasonCode: "invalid_state" } });
+      if (signal?.aborted || options.isCurrent?.() === false) return blocked("当前请求已经失效。");
       const decision = evaluateMlinToolAccess({
         principal,
         toolName: spec.name,
+        settingsEnabled: !!options.settings,
         params,
         store: options.store,
       });
@@ -190,7 +204,23 @@ export async function createMlinCoordinationToolset(
         };
       }
 
+      if (spec.name === "mlin_model_options" || spec.name === "mlin_propose_settings") {
+        if (!options.settings || !decision.grant || !validSettingsParams(spec.name, params)) return blocked("请选择明确的会话、模型和档位。");
+        try {
+          const result = spec.name === "mlin_model_options"
+            ? await options.settings.options(params, decision.grant, owner, signal)
+            : await options.settings.propose(params, decision.grant, owner, signal);
+          if (signal?.aborted || options.isCurrent?.() === false || !options.store?.isGrantStillValid(decision.grant.id))
+            return blocked("未能核对，请查看目标会话。");
+          return { content: [{ type: "text", text: JSON.stringify(result) }],
+            details: { available: true, outcome: result.state === "denied" ? "denied" : "allowed", reasonCode: result.state === "denied" ? "denied_by_user" : "ok" } };
+        } catch { return blocked("设置未获确认，请先核对目标会话、授权和可用档位。"); }
+      }
       if (spec.name === "mlin_operation_status") {
+        if (typeof params.operation === "string" && options.settings) {
+          const status = options.settings.status(params.operation, owner);
+          return { content: [{ type: "text", text: JSON.stringify(status) }], details: { available: true, outcome: "allowed", reasonCode: "ok" } };
+        }
         const activeGrants = options.store ? options.store.listActiveGrantsForPrincipal(principal) : [];
         const summary = {
           phase: "p2-readonly" as const,
@@ -215,7 +245,7 @@ export async function createMlinCoordinationToolset(
       const store = options.store;
       const stillAuthorized = () => {
         const current = resolvePrincipal();
-        if (signal?.aborted || current.kind !== principal.kind || current.deviceId !== principal.deviceId ||
+        if (signal?.aborted || options.isCurrent?.() === false || current.kind !== principal.kind || current.deviceId !== principal.deviceId ||
             current.sessionRef !== principal.sessionRef || current.issuedAt !== principal.issuedAt ||
             !store.isGrantStillValid(grant.id) || store.isRevoked({ tool: spec.name })) return false;
         try {
@@ -349,19 +379,20 @@ export async function createMlinCoordinationToolset(
   }));
 }
 
-/** 创建 Mlin 权限回调：非白名单工具、P3 工具及一切无授权/伪造/撤销/审计不可写请求全部拒绝。 */
+/** 创建 Mlin 权限回调：拒绝未授权、伪造、已撤销和审计不可写请求。 */
 export function createMlinIsolatedCanUseTool(
   options: MlinCoordinationToolsetOptions = {},
 ): (toolName: string, input: Record<string, unknown>, toolOpts: CanUseToolOptions) => Promise<PermissionResult> {
   const resolvePrincipal: () => MlinPrincipal = options.getPrincipal ?? (() => ({ kind: "desktop-tab" as const }));
 
   return async (toolName: string, input: Record<string, unknown>): Promise<PermissionResult> => {
-    if (!isMlinToolAllowed(toolName)) {
+    if (options.isCurrent?.() === false || !isMlinToolAllowed(toolName)) {
       return { behavior: "deny", message: "Mlin 隔离会话禁止调用该工具。" };
     }
     const decision = evaluateMlinToolAccess({
       principal: resolvePrincipal(),
       toolName,
+      settingsEnabled: !!options.settings,
       params: input,
       store: options.store,
     });

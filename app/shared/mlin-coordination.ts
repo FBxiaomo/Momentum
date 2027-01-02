@@ -6,7 +6,7 @@
  *
  * 安全边界：
  * - P2 仅开放只读查询（mlin_projects / mlin_sessions / mlin_progress / mlin_excerpt），且全部须经独立窗显式授权。
- * - P3 写/设置类能力（mlin_model_options / mlin_propose_settings）继续严格关闭。
+ * - 设置提案只能通过桌面宿主独立确认。缺少执行器时保持关闭。
  */
 
 import { z } from "zod";
@@ -248,6 +248,10 @@ export const mlinAuditActionSchema = z.enum([
   "revoke",
   "revoke_all",
   "policy_check",
+  "settings_preview",
+  "settings_queued",
+  "settings_apply",
+  "settings_result",
 ]);
 export type MlinAuditAction = z.infer<typeof mlinAuditActionSchema>;
 

@@ -538,6 +538,36 @@ export class MlinCoordinationProjection {
     };
   }
 
+  /** 仅向宿主返回实际 ID，拒绝归档、重复身份、重新注册或文件替换。 */
+  async resolveSettingsTarget(projectRef: string, sessionRef: string, grant: MlinReadGrant) {
+    const project = this.resolveProjectByRef(projectRef);
+    if (!project || grant.projectRef !== projectRef || (grant.sessionRef && grant.sessionRef !== sessionRef)) return;
+    const { sessions, complete } = await this.scanProjectSessions(project);
+    const matches = sessions.filter(row => makeSessionRef(project.id, row.sessionId) === sessionRef);
+    if (!complete || matches.length !== 1) return;
+    const hit = matches[0]!;
+    const original = fs.lstatSync(hit.filePath);
+    const projectPath = path.resolve(project.path);
+    const valid = () => {
+      try {
+        const now = this.resolveProjectByRef(projectRef);
+        if (!now || !normalizePathEqual(now.path, projectPath)) return false;
+        const stat = fs.lstatSync(hit.filePath);
+        if (stat.ino !== original.ino || stat.dev !== original.dev || !stat.isFile()) return false;
+        const current = this.inspectTranscriptReadonly(hit.filePath, projectPath);
+        if (typeof current === "string" || current.sessionId !== hit.sessionId) return false;
+        const file = path.join(emHome(), "archived-sessions.json");
+        if (!fs.existsSync(file)) return true;
+        const archive = readJsonReadonly<Record<string, number> | null>(file, null);
+        return !!archive && typeof archive === "object" && !Array.isArray(archive) && !archive[hit.sessionId];
+      } catch { return false; }
+    };
+    if (!valid()) return;
+    const title = grant.includeTitles ? this.loadReadonlyMeta().titles[hit.sessionId] : undefined;
+    const label = sanitizeDisplayText(project.name) + " / " + (title ? sanitizeDisplayText(title) + " · " : "") + sessionRef;
+    return { projectPath, sessionId: hit.sessionId, label, valid };
+  }
+
   /** 进度与可信证据投影（严格区分真实终态与助手文本自述，绝不猜百分比）。 */
   async getProgress(params: {
     projectRef: string;

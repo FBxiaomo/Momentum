@@ -33,6 +33,8 @@ function statFingerprint(filePath: string): string | null {
 export interface SessionCache {
   permissionMode: string;
   /** 会话模型由供应商和模型 ID 共同确定。旧缓存可能只有模型 ID。 */
+  /** 仅跟踪设置变化，避免用量回写干扰待确认操作。 */
+  settingsRevision?: number;
   provider?: string;
   model?: string;
   /** 本会话用户选过的思考等级——持久化后重开会话不再被全局设置覆盖 */
@@ -99,6 +101,11 @@ export function writeCache(sessionId: string, data: Partial<SessionCache>): void
     ...data,
     updatedAt: Date.now(),
   };
+  const revision = Number.isSafeInteger(existing?.settingsRevision) ? existing!.settingsRevision! : 0;
+  if (merged.model !== existing?.model || merged.provider !== existing?.provider || merged.thinkingLevel !== existing?.thinkingLevel) {
+    merged.settingsRevision = revision + 1;
+  } else if (revision) merged.settingsRevision = revision;
+  else delete merged.settingsRevision;
   const target = cachePath(sessionId);
   atomicWrite(target, JSON.stringify(merged, null, 2));
   // 只缓存按磁盘格式读回并校验过的内容，避免把写入后被替换的文件配上旧值。

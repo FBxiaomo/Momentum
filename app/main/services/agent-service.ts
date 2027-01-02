@@ -62,6 +62,7 @@ import { isPermissionModeTightening, normalizePermissionMode } from "./permissio
 import { sessionAgentTypes, saveSessionTypes, type ActiveChat, type ActiveRun } from "./agent/session-types";
 import { clearPendingAsks, getPendingAskSnapshots, respondAsk } from "./agent/pending-ask";
 import { AgentToolFactory, buildSystemPrompt } from "./agent/tools";
+import { MlinSettingsCoordinator, sameSelection, type SettingsHost, type Selection } from "./mlin-coordination/settings";
 import { ModelController } from "./agent/model-control";
 import { ContextEditingController, type ImageMutationResult } from "./agent/context-editing";
 import { UsageStats } from "./agent/usage-stats";
@@ -232,11 +233,68 @@ export class AgentService {
   private chatCounter = 0;
   onWorkerComplete: ((projectPath: string) => void) | null = null;
   private streamBuffer = new StreamReplay();
+  private mlinSettings?: MlinSettingsCoordinator;
+  private readonly mlinTurns = new Map<string, number>();
+  private readonly mlinApplying = new Set<string>();
   private mlinCoordination?: { store: MlinCoordinationStore; projection: MlinCoordinationProjection };
 
   /** 注入 Mlin 协调存储与无副作用只读投影实例（由主进程装配层单次接入）。 */
-  configureMlinCoordination(deps: { store: MlinCoordinationStore; projection: MlinCoordinationProjection }): void {
+  configureMlinCoordination(deps: { store: MlinCoordinationStore; projection: MlinCoordinationProjection;
+    confirm?: SettingsHost["confirm"]; configRevision?: () => string | undefined }): void {
     this.mlinCoordination = deps;
+    if (!deps.confirm || !deps.configRevision) return;
+    this.mlinSettings = new MlinSettingsCoordinator(deps.store, {
+      resolve: (project, session, grant) => deps.projection.resolveSettingsTarget(project, session, grant),
+      confirm: deps.confirm,
+      snapshot: target => {
+        const id = target.sessionId;
+        const chat = this.findActiveChat(id);
+        const cached = readCache(id);
+        const revision = deps.configRevision?.();
+        if (!revision || !cached?.provider || !cached.model || !cached.thinkingLevel || this.shuttingDown ||
+            (chat && (chat.sessionId !== id || path.relative(target.projectPath, chat.projectPath) !== "" ||
+            this.closingChats.has(chat.chatId))) || this.isMlinSession(id)) throw Error("会话设置不可用");
+        const current = { provider: cached.provider, model: cached.model, thinkingLevel: cached.thinkingLevel };
+        const live = chat?.session;
+        if (!this.mlinApplying.has(id) && live && (live.model?.provider !== current.provider ||
+            live.model.id !== current.model || live.thinkingLevel !== current.thinkingLevel)) throw Error("当前设置存在冲突");
+        const busy = this.getBusyState(id);
+        return { current, revision: revision + "/" + (cached.settingsRevision ?? 0),
+          turn: this.mlinTurns.get(id) ?? 0, busy: busy.busy || busy.waiting || busy.pendingAsks.length > 0 || !!chat?.promptDone };
+      },
+      models: async () => {
+        const config = await getNativeConfig(this.store);
+        const runtime = await config.getRuntime();
+        const result = [];
+        for (const [provider, cfg] of Object.entries(this.store.getSettings().apiProviders?.configs ?? {})) {
+          if (!runtime.hasConfiguredAuth(provider)) continue;
+          for (const model of new Set(cfg.models ?? [])) {
+            const exact = runtime.getModel(provider, model);
+            if (!exact || exact.provider !== provider || exact.id !== model) continue;
+            const levels = await this.getModelThinkingSupport(model, provider);
+            if (levels?.length) result.push({ provider, model, levels });
+          }
+        }
+        return result;
+      },
+      apply: async (target, next, guard, atSend) => {
+        const id = target.sessionId;
+        if (this.mutatingSessions.has(id) || this.startingSessions.has(id) !== atSend) throw Error("会话正在切换");
+        this.mutatingSessions.add(id);
+        try {
+          guard();
+          if (!this.findActiveChat(id)?.session && !atSend) await this.activateSession(id, target.projectPath);
+          const chat = this.findActiveChat(id);
+          guard();
+          if (!chat?.session || this.isMlinSession(id)) throw Error("无法确认目标会话");
+          this.mlinApplying.add(id);
+          return await this.modelControl.applyCoordinatedSettings(chat, next, () => {
+            if (this.findActiveChat(id) !== chat) throw Error("会话已关闭");
+            guard();
+          });
+        } finally { this.mlinApplying.delete(id); this.mutatingSessions.delete(id); }
+      },
+    });
   }
   /** 委派完成通知积压：Mint 忙碌时记下,回合结束后以新回合发送 */
 
@@ -336,6 +394,7 @@ export class AgentService {
       }
     }
     if (queuedDelivery && chat) this.queuedPrompts.set(chat, queuedDelivery);
+    if (this.mlinSettings && sessionId) this.mlinTurns.set(sessionId, (this.mlinTurns.get(sessionId) ?? 0) + 1);
     this.promptBridge.launchPrompt(session, sessionId, chatId, text, chat, images, systemPayload,
       queuedDelivery && chat ? () => {
         this.queuedPrompts.delete(chat);
@@ -647,6 +706,12 @@ export class AgentService {
     if (firstWorkspaceKey && resumeSessionId) throw Error("An existing conversation cannot change workspace");
     const executionPath=firstWorkspaceKey ? await existingWorkspacePath(resolvedPath,firstWorkspaceKey,await ensureGitBinary()) : await resolveSessionWorkspacePath(resolvedPath,resumeSessionId);
     const isMlin = isMlinWorkspace(resolvedPath) || isMlinWorkspace(executionPath);
+    let coordinated: Selection | undefined;
+    if (resumeSessionId) {
+      const live = this.findActiveChat(resumeSessionId);
+      if (live && (isMlin !== this.isMlinSession(resumeSessionId) || (isMlin && path.relative(live.projectPath, resolvedPath) !== "")))
+        throw Error("会话所属工作区已变化");
+    }
     if (isMlin) {
       // Mlin 会话严格与普通项目权限档位隔离，忽略透传权限模式与记忆模式。
       permissionMode = undefined;
@@ -724,6 +789,14 @@ export class AgentService {
           const settled = await waitForAbortSettlement(Promise.resolve(), inFlight.promptDone, ABORT_SETTLEMENT_TIMEOUT_MS);
           if (!settled) throw new Error("上一轮仍未结束，请稍后重试");
         }
+        // 插话、系统通知和自动接续均不消费待应用选择。队列与手动发送共用启动锁。
+        if (!isMlin && !systemPayload && !requireIdle && this.mlinSettings?.hasPending(resumeSessionId)) {
+          coordinated = await this.mlinSettings.beforeSend(resumeSessionId, resolvedPath);
+          if (coordinated) {
+            model = { provider: coordinated.provider, model: coordinated.model };
+            thinkingLevel = coordinated.thinkingLevel;
+          }
+        }
         // Windows mode changes are committed separately. A queued message may
         // still carry a snapshot from a renderer that hasn't received the change.
         if (!isMlin && process.platform === "win32") permissionMode = readCache(resumeSessionId)?.permissionMode ?? permissionMode;
@@ -776,6 +849,9 @@ export class AgentService {
           }
           this.assertAcceptingWork();
           if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
+          if (coordinated && (!sameSelection(readCache(resumeSessionId) ?? {}, coordinated) ||
+              !sameSelection({ provider: existing.session.model?.provider, model: existing.session.model?.id,
+                thinkingLevel: existing.session.thinkingLevel }, coordinated))) throw Error("会话设置已变化，请核对后再发送");
           handoff();
           this.launchPrompt(existing.session, resumeSessionId, existing.chatId, message, existing, images, systemPayload, queuedDelivery);
           return { chatId: existing.chatId, sessionId: existing.sessionId };
@@ -821,17 +897,23 @@ export class AgentService {
 
       // Mlin 工作区走隔离工具集；普通项目维持既有构建逻辑。
       // 聊天模型永不获得 desktop-window 特权审批主体。
-      const mlinPrincipal = () => ({ kind: origin === "mobile" ? "mobile-app" as const : "desktop-tab" as const });
+      const desktop = origin && origin !== "mobile" ? origin : undefined;
+      const mlinPrincipal = () => ({ kind: desktop ? "desktop-tab" as const : "mobile-app" as const });
+      const mlinSourceCurrent = () => !!desktop && !desktop.isDestroyed() && !this.shuttingDown;
       const { tools: extraTools, canUseTool, isolatedToolset } = isMlin
         ? {
           tools: [],
           isolatedToolset: await createMlinCoordinationToolset({
             getPrincipal: mlinPrincipal,
+            settings: desktop ? this.mlinSettings : undefined,
+            isCurrent: mlinSourceCurrent,
             store: this.mlinCoordination?.store,
             projection: this.mlinCoordination?.projection,
           }),
           canUseTool: createMlinIsolatedCanUseTool({
             getPrincipal: mlinPrincipal,
+            settings: desktop ? this.mlinSettings : undefined,
+            isCurrent: mlinSourceCurrent,
             store: this.mlinCoordination?.store,
             projection: this.mlinCoordination?.projection,
           }),
@@ -1166,7 +1248,7 @@ export class AgentService {
 
   async setModel(sessionId: string, modelName: string, provider?: string, guard?: () => void): Promise<void> {
     if (this.mutatingSessions.has(sessionId)) throw new Error("会话正在处理另一项操作，请稍后重试");
-    if (!guard) return this.modelControl.setModel(sessionId, modelName, provider);
+    if (!guard && !this.mlinSettings) return this.modelControl.setModel(sessionId, modelName, provider);
     if (this.startingSessions.has(sessionId) || this.findActiveChat(sessionId)?.session?.isCompacting) {
       throw new Error("会话正在处理另一项操作，请稍后重试");
     }
@@ -1740,11 +1822,13 @@ export class AgentService {
 
   /** 切换思考级别 */
   setThinkingLevel(sessionId: string, level: string): void {
+    if (this.mlinApplying.has(sessionId)) throw Error("会话正在切换模型");
     return this.modelControl.setThinkingLevel(sessionId, level);
   }
 
   /** 循环切换模型 */
   async cycleModel(sessionId: string, direction: "forward" | "backward" = "forward"): Promise<void> {
+    if (this.mlinApplying.has(sessionId)) throw Error("会话正在切换模型");
     return this.modelControl.cycleModel(sessionId, direction);
   }
 

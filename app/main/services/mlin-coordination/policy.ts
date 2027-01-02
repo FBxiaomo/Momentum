@@ -3,7 +3,7 @@
  *
  * - 主体校验：仅接受 desktop-tab / desktop-window / mobile-app，仅 desktop-window 可创建/撤销授权与管理审批。
  * - 工具白名单判定：只放行 7 个窄白名单名称；P2 仅对具备有效只读授权的目录/会话/进度/摘录工具放行。
- * - P3 硬边界：模型/思考强度设置修改（mlin_model_options / mlin_propose_settings）仍严格关闭。
+ * - 模型和思考强度只能由桌面宿主确认后执行，查询许可不能直接写入。
  * - 防伪造参数与裸路径校验：递归拒绝提权、命令、路径、MCP、原型污染键以及值中夹带的裸文件路径。
  * - 撤销即时阻断 + 审计不可写 fail-closed。
  */
@@ -105,6 +105,8 @@ export interface MlinToolAccessContext {
   store?: MlinCoordinationStore;
   approvalId?: string;
   generation?: number;
+  /** 仅由宿主注入，绝不从工具参数中读取。 */
+  settingsEnabled?: boolean;
 }
 
 export function isMlinToolAllowed(toolName: string): toolName is MlinCoordinationToolName {
@@ -283,8 +285,9 @@ export function evaluateMlinToolAccess(ctx: MlinToolAccessContext): MlinPolicyDe
     };
   }
 
-  // P3 写/设置类工具在 P2 阶段仍硬性关闭，不接受任何授权解锁。
-  if (P3_CLOSED_TOOL_SET.has(ctx.toolName)) {
+  // 仅在受信宿主提供独立确认与执行服务时开放设置提案。
+  const settingsTool = P3_CLOSED_TOOL_SET.has(ctx.toolName);
+  if (settingsTool && (!ctx.settingsEnabled || principal.kind !== "desktop-tab")) {
     const audited = tryRecordAudit(ctx.store, {
       action: "tool_call",
       outcome: "unavailable",
@@ -304,7 +307,7 @@ export function evaluateMlinToolAccess(ctx: MlinToolAccessContext): MlinPolicyDe
       allowed: false,
       outcome: "unavailable",
       reasonCode: "p3_not_enabled",
-      message: "当前处于 P2 只读协调阶段，模型与设置修改提案将在 P3 开放。",
+      message: "当前入口不支持会话设置。",
     };
   }
 
@@ -334,7 +337,7 @@ export function evaluateMlinToolAccess(ctx: MlinToolAccessContext): MlinPolicyDe
   }
 
   // P2 只读能力必须拥有匹配当前主体、设备与作用域的有效授权记录。
-  const capability = TOOL_CAPABILITY[ctx.toolName];
+  const capability = settingsTool ? "sessions" : TOOL_CAPABILITY[ctx.toolName];
   if (!capability || !ctx.store) {
     tryRecordAudit(ctx.store, {
       action: "read_query",
@@ -413,7 +416,7 @@ export function evaluateMlinToolAccess(ctx: MlinToolAccessContext): MlinPolicyDe
     };
   }
 
-  if (capability === "excerpt" && !sessionRef) {
+  if ((capability === "excerpt" || settingsTool) && !sessionRef) {
     tryRecordAudit(ctx.store, {
       action: "read_query",
       outcome: "denied",

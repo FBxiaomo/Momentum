@@ -1,4 +1,5 @@
 
+import { sameSelection, type Selection } from "../mlin-coordination/settings";
 import { resolveThinkingLevel } from "../../../shared/thinking-levels";
 import type { Model } from "@earendil-works/pi-ai";
 import { broadcast } from "../ipc-broadcast";
@@ -261,6 +262,53 @@ export class ModelController {
       return;
     }
     await this.applySessionModel(chat, model, modelName, guard);
+  }
+
+  /** 同一会话的模型和强度只提交一次，所有异步边界复核，成功读回后再广播。 */
+  async applyCoordinatedSettings(chat: ActiveChat, next: Selection, guard: () => void): Promise<Selection> {
+    const session = chat.session;
+    const id = chat.sessionId;
+    const previous = readCache(id);
+    const original = session?.model;
+    if (!session || !original || !previous?.provider || !previous.model || !previous.thinkingLevel ||
+        original.provider !== previous.provider || original.id !== previous.model) throw Error("请重新确认当前会话设置");
+    const oldLevel = session.thinkingLevel;
+    const model = await this.resolveModelByName(next.model, next.provider);
+    guard();
+    if (!model || model.provider !== next.provider || model.id !== next.model) throw Error("所选模型不可用");
+    const actual = () => ({ provider: session.model?.provider ?? "", model: session.model?.id ?? "", thinkingLevel: session.thinkingLevel });
+    const originalSelection = { provider: original.provider, model: original.id, thinkingLevel: oldLevel };
+    if (chat.session !== session || !sameSelection(actual(), originalSelection)) throw Error("当前设置已变化");
+    let written = false;
+    let revision: number | undefined;
+    try {
+      if (model.provider !== original.provider || model.id !== original.id) await session.setModel(model);
+      guard();
+      if (chat.session !== session || !session.getAvailableThinkingLevels().some(value => value === next.thinkingLevel))
+        throw Error("思考档位不可用");
+      session.setThinkingLevel(next.thinkingLevel as AgentSession["thinkingLevel"]);
+      guard();
+      if (!sameSelection(actual(), next)) throw Error("模型设置未生效");
+      writeCache(id, next);
+      written = true;
+      const saved = readCache(id);
+      if (!saved || !sameSelection(saved, next)) throw Error("设置保存未确认");
+      revision = saved.updatedAt;
+    } catch (error) {
+      if (written) writeCache(id, { provider: previous.provider, model: previous.model, thinkingLevel: previous.thinkingLevel });
+      if (session.model !== original) await session.setModel(original);
+      session.setThinkingLevel(oldLevel);
+      if (!sameSelection(actual(), originalSelection)) throw Error("恢复设置未确认");
+      throw error;
+    }
+    chat.currentModel = next.model;
+    chat.provider = next.provider;
+    chat.thinkingLevel = next.thinkingLevel;
+    broadcast("agent:model-changed", { sessionId: id, model: next.model, provider: next.provider });
+    this.broadcastThinkingLevel(chat);
+    this.broadcastContextUsage(chat, model.contextWindow);
+    broadcast("agent:remote-settings-changed", { sessionId: id, ...next, revision });
+    return actual();
   }
 
   /** skill frontmatter `model` 字段触发的会话级切换；模型不存在降级忽略。 */
