@@ -1,0 +1,35 @@
+name: Mlin isolated UI
+on:
+  push:
+    branches: ["qa/mlin-assistant-111-01a2ca35"]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      npm_config_replace_registry_host: always
+      npm_config_registry: https://registry.npmjs.org/
+      npm_config_electron_mirror: https://github.com/electron/electron/releases/download/
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - name: Build isolated desktop entry
+        run: |
+          npm run build:main
+          npm run build:preload
+          npm run build:renderer
+      - name: Exercise real Mlin sidebar and return
+        run: |
+          python3 -m http.server 5173 --bind 127.0.0.1 --directory app/renderer/dist > "$RUNNER_TEMP/mlin-http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --retry 8 --retry-connrefused --retry-delay 1 --fail -s http://localhost:5173/ > /dev/null
+          xvfb-run -a node_modules/.bin/electron scripts/smoke-mlin-coordination.cjs
