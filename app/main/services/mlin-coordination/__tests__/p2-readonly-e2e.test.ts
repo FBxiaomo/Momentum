@@ -612,3 +612,32 @@ describe("Mlin P2 只读协调端到端验收（「声墨有几个会话」与 B
     }
   });
 });
+
+it.each(["revoke", "tool", "audit", "device"] as const)("异步投影期间 %s 变化，丢弃结果", async reason => {
+  const fixture = buildFixture();
+  let writable = true;
+  let deviceId = "test-phone";
+  const store = new MlinCoordinationStore({ dbFile: ":memory:", canWriteAudit: () => writable });
+  const projectRef = makeProjectRef("proj-shengmo");
+  const grant = store.createGrant({
+    capability: "sessions", principalKind: "mobile-app", deviceId, projectRef,
+    includeArchived: false, includeTitles: true, maxMessages: 2, maxChars: 1000, ttlMinutes: 10,
+  }, "desktop-window");
+  const projection = new MlinCoordinationProjection({
+    getProjects: () => fixture.projects,
+    resolveSessionDir: async root => {
+      if (reason === "revoke") store.revokeGrant(grant.id, "desktop-window");
+      if (reason === "tool") store.revokeTool("mlin_sessions", "desktop-window");
+      if (reason === "audit") writable = false;
+      if (reason === "device") deviceId = "replacement";
+      return fixture.sessionDirs.get(root);
+    },
+  });
+  try {
+    const tools = await createMlinCoordinationToolset({ store, projection, getPrincipal: () => ({ kind: "mobile-app", deviceId }) });
+    const reply = await execTool(tools, "mlin_sessions", { projectRef });
+    expect(reply.details).toMatchObject({ outcome: "revoked" });
+    expect(reply.details).not.toHaveProperty("data");
+    expect(JSON.stringify(reply)).not.toContain("实时转写优化");
+  } finally { store.close(); }
+});

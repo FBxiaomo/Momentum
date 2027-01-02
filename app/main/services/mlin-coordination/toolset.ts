@@ -155,7 +155,7 @@ export async function createMlinCoordinationToolset(
   options: MlinCoordinationToolsetOptions = {},
 ): Promise<ToolDefinition[]> {
   const defineTool = await getDefineToolFn();
-  const resolvePrincipal = options.getPrincipal ?? (() => ({ kind: "desktop-tab" as const }));
+  const resolvePrincipal: () => MlinPrincipal = options.getPrincipal ?? (() => ({ kind: "desktop-tab" as const }));
 
   return MLIN_TOOL_SPECS.map(spec => defineTool({
     name: spec.name,
@@ -353,7 +353,7 @@ export async function createMlinCoordinationToolset(
 export function createMlinIsolatedCanUseTool(
   options: MlinCoordinationToolsetOptions = {},
 ): (toolName: string, input: Record<string, unknown>, toolOpts: CanUseToolOptions) => Promise<PermissionResult> {
-  const resolvePrincipal = options.getPrincipal ?? (() => ({ kind: "desktop-tab" as const }));
+  const resolvePrincipal: () => MlinPrincipal = options.getPrincipal ?? (() => ({ kind: "desktop-tab" as const }));
 
   return async (toolName: string, input: Record<string, unknown>): Promise<PermissionResult> => {
     if (!isMlinToolAllowed(toolName)) {
