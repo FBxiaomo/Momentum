@@ -6,6 +6,22 @@ import org.json.JSONObject
 // 原生界面和 Flutter 开发版共用的会话规则，不依赖视图。
 internal data class PhoneContext(val percent: Double? = null, val used: Long? = null, val capacity: Long? = null)
 
+// 仅由选择启用的客户端提供。没有附件、密钥、会话内容、Mlin 或访问权限字段。
+internal data class SavedDraft(
+    val ref: WorkRef, val text: String, val unconfirmed: Boolean,
+    val model: String? = null, val provider: String? = null, val level: String? = null,
+    val readOnly: Boolean = false,
+)
+
+internal interface DraftPersistence {
+    suspend fun open(deviceId: String): List<SavedDraft>
+    fun replace(draft: SavedDraft)
+    fun retainProjects(ids: Set<String>)
+    fun flush()
+    suspend fun checkpoint(): Boolean
+    fun erase()
+}
+
 internal data class HomeSession(val project: PcItem, val session: PcItem)
 internal data class HomeOverview(val waiting: List<HomeSession>, val running: List<HomeSession>, val recent: List<HomeSession>)
 

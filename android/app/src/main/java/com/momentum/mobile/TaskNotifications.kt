@@ -30,13 +30,42 @@ private const val DISMISS = "dismissed"
 internal const val TASK_OPEN = "com.momentum.mobile.OPEN_REMOTE_TASK"
 
 /** 客户端可替换通知的文字与系统操作。通知票据、有效期与清理仍由同一处管理。 */
+internal data class TaskStepPreview(val count: Int, val failures: Int, val current: ExecutionKind?)
+
 internal fun interface TaskNoticePresentation {
     fun apply(builder: NotificationCompat.Builder, value: TaskNotice, open: PendingIntent,
-              dismiss: PendingIntent, trackedSince: Long)
+              dismiss: PendingIntent, trackedSince: Long, steps: TaskStepPreview?)
 }
 
 internal class TaskNotifications(private val app: Context, private val scope: CoroutineScope) {
     var presentation: TaskNoticePresentation? = null
+    private var preview: Pair<WorkRef, TaskStepPreview>? = null
+    private var refreshSteps: Job? = null
+
+    fun checkAccess() {
+        if (presentation != null && enabled && !canNotify()) {
+            enable(false)
+            status = "系统通知已关闭，点开关查看设置"
+        }
+    }
+
+    // Never pass a step ID, command, file name, message, or tool result to the presenter.
+    fun progress(ref: WorkRef, summary: ExecutionSummary?) {
+        if (presentation == null || !enabled || shown?.route != ref || shown?.phase != WorkPhase.Running) return
+        val next = summary?.takeIf { it.activeForCard() }?.let {
+            ref to TaskStepPreview(it.count, it.failures, it.current)
+        }
+        if (next == preview) return
+        preview = next
+        if (refreshSteps?.isActive == true) return
+        refreshSteps = scope.launch {
+            delay((1_100L - (SystemClock.elapsedRealtime() - lastPost)).coerceAtLeast(1L))
+            val current = shown ?: return@launch
+            if (current.route == ref && current.phase == WorkPhase.Running) present(current, force = true)
+        }
+    }
+
+    private fun ExecutionSummary.activeForCard() = phase == ExecutionPhase.Running && count > 0
     private var trackedSince = 0L
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val manager = NotificationManagerCompat.from(app)
@@ -114,6 +143,9 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
         reset()
     }
     private fun hide() {
+        preview = null
+        refreshSteps?.cancel()
+        refreshSteps = null
         reconnectExpiry?.cancel()
         reconnectExpiry = null
         promotionCheck?.cancel()
@@ -167,7 +199,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
     }
 
     @SuppressLint("MissingPermission")
-    private fun present(value: TaskNotice?) {
+    private fun present(value: TaskNotice?, force: Boolean = false) {
         if (!enabled || device.isBlank()) return
         if (value == null) {
             if (shown != null) hide()
@@ -179,7 +211,12 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
         }
         val now = SystemClock.elapsedRealtime()
         // 只有新观测才续期。连接或进程消失时旧的进行中通知会自行退出。
-        if (shown == value && (!value.ongoing || now - lastPost < 45_000)) return
+        if (!force && shown == value && (!value.ongoing || now - lastPost < 45_000)) return
+        if (value.route != shown?.route || value.phase != WorkPhase.Running) {
+            preview = null
+            refreshSteps?.cancel()
+            refreshSteps = null
+        }
         if (!canNotify()) {
             hide()
             status = "通知未开启，请检查系统设置"
@@ -209,12 +246,15 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
             trackedSince = now
         }
         val style = presentation
-        if (style != null) style.apply(builder, value, open, dismiss, trackedSince)
+        if (style != null) style.apply(builder, value, open, dismiss, trackedSince,
+            preview?.takeIf { it.first == value.route }?.second)
         else if (value.ongoing) builder.setProgress(0, 0, true).addAction(0, "不再跟踪", dismiss)
         if (value.ongoing) builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-        val promoted = value.ongoing && Build.VERSION.SDK_INT >= 36 &&
+        val waiting = style != null && value.phase == WorkPhase.Waiting
+        val promoted = (value.ongoing || waiting) && Build.VERSION.SDK_INT >= 36 &&
             runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
-        val surface = taskSurface(value.phase == WorkPhase.Running, Build.VERSION.SDK_INT, promoted, protocol, business, protocol >= 2)
+        val surface = if (waiting && promoted) TaskSurface.LIVE else
+            taskSurface(value.phase == WorkPhase.Running, Build.VERSION.SDK_INT, promoted, protocol, business, protocol >= 2)
         val standard = builder.build()
         // 系统异步摘除前台服务的通知标记。用不同 ID 交接普通通知，
         // 避免旧的“进行中”覆盖已到达的待答或结束状态。
@@ -227,7 +267,8 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
         val used = try {
             val rich = when (surface) {
                 TaskSurface.STANDARD -> standard
-                TaskSurface.LIVE -> builder.setRequestPromotedOngoing(true).setShortCriticalText("运行中").build()
+                TaskSurface.LIVE -> builder.setOngoing(true).setRequestPromotedOngoing(true)
+                    .setShortCriticalText(if (waiting) "待确认" else "运行中").build()
                 else -> standard.clone().also {
                     XiaomiFocus.attach(app, it, business, surface == TaskSurface.ISLAND, value.active)
                 }

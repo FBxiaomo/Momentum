@@ -936,6 +936,25 @@ class More extends StatelessWidget {
   Widget build(BuildContext context) {
     final h = phone.home, c = context.c;
     final enabled = h.yes('notifications');
+    Future<void> toggleNotifications(bool value) async {
+      final access = phone.access;
+      final result = await phone.call('notifications', {'enable': value});
+      if (!context.mounted || !value || access != phone.access || !phone.paired || result != false) return;
+      final open = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('允许任务通知'),
+          content: const Text('请在系统设置中允许通知，并开启「任务动态」类别。返回后再打开此开关。通知仅显示状态、步骤类别和数量。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('暂不开启')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('打开设置')),
+          ],
+        ),
+      );
+      if (open == true && context.mounted && access == phone.access) {
+        await phone.call('notificationSettings');
+      }
+    }
     Future<void> forget() async {
       final access = phone.access;
       if (await confirm(
@@ -1014,8 +1033,7 @@ class More extends StatelessWidget {
                       label: '任务动态开关',
                       child: Switch(
                         value: enabled,
-                        onChanged: (v) =>
-                            phone.call('notifications', {'enable': v}),
+                          onChanged: toggleNotifications,
                       ),
                     ),
                   ),

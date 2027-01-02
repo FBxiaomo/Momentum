@@ -73,6 +73,8 @@ class MainActivity : FlutterFragmentActivity(), EventChannel.StreamHandler {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val state = pc
+        state.installDraftPersistence(DraftStore(application) { state.error = it })
         pc.notifications.presentation = DevelopmentTaskCard
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         commands = MethodChannel(messenger,"com.momentum/phone.actions").also { it.setMethodCallHandler(::handle) }
@@ -104,7 +106,11 @@ class MainActivity : FlutterFragmentActivity(), EventChannel.StreamHandler {
     }
     override fun onStart() { super.onStart(); pc.setForeground(true) }
     override fun onStop() { pc.setForeground(false); super.onStop() }
-    override fun onResume() { super.onResume(); pc.assistant.inForeground(true) }
+    override fun onResume() {
+        super.onResume()
+        pc.assistant.inForeground(true)
+        pc.notifications.checkAccess()
+    }
     override fun onPause() { pc.assistant.inForeground(false); super.onPause() }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); takeTicket(intent) }
     private fun takeTicket(value: Intent?) {
@@ -338,10 +344,26 @@ class MainActivity : FlutterFragmentActivity(), EventChannel.StreamHandler {
                 if (call.argument<Boolean>("enable")!=true) return pc.enableTaskNotifications(false)
                 if (Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=
                     android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    return Unit
+                    if (pendingPermission != null) return Unit
+                    val request = CompletableDeferred<Boolean>()
+                    pendingPermission = request
+                    try {
+                        notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        if (!request.await()) return false
+                    } finally { pendingPermission = null }
+                    if (initial.access != pc.fileAccessGeneration || !pc.paired) throw Changed()
                 }
                 return pc.enableTaskNotifications(true)
+            }
+            "notificationSettings" -> {
+                val fallback = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", packageName, null))
+                val target = if (Build.VERSION.SDK_INT >= 26)
+                    Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName) else fallback
+                try { startActivity(target) }
+                catch (_: android.content.ActivityNotFoundException) { startActivity(fallback) }
+                return Unit
             }
             "refresh" -> { pc.retryHome();return Unit }
             "toggle" -> { pc.toggleFolder(readProject(call));return Unit }
@@ -467,9 +489,9 @@ class MainActivity : FlutterFragmentActivity(), EventChannel.StreamHandler {
         return Unit
     }
 
+    private var pendingPermission: CompletableDeferred<Boolean>? = null
     private val notifyPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { accepted ->
-        if(accepted) pc.enableTaskNotifications(true)
-        else pc.error="未允许系统通知，可稍后在系统设置中开启。"
+        pendingPermission?.complete(accepted)
     }
     private val filePicker=registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val scope=pickerOwner

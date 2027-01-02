@@ -16,7 +16,9 @@ android {
         versionName = flutter.versionName
         // 安装包内没有测试配对入口；扫码始终经过桌面端的人工核对。
         buildConfigField("boolean", "QA_FIXTURES", "false")
-        resValue("string", "xiaomi_task_business", "")
+        // The development package requires its own approval. Never inherit the production scene.
+        resValue("string", "xiaomi_task_business",
+            providers.gradleProperty("momentum.flutterdev.xiaomiTaskBusiness").orNull.orEmpty().trim())
     }
     buildFeatures {
         buildConfig = true

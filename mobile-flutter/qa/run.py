@@ -231,9 +231,13 @@ def check_notice():
         row=max(rows,key=lambda text:sum(s in text for s in ['电脑正在处理','项执行中','查看会话','停止提醒']))
         assert '电脑正在处理' in row,"Wrong notification state"
         assert '项执行中' in row,"Missing active task count"
+        assert all(s in row for s in ('6 步','1 步失败','写入或编辑文件')),"Missing sanitized execution data"
+        if int(shell('getprop','ro.build.version.sdk')) >= 36:
+            assert 'ProgressStyle' in row,"Android 16 notification should use native progress style"
         assert all(name in row for name in ['查看会话','停止提醒']),"Missing task actions"
         assert not any(term in row for term in ['桌面联调项目','执行中任务','休息点','散步路线','hello'])
         verify("system task notification shows task counts and distinct actions without private text")
+        verify("B4 通知只包含公开步骤类别、六步摘要和失败数，Android 16 使用系统进度样式")
     finally:
         shell('cmd','statusbar','collapse')
         time.sleep(.85)
@@ -357,6 +361,19 @@ def scenario():
     locate("已读取电脑端会话",contains=True)
     locate("hello",contains=True)
     verify("draft isolated across project switch and restored")
+    stage="draft-restart"
+    shell("input","keyevent","KEYCODE_HOME")
+    time.sleep(1.6)
+    shell("am","force-stop",app)
+    launch()
+    locate("跨端连接检查",contains=True,timeout=35)
+    locate("本机草稿",contains=True)
+    tap("跨端连接检查",contains=True)
+    locate("已读取电脑端会话",contains=True)
+    locate("hello",contains=True)
+    shot("16-draft")
+    assert not (tmp/"qa-send-attempts").exists()
+    verify("B4 普通会话文字在进程重启后恢复，打开草稿未触发发送")
     stage="model"
     tap("android.widget.EditText")
     time.sleep(.94)
@@ -402,9 +419,22 @@ def scenario():
     (tmp/"qa-send-complete").touch()
     tap("返回")
     stage="notification"
-    shell('pm','grant',app,'android.permission.POST_NOTIFICATIONS')
     tap("更多",last=True)
     locate("任务动态")
+    permission='android.permission.POST_NOTIFICATIONS'
+    shell('pm','revoke',app,permission,check=False)
+    shell('pm','set-permission-flags',app,permission,'user-set','user-fixed')
+    choose_switch("任务动态")
+    locate("允许任务通知",contains=True)
+    shot("17-notice-permission")
+    tap("打开设置")
+    time.sleep(1)
+    assert any(n.get('package')=='com.android.settings' for n in tree()),"System settings not opened"
+    back()
+    locate("任务动态",contains=True)
+    shell('pm','clear-permission-flags',app,permission,'user-set','user-fixed')
+    shell('pm','grant',app,permission)
+    verify("B4 通知拒权后可直达系统设置，返回应用后能重新开启")
     choose_switch("任务动态")
     time.sleep(.8)
     shot("10-settings")
@@ -502,6 +532,12 @@ def scenario():
     home()
     assert len((tmp/"qa-connections").read_text().splitlines())>=3
     verify("cold restart reuses encrypted local pairing")
+    locate("本机草稿",contains=True,absent=True)
+    tap("跨端连接检查",contains=True)
+    locate("断线期间的桌面任务更新",contains=True)
+    assert not any(n.get('class')=='android.widget.EditText' and 'hello' in label(n) for n in tree())
+    verify("B4 发送已确认的草稿在冷启动后保持清空")
+    tap("返回")
     stage="appearance"
     tap("更多",last=True)
     choose_switch("减少动效")
@@ -520,10 +556,39 @@ def scenario():
     shot("14-settings-after-restart")
     verify("dark theme and reduced motion retained after another cold start")
     tap("会话",last=True)
+    stage="preset"
+    tap("新建会话")
+    tap("桌面联调项目",contains=True)
+    locate("开始这段会话",contains=True)
+    tap("android.widget.EditText")
+    type_word("keptnote")
+    tap("模型与思考强度",contains=True)
+    tap("切换模型",contains=True)
+    tap("QA Beta",contains=True)
+    locate("QA Beta",contains=True)
+    shell("input","keyevent","KEYCODE_HOME")
+    time.sleep(1.8)
+    shell("am","force-stop",app)
+    launch()
+    locate("本机草稿",contains=True,timeout=38)
+    tap("新会话",contains=True,last=True)
+    locate("keptnote",contains=True)
+    tap("android.widget.EditText")
+    locate("QA Beta",contains=True)
+    shot("18-preset")
+    assert (tmp/"qa-send-attempts").read_text().splitlines()==['session.send','mlin.chat.send']
+    verify("B4 新会话在冷启动后保留文字和预选模型，没有自动发送")
+    back()
+    tap("返回")
     stage="revocation"
     (tmp/"qa-revoke").touch()
     locate("扫描二维码",timeout=32)
     assert not any("跨端连接检查" in label(n) for n in tree())
+    shell("am","force-stop",app)
+    launch()
+    locate("扫描二维码",timeout=28)
+    assert not any('keptnote' in label(n) or '本机草稿' in label(n) for n in tree())
+    verify("B4 电脑撤权后重启仍无草稿和项目入口")
     shot("15-revoked")
     assert (tmp/"qa-project-open-count").read_text()=="0"
     verify("revocation clears remote workspace; no desktop window opened")

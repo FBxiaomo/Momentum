@@ -352,6 +352,47 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private var releaseSupported = false
     private var presence: Job? = null
     private val drafts = mutableStateMapOf<Pair<String?,String?>,String>()
+    internal var draftPersistence: DraftPersistence? = null
+        private set
+
+    internal fun installDraftPersistence(store: DraftPersistence) {
+        if (draftPersistence == null && !deviceReady) draftPersistence = store
+    }
+
+    private suspend fun restoreDrafts(id: String) {
+        val store = draftPersistence ?: return
+        val saved = store.open(id)
+        if (device?.optString("deviceId") != id) return
+        for (entry in saved) {
+            val owner = entry.ref.projectId to entry.ref.sessionId
+            if (entry.text.isNotEmpty()) drafts[owner] = entry.text
+            if (entry.unconfirmed) uncertain[owner] = true
+            if (owner.second.isEmpty() && entry.model != null) {
+                // 显式高权限不会随进程重建恢复。旧版只读也不得被提升。
+                draftOptions[owner.first] = ChatOptions(entry.model,
+                    if (entry.readOnly) Permission.ReadOnly else Permission.Standard, entry.level, entry.provider)
+            }
+        }
+    }
+
+    private fun rememberDraft(owner: Pair<String?, String?> = key, pending: Boolean = false) {
+        val store = draftPersistence ?: return
+        val pid = owner.first ?: return
+        val sid = owner.second ?: return
+        val choice = if (sid.isEmpty()) draftOptions[pid] else null
+        store.replace(SavedDraft(WorkRef(pid, sid), drafts[owner].orEmpty(),
+            pending || uncertain[owner] == true || sendingKey == owner,
+            choice?.model, choice?.providerId, choice?.thinkingLevel, choice?.permission == Permission.ReadOnly))
+    }
+
+    private fun discardArchivedDraft(ref: WorkRef) {
+        val store = draftPersistence ?: return
+        val target = ref.projectId to ref.sessionId
+        drafts.remove(target)
+        pendingAttachments.remove(target)
+        uncertain.remove(target)
+        store.replace(SavedDraft(ref, "", false))
+    }
     // 新会话与草稿正文共享生命周期，只在当前配对设备内按项目暂存，首条消息确认后清除。
     private val draftOptions = mutableMapOf<String, ChatOptions>()
     private val pendingAttachments = mutableStateMapOf<Pair<String?,String?>,List<DraftAttachment>>()
@@ -375,6 +416,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         val current = key
         pendingDraft?.takeIf { it.owner == current }?.edited(text, replacedFrom)
         drafts[current] = text
+        rememberDraft(current, pendingDraft?.owner == current)
     }
     val attachments: List<DraftAttachment>
         get() = pendingAttachments[key].orEmpty()
@@ -402,6 +444,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) { runCatching { vault.load() } }
             device = loaded.getOrNull()
+            device?.getString("deviceId")?.let { restoreDrafts(it) }
+            if (loaded.isSuccess && device == null) draftPersistence?.erase()
             paired = device != null
             name = device?.optString("pcName").orEmpty()
             notifications.bind(device?.optString("deviceId"))
@@ -467,6 +511,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     fun setForeground(value: Boolean) {
+        if (!value) draftPersistence?.flush()
         if (value == foreground) return
         foreground = value
         visibilityChangedAt = SystemClock.elapsedRealtime()
@@ -550,6 +595,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             else original.map { if (it.id == item.id) it.copy(name = name) else it }
         updateFolder(projectId, rows)
         if (archive) {
+            discardArchivedDraft(WorkRef(projectId, item.id))
             recentConversations.remove(WorkRef(projectId, item.id))
             if (archives.projectId == projectId) archives.close()
             if (key == (projectId to item.id)) leave()
@@ -727,6 +773,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     }
 
     private fun clearDeviceWorkspace() {
+        draftPersistence?.erase()
         notifications.reset()
         notifications.bind(null)
         assistant.forget()
@@ -806,6 +853,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                     // Preserve the old pairing until the handshake AND credential save succeed.
                     clearDeviceWorkspace()
                     device = saved
+                    restoreDrafts(saved.getString("deviceId"))
+                    currentCoroutineContext().ensureActive()
                     notifications.bind(saved.getString("deviceId"))
                     paired = true
                     name = saved.getString("pcName")
@@ -929,6 +978,11 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         }
         pendingFolders.retainAll(visibleIds)
         draftOptions.keys.retainAll(visibleIds)
+        draftPersistence?.let { store ->
+            drafts.keys.filter { it.first !in visibleIds }.forEach { drafts.remove(it) }
+            uncertain.keys.filter { it.first !in visibleIds }.forEach { uncertain.remove(it) }
+            store.retainProjects(visibleIds)
+        }
         if (archives.projectId !in visibleIds) archives.close()
         if (drawerProjectId !in visibleIds) drawerProjectId = null
         if (drawerVisible) queueFolders(visibleFolders)
@@ -968,7 +1022,9 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         val defaults = modelCatalog.resolveDefaults(ChatOptions(cache.textOrNull("model") ?: "默认模型",
             if (mode == null) Permission.Standard else Permission.fromWire(mode),
             cache.textOrNull("thinkingLevel"), cache.textOrNull("provider")))
-        options = if (sid.isEmpty()) draftOptions[p] ?: defaults else defaults
+        val preset = if (sid.isEmpty()) draftOptions[p] else null
+        options = if (preset != null && draftPersistence != null && defaults.permission == Permission.ReadOnly)
+            preset.copy(permission = Permission.ReadOnly) else preset ?: defaults
         if (sid.isNotEmpty()) applySnapshot(data)
         currentCoroutineContext().ensureActive()
         if (!stillCurrent()) return
@@ -1231,6 +1287,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             if (!retain) resetReply()
             streamSequence = cursor
             execution.restore(data)
+            project?.id?.let { notifications.progress(WorkRef(it, item.id), execution.live) }
             if (running && last != null && last.optBoolean("partial") && last.optString("type") == "message") {
                 val restored = last.replyText()
                 if (restored.isNotBlank() && restored != saved) displayReply(restored, partial = true)
@@ -1296,11 +1353,19 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 taskWake.trySend(Unit)
             }
         }
-        if (matches && channel == "session:list-changed" && payload.optJSONObject("data")?.optString("action") == "archived") {
+        val archived = channel == "session:list-changed" && payload.optJSONObject("data")?.optString("action") == "archived"
+        if (archived) (pid ?: project?.id?.takeIf { matches })?.let { discardArchivedDraft(WorkRef(it, sid)) }
+        if (matches && archived) {
             updates?.cancel()
             updates = null
             dirty = false
             accessLost("此会话已归档，请在项目中恢复")
+            return
+        }
+        if (matches && !unavailable && event == "execution" && notifications.enabled &&
+            notifications.presentation != null && !foreground) {
+            val frame = payload.optJSONObject("data") ?: return
+            project?.id?.let { notifications.progress(WorkRef(it, sid), executionSummary(frame)) }
             return
         }
         if (!foreground || unavailable || !matches) return
@@ -1321,7 +1386,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 streamSequence = maxOf(streamSequence, seq)
                 execution.accept(frame)
                 when (frame.optString("type")) {
-                    "execution" -> return
+                    "execution" -> {
+                        project?.id?.let { notifications.progress(WorkRef(it, sid), execution.live) }
+                        return
+                    }
                     "message" -> {
                         val text = frame.opt("mobileReply") as? String
                         if (text == null) { scheduleRefresh(); return }
@@ -1435,6 +1503,17 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 val response = sendWithAttachments(link, p, sid, payload, outgoing, progress = { percent ->
                     if (key == previous && client === link) uploadProgress = percent
                 }) { data ->
+                    if (draftPersistence != null) {
+                        // 发送前写入待核对标志。进程在电脑接收与回执之间退出时不能静默重发。
+                        rememberDraft(previous, pending = true)
+                        if (draftPersistence?.checkpoint() != true) {
+                            error = "未能安全保存发送状态，请检查手机存储后重试"
+                            throw DraftCheckpointFailed()
+                        }
+                        currentCoroutineContext().ensureActive()
+                        if (client !== link || generation != fileAccessGeneration || previous != key)
+                            throw CancellationException()
+                    }
                     link.command("session.send", p, sid, data) { sendingKey = previous } as JSONObject
                 }
                 val newId = response.getString("sessionId")
@@ -1470,6 +1549,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 scheduleRefresh()
             } catch (e: Exception) {
                 // This may have reached the PC before the acknowledgement was lost.
+                if (e is DraftCheckpointFailed) return@load
                 // Preserve the draft and require explicit acknowledgement before another send.
                 if (e is LinkError && e.code in setOf("INVALID_UPLOAD", "UNSUPPORTED_UPLOAD", "QUEUE_LIMIT")) {
                     settingNotice = SettingNotice(e.detail, failed = true)
@@ -1486,11 +1566,21 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 if (pendingDraft === receipt) {
                     pendingDraft = null
                     if (sendingKey == previous) sendingKey = null
+                    if (generation == fileAccessGeneration && paired) {
+                        rememberDraft(previous)
+                        if (previous != key) rememberDraft()
+                        draftPersistence?.flush()
+                    }
                 }
             }
         }
     }
-    fun acknowledgeUnconfirmed() { uncertain.remove(key) }
+    private class DraftCheckpointFailed : Exception()
+    fun acknowledgeUnconfirmed() {
+        uncertain.remove(key)
+        rememberDraft()
+        draftPersistence?.flush()
+    }
     fun refreshModelCatalog() {
         val link = client ?: return
         val current = key
@@ -1543,6 +1633,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
             options = if (modelChanged && next.thinkingLevel !in enabledLevels.orEmpty())
                 next.copy(thinkingLevel = null) else next
             draftOptions[p] = options
+            rememberDraft()
             settingNotice = SettingNotice("新会话将使用 $detail")
             return
         }
@@ -1594,6 +1685,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         }
     }
     override fun onCleared() {
+        draftPersistence?.flush()
         notifications.close()
         client?.close()
     }
