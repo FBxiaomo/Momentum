@@ -3,7 +3,7 @@
  *
  * 职责：
  * - 管理 Mlin 专属工作区目录（`<emHome>/mlin-workspace`）与配置文件（`<emHome>/mlin-config.json`）
- * - 维护持久主会话绑定（`primarySessionId`），供桌面端 Mlin 界面与微信 ClawBot 共享连续对话
+ * - 维护持久主会话绑定（`primarySessionId`），用于桌面端 Mlin 连续对话
  * - 生成 Mlin 专属系统提示词段落（名称、人设、用户规则）
  * - 管理与调度定时任务（interval / daily），到期自动触发 Mlin 执行并可选推送摘要到微信
  *
@@ -39,7 +39,7 @@ const DEFAULT_WORKSPACE_AGENTS_MD = `# Mlin 助理工作区
 这里是 Mlin 个人桌面助理的专属工作目录。
 
 - 日常整理生成的笔记、摘要、草稿和临时文件默认存放在本目录中。
-- 本工作区独立于普通开发项目，同时承接 Momentum 桌面端与微信 ClawBot 的连续对话。
+- 本工作区承接桌面端 Mlin 对话，远程渠道独立处理。
 `;
 
 // 助理更名前（Molin 时代）的落盘命名：旧安装可能仍使用旧目录/旧配置文件。
@@ -203,7 +203,7 @@ export function buildMlinSystemPromptSection(): string {
   }
   parts.push(
     "## 多端同步说明",
-    "- 本工作区同时承接 Momentum 桌面端与微信 ClawBot 的连续对话；两条入口共享同一条主会话上下文。",
+    "- 本对话属于桌面 Mlin。手机和微信不会继承本对话的项目权限和历史。",
     "- 回复内容请尽量精炼、重点明确，避免输出过长无结构的日志。",
   );
   return parts.join("\n\n");

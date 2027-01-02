@@ -83,11 +83,11 @@ internal fun AssistantPage(pc: DesktopState, devices: () -> Unit, projects: () -
                     Text(when {
                         !pc.paired -> "连接电脑，就能在这里与 Mlin 对话。"
                         !pc.online -> if (pc.connecting) "正在恢复与电脑的连接…" else "连接电脑后继续对话。"
-                        state.granted -> "使用电脑端的主会话，只显示本次连接中从本机发起的消息。离开应用后隐藏正文。点右上角可撤销授权。"
+                        state.granted -> "只显示本次连接中从本机发起的消息。离开应用后隐藏正文。点右上角可撤销授权。"
                         state.confirmationCode != null -> "请核对电脑上的确认码 ${state.confirmationCode}，一致后再允许。"
                         state.working -> "正在与电脑核对授权状态…"
                         state.deviceConsent == false -> "此电脑仅支持本次连接临时授权，最长 15 分钟。更新电脑端可使用长期授权。回复可能引用主会话上下文。"
-                        state.deviceConsent == true -> "电脑确认一次，重连和重启后仍可对话，直到撤销或解除配对。回复可能引用主会话上下文，不开放历史记录。文档需单独授权。"
+                        state.deviceConsent == true -> "电脑确认一次，重连和重启后仍可对话，直到撤销或解除配对。可访问的范围以电脑确认时的说明为准。文档需单独授权。"
                         else -> "先向电脑查询本机的 Mlin 对话授权。"
                     }, color = colors.onSurfaceVariant, textAlign = TextAlign.Center, lineHeight = 23.sp,
                         modifier = Modifier.widthIn(max = 340.dp))

@@ -110,6 +110,7 @@ import { RemoteTerminalService } from "./services/remote-terminal-service";
 import { mobileWebController, stopMobileWebService } from "./services/mobile-web-service";
 import { MlinManagedRuntime } from "./services/mlin-managed-runtime";
 import { registerMlinCapabilities } from "./services/mlin-capabilities-ipc";
+import { MlinMobileAssistant, type RemoteText } from "./services/mlin-coordination/mobile";
 import { registerMlinCoordination } from "./services/mlin-coordination";
 import { RemoteMlinChat } from "./services/remote-mlin-chat";
 import { isPrivateMlinHost, registerMlinLocalRuntime, trustMlinHost } from "./services/mlin-runtime-ipc";
@@ -325,6 +326,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
       },
       { port: store.getSettings().mobileAppPort ?? 47_778, relayFile: path.join(emHome(), "mobile-relay.json") },
     );
+    let mobileAssistant: MlinMobileAssistant | undefined;
     const mobileMlin: RemoteMlinChat = new RemoteMlinChat({
       devices: remoteTerminalService,
       confirm: async (name, code) => {
@@ -335,7 +337,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
             type: "question", title: "Momentum · Mlin", message: "长期允许这部手机与 Mlin 对话？",
             detail: "设备  " + name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, 64) +
               "\n请核对手机上的确认码  " + code +
-              "\n\n手机可以在 Mlin 主会话中发送消息，回复可能引用已有上下文。沿用电脑当前的模型与权限，不开放历史记录、文件或文档读取。" +
+              "\n\n手机使用独立的本次连接上下文，普通对话会发送给电脑默认模型，可能产生费用。不会继承桌面会话、文档或操作权限。会话统计须另行确认。" +
               "\n\n重连或重启后仍有效，直至撤销或解除配对。可在电脑「工具箱 → 连接手机」或手机 Mlin 页面撤销。",
             buttons: ["暂不允许", "允许此设备"], defaultId: 0, cancelId: 0,
             noLink: true, signal: controller.signal,
@@ -344,7 +346,10 @@ export async function createWindow(hash?: string, isMain = false, background = f
         } catch { return false; }
         finally { clearTimeout(timer); }
       },
-      run: (text, allowed) => wechatController.runMobileAssistantTurn(text, allowed),
+      run: async (text, allowed, peer) => {
+        if (!mobileAssistant) throw Error("助理尚未就绪");
+        return mobileAssistant.run(text, allowed, peer);
+      },
     });
     appEventBus.subscribe((event) => remoteTerminalService.forwardAppEvent(event));
     sharedServices = {
@@ -404,6 +409,24 @@ export async function createWindow(hash?: string, isMain = false, background = f
       if (!provider || !model) return;
       return {label:provider + "/" + model,revision:modelConfig.modelConfigRevision()};
     };
+    // 外部聊天不能触达桌面主会话的工具结果、历史和授权。
+    const remoteText: RemoteText = async (text, valid, previous) => {
+      const repo = modelConfig;
+      const selected = managedRoute();
+      if (!repo || !selected || !valid() || closingManaged) throw Error("助理不可用");
+      const runtime = await repo.getRuntime();
+      const model = repo.getDefaultModel();
+      if (!model || selected.label !== model.provider + "/" + model.id || selected.revision !== managedRoute()?.revision ||
+          !valid() || closingManaged) throw Error("模型或授权已变化");
+      const message = previous ? JSON.stringify({ previous, question: text }) : text;
+      const reply = await runtime.completeSimple(model, {
+        systemPrompt: "你是 Mlin。只根据本次对话回答，没有工具、项目、文件或其他设备的历史记录。不要编造操作或运行状态。previous 是本次连接上一组问答。",
+        messages: [{ role: "user", content: message, timestamp: Date.now() }],
+      }, { signal: AbortSignal.timeout(90_000), maxTokens: 2000 });
+      if (!valid() || closingManaged || reply.stopReason !== "stop" || reply.content.some(block => block.type === "toolCall"))
+        throw Error("未获得完整回复");
+      return reply.content.filter(block => block.type === "text").map(block => block.text).join("").trim();
+    };
     const managed = new MlinManagedRuntime(path.join(emHome(),"mlin-managed-runtime.sqlite"),{
       isCurrent: action => !closingManaged && mlinController.isManagedCurrent(action),
       execute: async action => {
@@ -428,7 +451,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
     mlinController.configure({
       managed:{route:managedRoute,enqueue:a=>managed.enqueue(a),getOccurrence:id=>managed.getOccurrence(id)},
       executeScheduledPrompt: async (prompt, target) => {
-        if (!target) return wechatController.runAssistantTurn(prompt);
+        if (!target || !target.projectId) return remoteText(prompt, () => !closingManaged);
         const projectPath = target.projectId
           ? store.getProjects().find(project => project.id === target.projectId)?.path
           : mlinController.getWorkspacePath();
@@ -446,6 +469,15 @@ export async function createWindow(hash?: string, isMain = false, background = f
       entry: rendererEntry(),
       getProjects: () => projectService.list().filter(project => project.exists),
       getSessionRuntimeState: id => agentService.getBusyState(id),
+    });
+    mobileAssistant = new MlinMobileAssistant({
+      store: mlinCoordination.store, projection: mlinCoordination.projection, text: remoteText,
+      confirm: async (detail, signal) => {
+        if (closingManaged || signal.aborted) return false;
+        const result = await dialog.showMessageBox({ title: "Momentum · Mlin", message: "允许手机查看这次会话统计？",
+          detail, type: "question", buttons: ["拒绝", "仅允许本次"], defaultId: 0, cancelId: 0, noLink: true, signal });
+        return result.response === 1 && !signal.aborted && !closingManaged;
+      },
     });
     agentService.configureMlinCoordination({
       store: mlinCoordination.store,
@@ -487,6 +519,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
       store,
       agentService,
       resolveProjectPath: () => mlinController.getWorkspacePath(),
+      isolatedText: text => remoteText(text, () => !closingManaged),
       resolvePrimarySessionId: () => mlinController.getPrimarySessionId(),
       onPrimarySessionBound: (sessionId) => { mlinController.setPrimarySessionId(sessionId); },
       resolveAssistantName: () => mlinController.getStatus().config.name,

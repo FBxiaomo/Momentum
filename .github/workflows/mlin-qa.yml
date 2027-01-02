@@ -33,3 +33,19 @@ jobs:
           trap 'kill "$server" || true' EXIT
           curl --retry 8 --retry-connrefused --retry-delay 1 --fail -s http://localhost:5173/ > /dev/null
           xvfb-run -a node_modules/.bin/electron scripts/smoke-mlin-coordination.cjs
+
+  android:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Check Android assistant and pairing (debug only)
+        working-directory: android
+        run: bash gradlew :app:testDebugUnitTest :app:assembleDebug --stacktrace -PmomentumQaFixtures=true -Pkotlin.compiler.execution.strategy=in-process

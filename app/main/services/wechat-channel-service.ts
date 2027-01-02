@@ -107,6 +107,7 @@ export interface WechatChannelDeps {
   resolvePermissionMode?: () => PermissionMode;
   /** 模型覆盖（可选）。 */
   resolveModel?: () => string | undefined;
+  isolatedText?: (text: string) => Promise<string>;
   /** 状态变化回调，用于向界面广播。 */
   onStatusChange?: (status: WechatChannelStatus) => void;
   log?: (message: string) => void;
@@ -563,6 +564,7 @@ export class WechatChannelService {
   }
 
   private async executeTurnInWorkspace(projectPath: string, text: string, selectedSessionId?: string, mobile = false): Promise<string> {
+    if (!selectedSessionId && this.deps.isolatedText) return this.deps.isolatedText(text);
     const agentService = this.deps.agentService;
     const permission = normalizePermissionMode(this.deps.resolvePermissionMode?.());
     const model = this.deps.resolveModel?.();

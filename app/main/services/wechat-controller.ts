@@ -63,6 +63,7 @@ export interface WechatControllerDeps {
   resolveScheduleCount?: () => number;
   resolvePermissionMode?: () => PermissionMode;
   resolveModel?: () => string | undefined;
+  isolatedText?: (text: string) => Promise<string>;
   mainWindow?: BrowserWindow | null;
 }
 
@@ -95,6 +96,7 @@ export class WechatController {
         resolveScheduleCount: deps.resolveScheduleCount,
         resolvePermissionMode: deps.resolvePermissionMode,
         resolveModel: deps.resolveModel,
+        isolatedText: deps.isolatedText,
         onStatusChange: () => this.broadcastStatus(),
         log: (message) => console.log(`[wechat] ${message}`),
         logError: (message, error) => console.error(`[wechat] ${message}`, error ?? ""),

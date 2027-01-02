@@ -21,7 +21,7 @@ export class RemoteMlinChat {
   constructor(private readonly deps: {
     devices: Pick<RemoteTerminalService, "mlinChatPeer" | "setMlinChatAuthorized">;
     confirm: (name: string, code: string) => Promise<boolean>;
-    run: (text: string, authorized: () => boolean) => Promise<string>;
+    run: (text: string, authorized: () => boolean, peer: MobileChatPeer) => Promise<string>;
     now?: () => number;
   }) {}
 
@@ -79,7 +79,7 @@ export class RemoteMlinChat {
         // 回执和工作分开。长任务不会让手机请求超时或令手机重复发出写操作。
         void Promise.resolve().then(() => {
           if (!valid()) return denied();
-          return this.deps.run(text, valid);
+          return this.deps.run(text, valid, peer);
         }).then((answer) => {
           if (valid() && grant.latest?.turn === turn) {
             const reply = answer.trim() || "本轮没有文本回复，请到电脑端查看。";
