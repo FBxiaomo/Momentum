@@ -882,6 +882,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
     generateBot: (request: import("../shared/mlin-bot").BotRequest) => ipcRenderer.invoke("mlin:generate-bot", request) as Promise<import("../shared/mlin-bot").BotDesign>,
     cancelBot: (id: string) => ipcRenderer.invoke("mlin:cancel-bot", id) as Promise<void>,
     pendingApprovalCount: () => ipcRenderer.invoke("mlin:managed-runs:pending-count") as Promise<number>,
+    coordination: {
+      summary: () => ipcRenderer.invoke("mlin:coordination:summary") as Promise<import("../shared/mlin-coordination").MlinCoordinationSummary>,
+      snapshot: () => ipcRenderer.invoke("mlin:coordination:snapshot") as Promise<import("../shared/mlin-coordination").MlinCoordinationSnapshot>,
+      projectsForGrant: () => ipcRenderer.invoke("mlin:coordination:projects-for-grant") as Promise<import("../shared/mlin-coordination").MlinGrantableProject[]>,
+      createGrant: (input: import("../shared/mlin-coordination").MlinCreateGrantInput) =>
+        ipcRenderer.invoke("mlin:coordination:grant-create", input) as Promise<import("../shared/mlin-coordination").MlinReadGrant>,
+      revokeGrant: (input: import("../shared/mlin-coordination").MlinRevokeGrantInput) =>
+        ipcRenderer.invoke("mlin:coordination:grant-revoke", input) as Promise<import("../shared/mlin-coordination").MlinReadGrant>,
+      decide: (input: import("../shared/mlin-coordination").MlinApprovalDecideInput) =>
+        ipcRenderer.invoke("mlin:coordination:decide", input) as Promise<import("../shared/mlin-coordination").MlinApprovalRequest>,
+      revokeAll: () => ipcRenderer.invoke("mlin:coordination:revoke-all") as Promise<import("../shared/mlin-coordination").MlinRevocationRecord>,
+    },
     automation: {
       devices: () => ipcRenderer.invoke("mlin:capabilities:devices"),
       deviceGrants: () => ipcRenderer.invoke("mlin:capabilities:device-grants"),

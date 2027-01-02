@@ -538,6 +538,15 @@ interface ElectronAPI {
     generateBot: (request: import("../shared/mlin-bot").BotRequest) => Promise<import("../shared/mlin-bot").BotDesign>;
     cancelBot: (id: string) => Promise<void>;
     pendingApprovalCount: () => Promise<number>;
+    coordination: {
+      summary: () => Promise<import("../shared/mlin-coordination").MlinCoordinationSummary>;
+      snapshot: () => Promise<import("../shared/mlin-coordination").MlinCoordinationSnapshot>;
+      projectsForGrant: () => Promise<import("../shared/mlin-coordination").MlinGrantableProject[]>;
+      createGrant: (input: import("../shared/mlin-coordination").MlinCreateGrantInput) => Promise<import("../shared/mlin-coordination").MlinReadGrant>;
+      revokeGrant: (input: import("../shared/mlin-coordination").MlinRevokeGrantInput) => Promise<import("../shared/mlin-coordination").MlinReadGrant>;
+      decide: (input: import("../shared/mlin-coordination").MlinApprovalDecideInput) => Promise<import("../shared/mlin-coordination").MlinApprovalRequest>;
+      revokeAll: () => Promise<import("../shared/mlin-coordination").MlinRevocationRecord>;
+    };
     automation: import("../shared/mlin-project-capabilities").MlinAutomationApi;
     capabilityProjects: () => Promise<import("../shared/mlin-project-capabilities").MlinCapabilityProject[]>;
     capabilityGrants: () => Promise<import("../shared/mlin-project-capabilities").MlinProjectGrant[]>;

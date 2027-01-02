@@ -31,6 +31,14 @@ export function chatLinkDefinitions(text: string): Links | undefined {
   return lexer.tokens.links;
 }
 
+/** 只处理 GFM 裸网址末尾紧贴的中文标点与括号，显式 Markdown 链接保持原样。 */
+export function trimBareUrlTail(src: string): string {
+  if (/^(?:https?:\/\/|www\.)/i.test(src)) {
+    return /^[^\s<>\x60"“”‘’「」『』【】、，。！？；：（）]+/u.exec(src)?.[0] ?? src;
+  }
+  return src;
+}
+
 /** 正文与交付卡片共用，避免更改编辑器、公告等页面的 Markdown 规则。 */
 export function chatMarkdownLexer(references?: Links) {
   const tokenizer = new marked.Tokenizer();
@@ -45,13 +53,7 @@ export function chatMarkdownLexer(references?: Links) {
     return token;
   };
   const url = tokenizer.url.bind(tokenizer);
-  tokenizer.url = src => {
-    // 只处理 GFM 裸网址。标点和后面的文字留给下一次分词，显式链接的目标保持原样。
-    if (/^(?:https?:\/\/|www\.)/i.test(src)) {
-      src = /^[^\s<>\x60"“”‘’「」『』【】、，。！？；：（）]+/u.exec(src)?.[0] ?? src;
-    }
-    return url(src);
-  };
+  tokenizer.url = src => url(trimBareUrlTail(src));
   const lexer = new marked.Lexer({ gfm: true, breaks: true, tokenizer });
   if (references) Object.assign(lexer.tokens.links, references);
   return lexer;

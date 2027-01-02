@@ -11,6 +11,9 @@ import { composerDrafts as drafts } from "./services/composer-drafts";
 import { readAttachmentPreview } from "./services/attachment-preview";
 import { completePromptOptimization } from "./services/prompt-optimization";
 import { generateBot } from "./services/mlin-bot";
+import { isMlinWorkspace } from "./services/mlin-service";
+import { mlinController } from "./services/mlin-controller";
+import { isMlinToolAllowed } from "./services/mlin-coordination";
 import { botRequest } from "../shared/mlin-bot";
 import { getActiveModel, getModelRuntime } from "./services/pi-init";
 import type { ProjectDelivery, ProjectDeliveryPage } from "../shared/project-deliveries";
@@ -656,9 +659,14 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     if(workspaceKey!==undefined && (sessionId || typeof workspaceKey!=="string" || !/^[a-f0-9]{64}$/.test(workspaceKey) || p.relative(historyRoot(event, workspaceProjectId),p.resolve(resolveHome(projectPath)))!==""))throw Error("Invalid first-send workspace");
     bindPiExtensionWindow(projectPath, event.sender.id);
     try {
-      const draftKey = typeof tabId === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(tabId) ? windowsDraftKey(event.sender.id, tabId) : undefined;
+      const isMlin = isMlinWorkspace(projectPath);
+      const effectivePermissionMode = isMlin ? undefined : permissionMode;
+      const effectiveMemoryMode = isMlin
+        ? undefined
+        : memoryMode === undefined ? undefined : z.enum(["record", "use", "off"]).parse(memoryMode);
+      const draftKey = !isMlin && typeof tabId === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(tabId) ? windowsDraftKey(event.sender.id, tabId) : undefined;
       const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-      const result = await agentService.sendMessage(projectPath, message, sessionId ?? null, permissionMode, window, provider && model ? { provider, model } : model, images, thinkingLevel, systemPayload, tabId, memoryMode === undefined ? undefined : z.enum(["record", "use", "off"]).parse(memoryMode),creationSessionReady(projectService,projectPath,sessionId,systemPayload),draftKey, data => { if (!event.sender.isDestroyed()) event.sender.send("agent:sandbox-preparation", data); },undefined,false,workspaceKey);
+      const result = await agentService.sendMessage(projectPath, message, sessionId ?? null, effectivePermissionMode, window, provider && model ? { provider, model } : model, images, thinkingLevel, systemPayload, tabId, effectiveMemoryMode,creationSessionReady(projectService,projectPath,sessionId,systemPayload),draftKey, data => { if (!event.sender.isDestroyed()) event.sender.send("agent:sandbox-preparation", data); },undefined,false,workspaceKey);
       if (!isHiddenMessage(systemPayload)) registerUploads(event, result.sessionId, message, projectPath);
       if (!isHiddenMessage(systemPayload)) broadcast("agent:stream", {
         type: "user_message",
@@ -755,7 +763,12 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     await agentService.cycleModel(sessionId, direction);
   });
   ipcMain.handle("agent:setActiveTools", (_e, { sessionId, toolNames }) => {
-    agentService.setActiveTools(sessionId, toolNames);
+    const names = Array.isArray(toolNames) ? toolNames.filter((name): name is string => typeof name === "string") : [];
+    const isMlin = agentService.isMlinSession(sessionId) || mlinController.getPrimarySessionId() === sessionId;
+    if (isMlin && names.some(name => !isMlinToolAllowed(name))) {
+      throw new Error("Mlin 隔离会话禁止启用非白名单工具");
+    }
+    agentService.setActiveTools(sessionId, names);
   });
   ipcMain.handle("agent:ask-response", (_e, { requestId, answers }) => {
     // ask_user 的回答：answers 为 null/空 = 用户取消（ask-closed 由 respondAsk 广播）
@@ -1273,6 +1286,13 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   ipcMain.handle("pin:set", (_e, { sessionId, pins }) => { setPins(sessionId, pins); });
   ipcMain.handle("session-cache:read", (_e, { sessionId }) => readCache(sessionId));
   ipcMain.handle("session-cache:write", async (_e, { sessionId, data }) => {
+    const isMlin = agentService.isMlinSession(sessionId) || mlinController.getPrimarySessionId() === sessionId;
+    // Mlin 隔离会话严禁透传或持久化普通项目的 permissionMode。
+    if (isMlin && data && typeof data === "object" && !Array.isArray(data)) {
+      const { permissionMode: _ignoredPermissionMode, ...safeData } = data as Record<string, unknown>;
+      if (Object.keys(safeData).length > 0) writeClientCache(sessionId, safeData);
+      return;
+    }
     // 权限模式变更走会话创建互斥锁（session-permission-gate）：与 sendMessage 的「创建+登记」
     // 串行化——创建期间到达的切档提交排队到会话登记之后，schedulePermissionToolRebuild
     // 不再因「会话尚未登记」落空；reload 内已开始的扩展加载按提交前的模式完成，随后关闭。

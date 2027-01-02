@@ -234,7 +234,7 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
     windowChoiceTarget || relocatingId || showFolderDropOverlay || dockOpen || viewerImage || delegation || squadActive ||
     (projectId && loadedProject !== projectId)));
 
-  const activeSessionId = activeTab?.type === "chat" ? activeTab.sessionId : undefined;
+  const activeSessionId = activeTab?.type === "chat" && !activeTab.isMlin ? activeTab.sessionId : undefined;
   const switchingProject = !!projectId && projectId !== loadedProject;
   const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
   /** Mlin 未读数：Mlin 标签页不在前台时收到的助手消息条数（切回 Mlin 即清零） */
@@ -910,7 +910,7 @@ export function ProjectPage({ restoredWorkspace }: { restoredWorkspace?: Restore
         onOpenMlin={() => void handleOpenMlin()}
         onOpenMlinSettings={() => setMlinSettingsOpen(true)}
         onResetMlinPrimary={() => void handleResetMlinPrimary()}
-        activeSessionId={activeSessionId}
+        activeSessionId={mlinTabActive || squadActive ? undefined : activeSessionId}
         sessionRefreshKey={sessionRefreshKey}
         onNewSession={handleNewSession}
         mlinUnread={mlinUnread}

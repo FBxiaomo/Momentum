@@ -21,7 +21,7 @@ import { ChatFileLinkContext, chatFileMenu, useChatFileLinks } from "./chat-file
 import { HistoryImage, historyAttachment } from "./HistoryImage";
 import { SentAttachmentPreview } from "./SentAttachmentPreview";
 import { acceptSandboxPreparation, type ActiveSandboxPreparation } from "./sandbox-preparation-status";
-import { createPresentationSelector, hasMlinReplay, retainVisibleProgress, runningTurnPosition, executionLabel } from "./chat-turn-presentation";
+import { createPresentationSelector, hasMlinReplay, isVisibleMlinInterruptedNote, retainVisibleProgress, runningTurnPosition, executionLabel } from "./chat-turn-presentation";
 import { applyPiRunStatus, clearPiRunSignals, restorePiRunStatus } from "../lib/pi-run-status";
 import { formatTokenCount } from "../lib/token-format";
 import { uiText, useUiLocale, appText, appMessage } from "../lib/i18n";
@@ -74,6 +74,7 @@ import { useAskStore } from "../stores/ask-store";
 import { excerpt, readMlinQuote, withMlinQuote, type MlinQuote } from "./mlin/mlin-quote";
 import { CatStage } from "./mlin/cats/CatStage";
 import { MlinIdentity, useMlinIdentity } from "./mlin/cats/CatVisual";
+import { filterMlinEntries, filterMlinMessage, shouldHideMlinSystemMessage } from "./mlin/mlin-presentation";
 import { useActivityMotion } from "./activity-motion";
 import { MintAvatar } from "./MintAvatar";
 import { ExecutionTimer } from "./ExecutionTimer";
@@ -457,7 +458,7 @@ function useLaunchTurn(config: LaunchTurnConfig) {
       const mode = latestCfg.permissionModeRef.current;
       if (resume && latestCfg.awaitingModel.current?.sessionId === sendSessionId) latestCfg.awaitingModel.current = null;
       const systemPayload = resume ? { ...continuation, details: { ...continuation.details, ...resume } } : undefined;
-      const result = await window.electronAPI.agent.sendMessage(effectivePath, agentText, { ...(workspaceKey ? { workspaceKey, workspaceProjectId: latestCfg.projectId } : {}), systemPayload, sessionId: sendSessionId, permissionMode: mode ?? "standard", memoryMode: latestCfg.memoryModeRef.current, images: images.length > 0 ? images : undefined, thinkingLevel: overrides.thinkingLevel, model: overrides.model, provider: overrides.provider, tabId: latestCfg.tabId });
+      const result = await window.electronAPI.agent.sendMessage(effectivePath, agentText, { ...(workspaceKey ? { workspaceKey, workspaceProjectId: latestCfg.projectId } : {}), systemPayload, sessionId: sendSessionId, ...(latestCfg.isMlinChat ? {} : { permissionMode: mode ?? "standard", memoryMode: latestCfg.memoryModeRef.current }), images: images.length > 0 ? images : undefined, thinkingLevel: overrides.thinkingLevel, model: overrides.model, provider: overrides.provider, tabId: latestCfg.tabId });
       pendingSend.resolvedSessionId = result.sessionId;
       const receiptCfg = configRef.current;
       if (!sendSessionId && result.sessionId) {
@@ -571,6 +572,8 @@ export function WorkspaceChatPanel(props: ChatPanelProps): JSX.Element | null {
 export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, historyAction, welcomeRevision, onNewProject, projectPath, projectId, draftScope = projectId, isMlinChat = false, mlinName = "Mlin", mlinPopout = false, active = true, deferSandboxPrewarm = false, sessionId: existingSid, tabId, onSessionCreated, onFirstSendReceipt, onActivity, onOpenFile, onOpenInlineFile, onDropDirectory, onManageWorkspaces }: ChatPanelProps): JSX.Element {
   const activeRef = useRef(active);
   activeRef.current = active;
+  const isMlinChatRef = useRef(isMlinChat);
+  isMlinChatRef.current = isMlinChat;
   useEffect(() => {
     // 独立 Mlin 窗口不经过工作区的标签栏，仍需登记当前查看的会话。
     if (!/^#\/mlin(?:[/?]|$)/.test(window.location.hash)) return;
@@ -872,7 +875,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
   // 权限模式:新会话默认取全局持久化值(输入条切换即更新全局——用户不需要每次重选);
   // 只读一次作初始值,不订阅全局变化(会话内以手动切换为准)
   const globalPermissionMode = useSettingsStore((s) => s.chatPermissionMode);
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>(globalPermissionMode || "standard");
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>(isMlinChat ? "readonly" : (globalPermissionMode || "standard"));
   const checkpoint = useInterruptedTask(projectPath, sid, active && !isMlinChat && !!projectId && !busy && permissionMode !== "readonly");
   const recoverableCheckpoint = dismissedCheckpoint?.sessionId === sid && dismissedCheckpoint.id === checkpoint?.id
     ? undefined : checkpoint?.id;
@@ -1050,7 +1053,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
 
   /** 进入完全访问前仍需确认。旧只读默认值只能在设置页主动更改，切换单个会话不能顺带放宽其他会话。 */
   const handlePermissionModeChange = useCallback(async (mode: PermissionMode) => {
-    if (mode === permissionMode || permissionChangePendingRef.current) return;
+    if (isMlinChat || mode === permissionMode || permissionChangePendingRef.current) return;
     if (mode === "full" && permissionMode !== "full") {
       const ok = await confirmFullAccess();
       if (!ok) return;
@@ -1113,7 +1116,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
       permissionChangePendingRef.current = null;
       finish();
     }
-  }, [permissionMode, tabId]);
+  }, [isMlinChat, permissionMode, tabId]);
   const [showStats, setShowStats] = useState(false);
   /** 按当前模型支持档位自适应后落到界面（避免选中值不在选项里 → 显示英文原名） */
   /** 按模型支持档位自适应后落到界面（避免选中值不在选项里 → 显示英文原名）。
@@ -1378,16 +1381,9 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
   const workHumanActions = useMemo(() => workShellTasks?.length ? activeWorkHumanActions(messages,workShellTasks,sid) : undefined,
     [messages,workShellTasks,sid]);
   const runningSlices = useMemo(() => {
-    const rows = buildRunningProcessSlices(messages, turnPresentations);
-    // Mlin 的思考状态由顶部伙伴呈现，工具操作和提问仍在原位置可查。
-    if (isMlinChat) {
-      for (const [index, slices] of rows) {
-        if (turnPresentations.get(index)?.active) {
-          rows.set(index, slices.filter(slice => slice.entries.some(entry => entry.kind !== "thinking")));
-        }
-      }
-    }
-    return rows;
+    // P1 阶段 Mlin 展示白名单彻底剥离技术执行切片，不挂载 RunningAssistantContent / ExecutionProcess。
+    if (isMlinChat) return new Map<number, RunningProcessSlice[]>();
+    return buildRunningProcessSlices(messages, turnPresentations);
   }, [messages, turnPresentations, isMlinChat]);
   // Supplemental cards retain their source row when its live disclosure moves to the tail.
   const [delegations, setDelegations] = useState<Record<string, DelegationUiState>>({});
@@ -1490,6 +1486,8 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
   const isProcessHidden = (index: number): boolean => {
     const turn = turnPresentations.get(index);
     if (!turn || turn.finalEntries.has(index)) return false;
+    // Mlin 不提供技术回放折叠入口，同轮次中间的 aborted 自然语言说明必须保留可见。
+    if (isMlinChat && isVisibleMlinInterruptedNote(messages[index])) return false;
     if (turn.active || turn.preserveSegments) {
       if (messages[index]?.customType === "system_message") return false;
       return !(runningSlices.get(index) ?? []).some(slice => slice.key !== liveProcess?.key || !slice.key);
@@ -2751,7 +2749,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
         }
         // 权限模式同样补写真实 sid（临时 sid 阶段切换只进了 state/临时缓存，主进程 canUseTool
         // 按真实 sid 读——不补写则重启后恢复不到、会话内切换也读不到）
-        if (window.electronAPI.platform !== "win32") window.electronAPI.sessionCache.write(realSid, { permissionMode: permissionModeRef.current }).catch(() => {});
+        if (!isMlinChatRef.current && window.electronAPI.platform !== "win32") window.electronAPI.sessionCache.write(realSid, { permissionMode: permissionModeRef.current }).catch(() => {});
         // 新会话重新跟随全局默认思考等级:"手动切过不再跟随"只限本会话生命周期,
         // 否则长驻 tab 实例一旦手动改过,设置里更新全局默认永远不生效。
         // 会话创建前的选择(manualThinkingSidRef=null)属本会话,不覆盖。
@@ -2771,7 +2769,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
           pendingThinkingLevelRef.current = null;
         }
         // 补写权限模式（与分支 1 对齐，防 sidRef 为空路径的同类缺口）
-        if (window.electronAPI.platform !== "win32") window.electronAPI.sessionCache.write(realSid, { permissionMode: permissionModeRef.current }).catch(() => {});
+        if (!isMlinChatRef.current && window.electronAPI.platform !== "win32") window.electronAPI.sessionCache.write(realSid, { permissionMode: permissionModeRef.current }).catch(() => {});
         if (userChangedThinkingRef.current && manualThinkingSidRef.current !== null && manualThinkingSidRef.current !== realSid) {
           userChangedThinkingRef.current = false;
           const g2 = useSettingsStore.getState().chatThinkingLevel;
@@ -2824,6 +2822,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
       }).catch(() => {});
     });
     const unsubPermission = window.electronAPI.agent.onPermissionModeChanged(({ sessionId: permissionSid, mode }) => {
+      if (isMlinChatRef.current) return;
       if (sidRef.current && sidRef.current !== permissionSid) return;
       if (!sidRef.current && existingSid && permissionSid !== existingSid) return;
       sessionPermissionOwnedRef.current = true;
@@ -2942,7 +2941,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
       if (sidRef.current !== existingSid) return;
       if (cache) {
         // 保留旧只读限制。等待读取的首条消息可能先于 React 下一次渲染发出。
-        if (cache.permissionMode) {
+        if (!isMlinChatRef.current && cache.permissionMode) {
           sessionPermissionOwnedRef.current = true;
           const m = cache.permissionMode;
           const restored = m === "full" || m === "bypassPermissions" ? "full"
@@ -2979,7 +2978,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
 
   useEffect(() => {
     permissionModeRef.current = permissionMode;
-    if (window.electronAPI.platform === "win32") return;
+    if (isMlinChat || window.electronAPI.platform === "win32") return;
     // 恢复完成前不写：否则未就绪的初始值会把磁盘上的会话级权限覆盖掉（见 permissionHydratedRef）
     if (!permissionHydratedRef.current) return;
     // 仅真实会话 id 才写缓存：新会话在发首条消息前的 sid 是 __new_xxx 临时 id，
@@ -2987,18 +2986,19 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
     if (sidRef.current && !sidRef.current.startsWith("__new_")) {
       window.electronAPI.sessionCache.write(sidRef.current, { permissionMode }).catch(() => {});
     }
-  }, [permissionMode]);
+  }, [isMlinChat, permissionMode]);
 
   // 全局默认权限模式异步到达后，若本会话没有自己的持久化值则跟随（新建会话场景：
   // 首帧的 globalPermissionMode 可能还是 store 默认 standard，真实值到达后同步一次）
   useEffect(() => {
+    if (isMlinChat) return;
     if (!permissionHydratedRef.current) return;
     if (sessionPermissionOwnedRef.current) return;
     if (!globalPermissionMode) return;
     setPermissionMode(globalPermissionMode);
-  }, [globalPermissionMode, existingSid]);
+  }, [isMlinChat, globalPermissionMode, existingSid]);
 
-  useSandboxDraftPrewarm({ active: active && !deferSandboxPrewarm, projectPath, tabId, permissionMode, existingSid, sidRef, permissionModeRef, pendingFirstTurnRef, sessionHydrationRef, sandboxDraftTokenRef, permissionChangePendingRef });
+  useSandboxDraftPrewarm({ active: active && !isMlinChat && !deferSandboxPrewarm, projectPath, tabId, permissionMode, existingSid, sidRef, permissionModeRef, pendingFirstTurnRef, sessionHydrationRef, sandboxDraftTokenRef, permissionChangePendingRef });
 
   // 按当前模型同步「支持的思考等级」——不依赖会话是否创建(会话要等首条消息才存在),
   // 所以直接按模型 ID 查:新建会话、恢复会话、下拉切模型三种场景都能立即收敛档位列表
@@ -3821,7 +3821,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
           onClick={()=>{setReplyQuote(undefined); inputWrapRef.current?.querySelector<HTMLTextAreaElement>("textarea.chat-input")?.focus();}}>×</button>
       </aside>}
       {/* 执行步骤条（Mint 执行追踪，用户只读）——todo_write 广播实时更新 */}
-      <TodoStrip key={sid} sessionId={sid} running={busy} />
+      {!isMlinChat && <TodoStrip key={sid} sessionId={sid} running={busy} />}
       {active && !isMlinChat && projectId && <ProjectWorktreeAction root={projectPath} projectId={projectId} sessionId={sid.startsWith("__new_")?undefined:sid} choice={workspaceChoice} busy={busy||preparingWorkspace} onManage={onManageWorkspaces} onChoose={choice=>{if(!workspacePreparing.current){preparedWorkspace.current=undefined;workspaceRequest.current=undefined;setWorkspaceDraft({scope:workspaceDraftScope,choice})}}} />}
       <ChatInput
         predictionId={predictionAllowed && predictionReady && prediction?.sid === sid ? prediction.id : undefined}
@@ -3829,6 +3829,8 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
         active={active}
         waiting={!!pendingAsk}
         showUserTodo={!isMlinChat && !!todoProjectPath}
+        showPermissionPicker={!isMlinChat}
+        showBackgroundTasks={!isMlinChat}
         projectPath={todoProjectPath}
         captureTodo={captureTodo}
         draftKey={existingSid ? `session:${existingSid}` : newConversationDraftKey}
@@ -3907,11 +3909,11 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
     </div>
   );
 
-  const renderSystemMessage = useCallback((message: ChatMessage) => workView && message.details?.kind === "human-action"
+  const renderSystemMessage = useCallback((message: ChatMessage) => isMlinChat ? null : workView && message.details?.kind === "human-action"
     ? <WorkHumanAction /> : (
     <MemoChatMessage msg={message} streaming={false} busy={busy} userBubble={userBubble}
-      onPin={handlePin} onRegenerate={handleRegenerate} onContextMenu={handleMsgContextMenu} sid={sid} />
-  ), [workView, busy, userBubble, handlePin, handleRegenerate, handleMsgContextMenu, sid]);
+      onPin={handlePin} onRegenerate={handleRegenerate} onContextMenu={handleMsgContextMenu} sid={sid} cleanMlin={isMlinChat} />
+  ), [isMlinChat, workView, busy, userBubble, handlePin, handleRegenerate, handleMsgContextMenu, sid]);
 
   const liveReplyTail = (
     <>
@@ -3925,10 +3927,10 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
           </div>
         )}
         <div ref={tailRef} className="chat-live-tail" data-writing={writingAtTail || undefined}>
-          {workView ? <WorkLiveProgress key={activeTurnFirst} activities={liveWorkSteps} sid={sid} busy={busy} hasLiveReply={hasLiveReply} waiting={!!pendingAsk} settledPhase={busy ? undefined : workHistory?.latestSettled} /> : liveProcess && <div className="execution-live-process">
+          {!isMlinChat && (workView ? <WorkLiveProgress key={activeTurnFirst} activities={liveWorkSteps} sid={sid} busy={busy} hasLiveReply={hasLiveReply} waiting={!!pendingAsk} settledPhase={busy ? undefined : workHistory?.latestSettled} /> : liveProcess && <div className="execution-live-process">
             <ExecutionProcess key={liveProcess.key} id={`${sid}:${liveProcess.key}`} chunks={liveProcess.chunks!} active liveStatusSessionId={sidRef.current} liveSummary={liveSummary} onInspect={inspectProcess} onContextMenu={handleMsgContextMenu} />
-          </div>}
-          {!workView && (!liveProcess || liveSummary) && (!compactExecution || !workingDetail) && (
+          </div>)}
+          {!isMlinChat && !workView && (!liveProcess || liveSummary) && (!compactExecution || !workingDetail) && (
             <StatusBar sessionId={sidRef.current} showCompletedOutcome={false} />
           )}
           {/* 新版代码视图由底部头像旁的状态行显示当前动作。 */}
@@ -4030,6 +4032,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
                 };
                 const turn = turnPresentations.get(vi.index);
                 const hidden = isProcessHidden(vi.index);
+                const mlinInterruptedNote = isMlinChat && isVisibleMlinInterruptedNote(msg);
                 const humanAction = workView && msg.customType === "system_message" && msg.details?.kind === "human-action";
                 const header = turn?.first === vi.index && (!isMlinChat || hasMlinReplay(messages, turn));
                 return (
@@ -4057,7 +4060,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
                     {!isMlinChat && header && turn?.preserveSegments && !turn.active && (
                       <div className="execution-time-heading">{turn.durationMs !== undefined ? executionLabel(turn.durationMs, locale.startsWith("en"), true) : uiText("ui.ChatPanel.elapsedUnknown")}</div>
                     )}
-                    {header && turn && !turn.active && !turn.preserveSegments && (
+                    {!isMlinChat && header && turn && !turn.active && !turn.preserveSegments && (
                       <div className="execution-process-completed">
                         <CompletedExecution id={`${sid}:${turn.key}`} sessionId={sid} durationMs={turn.durationMs} interrupted={turn.interrupted} compact={compactExecution} messages={messages} turn={turn} renderSystemMessage={renderSystemMessage} onInspect={inspectProcess} onContextMenu={handleMsgContextMenu} />
                       </div>
@@ -4067,16 +4070,17 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
                     )}
                     {workHistory?.rows.has(vi.index) && <WorkProgress phase={workHistory.rows.get(vi.index)!} />}
                     {humanAction && (!hidden || workHumanActions?.has(vi.index)) && <WorkHumanAction text={msg.text} active={workHumanActions?.has(vi.index)} />}
-                    {!hidden && !humanAction && <MemoChatMessage
-                      conclusionsOnly={!!turn && !turn.active && !turn.preserveSegments}
+                    {!hidden && !humanAction && !(isMlinChat && shouldHideMlinSystemMessage(msg)) && <MemoChatMessage
+                      cleanMlin={isMlinChat}
+                      conclusionsOnly={!mlinInterruptedNote && !!turn && !turn.active && !turn.preserveSegments}
                       msg={msg}
-                      runningSlices={(turn?.active || turn?.preserveSegments) ? runningSlices.get(vi.index) : undefined}
+                      runningSlices={!isMlinChat && (turn?.active || turn?.preserveSegments) ? runningSlices.get(vi.index) : undefined}
                       omitProcessKey={turn?.active ? liveProcess?.key : undefined}
                       processActive={!!turn?.active}
                       processInterrupted={!!turn?.interrupted}
                       onInspectProcess={inspectProcess}
                       failedVisibleEntries={failedVisibleEntries.get(vi.index)}
-                      conclusions={failedVisibleEntries.has(vi.index) ? undefined : finalAnswerEntries.get(vi.index) ?? legacyFinals?.get(vi.index)}
+                      conclusions={mlinInterruptedNote ? undefined : (failedVisibleEntries.has(vi.index) ? undefined : finalAnswerEntries.get(vi.index) ?? legacyFinals?.get(vi.index))}
                       streaming={active && busy && vi.index === streamIndex}
                       userBubble={userBubble}
                       onPin={handlePin}
@@ -4094,9 +4098,9 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
                         inputWrapRef.current?.querySelector<HTMLTextAreaElement>("textarea.chat-input")?.focus();
                       }} />
                     ))}
-                    {deliveries.has(vi.index) && <ChatDelivery root={projectPath} sessionId={sid.startsWith("__new_")?undefined:sid} row={deliveries.get(vi.index)!} onPreview={onOpenFile}
+                    {!isMlinChat && deliveries.has(vi.index) && <ChatDelivery root={projectPath} sessionId={sid.startsWith("__new_")?undefined:sid} row={deliveries.get(vi.index)!} onPreview={onOpenFile}
                       onContinue={!busy && msg.emptyReply && vi.index === messages.length - 1 ? () => resumeTurn(msg.id) : undefined} />}
-                    {fileChangeCards.get(vi.index)?.map(record => (
+                    {!isMlinChat && fileChangeCards.get(vi.index)?.map(record => (
                       <TurnFileChangesCard key={record.id} projectId={projectId} root={projectPath} sessionId={sid} record={record}
                         summaryOnly={workView} onOpenFile={onOpenFile} />
                     ))}
@@ -4104,7 +4108,7 @@ export function ChatPanel({ onIdleEvict, predictionCache, restoringHistory, hist
                         固定在「最新 triggerMsgId」对应消息下方(左对齐气泡)；全部委派缺
                         triggerMsgId(委派由 Mint 主动发起,消息未落盘时捕获不到)时
                         挂在最后一条 AI 消息下兜底 */}
-                    {delegationList.length > 0
+                    {!isMlinChat && delegationList.length > 0
                       && (anchorMsgId === msg.id
                         || (anchorMsgId === undefined && vi.index === messages.length - 1 && msg.role === "ai")) ? (
                       <div className="flex gap-4 items-start" style={{ padding: "0 calc(var(--s8) + var(--s4))" }}>
@@ -4274,6 +4278,7 @@ function forkPointForMessage(msg: ChatMessage): string | undefined {
 }
 
 interface MemoChatMessageProps {
+  cleanMlin?: boolean;
   conclusionsOnly?: boolean;
   msg: ChatMessage;
   runningSlices?: RunningProcessSlice[];
@@ -4324,7 +4329,7 @@ function useHoverActions() {
   };
 }
 
-export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclusionsOnly, runningSlices, omitProcessKey, onInspectProcess, processActive, processInterrupted, conclusions, failedVisibleEntries, streaming, busy, pendingQueueItem, onQueueAction, userBubble, onPin, onRegenerate, onFork, onContextMenu, sid }: MemoChatMessageProps) {
+export const MemoChatMessage = memo(function MemoChatMessage({ cleanMlin = false, msg: row, conclusionsOnly, runningSlices, omitProcessKey, onInspectProcess, processActive, processInterrupted, conclusions, failedVisibleEntries, streaming, busy, pendingQueueItem, onQueueAction, userBubble, onPin, onRegenerate, onFork, onContextMenu, sid }: MemoChatMessageProps) {
   useUiLocale();
   const mlinDisplayName = useMlinIdentity();
   const subscribeToText = streaming && isStreamingProse(row);
@@ -4340,11 +4345,17 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclus
   const mainNickname = "xMo";
   // 指令型系统消息的展开/收起（事件型不折叠——无此 state 参与）
   const [sysExpanded, setSysExpanded] = useState(false);
+  // Mlin 展示白名单：彻底剥离系统卡片、工具、思考、日志路径与技术展开标记。
+  const filteredMlinMsg = useMemo(() => cleanMlin ? filterMlinMessage(msg) : msg, [cleanMlin, msg]);
   // 已折叠轮次只渲染结论，保留原消息引用和分支锚点。
-  const visible = (conclusionsOnly ? failedVisibleEntries ?? conclusions : msg.entries) ?? [];
+  const rawVisible = (conclusionsOnly ? failedVisibleEntries ?? conclusions : (filteredMlinMsg ?? msg).entries) ?? [];
+  const visible = useMemo(() => cleanMlin ? filterMlinEntries(rawVisible) : rawVisible, [cleanMlin, rawVisible]);
+  const filteredConclusions = useMemo(() => cleanMlin ? filterMlinEntries(conclusions) : conclusions, [cleanMlin, conclusions]);
+  if (cleanMlin && filteredMlinMsg) msg = filteredMlinMsg;
 
   // 工具 input 查找表(toolUseId → input):隐藏工具调用时,tool-result-only 块仍能取 file_path 做语言高亮
   const toolInputs = useMemo(() => {
+    if (cleanMlin) return new Map<string, Record<string, unknown>>();
     const m = new Map<string, Record<string, unknown>>();
     for (const e of msg.entries ?? []) {
       if (e.kind === "tool_use" && e.id) {
@@ -4353,14 +4364,16 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclus
       }
     }
     return m;
-  }, [msg.entries]);
+  }, [cleanMlin, msg.entries]);
 
-  const hasConclusion = !!conclusions?.length;
-  const conclusionMessage = useMemo(() => ({ ...msg, entries: conclusions ?? [] }), [msg, conclusions]);
+  const hasConclusion = !!filteredConclusions?.length;
+  const conclusionMessage = useMemo(() => ({ ...msg, entries: filteredConclusions ?? [] }), [msg, filteredConclusions]);
   const copyText = useMemo(() => getMsgCopyText(msg.role === "ai" ? conclusionMessage : msg), [msg, conclusionMessage]);
 
   // 操作条显隐：hover 消息立即显示；离开消息后 1s 缓冲（期间鼠标移到按钮上则继续显示）
   const { visible: actionsShown, showActions, scheduleHideActions, actionFocusProps } = useHoverActions();
+
+  if (cleanMlin && !filteredMlinMsg) return null;
 
   if (msg.role === "user") {
     // 系统消息:统一左侧系统卡片(系统图标 + kind 标签 + 内容),
@@ -4551,7 +4564,7 @@ export const MemoChatMessage = memo(function MemoChatMessage({ msg: row, conclus
     <div className={`msg-in msg-ai-flow${!mlinDisplayName && hasConclusion && (msg.durationMs !== undefined || msg.usage) ? " msg-with-output-meta" : ""}`} onContextMenu={(e) => onContextMenu((e.target as HTMLElement).closest(".msg-conclusion") ? conclusionMessage : msg, e)} aria-label={displayName}>
       <div className="msg-agent-row">
         <div className="msg-agent-content min-w-0 relative">
-          {runningSlices && !proseOnly ? <RunningAssistantContent slices={runningSlices} omitProcessKey={omitProcessKey} sessionId={sid} messageId={String(msg.id)} toolInputs={toolInputs} streaming={streaming} active={processActive} interrupted={processInterrupted} onInspect={onInspectProcess} onContextMenu={onContextMenu} /> : <AssistantContent entries={visible} conclusions={conclusions ?? []} messageId={String(msg.id)} toolInputs={toolInputs}
+          {!cleanMlin && runningSlices && !proseOnly ? <RunningAssistantContent slices={runningSlices} omitProcessKey={omitProcessKey} sessionId={sid} messageId={String(msg.id)} toolInputs={toolInputs} streaming={streaming} active={processActive} interrupted={processInterrupted} onInspect={onInspectProcess} onContextMenu={onContextMenu} /> : <AssistantContent entries={visible} conclusions={filteredConclusions ?? []} messageId={String(msg.id)} toolInputs={toolInputs}
             streaming={streaming}
             actionEvents={{ ...actionFocusProps, onMouseEnter: showActions, onMouseLeave: scheduleHideActions }}
             actions={!mlinDisplayName && hasConclusion && <BubbleActions

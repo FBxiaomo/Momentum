@@ -44,6 +44,8 @@ interface ChatInputProps {
   onDraftPresenceChange?: (present: boolean) => void;
   active?: boolean;
   showUserTodo?: boolean;
+  showPermissionPicker?: boolean;
+  showBackgroundTasks?: boolean;
   captureTodo?: Ref<(text: string) => void>;
   phase: "idle" | "running" | "interrupted" | "resuming";
   waiting?: boolean;
@@ -380,7 +382,7 @@ function useComposerLight(active: boolean) {
 }
 
 export const ChatInput = memo(function ChatInput({
-  predictionId, predictionCache, projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, captureTodo, phase, waiting = false, hasMessages = false, attaches, setAttaches, onSend, restoreQueuedDraft, onStop, onContinue, onPaste,
+  predictionId, predictionCache, projectPath, draftKey, newConversationDraftKey, active = true, showUserTodo = true, showPermissionPicker = true, showBackgroundTasks = true, captureTodo, phase, waiting = false, hasMessages = false, attaches, setAttaches, onSend, restoreQueuedDraft, onStop, onContinue, onPaste,
   imgInputRef, docInputRef, onImgChange, onDocChange, onPreviewImage,
   permissionMode, onPermissionModeChange, chatModel, providerId, onModelChange,
   thinkingLevel, thinkingCapped, thinkingLevels, onThinkingLevelChange,
@@ -685,13 +687,13 @@ export const ChatInput = memo(function ChatInput({
           </button>
         </Tooltip>}
         {optimizationError && <span role="status" className="text-xs text-danger">{uiText("prompt.failed")}</span>}
-        <PermissionModePicker value={permissionMode} onChange={onPermissionModeChange} disabled={!active} />
+        {showPermissionPicker && <PermissionModePicker value={permissionMode} onChange={onPermissionModeChange} disabled={!active} />}
         {/* 后台指示器胶囊:agent/shell 按出现顺序排列,谁先出现谁靠左;按会话过滤(委派是主会话发起的) */}
         {/* ml-[7px]:补偿左侧 TodoButton 角标 badge 的向右溢出(5px+ring 2px)——胶囊与角标视觉间距对齐其他按钮的 8px */}
         {/* gap-3:胶囊之间(agent/shell 并排)间距 12px,对称生效与排列顺序无关 */}
-        <div className="composer-background-tasks flex items-center gap-3 shrink-0 ml-[7px]">
+        {showBackgroundTasks && <div className="composer-background-tasks flex items-center gap-3 shrink-0 ml-[7px]">
           {indicatorOrder.map((k) => (k === "agent" ? active && <AgentBar key="agent" sessionId={sessionId} /> : <ShellBar key="shell" sessionId={sessionId} />))}
-        </div>
+        </div>}
         <span className="inp-gap" ref={voiceGap} />
         <PlanUsageButton />
         {/* 模型与思考强度整合选择器：收束为一个紧凑胶囊按钮与单弹层 */}

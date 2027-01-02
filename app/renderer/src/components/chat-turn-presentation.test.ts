@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createPresentationSelector, buildChatPresentation, hasMlinReplay, retainVisibleProgress, buildTurnPresentations, buildFinalAnswerEntries, buildTurnTimings, executionLabel, runningTurnPosition } from "./chat-turn-presentation";
+import { createPresentationSelector, buildChatPresentation, hasMlinReplay, isVisibleMlinInterruptedNote, retainVisibleProgress, buildTurnPresentations, buildFinalAnswerEntries, buildTurnTimings, executionLabel, runningTurnPosition } from "./chat-turn-presentation";
 import { mapSessionMessages, mergeConsecutiveText, piBlocksToEntries, type ChatMessage } from "./chat-utils";
 import type { StreamEntry } from "./StreamPanel";
 const text = (text: string, phase?: "commentary" | "final_answer"): StreamEntry => ({ kind: "text", text, phase, timestamp: 0 });
@@ -22,7 +22,7 @@ describe("completed turn presentation", () => {
     expect(select(done, false)).toEqual(buildChatPresentation(done, false));
     expect(select(done, false).finalAnswerEntries.get(3)).toEqual([text("result")]);
   });
-  it("hides successful Mlin tool history while keeping failures reviewable", () => {
+  it("always suppresses Mlin replay entries in P1", () => {
     const thinking: StreamEntry = { kind: "thinking", text: "private", timestamp: 0 };
     const answer = text("hello", "final_answer");
     const reply = [question, ai(2, [thinking, answer])];
@@ -35,8 +35,25 @@ describe("completed turn presentation", () => {
     expect(hasMlinReplay(success, completed)).toBe(false);
     expect(completed.finalEntries.get(2)).toEqual([answer]);
     const history = [question, ai(2, [thinking, tool]), ai(3, [answer])];
-    expect(hasMlinReplay(history, buildTurnPresentations(history, false).get(1)!)).toBe(true);
+    expect(hasMlinReplay(history, buildTurnPresentations(history, false).get(1)!)).toBe(false);
     expect(hasMlinReplay(history, buildTurnPresentations(history, true).get(1)!)).toBe(false);
+  });
+  it("keeps mid-turn aborted prose visible in Mlin without restoring replay chrome", () => {
+    const thinking: StreamEntry = { kind: "thinking", text: "private", timestamp: 0 };
+    const tool: StreamEntry = { kind: "tool_use", id: "t1", name: "bash", input: {}, timestamp: 0, collapsed: true };
+    const abortedProse = ai(2, [thinking, text("已先停在这里，等你确认后再继续。")], { stopReason: "aborted" });
+    const abortedTechOnly = ai(3, [thinking, tool], { stopReason: "aborted" });
+    const abortedSystem = ai(4, [text("system")], { stopReason: "aborted", customType: "system_message" });
+    const completed = ai(5, [text("已完成最终回复")], { stopReason: "stop" });
+    const history = [question, abortedProse, completed];
+    const turn = buildTurnPresentations(history, false).get(1)!;
+
+    expect(hasMlinReplay(history, turn)).toBe(false);
+    expect(turn.finalEntries.has(1)).toBe(false);
+    expect(isVisibleMlinInterruptedNote(abortedProse)).toBe(true);
+    expect(isVisibleMlinInterruptedNote(abortedTechOnly)).toBe(false);
+    expect(isVisibleMlinInterruptedNote(abortedSystem)).toBe(false);
+    expect(isVisibleMlinInterruptedNote(completed)).toBe(false);
   });
   it("uses a single set of entries for timing, process replay and the final answer", () => {
     const messages = [question, ai(2, [text("checking", "commentary")]), ai(3, [text("result", "final_answer")])];

@@ -67,6 +67,13 @@ import { ContextEditingController, type ImageMutationResult } from "./agent/cont
 import { UsageStats } from "./agent/usage-stats";
 import { PromptBridgeController } from "./agent/prompt-bridge";
 import { isMlinWorkspace } from "./mlin-service";
+import {
+  createMlinCoordinationToolset,
+  createMlinIsolatedCanUseTool,
+  isMlinToolAllowed,
+  type MlinCoordinationProjection,
+  type MlinCoordinationStore,
+} from "./mlin-coordination";
 import { t } from "./ui-language";
 
 export { getDesignSessionIds, removeSessionTypes } from "./agent/session-types";
@@ -157,7 +164,18 @@ export class AgentService {
     this.promptBridge = new PromptBridgeController({
       getSessionBackend: id => this.getSessionBackend(id),
       activePromptSessions: this.activePromptSessions,
-      memory: this.memory,
+      memory: new Proxy(this.memory, {
+        get: (target, prop, receiver) => {
+          // 屏蔽 Mlin 隔离工作区回写共享记忆库。
+          if (prop === "capture") {
+            return (context: MemorySessionContext, file: string) => (
+              isMlinWorkspace(context.projectPath) ? Promise.resolve() : target.capture(context, file)
+            );
+          }
+          const value: unknown = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
       memoryContext: (id, projectPath) => this.memoryContext(id, projectPath),
       bufferEvent: (key, event, sequence) => this.bufferEvent(key, event, sequence),
       isShuttingDown: () => this.shuttingDown,
@@ -214,6 +232,12 @@ export class AgentService {
   private chatCounter = 0;
   onWorkerComplete: ((projectPath: string) => void) | null = null;
   private streamBuffer = new StreamReplay();
+  private mlinCoordination?: { store: MlinCoordinationStore; projection: MlinCoordinationProjection };
+
+  /** 注入 Mlin 协调存储与无副作用只读投影实例（由主进程装配层单次接入）。 */
+  configureMlinCoordination(deps: { store: MlinCoordinationStore; projection: MlinCoordinationProjection }): void {
+    this.mlinCoordination = deps;
+  }
   /** 委派完成通知积压：Mint 忙碌时记下,回合结束后以新回合发送 */
 
   // ── 内部辅助 ──────────────────────────────────────
@@ -622,6 +646,13 @@ export class AgentService {
     const resolvedPath = path.resolve(resolveHome(projectPath));
     if (firstWorkspaceKey && resumeSessionId) throw Error("An existing conversation cannot change workspace");
     const executionPath=firstWorkspaceKey ? await existingWorkspacePath(resolvedPath,firstWorkspaceKey,await ensureGitBinary()) : await resolveSessionWorkspacePath(resolvedPath,resumeSessionId);
+    const isMlin = isMlinWorkspace(resolvedPath) || isMlinWorkspace(executionPath);
+    if (isMlin) {
+      // Mlin 会话严格与普通项目权限档位隔离，忽略透传权限模式与记忆模式。
+      permissionMode = undefined;
+      memoryMode = undefined;
+      sandboxDraftKey = undefined;
+    }
     this.assertAcceptingWork(executionPath);
     if (systemPayload?.customType === continuation.customType) {
       if (!resumeSessionId) throw new Error("接续需要已有会话");
@@ -695,8 +726,8 @@ export class AgentService {
         }
         // Windows mode changes are committed separately. A queued message may
         // still carry a snapshot from a renderer that hasn't received the change.
-        if (process.platform === "win32") permissionMode = readCache(resumeSessionId)?.permissionMode ?? permissionMode;
-        if (permissionMode) {
+        if (!isMlin && process.platform === "win32") permissionMode = readCache(resumeSessionId)?.permissionMode ?? permissionMode;
+        if (!isMlin && permissionMode) {
           const previous = readCache(resumeSessionId)?.permissionMode;
           const before = normalizePermissionMode(previous);
           const after = normalizePermissionMode(permissionMode);
@@ -770,7 +801,7 @@ export class AgentService {
       // 前端权限模式 → 写入会话缓存：canUseTool 每次调用实时读 readCache(sessionId)。
       // 前端在发首条消息前切的模式写的是 __new_xxx 临时缓存，主进程的 sessionId 是 randomUUID，
       // 读不到 → 新会话首条消息前切的「完全访问」会被忽略（一直按标准跑）。随发送落盘修正。
-      if (permissionMode && !(process.platform === "win32" && resumeSessionId && readCache(resumeSessionId)?.permissionMode)) {
+      if (!isMlin && permissionMode && !(process.platform === "win32" && resumeSessionId && readCache(resumeSessionId)?.permissionMode)) {
         const cacheId = resumeSessionId ?? newSessionId;
         const previousMode = readCache(cacheId)?.permissionMode;
         writeCache(resumeSessionId ?? newSessionId, { permissionMode });
@@ -779,7 +810,7 @@ export class AgentService {
         }
       }
 
-      if (memoryMode && !resumeSessionId) writeCache(newSessionId, { memoryMode });
+      if (!isMlin && memoryMode && !resumeSessionId) writeCache(newSessionId, { memoryMode });
       // 创建期间的维护可能清掉尚无SDK日志的临时缓存，保留已接受的初始选择用于真实身份落盘。
       let creationCache = resumeSessionId ? null : readCache(newSessionId);
       const readCreationCache = () => {
@@ -788,13 +819,32 @@ export class AgentService {
         return current ?? creationCache;
       };
 
-      // 新建与恢复会话统一注入工具（历史实现恢复分支留空 → 恢复会话无 task/产品工具、无权限控制）
-      const { tools: extraTools, canUseTool } = await this.buildExtraTools(
-        executionPath,
-        resumeSessionId ?? newSessionId,
-        chatId,
-        { ownerRoot: resolvedPath },
-      );
+      // Mlin 工作区走隔离工具集；普通项目维持既有构建逻辑。
+      // 聊天模型永不获得 desktop-window 特权审批主体。
+      const mlinPrincipal = () => ({ kind: origin === "mobile" ? "mobile-app" as const : "desktop-tab" as const });
+      const { tools: extraTools, canUseTool, isolatedToolset } = isMlin
+        ? {
+          tools: [],
+          isolatedToolset: await createMlinCoordinationToolset({
+            getPrincipal: mlinPrincipal,
+            store: this.mlinCoordination?.store,
+            projection: this.mlinCoordination?.projection,
+          }),
+          canUseTool: createMlinIsolatedCanUseTool({
+            getPrincipal: mlinPrincipal,
+            store: this.mlinCoordination?.store,
+            projection: this.mlinCoordination?.projection,
+          }),
+        }
+        : {
+          ...(await this.buildExtraTools(
+            executionPath,
+            resumeSessionId ?? newSessionId,
+            chatId,
+            { ownerRoot: resolvedPath },
+          )),
+          isolatedToolset: undefined,
+        };
 
       // 后台 shell 退出 → 结果注入主会话(临时 ID 解析为真实 ID,同 task 委派)
       // 每条 shell 通知都开回合让 Mint 回应:shell 命令是独立工作(无批次关联),
@@ -837,23 +887,27 @@ export class AgentService {
                 store: this.store,
                 resumeSessionFile: sessionFile,
                 systemPrompt: this.buildSystemPrompt(executionPath),
-                getMemoryReference: prompt => this.memory.reference(this.memoryContext(resumeSessionId, resolvedPath), prompt),
+                ...(isMlin
+                  ? { isolatedToolset, canUseTool, permissionMode: "readonly" }
+                  : {
+                    getMemoryReference: prompt => this.memory.reference(this.memoryContext(resumeSessionId, resolvedPath), prompt),
+                    extraTools,
+                    canUseTool,
+                    permissionMode: modeForCreation,
+                    sandboxDraftKey,
+                    onSandboxPreparation: (sessionId, state, error, preparationId) => {
+                      const data = { sessionId, state, error, preparationId };
+                      broadcast("agent:sandbox-preparation", data);
+                      sandboxStatusToOrigin?.({ ...data, tabId });
+                    },
+                    getPermissionMode: () => readCache(resolveParentSessionId(resumeSessionId))?.permissionMode,
+                    onShellExit: shellExitInject,
+                    onShellHumanAction: shellHumanActionInject,
+                  }),
                 deliveryMode: "conversation",
-                extraTools,
-                canUseTool,
-                permissionMode: modeForCreation,
-                sandboxDraftKey,
-                onSandboxPreparation: (sessionId, state, error, preparationId) => {
-                  const data = { sessionId, state, error, preparationId };
-                  broadcast("agent:sandbox-preparation", data);
-                  sandboxStatusToOrigin?.({ ...data, tabId });
-                },
                 executionOwner: resumeSessionId,
                 onUiPrompt: (waiting, manager) => this.onExtensionPrompt(resumeSessionId, waiting, manager),
-                getPermissionMode: () => readCache(resolveParentSessionId(resumeSessionId))?.permissionMode,
                 onExtensionError: (error) => broadcast("pi-extension:error", error),
-                onShellExit: shellExitInject,
-                onShellHumanAction: shellHumanActionInject,
               });
             }
             if (systemPayload?.customType === continuation.customType) throw new Error("找不到要接续的会话");
@@ -866,34 +920,40 @@ export class AgentService {
             model: piModel ?? undefined,
             store: this.store,
             systemPrompt: this.buildSystemPrompt(executionPath),
-            getMemoryReference: prompt => this.memory.reference(this.memoryContext(newSessionId, resolvedPath), prompt),
+            ...(isMlin
+              ? { isolatedToolset, canUseTool, permissionMode: "readonly" }
+              : {
+                getMemoryReference: prompt => this.memory.reference(this.memoryContext(newSessionId, resolvedPath), prompt),
+                extraTools,
+                canUseTool,
+                permissionMode: modeForCreation,
+                sandboxDraftKey,
+                onSandboxPreparation: (sessionId, state, error, preparationId) => {
+                  const data = { sessionId, state, error, preparationId };
+                  broadcast("agent:sandbox-preparation", data);
+                  sandboxStatusToOrigin?.({ ...data, tabId });
+                },
+                getPermissionMode: () => readCache(resolveParentSessionId(newSessionId))?.permissionMode,
+                onShellExit: shellExitInject,
+                onShellHumanAction: shellHumanActionInject,
+              }),
             deliveryMode: "conversation",
-            extraTools,
-            canUseTool,
-            permissionMode: modeForCreation,
-            sandboxDraftKey,
-            onSandboxPreparation: (sessionId, state, error, preparationId) => {
-              const data = { sessionId, state, error, preparationId };
-              broadcast("agent:sandbox-preparation", data);
-              sandboxStatusToOrigin?.({ ...data, tabId });
-            },
             executionOwner: newSessionId,
             onUiPrompt: (waiting, manager) => this.onExtensionPrompt(newSessionId, waiting, manager),
-            getPermissionMode: () => readCache(resolveParentSessionId(newSessionId))?.permissionMode,
             onExtensionError: (error) => broadcast("pi-extension:error", error),
-            onShellExit: shellExitInject,
-            onShellHumanAction: shellHumanActionInject,
           });
         };
         // 创建期间权限收紧的纵深防御（正常时序下提交已被锁推迟到登记之后）：
         // 若锁外路径（或未来回归）让 standard 在创建中生效，登记前复核并按收紧后的模式重建。
-        const session: AgentSession = await createWithPermissionGate<AgentSession>({
-          initialMode: readCreationCache()?.permissionMode ?? permissionMode,
-          readLiveMode: () => readCreationCache()?.permissionMode,
-          create: createSessionWithMode,
-          dispose: (stale) => disposePiSession(stale),
-          onStale: () => console.warn(`[agent] 会话创建期间权限从完全访问收紧，弃用已建会话重建 ${resumeSessionId ?? newSessionId}`),
-        });
+        const session: AgentSession = isMlin
+          ? await createSessionWithMode("readonly")
+          : await createWithPermissionGate<AgentSession>({
+            initialMode: readCreationCache()?.permissionMode ?? permissionMode,
+            readLiveMode: () => readCreationCache()?.permissionMode,
+            create: createSessionWithMode,
+            dispose: (stale) => disposePiSession(stale),
+            onStale: () => console.warn(`[agent] 会话创建期间权限从完全访问收紧，弃用已建会话重建 ${resumeSessionId ?? newSessionId}`),
+          });
         if(this.shuttingDown){await session.abort();await disposePiSession(session);this.assertAcceptingWork();}
 
         // 手机没有桌面 tab 的首条消息缓存回填。先让 SDK 对齐档位，再和真实会话一起保存。
@@ -909,10 +969,10 @@ export class AgentService {
           // 而 canUseTool 解析到真实 sid 后、前端补写前读的是真实 key——这里同步迁移，消除竞态窗口
           const tmp = readCreationCache();
           const migrate: Record<string, unknown> = {};
-          if (tmp?.permissionMode !== undefined) migrate.permissionMode = tmp.permissionMode;
+          if (!isMlin && tmp?.permissionMode !== undefined) migrate.permissionMode = tmp.permissionMode;
           if (origin === "mobile") migrate.thinkingLevel = session.thinkingLevel;
           else if (tmp?.thinkingLevel !== undefined) migrate.thinkingLevel = tmp.thinkingLevel;
-          if (tmp?.memoryMode !== undefined) migrate.memoryMode = tmp.memoryMode;
+          if (!isMlin && tmp?.memoryMode !== undefined) migrate.memoryMode = tmp.memoryMode;
           const selected = session.model ?? piModel;
           writeCache(session.sessionId, { ...migrate, model: selected.id, provider: selected.provider });
         }
@@ -1637,6 +1697,7 @@ export class AgentService {
     // SDK 的 summarize:false 树导航可在无模型会话上运行；真正重发时再由 sendMessage 校验模型。
     const executionPath=await resolveSessionWorkspacePath(projectPath,sessionId);
     this.assertAcceptingWork(executionPath);
+    const isMlin = isMlinWorkspace(projectPath) || isMlinWorkspace(executionPath);
     const session = await resumePiSession({
       cwd: executionPath, ownerRoot: projectPath,
       agentDir: this.getAgentDir(),
@@ -1644,7 +1705,8 @@ export class AgentService {
       store: this.store,
       resumeSessionFile: sessionFile,
       deliveryMode: "conversation",
-      permissionMode: "standard",
+      permissionMode: isMlin ? "readonly" : "standard",
+      ...(isMlin ? { isolatedToolset: [], canUseTool: createMlinIsolatedCanUseTool() } : {}),
       onExtensionError: (error) => broadcast("pi-extension:error", error),
     });
     if (this.shuttingDown) {
@@ -1697,9 +1759,21 @@ export class AgentService {
     }
   }
 
-  /** 运行时切换活跃工具集 */
+  /** 判断会话是否归属 Mlin 隔离工作区。 */
+  isMlinSession(sessionId: string): boolean {
+    const chat = this.findActiveChat(sessionId);
+    if (!chat) return false;
+    return isMlinWorkspace(chat.projectPath) || (!!chat.executionPath && isMlinWorkspace(chat.executionPath));
+  }
+
+  /** 运行时切换活跃工具集（Mlin 隔离会话严禁越出窄白名单）。 */
   setActiveTools(sessionId: string, toolNames: string[]): void {
     const chat = this.findActiveChat(sessionId);
+    if (this.isMlinSession(sessionId)) {
+      if (toolNames.some(name => !isMlinToolAllowed(name))) {
+        throw new Error("Mlin 隔离会话禁止启用非白名单工具");
+      }
+    }
     chat?.session?.setActiveToolsByName(toolNames);
   }
 

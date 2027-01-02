@@ -229,13 +229,17 @@ export function createPresentationSelector() {
   };
 }
 
-/** Mlin 成功完成后只展示答复，保留失败、中断和模型切换的详情入口。 */
-export function hasMlinReplay(messages: readonly ChatMessage[], turn: TurnPresentation): boolean {
-  if (turn.active) return false;
-  if (turn.preserveSegments) return false;
-  if (turn.hasModelChange) return true;
-  if (turn.interrupted || turn.failed) return true;
-  return turn.indices.some(index => messages[index]?.entries?.some(hasVisibleProcessFailure));
+/** P1 阶段 Mlin 不展示任何技术回放展开入口。 */
+export function hasMlinReplay(_messages: readonly ChatMessage[], _turn: TurnPresentation): boolean {
+  return false;
+}
+
+/** Mlin 同轮次中被中断（aborted）的助理自然语言说明仍需保留显示，但不附带技术过程或展开入口。 */
+export function isVisibleMlinInterruptedNote(msg: ChatMessage | undefined): boolean {
+  if (!msg || msg.role !== "ai" || msg.customType === "system_message" || msg.stopReason !== "aborted") {
+    return false;
+  }
+  return Boolean(msg.entries?.some(entry => entry.kind === "text" && entry.text.trim().length > 0));
 }
 
 /** 只延续本次刚刚显示过的公开说明，历史轮次和失败步骤仍默认收起。 */

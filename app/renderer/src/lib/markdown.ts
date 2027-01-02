@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify";
 import { marked, type Links, type Tokens } from "marked";
-import { chatMarkdownLexer } from "./chat-markdown-lexer";
+import { chatMarkdownLexer, trimBareUrlTail } from "./chat-markdown-lexer";
 import { markdownFileLink } from "./markdown-file-link";
 
 /**
@@ -97,6 +97,13 @@ export function renderMarkdownToHtml(text: string, options?: { textOnly?: boolea
   let html: string;
   if (renderer === chatMdRenderer || options?.references) {
     const lexer = chatMarkdownLexer(options?.references);
+    html = marked.parser(lexer.lex(text), { breaks: true, renderer });
+  } else if (options?.links !== false) {
+    // 即使未开启本地文件链接（如 Mlin 对话），裸网址末尾的中文句号等标点也不应被 GFM autolink 并入 href。
+    const tokenizer = new marked.Tokenizer();
+    const url = tokenizer.url.bind(tokenizer);
+    tokenizer.url = src => url(trimBareUrlTail(src));
+    const lexer = new marked.Lexer({ gfm: true, breaks: true, tokenizer });
     html = marked.parser(lexer.lex(text), { breaks: true, renderer });
   } else {
     html = marked.parse(text, { breaks: true, renderer }) as string;

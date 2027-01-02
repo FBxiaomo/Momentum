@@ -59,6 +59,7 @@ export function privateMlinControlPaths(): string[] {
     path.join(emHome(), "mlin-local-runtime.sqlite"),
     path.join(emHome(), "mlin-project-access.sqlite"),
     path.join(emHome(), "mlin-capabilities.sqlite"),
+    path.join(emHome(), "mlin-coordination.sqlite"),
   ];
   return [config, config + "." + process.pid + ".tmp",
     ...stores.flatMap(file => ["", "-wal", "-shm", "-journal"].map(suffix => file + suffix))];

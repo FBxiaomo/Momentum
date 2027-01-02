@@ -2750,7 +2750,7 @@ select.input {
   background: var(--msg-user-bg);
   color: var(--msg-user-text);
   border: none;
-  border-radius: 19px 19px 9px 19px;
+  border-radius: 19px;
   box-shadow: var(--msg-user-shadow);
 }
 /* History navigation only changes the bubble surface, never the virtual row geometry. */

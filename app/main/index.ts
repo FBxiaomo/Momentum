@@ -110,6 +110,7 @@ import { RemoteTerminalService } from "./services/remote-terminal-service";
 import { mobileWebController, stopMobileWebService } from "./services/mobile-web-service";
 import { MlinManagedRuntime } from "./services/mlin-managed-runtime";
 import { registerMlinCapabilities } from "./services/mlin-capabilities-ipc";
+import { registerMlinCoordination } from "./services/mlin-coordination";
 import { RemoteMlinChat } from "./services/remote-mlin-chat";
 import { isPrivateMlinHost, registerMlinLocalRuntime, trustMlinHost } from "./services/mlin-runtime-ipc";
 import { mlinController, registerMlinIpc } from "./services/mlin-controller";
@@ -134,6 +135,7 @@ const isDev = !app.isPackaged;
 let uiPatches: UiPatchRuntime | undefined;
 let patchBusy = () => true;
 let desktopTray:DesktopTray|undefined;
+let disposeMlinCoordination: (() => void) | undefined;
 /** 就绪前经 macOS open-file 或 second-instance 到达的待打开目录队列 */
 const pendingOpenDirs: string[] = [];
 let appReadyForOpenDir = false;
@@ -441,6 +443,16 @@ export async function createWindow(hash?: string, isMain = false, background = f
     registerMlinIpc();
     registerMlinLocalRuntime(path.join(emHome(), "mlin-local-runtime.sqlite"), rendererEntry(), managed);
     const mlinRemote = registerMlinCapabilities(emHome(), () => store.getProjects(), remoteTerminalService);
+    const mlinCoordination = registerMlinCoordination({
+      entry: rendererEntry(),
+      getProjects: () => store.getProjects(),
+      getSessionRuntimeState: id => agentService.getBusyState(id),
+    });
+    agentService.configureMlinCoordination({
+      store: mlinCoordination.store,
+      projection: mlinCoordination.projection,
+    });
+    disposeMlinCoordination = mlinCoordination.dispose;
     void getNativeConfig(store).then(repo=>{
       if(closingManaged) return;
       modelConfig=repo; managed.start(); mlinController.primeManaged();
@@ -820,6 +832,7 @@ async function runQuitCleanup(): Promise<void> {
   const assetCleanup = step("资产预览服务", () => closeAssetPreviews());
   const mobileCleanup = step("手机网页静态服务", () => stopMobileWebService());
   // Mlin 调度器 + 微信通道：先停调度器与长轮询再发 notifystop，让服务端尽快知道本端下线（失败不影响退出）。
+  disposeMlinCoordination?.();
   mlinController.dispose();
   const wechatCleanup = step("微信 ClawBot 通道", () => wechatController.dispose());
   await step("运行面板进程", () => { stopAllProcesses("SIGTERM", processPids); });

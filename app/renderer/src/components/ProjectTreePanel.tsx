@@ -27,6 +27,7 @@ export interface ProjectTreeItem {
 interface ProjectTreePanelProps {
   activeProjectId?: string;
   activeSessionId?: string;
+  suppressSelectionHighlight?: boolean;
   searchQuery: string;
   refreshKey?: number;
   onSelectProject: (projectId: string) => void;
@@ -101,6 +102,7 @@ function formatRelativeUpdate(iso?: string): string {
 export function ProjectTreePanel({
   activeProjectId,
   activeSessionId,
+  suppressSelectionHighlight = false,
   searchQuery,
   refreshKey,
   onSelectProject,
@@ -702,7 +704,7 @@ export function ProjectTreePanel({
         <div ref={listRef} className={`pt-list${draggingId ? " is-dragging" : ""}`}>
           {filteredRows.map(({ project, sessions }) => {
             const isExpanded = Boolean(normalizedQuery) || expandedIds.has(project.id);
-            const isCurrentProject = project.id === activeProjectId;
+            const isCurrentProject = !suppressSelectionHighlight && project.id === activeProjectId;
             const showAll = expandedAllSessions.has(project.id) || Boolean(normalizedQuery);
             const visibleSessions = showAll ? sessions : sessions.slice(0, DEFAULT_VISIBLE_SESSIONS);
             const hasMore = !showAll && sessions.length > DEFAULT_VISIBLE_SESSIONS;
@@ -786,7 +788,7 @@ export function ProjectTreePanel({
                         <div className="pt-session-empty">{uiText("ui.ProjectTree.noSessions")}</div>
                       ) : (
                         visibleSessions.map((session) => {
-                          const isActiveSession = isCurrentProject && session.sessionId === activeSessionId;
+                          const isActiveSession = !suppressSelectionHighlight && isCurrentProject && session.sessionId === activeSessionId;
                           const isEditing = editingSession?.sessionId === session.sessionId;
                           const isRunning = isExpanded && runningSessions.has(session.sessionId);
                           const isNaming = isExpanded && namingSessions.has(session.sessionId);
@@ -815,6 +817,7 @@ export function ProjectTreePanel({
                               key={session.sessionId}
                               type="button"
                               className={`pt-session-item ${isActiveSession ? "active" : ""}`}
+                              aria-current={isActiveSession ? "page" : undefined}
                               aria-label={isNaming ? title + " · " + uiText("ui.SessionHistory.naming")
                                 : isRunning ? uiText("ui.ProjectTree.runningSession", { title }) : undefined}
                               onClick={() => onSelectSession(project.id, project.path, session.sessionId)}

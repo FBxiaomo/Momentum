@@ -80,7 +80,7 @@ const DECLARED = [
   { entry: "git-merge-drafts", klass: "credential", also: "persistence", why: "隔离合并草稿含跨分支文件内容和确认后待写入的合并状态" },
   { entry: "disabled-workspace-hooks", klass: "persistence", why: "随机空钩子路径的保留父目录，不得允许普通工具创建可执行钩子" },
   { entry: "auto-review", klass: "credential", also: "persistence", why: "自动审查策略与历史记录" },
-  ...["mlin-managed-runtime.sqlite", "mlin-local-runtime.sqlite", "mlin-project-access.sqlite", "mlin-capabilities.sqlite"].map(entry => ({
+  ...["mlin-managed-runtime.sqlite", "mlin-local-runtime.sqlite", "mlin-project-access.sqlite", "mlin-capabilities.sqlite", "mlin-coordination.sqlite"].map(entry => ({
     entry, klass: "credential", also: "persistence", why: "助理运行状态、任务和设备授权",
   })),
   { entry: "mlin-config.json", klass: "credential", also: "persistence", why: "助理（Mlin）人设、规则、主会话绑定与定时任务配置，会进入系统提示词并触发后续执行" },

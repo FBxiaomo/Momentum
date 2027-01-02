@@ -360,6 +360,7 @@ export function Sidebar({
               <ProjectTreePanel
                 activeProjectId={projectId}
                 activeSessionId={activeSessionId}
+                suppressSelectionHighlight={mlinActive || squadActive}
                 searchQuery={searchQuery}
                 refreshKey={sessionRefreshKey ?? 0}
                 onSelectProject={handleProjectSelect}

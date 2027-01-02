@@ -115,6 +115,8 @@ export interface PiSessionOptions {
   isDesigner?: boolean;
   /** 额外的工具（task 等）。createPiSession 会自动追加基础 coding 工具 */
   extraTools?: ToolDefinition[];
+  /** Mlin 隔离工具集：传入后跳过 coding/shell/MCP/扩展/skills/规则文件/记忆注入，仅允许该白名单工具集合。 */
+  isolatedToolset?: ToolDefinition[];
   /** 权限回调：对所有工具（含基础 coding 工具）生效；缺省不包装 */
   canUseTool?: (toolName: string, input: Record<string, unknown>, options: CanUseToolOptions) => Promise<PermissionResult>;
   /** 后台 shell 进程退出回调（主会话传入,结果注入主会话；缺省不通知） */
@@ -152,60 +154,68 @@ async function buildSession(
   // 边界复核实时模式：standard 一旦正式提交，后续边界不再把扩展交给 loader / bindExtensions。
   // 注意 await reload() 是单个 await，其内部「import → 工厂执行」无法插入检查——那个窗口
   // 只能靠锁的串行化消除，不是本门禁的能力范围。
+  const isIsolated = opts.isolatedToolset !== undefined;
   const liveMode = () => normalizePermissionMode(opts.getPermissionMode?.() ?? opts.permissionMode);
-  const approvedExtensions = liveMode() === "full"
+  const approvedExtensions = !isIsolated && liveMode() === "full"
     ? (await discoverAvailableExtensions({ projectPath: opts.cwd }))
       .filter((item) => item.approved && item.enabledInPi && !!item.fingerprint)
       .map((item) => item.path)
     : [];
-  const installedPackages = await new sdk.DefaultPackageManager({
-    cwd: opts.cwd, agentDir: opts.agentDir, settingsManager: settingsMgr,
-  }).resolve(async () => "skip");
+  const installedPackages = isIsolated
+    ? { skills: [], prompts: [], themes: [] }
+    : await new sdk.DefaultPackageManager({
+      cwd: opts.cwd, agentDir: opts.agentDir, settingsManager: settingsMgr,
+    }).resolve(async () => "skip");
   const packagePaths = (items: typeof installedPackages.skills) => items
     .filter((item) => item.enabled && item.metadata.origin === "package")
     .map((item) => item.path);
 
-  const codingTools = createTools(opts.cwd);
-  // bash 用增强版替换(原生 + background 参数):同名工具后者覆盖前者(agent-session Map.set)
-  // 放在最后,确保覆盖 codingTools 中的原生 bash
-  const enhancedBash = await createEnhancedBashTool(opts.cwd, {
-    onExit: opts.onShellExit,
-    onHumanAction: opts.onShellHumanAction,
-  });
-  // edit 用增强版替换(原生 + diff 注入返回文本):Mint 可见变更内容
-  const enhancedEdit = await createEnhancedEditTool(opts.cwd);
-  // read 用增强版替换(原生 + 二进制文档 pdf/docx/xlsx/pptx 抽取文本):非文档完全委托原生
-  const enhancedRead = await createEnhancedReadTool(opts.cwd, codingTools);
-  const codingToolsReplaced = codingTools.filter((t) => t.name !== "bash" && t.name !== "edit" && t.name !== "read").map(tool=>tool.name==="write"?{
-    ...tool,description:`${tool.description}\n写入前掌握目标文件现状；内容可能超过单次输出能力时分块写入，后续用实际编辑工具补齐，并核对最终文件，不能截断后声称完成。`,
-  }:tool);
-  // grep/find/ls/powershell：SDK 内置但默认不激活（getCreateCodingTools 只含 read/bash/edit/write）。
-  // 补齐后均可用——ls/find 纯 JS 立即可用；grep 依赖 rg（SDK 首次调用自动下载）；
-  // powershell 只在 Windows 存在（SDK 在非 win32 下直接抛错，见其 utils/shell.js getPowerShellConfig），
-  // 其他平台注册了也只会白占工具位并写进系统提示词，故按平台门禁。
-  const {
-    createGrepToolDefinition,
-    createFindToolDefinition,
-    createLsToolDefinition,
-  } = await getCreateExtraBuiltinTools();
-  const enhancedPowerShell = process.platform === "win32" ? await createEnhancedPowerShellTool(opts.cwd, { onExit: opts.onShellExit, onHumanAction: opts.onShellHumanAction }) : undefined;
-  // 统一权限包装：extraTools 与基础 coding 工具、额外内置工具全部生效
+  // 统一权限包装：隔离模式仅使用调用方显式传入的窄工具白名单，彻底剔除 coding/shell/增强文件工具。
   const wrapAll = (tools: ToolDefinition[]): ToolDefinition[] =>
     opts.canUseTool ? tools.map((t) => wrapToolWithPermission(t, { canUseTool: opts.canUseTool, changeOwner: opts.changeOwner })) : tools;
-  const tools = [
-    ...wrapAll(opts.extraTools ?? []),
-    ...wrapAll(codingToolsReplaced),
-    ...wrapAll([
-      enhancedBash,
-      enhancedEdit,
-      enhancedRead,
-      createStopShellTool(),
-      createGrepToolDefinition(opts.cwd),
-      createFindToolDefinition(opts.cwd),
-      createLsToolDefinition(opts.cwd),
-      ...(enhancedPowerShell ? [enhancedPowerShell] : []),
-    ]),
-  ];
+  let tools: ToolDefinition[];
+  if (isIsolated) {
+    tools = wrapAll(opts.isolatedToolset ?? []);
+  } else {
+    const codingTools = createTools(opts.cwd);
+    // bash 用增强版替换(原生 + background 参数):同名工具后者覆盖前者(agent-session Map.set)
+    // 放在最后,确保覆盖 codingTools 中的原生 bash
+    const enhancedBash = await createEnhancedBashTool(opts.cwd, {
+      onExit: opts.onShellExit,
+      onHumanAction: opts.onShellHumanAction,
+    });
+    // edit 用增强版替换(原生 + diff 注入返回文本):Mint 可见变更内容
+    const enhancedEdit = await createEnhancedEditTool(opts.cwd);
+    // read 用增强版替换(原生 + 二进制文档 pdf/docx/xlsx/pptx 抽取文本):非文档完全委托原生
+    const enhancedRead = await createEnhancedReadTool(opts.cwd, codingTools);
+    const codingToolsReplaced = codingTools.filter((t) => t.name !== "bash" && t.name !== "edit" && t.name !== "read").map(tool=>tool.name==="write"?{
+      ...tool,description:`${tool.description}\n写入前掌握目标文件现状；内容可能超过单次输出能力时分块写入，后续用实际编辑工具补齐，并核对最终文件，不能截断后声称完成。`,
+    }:tool);
+    // grep/find/ls/powershell：SDK 内置但默认不激活（getCreateCodingTools 只含 read/bash/edit/write）。
+    // 补齐后均可用——ls/find 纯 JS 立即可用；grep 依赖 rg（SDK 首次调用自动下载）；
+    // powershell 只在 Windows 存在（SDK 在非 win32 下直接抛错，见其 utils/shell.js getPowerShellConfig），
+    // 其他平台注册了也只会白占工具位并写进系统提示词，故按平台门禁。
+    const {
+      createGrepToolDefinition,
+      createFindToolDefinition,
+      createLsToolDefinition,
+    } = await getCreateExtraBuiltinTools();
+    const enhancedPowerShell = process.platform === "win32" ? await createEnhancedPowerShellTool(opts.cwd, { onExit: opts.onShellExit, onHumanAction: opts.onShellHumanAction }) : undefined;
+    tools = [
+      ...wrapAll(opts.extraTools ?? []),
+      ...wrapAll(codingToolsReplaced),
+      ...wrapAll([
+        enhancedBash,
+        enhancedEdit,
+        enhancedRead,
+        createStopShellTool(),
+        createGrepToolDefinition(opts.cwd),
+        createFindToolDefinition(opts.cwd),
+        createLsToolDefinition(opts.cwd),
+        ...(enhancedPowerShell ? [enhancedPowerShell] : []),
+      ]),
+    ];
+  }
 
   const ownToolNames = new Set(tools.map((tool) => tool.name));
   const permissionExtension: InlineExtension = {
@@ -215,6 +225,19 @@ async function buildSession(
       pi.on("ui_prompt_start", () => { opts.onUiPrompt?.(true, sessionManager); });
       pi.on("ui_prompt_end", () => { opts.onUiPrompt?.(false, sessionManager); });
       pi.on("tool_call", async (event, ctx) => {
+        if (isIsolated) {
+          if (!ownToolNames.has(event.toolName)) {
+            return { block: true, reason: "Mlin 隔离会话禁止调用该工具" };
+          }
+          if (!opts.canUseTool) return { block: true, reason: "Mlin 隔离会话未开放工具调用" };
+          const decision = await opts.canUseTool(event.toolName, event.input, {
+            signal: ctx.signal ?? new AbortController().signal,
+            toolUseID: event.toolCallId,
+            displayName: event.toolName,
+          });
+          if (decision.behavior === "deny") return { block: true, reason: decision.message || "操作被拒绝" };
+          return;
+        }
         if (!opts.canUseTool) return;
         const origin = pi.getAllTools().find(tool => tool.name === event.toolName)?.sourceInfo.path;
         if (ownToolNames.has(event.toolName) && origin === `<sdk:${event.toolName}>`) return;
@@ -247,15 +270,15 @@ async function buildSession(
   // 扩展工具不经 customTools 权限包装；此钩子在外部扩展事件处理器之后检查最终参数。
   // noExtensions 阻止 SDK 默认路径在授权前执行，只有显式列出的已授权入口会加载。
   // loader 构造前最后一次复核实时模式：若创建期间已切离 full，本会话不加载任何扩展。
-  const extensionPaths = liveMode() === "full" ? approvedExtensions : [];
-  const mcpExtensions = opts.canUseTool ? await createMcpSessionExtensions({
+  const extensionPaths = !isIsolated && liveMode() === "full" ? approvedExtensions : [];
+  const mcpExtensions = !isIsolated && opts.canUseTool ? await createMcpSessionExtensions({
     cwd: opts.cwd, agentDir: opts.agentDir, owner: opts.executionOwner ?? sessionManager.getSessionId(),
     sessionId: sessionManager.getSessionId(), manager: sessionManager, getMode: () => opts.getPermissionMode?.() ?? opts.permissionMode,
   }) : [];
   // SDK 先解析基础 prompt，再解析 append；无自定义内容时保留其原生身份、工具指南等段。
   let usesSdkDefaultPrompt = false;
   let ruleWarnings: string[] = [];
-  let ruleRevision=projectRuleRevision(opts.cwd);
+  let ruleRevision=isIsolated ? "" : projectRuleRevision(opts.cwd);
   let ruleFiles:Array<{path:string;content:string}>=[];
   const guardedLoader = new DRL({
     cwd: opts.cwd,
@@ -263,12 +286,19 @@ async function buildSession(
     settingsManager: resourceSettings,
     noExtensions: true,
     additionalExtensionPaths: extensionPaths,
-    additionalSkillPaths: packagePaths(installedPackages.skills),
-    additionalPromptTemplatePaths: packagePaths(installedPackages.prompts),
-    additionalThemePaths: packagePaths(installedPackages.themes),
+    additionalSkillPaths: isIsolated ? [] : packagePaths(installedPackages.skills),
+    additionalPromptTemplatePaths: isIsolated ? [] : packagePaths(installedPackages.prompts),
+    additionalThemePaths: isIsolated ? [] : packagePaths(installedPackages.themes),
     extensionFactories: [...mcpExtensions, permissionExtension, {
       name: "momentum-project-visual", hidden: true, factory: pi => {
         pi.on("before_agent_start", async (event) => {
+          if (isIsolated) {
+            // 隔离会话每轮锁定为显式白名单子集，防止运行期被扩展或设置重装扩权。
+            const allowed = session.getActiveToolNames().filter(name => ownToolNames.has(name));
+            session.setActiveToolsByName(allowed);
+            event.systemPromptOptions.contextFiles = [];
+            return;
+          }
           syncPermissionTools(session);
           if(ruleRevision!==projectRuleRevision(opts.cwd)||event.messageType==="user"&&/(重新|刷新|重读|reload|refresh).{0,12}(项目规则|AGENTS|CLAUDE|CODEBUDDY|project rules)/iu.test(event.prompt)){
             ruleWarnings=[];ruleFiles=loadProjectRuleFiles(opts.cwd,ruleFiles,message=>ruleWarnings.push(message));ruleRevision=projectRuleRevision(opts.cwd);
@@ -298,7 +328,7 @@ async function buildSession(
         });
         // 自动压缩使用高保真交接摘要，并附带实时任务清单；失败时回退到 Pi 默认摘要。
         pi.on("session_before_compact", async (event, ctx) => {
-          if (!ctx.model) return;
+          if (isIsolated || !ctx.model) return;
           const auth = await ctx.modelRegistry.getApiKeyAndHeaders(ctx.model);
           if (!auth.ok) return;
           const headers = auth.headers
@@ -335,14 +365,17 @@ async function buildSession(
     },
     appendSystemPromptOverride: base => usesSdkDefaultPrompt ? [...base, withAgentDeliveryRules("", opts.deliveryMode)] : base,
     agentsFilesOverride: ({ agentsFiles }) => {
+      if (isIsolated) return { agentsFiles: [] };
       ruleWarnings = [];
       ruleFiles=loadProjectRuleFiles(opts.cwd,agentsFiles,message=>{ruleWarnings.push(message);console.warn(message);});ruleRevision=projectRuleRevision(opts.cwd);
       return {agentsFiles:ruleFiles};
     },
-    skillsOverride: (base) => ({
-      skills: [...base.skills, ...mergeIntoPiSkills(opts.cwd, base.skills)],
-      diagnostics: base.diagnostics,
-    }),
+    skillsOverride: (base) => isIsolated
+      ? { skills: [], diagnostics: [] }
+      : {
+        skills: [...base.skills, ...mergeIntoPiSkills(opts.cwd, base.skills)],
+        diagnostics: base.diagnostics,
+      },
   });
   for (const extensionPath of extensionPaths) recordPiExtensionError(extensionPath);
   await clearPiExtensionCache();
@@ -383,7 +416,16 @@ async function buildSession(
       if (metrics) metrics.contextTransformMs = (metrics.contextTransformMs ?? 0) + elapsed(started);
     }
   };
-  if (opts.canUseTool) bindPermissionTools(session, liveMode);
+  if (isIsolated) {
+    // 隔离会话永久锁定为显式白名单集合，不随全局或会话 permissionMode 放宽。
+    const setActive = session.setActiveToolsByName.bind(session);
+    session.setActiveToolsByName = names => {
+      setActive(names.filter(name => ownToolNames.has(name)));
+    };
+    setActive(session.getActiveToolNames().filter(name => ownToolNames.has(name)));
+  } else if (opts.canUseTool) {
+    bindPermissionTools(session, liveMode);
+  }
   // reload 期间切档的兜底：工厂已在 reload 中执行（单个 await 内无法抢占），但不再把
   // 扩展事件与 UI 绑定进会话；调用方（agent-service 的创建门禁）会弃用此会话按收紧后的模式重建。
   try {
@@ -400,7 +442,7 @@ async function buildSession(
     await disposePiSession(session);
     throw error;
   }
-  if (opts.canUseTool && opts.deliveryMode !== "task") {
+  if (!isIsolated && opts.canUseTool && opts.deliveryMode !== "task") {
     const owner = sessionManager.getSessionId();
     startWindowsSessionPrewarm(session, opts.cwd, owner, liveMode, (state, error, preparationId) => opts.onSandboxPreparation?.(owner, state, error, preparationId));
   }
@@ -429,7 +471,7 @@ async function buildSessionWithDraft(opts: PiSessionOptions, sessionManager: Ses
   let workspace = path.resolve(opts.cwd);
   try { workspace = fs.realpathSync.native(workspace); } catch { /* use the resolved project path */ }
   const key = opts.sandboxDraftKey;
-  const adopted = !!key && !!opts.canUseTool && normalizePermissionMode(opts.getPermissionMode?.() ?? opts.permissionMode) === "standard"
+  const adopted = !opts.isolatedToolset && !!key && !!opts.canUseTool && normalizePermissionMode(opts.getPermissionMode?.() ?? opts.permissionMode) === "standard"
     && adoptWindowsDraftPrewarm(key, owner, workspace);
   try {
     const session = await buildSession(opts, sessionManager);
