@@ -101,4 +101,72 @@ describe("Mlin 独立设置确认", () => {
     expect(result.state).toBe("denied");
     expect(f.apply).not.toHaveBeenCalled();
   });
+
+  it("同会话并发提议被阻断，未知或跨主体回执不可见，过期与未确认结果不自动重放", async () => {
+    const f = setup();
+    const firstChoices = await f.settings.options(refs, f.grant, "owner");
+    let releaseConfirm!: (ok: boolean) => void;
+    f.confirm.mockImplementationOnce(() => new Promise<boolean>(resolve => { releaseConfirm = resolve; }));
+    const firstInput = { ...refs, optionRef: firstChoices.options![1]!.optionRef, thinkingLevel: "high" };
+    const secondInput = { ...refs, optionRef: firstChoices.options![0]!.optionRef, thinkingLevel: "high" };
+    const inFlight = f.settings.propose(firstInput, f.grant, "owner");
+    // 审批窗口打开期间同会话再次提议必须被拒绝，防止并发双改。
+    await expect(f.settings.propose(secondInput, f.grant, "owner")).rejects.toThrow("待处理的设置");
+    releaseConfirm(false);
+    expect((await inFlight).state).toBe("denied");
+
+    // 未知与跨 owner 回执统一返回 unavailable，不暴露状态也不自动重放。
+    expect(f.settings.status("unknown-operation-id", "owner")).toEqual({ state: "unavailable" });
+
+    // 忙时排队后超过有效期，状态变为 expired 且下一轮发送前绝不应用。
+    let now = Date.now();
+    const expiring = new MlinSettingsCoordinator(f.store, {
+      resolve: async () => f.target,
+      snapshot: () => ({ ...f.state }),
+      confirm: async () => true,
+      apply: f.apply,
+      models: async () => ["A", "B"].map(provider => ({ provider, model: "same", levels: ["medium", "high"] })),
+    }, () => now);
+    f.state.busy = true;
+    const expChoices = await expiring.options(refs, f.grant, "owner");
+    const queued = await expiring.propose({ ...refs, optionRef: expChoices.options![1]!.optionRef, thinkingLevel: "high" }, f.grant, "owner");
+    expect(queued.state).toBe("pending");
+    expect(expiring.status(queued.operation!, "other-owner")).toEqual({ state: "unavailable" });
+    expect(expiring.status(queued.operation!, "owner")).toEqual({ state: "pending" });
+    now += 301_000;
+    expect(expiring.status(queued.operation!, "owner")).toEqual({ state: "expired" });
+    f.state.busy = false;
+    await expect(expiring.beforeSend("session", "project")).rejects.toThrow();
+    expect(f.apply).not.toHaveBeenCalled();
+
+    // 读回不一致导致 unconfirmed 后，记录保持 unconfirmed 且二次 beforeSend 不自动重放。
+    const badApply = vi.fn<SettingsHost["apply"]>(async () => f.state.current);
+    const failed = new MlinSettingsCoordinator(f.store, {
+      resolve: async () => f.target,
+      snapshot: () => ({ ...f.state }),
+      confirm: async () => true,
+      apply: badApply,
+      models: async () => ["A", "B"].map(provider => ({ provider, model: "same", levels: ["medium", "high"] })),
+    });
+    f.state.busy = true;
+    const failChoices = await failed.options(refs, f.grant, "owner");
+    const failQueued = await failed.propose({ ...refs, optionRef: failChoices.options![1]!.optionRef, thinkingLevel: "high" }, f.grant, "owner");
+    f.state.busy = false;
+    await expect(failed.beforeSend("session", "project")).rejects.toThrow("未确认");
+    expect(failed.status(failQueued.operation!, "owner")).toEqual({ state: "unconfirmed" });
+    expect(await failed.beforeSend("session", "project")).toBeUndefined();
+    expect(badApply).toHaveBeenCalledTimes(1);
+
+    // 确认途中连接断线/取消信号中止，不执行 apply。
+    const abortCtrl = new AbortController();
+    const aborting = setup();
+    const abortInput = await aborting.options();
+    aborting.confirm.mockImplementationOnce(async (_detail, signal) => {
+      abortCtrl.abort();
+      return !signal.aborted;
+    });
+    const abortedRes = await aborting.settings.propose(abortInput, aborting.grant, "owner", abortCtrl.signal);
+    expect(abortedRes.state).toBe("denied");
+    expect(aborting.apply).not.toHaveBeenCalled();
+  });
 });

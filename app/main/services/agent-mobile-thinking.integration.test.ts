@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { AgentService } from "./agent-service";
+import { ModelController } from "./agent/model-control";
 import { readCache, writeCache } from "./session-cache";
 import * as sessions from "./pi-session";
 import type { Store } from "./store";
@@ -132,6 +133,36 @@ it("桌面手动切换仍采用目标模型的独立默认档位", async () => {
   await service.activateSession(sid, home);
   await service.setModel(sid, "shared", "second");
   expect(session.thinkingLevel).toBe("medium");
+  expect(settings.getDefaultProvider()).toBe("first");
+  expect(settings.getDefaultThinkingLevel()).toBe("low");
+});
+
+it.each(["confirmed", "revoked", "unsupported"] as const)("Mlin 用真实 SDK 核对设置、撤销与回滚 %s", async mode => {
+  const { session, service, settings } = await setup();
+  const sid = session.sessionId;
+  session.setThinkingLevel("high");
+  const previous = { provider: "first", model: "shared", thinkingLevel: "high" };
+  writeCache(sid, { ...previous, permissionMode: "readonly", memoryMode: "off" });
+  await service.activateSession(sid, home);
+  const chat = service.findActiveChat(sid)!;
+  const controller = new ModelController(store, {
+    findActiveChat: id => service.findActiveChat(id), getActiveChats: () => [chat],
+    isPromptActive: () => false, deferRefresh: vi.fn(), frontActivity: vi.fn(),
+  });
+  const next = { provider: "second", model: mode === "unsupported" ? "limited" : "shared", thinkingLevel: "medium" };
+  const revision = readCache(sid)?.settingsRevision;
+  writeCache(sid, { contextUsage: 42 });
+  expect(readCache(sid)?.settingsRevision).toBe(revision);
+  const action = controller.applyCoordinatedSettings(chat, next, () => {
+    if (mode === "revoked" && session.model?.provider === "second") throw Error("revoked");
+  });
+  if (mode === "confirmed") await expect(action).resolves.toEqual(next);
+  else await expect(action).rejects.toThrow();
+  const expected = mode === "confirmed" ? next : previous;
+  expect(session.model?.provider).toBe(expected.provider);
+  expect(session.model?.id).toBe(expected.model);
+  expect(session.thinkingLevel).toBe(expected.thinkingLevel);
+  expect(readCache(sid)).toMatchObject({ ...expected, permissionMode: "readonly", memoryMode: "off", contextUsage: 42 });
   expect(settings.getDefaultProvider()).toBe("first");
   expect(settings.getDefaultThinkingLevel()).toBe("low");
 });

@@ -326,31 +326,6 @@ export async function createWindow(hash?: string, isMain = false, background = f
       },
       { port: store.getSettings().mobileAppPort ?? 47_778, relayFile: path.join(emHome(), "mobile-relay.json") },
     );
-    let mobileAssistant: MlinMobileAssistant | undefined;
-    const mobileMlin: RemoteMlinChat = new RemoteMlinChat({
-      devices: remoteTerminalService,
-      confirm: async (name, code) => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 45_000);
-        try {
-          const result = await dialog.showMessageBox({
-            type: "question", title: "Momentum · Mlin", message: "长期允许这部手机与 Mlin 对话？",
-            detail: "设备  " + name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, 64) +
-              "\n请核对手机上的确认码  " + code +
-              "\n\n手机使用独立的本次连接上下文，普通对话会发送给电脑默认模型，可能产生费用。不会继承桌面会话、文档或操作权限。会话统计须另行确认。" +
-              "\n\n重连或重启后仍有效，直至撤销或解除配对。可在电脑「工具箱 → 连接手机」或手机 Mlin 页面撤销。",
-            buttons: ["暂不允许", "允许此设备"], defaultId: 0, cancelId: 0,
-            noLink: true, signal: controller.signal,
-          });
-          return result.response === 1 && !controller.signal.aborted;
-        } catch { return false; }
-        finally { clearTimeout(timer); }
-      },
-      run: async (text, allowed, peer) => {
-        if (!mobileAssistant) throw Error("助理尚未就绪");
-        return mobileAssistant.run(text, allowed, peer);
-      },
-    });
     appEventBus.subscribe((event) => remoteTerminalService.forwardAppEvent(event));
     sharedServices = {
       store,
@@ -470,7 +445,7 @@ export async function createWindow(hash?: string, isMain = false, background = f
       getProjects: () => projectService.list().filter(project => project.exists),
       getSessionRuntimeState: id => agentService.getBusyState(id),
     });
-    mobileAssistant = new MlinMobileAssistant({
+    const mobileAssistant = new MlinMobileAssistant({
       store: mlinCoordination.store, projection: mlinCoordination.projection, text: remoteText,
       confirm: async (detail, signal) => {
         if (closingManaged || signal.aborted) return false;
@@ -478,6 +453,27 @@ export async function createWindow(hash?: string, isMain = false, background = f
           detail, type: "question", buttons: ["拒绝", "仅允许本次"], defaultId: 0, cancelId: 0, noLink: true, signal });
         return result.response === 1 && !signal.aborted && !closingManaged;
       },
+    });
+    const mobileMlin: RemoteMlinChat = new RemoteMlinChat({
+      devices: remoteTerminalService,
+      confirm: async (name, code) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 45_000);
+        try {
+          const result = await dialog.showMessageBox({
+            type: "question", title: "Momentum · Mlin", message: "长期允许这部手机与 Mlin 对话？",
+            detail: "设备  " + name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, 64) +
+              "\n请核对手机上的确认码  " + code +
+              "\n\n手机使用独立的本次连接上下文，普通对话会发送给电脑默认模型，可能产生费用。不会继承桌面会话、文档或操作权限。会话统计须另行确认。" +
+              "\n\n重连或重启后仍有效，直至撤销或解除配对。可在电脑「工具箱 → 连接手机」或手机 Mlin 页面撤销。",
+            buttons: ["暂不允许", "允许此设备"], defaultId: 0, cancelId: 0,
+            noLink: true, signal: controller.signal,
+          });
+          return result.response === 1 && !controller.signal.aborted;
+        } catch { return false; }
+        finally { clearTimeout(timer); }
+      },
+      run: (text, allowed, peer) => mobileAssistant.run(text, allowed, peer),
     });
     agentService.configureMlinCoordination({
       store: mlinCoordination.store,
