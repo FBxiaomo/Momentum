@@ -1,0 +1,16 @@
+name: momentum_mobile
+description: Momentum 的 Flutter 手机开发版，与现有 Android 应用并行安装。
+publish_to: none
+version: 1.10.0-rc.3+103
+environment:
+  sdk: '>=3.13.0 <4.0.0'
+  flutter: '>=3.50.4'
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: 1.14.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true

@@ -93,6 +93,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         private set
     internal fun fileLink(): DesktopLink? = client?.takeIf { online && !unavailable }
     internal val execution = ExecutionTracker()
+    internal var contextUsage by mutableStateOf(PhoneContext())
+        private set
+    internal var sessionStatsAvailable by mutableStateOf(false)
+        private set
     internal val archives = ProjectArchives(viewModelScope) { client?.takeIf { online } }
     internal var drawerProjectId by mutableStateOf<String?>(null)
         private set
@@ -709,6 +713,8 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         opening = null
         loadingEarlierMessages = false
         catalogLoaded = false
+        sessionStatsAvailable = false
+        contextUsage = PhoneContext()
         modelCatalog = PhoneModelCatalog()
         val interrupted = savingSetting
         resetSettingUi()
@@ -931,6 +937,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
     private suspend fun readCatalog(link: DesktopLink): PhoneModelCatalog {
         val result = link.command("capability.models", data = obj("scope" to "configured")) as JSONObject
         currentCoroutineContext().ensureActive()
+        if (client === link) sessionStatsAvailable = result.optJSONObject("features")?.optBoolean("sessionStats") == true
         releaseSupported = result.optJSONObject("features")?.optBoolean("backgroundProjects") == true
         return withContext(Dispatchers.Default) { result.catalog() }
     }
@@ -1067,6 +1074,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
 
     private fun accessLost(reason: String) {
         fileAccessGeneration++
+        contextUsage = PhoneContext()
         if (opening != null) {
             operation?.cancel()
             opening = null
@@ -1119,6 +1127,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
 
     fun leave() {
         if (session != null || opening != null) releaseSubscription()
+        contextUsage = PhoneContext()
         opening = null
         resetSettingUi()
         sendingKey?.let { uncertain[it] = true }
@@ -1165,6 +1174,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         expandedProjects = expandedProjects + target.id
         sessionThinking = null
         options = ChatOptions("默认模型", Permission.Unknown)
+        contextUsage = PhoneContext()
         execution.clear()
         resetReply()
         streamSequence = -1L
@@ -1201,6 +1211,11 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         val actual = cache?.textOrNull("model") ?: options.model
         val provider = cache?.textOrNull("provider") ?: options.providerId
         val same = actual == options.model && provider == options.providerId
+        if (!same || contextUsage.percent == null) {
+            // 旧缓存中的 0 是初始占位；只有明确上报的 0 才是实际零占用。
+            val percent = (cache?.opt("contextUsage") as? Number)?.toDouble()?.takeIf { it.isFinite() && it > 0 }
+            contextUsage = if (same) contextUsage.copy(percent = percent) else PhoneContext(percent = percent)
+        }
         options = options.copy(model = actual, providerId = provider,
             permission = cache?.textOrNull("permissionMode")?.let { Permission.fromWire(it) } ?: options.permission,
             thinkingLevel = thinking?.textOrNull("level") ?: cache?.textOrNull("thinkingLevel")
@@ -1290,6 +1305,15 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
         }
         if (!foreground || unavailable || !matches) return
         when (payload.optString("channel")) {
+            "agent:context-usage" -> {
+                val data = payload.optJSONObject("data") ?: return
+                val pct = (data.opt("percentage") as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0 }
+                val used = (data.opt("totalTokens") as? Number)?.toLong()?.takeIf { it > 0 || it == 0L && pct == 0.0 }
+                val capacity = (data.opt("maxTokens") as? Number)?.toLong()?.takeIf { it > 0 }
+                contextUsage = PhoneContext(pct, used, capacity)
+                return
+            }
+            "agent:model-changed" -> contextUsage = PhoneContext()
             "agent:stream" -> {
                 val frame = payload.optJSONObject("data") ?: return
                 val seq = payload.optLong("eventSequence", -1)
@@ -1313,7 +1337,7 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 }
             }
             "agent:exit", "agent:ask-request", "agent:ask-closed", "agent:remote-settings-changed",
-            "agent:thinking-level-changed", "agent:model-changed", "session:list-changed" -> Unit
+            "agent:thinking-level-changed", "session:list-changed" -> Unit
             else -> return
         }
         scheduleRefresh()
@@ -1547,7 +1571,10 @@ class DesktopState(app: Application) : AndroidViewModel(app) {
                 if (!verified) {
                     fail("电脑未确认本次更改，正在重新同步")
                 } else {
-                    if (modelChanged) sessionThinking = null
+                    if (modelChanged) {
+                        sessionThinking = null
+                        contextUsage = PhoneContext()
+                    }
                     options = if (modelChanged) next.copy(thinkingLevel = null) else next
                     settingNotice = SettingNotice("已切换至 $detail")
                 }

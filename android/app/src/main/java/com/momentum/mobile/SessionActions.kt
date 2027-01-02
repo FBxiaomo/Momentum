@@ -20,8 +20,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-internal fun validSessionName(title: String): Boolean = title.trim().length in 1..200
-
 private enum class SessionAction { Menu, Rename, Archive }
 
 @Composable

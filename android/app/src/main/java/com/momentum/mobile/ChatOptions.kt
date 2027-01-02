@@ -33,13 +33,6 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.launch
 
-private val desktopThinkingOrder = listOf("low", "medium", "high", "xhigh", "max")
-internal fun selectableThinking(available: List<String>?): List<String> =
-    desktopThinkingOrder.filter { it in available.orEmpty() }
-internal fun thinkingLabel(level: String?): String = when (level) {
-    "off" -> "关闭"; "minimal" -> "极低"; "low" -> "低"; "medium" -> "中"; "high" -> "高"
-    "xhigh" -> "极高"; "max" -> "最高"; null -> "未确认"; else -> level
-}
 internal val ChatOptions.displayEffort: String?
     get() = thinkingLevel?.takeIf { it.isNotBlank() }?.let(::thinkingLabel)
 

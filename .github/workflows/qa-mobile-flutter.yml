@@ -1,0 +1,88 @@
+name: Flutter phone development QA
+on:
+  workflow_dispatch:
+  push:
+    branches: ['qa/mobile-flutter-*']
+    paths:
+      - 'mobile-flutter/**'
+      - 'android/**'
+      - '.github/workflows/qa-mobile-flutter.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: flutter-phone-dev-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Protect the Compose entry and shared runtime
+        run: |
+          node --test scripts/android-design-system.test.mjs android/qa/session-gate.test.cjs android/qa/history-page.test.cjs
+          python3 -B android/qa/sync-icons.py --check
+          cd android
+          bash gradlew :app:testDebugUnitTest :app:assembleDebug -Pkotlin.compiler.execution.strategy=in-process --no-daemon
+  phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test Dart and compile the installable development version
+        run: bash mobile-flutter/tool/build.sh "$RUNNER_TEMP/phone"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: flutter-sources
+          path: |
+            mobile-flutter/lib/
+            mobile-flutter/test/
+            mobile-flutter/pubspec.lock
+          retention-days: 4
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flutter-development
+          path: ${{ runner.temp }}/phone
+          retention-days: 4
+          if-no-files-found: error
+  connection:
+    needs: phone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35,36]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: flutter-development
+          path: ${{ runner.temp }}/phone
+      - name: Pair through the normal Android picker and verify the desktop channel
+        run: bash mobile-flutter/qa/device.sh ${{ matrix.api }}
+      - name: Upload only screenshots after verification and synthetic interaction evidence
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: flutter-device-${{ matrix.api }}
+          path: ${{ runner.temp }}/results
+          retention-days: 4
+          if-no-files-found: warn

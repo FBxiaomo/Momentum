@@ -29,17 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-internal data class HomeSession(val project: PcItem, val session: PcItem)
-internal data class HomeOverview(val waiting: List<HomeSession>, val running: List<HomeSession>, val recent: List<HomeSession>)
-
-// Running/idle is all the desktop protocol guarantees. Never imply idle == completed.
-internal fun homeOverview(items: List<HomeSession>): HomeOverview {
-    val sorted = items.filter { it.session.id.isNotBlank() }.sortedByDescending { it.session.updatedAt }
-    return HomeOverview(sorted.filter { it.session.awaitingInput },
-        sorted.filter { it.session.running && !it.session.awaitingInput },
-        sorted.filter { !it.session.running && !it.session.awaitingInput && it.session.updatedAt > 0L })
-}
-
 internal data class HomeCard(val kind: WorkKind, val title: String, val subject: String, val detail: String,
     val action: String, val target: HomeSession? = null, val loading: Boolean = false)
 

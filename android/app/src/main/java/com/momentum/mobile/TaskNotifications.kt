@@ -29,7 +29,15 @@ private const val TOKEN = "noticeToken"
 private const val DISMISS = "dismissed"
 internal const val TASK_OPEN = "com.momentum.mobile.OPEN_REMOTE_TASK"
 
+/** 客户端可替换通知的文字与系统操作。通知票据、有效期与清理仍由同一处管理。 */
+internal fun interface TaskNoticePresentation {
+    fun apply(builder: NotificationCompat.Builder, value: TaskNotice, open: PendingIntent,
+              dismiss: PendingIntent, trackedSince: Long)
+}
+
 internal class TaskNotifications(private val app: Context, private val scope: CoroutineScope) {
+    var presentation: TaskNoticePresentation? = null
+    private var trackedSince = 0L
     private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val manager = NotificationManagerCompat.from(app)
     private val system = app.getSystemService(NotificationManager::class.java)
@@ -111,6 +119,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
         promotionCheck?.cancel()
         TaskMessageService.finish(app)
         shown = null
+        trackedSince = 0L
         manager.cancel(NOTICE_ID)
         manager.cancel(ACTION_NOTICE_ID)
         prefs.edit { remove(TOKEN).remove("device").remove("project").remove("session") }
@@ -196,8 +205,13 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
             .setContentIntent(open).setDeleteIntent(dismiss).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true).setShowWhen(false).setOngoing(value.ongoing)
             .setAutoCancel(!value.ongoing).setTimeoutAfter(if (value.ongoing) 120_000L else 600_000L)
-        if (value.ongoing) builder.setProgress(0, 0, true).addAction(0, "不再跟踪", dismiss)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        if (shown?.route != value.route || shown?.ongoing != true || trackedSince == 0L) {
+            trackedSince = now
+        }
+        val style = presentation
+        if (style != null) style.apply(builder, value, open, dismiss, trackedSince)
+        else if (value.ongoing) builder.setProgress(0, 0, true).addAction(0, "不再跟踪", dismiss)
+        if (value.ongoing) builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         val promoted = value.ongoing && Build.VERSION.SDK_INT >= 36 &&
             runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
         val surface = taskSurface(value.phase == WorkPhase.Running, Build.VERSION.SDK_INT, promoted, protocol, business, protocol >= 2)

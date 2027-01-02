@@ -46,8 +46,14 @@ async function main() {
     }}]
   })
   const {RemoteTerminalService, RemoteMlinChat} = require(path.join(tmp, 'desktop.cjs'))
+  const phoneTest = process.env.QA_FLUTTER_PHONE === 'true' && process.env.GITHUB_ACTIONS === 'true'
   const messages = [{type:'assistant', message:{content:'已读取电脑端会话'}}]
-  if (process.env.QA_COMPOSER_ONLY === 'true') {
+  if (phoneTest) {
+    messages.unshift(
+      {type:'user',message:{content:'帮我整理一下周末的散步路线。'}},
+      {type:'assistant',message:{content:'从旧车站出发，沿着海堤向西走。下午四点去灯塔，回程可以经过那家面包店。'}},
+      {type:'user',message:{content:'我在手机上继续。现在能看到这段对话吗？'}})
+  } else if (process.env.QA_COMPOSER_ONLY === 'true') {
     // Paste through the real code block action. The keyboard must not rewrite this case-sensitive sample.
     const body = fs.readFileSync(path.join(__dirname, 'composer-draft.txt'), 'utf8').replace(/\r\n/g, '\n').replace(/\n$/, '')
     messages[0].message.content += '\n\n~~~text\n' + body + '\n~~~'
@@ -234,6 +240,26 @@ async function main() {
         }
         if (sessionId === 'secondary-session') await require('./session-gate.cjs')(tmp)
         if (!projectRows.some(project => project.id === projectId)) throw Error('Unknown project')
+        if (phoneTest && projectId === 'pc-project' && sessionId === 'pc-task') {
+          const active = !flag('qa-task-complete')
+          return {
+            messages:[
+              {type:'user',message:{content:'给这条步道加上几个休息点，再检查路线是否连贯。'}},
+              {type:'assistant',message:{content:active ?
+                '找到了三处可以停留的地方。我在核对步行距离和开放时间。' : '已停止，可以稍后继续。'}}
+            ],
+            status:active ? 'running' : 'idle',
+            cache:{permissionMode:'readonly',provider:'qa-provider',model:'QA',thinkingLevel:'medium'},
+            ...(active ? {execution:{phase:'running',steps:[
+              {id:'a',kind:'search',state:'done',durationMs:234},
+              {id:'b',kind:'read',state:'done',durationMs:56},
+              {id:'c',kind:'script',state:'done',durationMs:1214},
+              {id:'d',kind:'command',state:'failed',durationMs:113},
+              {id:'e',kind:'read',state:'done',durationMs:82},
+              {id:'f',kind:'edit',state:'running'}
+            ]}} : {})
+          }
+        }
         return {messages:projectId === 'pc-project' ? messages :
           [{type:'assistant',message:{content:'辅助项目的会话内容'}}],
           pendingAsks:sessionId === 'pc-task' && flag('qa-task-waiting') ? [{
@@ -386,6 +412,33 @@ async function main() {
     }, 150)
   }
   transferPeer?.attach(service)
+  if (phoneTest) {
+    const streaming = setInterval(() => {
+      if (!flag('qa-stream-while-reading')) return
+      clearInterval(streaming)
+      let n = 0
+      const parts = setInterval(() => {
+        ++n
+        service.forwardAppEvent({channel:'agent:stream',sequence:40+n,emittedAt:Date.now(),
+          data:{type:'message',partial:true,chatId:'qa-history',runId:'qa-reading',timestamp:123,
+            projectId:'pc-project',sessionId:'long',
+            blocks:[{type:'text',text:'阅读时新增的回复。'+'新段落。'.repeat(n)}]}})
+        if (n === 8) {
+          clearInterval(parts)
+          fs.writeFileSync(path.join(tmp,'qa-streamed-while-reading'),'8')
+        }
+      }, 150)
+    }, 100)
+    const usage = setInterval(() => {
+      if (!flag('qa-context')) return
+      clearInterval(usage)
+      service.forwardAppEvent({
+        channel:'agent:context-usage',sequence:21,emittedAt:Date.now(),
+        data:{chatId:'qa-live',projectId:'pc-project',sessionId:'pc-session',
+          percentage:37.5,totalTokens:48000,maxTokens:128000}
+      })
+    }, 150)
+  }
   const offer = await service.createPairingOffer('10.0.2.2')
   // Terminate the disposable relay process to reproduce a real WSS transport interruption.
   // Restore it on the exact same address/certificate; the desktop and Android must both reconnect.
