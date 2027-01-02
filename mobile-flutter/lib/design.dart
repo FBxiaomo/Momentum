@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'art.g.dart';
@@ -130,16 +132,19 @@ Widget label(
 );
 /// 流光磨砂（中性半透明玻璃）：只保留半透明主题底色与柔和纵深阴影，
 /// 不叠加紫/玫色光，也不加内沿高光/倒影。以后接入自定义背景时，
-/// 底层颜色可透过气泡与悬浮控件显现。不做背景模糊采样，
+/// 底层颜色可透过气泡与悬浮控件显现。
+/// 传 blur 时对背后内容做真实磨砂模糊（用于悬浮控件）；气泡默认不模糊以保滚动性能。
 /// 仅当调用方显式传 edge（如输入框聚焦描边）时才画边框。
 class Frost extends StatelessWidget {
   final double radius;
   final Widget child;
   final Color? edge;
+  final double blur;
   const Frost(
     this.radius,
     this.child, {
     this.edge,
+    this.blur = 0,
     super.key,
   });
 
@@ -150,7 +155,7 @@ class Frost extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: radiusValue,
-        color: dark ? const Color(0xC2212124) : const Color(0xCCFFFFFF),
+        color: dark ? const Color(0xA6212124) : const Color(0xB3FFFFFF),
         boxShadow: dark
             ? const [
                 BoxShadow(
@@ -176,22 +181,42 @@ class Frost extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: radiusValue,
-        child: Stack(
-          children: [
-            child,
-            if (edge != null)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: radiusValue,
-                      border: Border.all(color: edge!),
-                    ),
-                  ),
+        child: blur > 0
+            ? BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                child: Stack(
+                  children: [
+                    child,
+                    if (edge != null)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: radiusValue,
+                              border: Border.all(color: edge!),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
+              )
+            : Stack(
+                children: [
+                  child,
+                  if (edge != null)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: radiusValue,
+                            border: Border.all(color: edge!),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
-          ],
-        ),
       ),
     );
   }
@@ -337,6 +362,7 @@ class Header extends StatelessWidget {
                   : '返回',
               left,
             ),
+            blur: 18,
           ),
           Expanded(
             child: GestureDetector(
@@ -373,6 +399,7 @@ class Header extends StatelessWidget {
                   : '新建会话',
               right,
             ),
+            blur: 18,
           ),
         ],
       ),

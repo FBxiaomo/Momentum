@@ -117,6 +117,8 @@ class _Chat extends State<Chat> {
     final m = MediaQuery.of(context);
     final compact =
         m.size.height - m.viewInsets.bottom - m.padding.vertical < 365;
+    // 悬浮输入区（默认 68）+ 悬浮 Dock 让出的底部空间。
+    final floatingBottom = 68.0 + dockClearance(context);
     final owner = phone.owner;
     return Column(
       children: [
@@ -144,8 +146,11 @@ class _Chat extends State<Chat> {
             ),
           ),
         Expanded(
-          child: stale
-              ? Center(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (stale)
+                Center(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
                     child: Column(
@@ -165,7 +170,8 @@ class _Chat extends State<Chat> {
                     ),
                   ),
                 )
-              : Builder(
+              else
+                Builder(
                   builder: (ctx) {
                     final history = frozen ?? phone.history;
                     final older =
@@ -252,7 +258,12 @@ class _Chat extends State<Chat> {
                             shrinkWrap: history.length <= 8,
                             controller: reader,
                             reverse: true,
-                            padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
+                            padding: EdgeInsets.fromLTRB(
+                              18,
+                              4,
+                              18,
+                              12 + floatingBottom,
+                            ),
                             // 固定保留 index == 0 作为实时槽位，避免流式气泡显隐时历史项索引偏移或整表重建。
                             itemCount: history.length + 1 + (older ? 1 : 0),
                             itemBuilder: (ctx, index) {
@@ -326,12 +337,13 @@ class _Chat extends State<Chat> {
                         ),
                         if (paused && jumpVisible)
                           Positioned(
-                            bottom: 11,
+                            bottom: 11 + floatingBottom,
                             right: 1,
                             child: Tap(
                               resume,
                               Frost(
                                 24,
+                                blur: 16,
                                 SizedBox(
                                   height: 48,
                                   child: Padding(
@@ -369,18 +381,34 @@ class _Chat extends State<Chat> {
                     );
                   },
                 ),
-        ),
-        if (s.str('notice').isNotEmpty && !compact)
-          StatusNote(
-            s.str('notice'),
-            danger: s.yes('noticeError'),
-            close: () => phone.call('dismissNotice'),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (s.str('notice').isNotEmpty && !compact)
+                      StatusNote(
+                        s.str('notice'),
+                        danger: s.yes('noticeError'),
+                        close: () => phone.call('dismissNotice'),
+                      ),
+                    if (question.isNotEmpty && phone.connected && !stale)
+                      QuestionBox(
+                        phone,
+                        question,
+                        key: ValueKey(question.str('request')),
+                      )
+                    else
+                      Composer(phone, () => resume(force: true)),
+                    SizedBox(height: dockClearance(context)),
+                  ],
+                ),
+              ),
+            ],
           ),
-        if (question.isNotEmpty && phone.connected && !stale)
-          QuestionBox(phone, question, key: ValueKey(question.str('request')))
-        else
-          Composer(phone, () => resume(force: true)),
-        SizedBox(height: dockClearance(context)),
+        ),
       ],
     );
   }

@@ -351,6 +351,7 @@ class _Dock extends State<Dock> with TickerProviderStateMixin {
                   child: RepaintBoundary(
                     child: Frost(
                       36,
+                      blur: 22,
                       Padding(
                         padding: const EdgeInsets.all(5),
                         child: Listener(

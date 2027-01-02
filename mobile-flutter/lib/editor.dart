@@ -421,6 +421,7 @@ class _Composer extends State<Composer> with WidgetsBindingObserver {
               edge: focused
                   ? c.primary.withValues(alpha: .34)
                   : null,
+              blur: 22,
               Padding(
                 padding: const EdgeInsets.all(4),
                 child: AnimatedSize(

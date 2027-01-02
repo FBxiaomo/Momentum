@@ -119,6 +119,7 @@ class _Assistant extends State<Assistant> {
         MediaQuery.sizeOf(context).height -
             MediaQuery.viewInsetsOf(context).bottom <
         330;
+    final floatingBottom = 68.0 + dockClearance(context);
     return Column(
       children: [
         if (!compact)
@@ -210,7 +211,12 @@ class _Assistant extends State<Assistant> {
                     shrinkWrap: rows.length <= 8,
                     reverse: true,
                     controller: reader,
-                    padding: EdgeInsets.fromLTRB(18, compact ? 4 : 71, 18, 14),
+                    padding: EdgeInsets.fromLTRB(
+                      18,
+                      compact ? 4 : 71,
+                      18,
+                      14 + floatingBottom,
+                    ),
                     itemCount: rows.length + (working ? 1 : 0),
                     itemBuilder: (ctx, i) {
                       if (working && i == 0)
@@ -260,22 +266,33 @@ class _Assistant extends State<Assistant> {
                 if (reading && jumpVisible)
                   Positioned(
                     right: 16,
-                    bottom: 8,
+                    bottom: 8 + floatingBottom,
                     child: Frost(
                       24,
+                      blur: 16,
                       action('arrow', '回到底部', bottom, color: c.primary),
                     ),
                   ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (a.yes('uncertain'))
+                        TextButton(
+                          onPressed: () => p.call('mlinSync'),
+                          child: const Text('同步后核对回复'),
+                        ),
+                      Composer(p, bottom, mlin: true),
+                      SizedBox(height: dockClearance(context)),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
-          if (a.yes('uncertain'))
-            TextButton(
-              onPressed: () => p.call('mlinSync'),
-              child: const Text('同步后核对回复'),
-            ),
-          Composer(p, bottom, mlin: true),
-          SizedBox(height: dockClearance(context)),
         ],
       ],
     );
