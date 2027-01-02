@@ -4,8 +4,10 @@ import type { AgentService } from "./agent-service";
 import { getPendingAskSnapshots } from "./agent-service";
 import type { ProjectService } from "./project-service";
 import { listOpenProjectIds } from "./window-manager";
-import { getSessionInfo, getSessionMessages, listSessions } from "./session-service";
+import { isSessionArchived, getSessionInfo, getSessionMessages, listSessions } from "./session-service";
 import { readCache } from "./session-cache";
+import { ownedSessionRows, sessionGuard } from "./session-permission-gate";
+import { ensureSessionManagerClass } from "./pi-session-dir";
 import { backgroundShellRegistry } from "./background-shell/registry";
 import { getRunningSummary } from "./task/registry";
 import { appEventBus } from "./app-event-bus";
@@ -64,10 +66,28 @@ export class SessionCoordinator {
       .map(({ id, name, status }) => ({ id, name, status, open: open.has(id) }));
   }
 
+  private ensureProject(projectId: string, originalPath: string) {
+    if (this.requireProject(projectId).path !== originalPath) {
+      throw new RemoteAccessError("PROJECT_NOT_FOUND", "项目已变更，请重新选择");
+    }
+  }
+
+  private async rows(projectId: string, includePreview: boolean) {
+    const projectPath = this.requireProject(projectId).path;
+    await ensureSessionManagerClass();
+    this.ensureProject(projectId, projectPath);
+    const rows = await listSessions(projectPath, { includePreview });
+    this.ensureProject(projectId, projectPath);
+    try {
+      return ownedSessionRows({ projectId, projectPath }, rows, id => this.agentService.findActiveChat(id));
+    } catch {
+      throw new RemoteAccessError("PROJECT_NOT_FOUND", "项目暂不可用");
+    }
+  }
+
   async listProjectSessions(projectId: string, summaryOnly = false) {
-    const project = this.requireProject(projectId);
     if (summaryOnly) {
-      const rows = await listSessions(project.path, { includePreview: false });
+      const rows = await this.rows(projectId, false);
       // Mobile drawer/home need only metadata and live status. Exclude archive rows at source and
       // never send preview bodies. Old desktops can still send archivedAt; Android filters too.
       const waiting = new Set(getPendingAskSnapshots().map((ask) => ask.sessionId));
@@ -76,7 +96,7 @@ export class SessionCoordinator {
         awaitingInput: waiting.has(sessionId),
       }));
     }
-    const sessions = await listSessions(project.path, { includePreview: true });
+    const sessions = await this.rows(projectId, true);
     return sessions.map((session) => ({
       ...session, status: this.agentService.getChatStatus(session.sessionId),
     }));
@@ -84,8 +104,7 @@ export class SessionCoordinator {
 
   /** 归档摘要只在主动展开时读取，绝不把消息预览或文件路径送到手机。 */
   async listArchivedTitles(projectId: string) {
-    const project = this.requireProject(projectId);
-    const rows = await listSessions(project.path, { includePreview: false });
+    const rows = await this.rows(projectId, false);
     return rows.filter(row => !!row.archivedAt)
       .sort((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0))
       .map(({ sessionId, title }) => ({ sessionId, title }));
@@ -93,11 +112,18 @@ export class SessionCoordinator {
 
   async getSessionSnapshot(projectId: string, sessionId: string, androidView = false, historyLimit?: unknown,
     historyAnchor?: unknown, restrictArchived = androidView, page?: { beforeId: string; size: number }): Promise<RemoteSessionSnapshot> {
-    const { project, session } = await this.requireSession(projectId, sessionId, !androidView && !restrictArchived);
+    const { project, session, check } = await this.requireSession(projectId, sessionId, !androidView && !restrictArchived);
     if ((androidView || restrictArchived) && session.archivedAt) throw new RemoteAccessError("SESSION_ARCHIVED", "此会话已归档，请先恢复");
     const fullMessages = androidView
       ? await getSessionMessages(sessionId, project.path, "activity")
       : await getSessionMessages(sessionId, project.path);
+    check();
+    if (androidView || restrictArchived) {
+      const current = await getSessionInfo(sessionId, project.path, false);
+      check();
+      if (!current || current.sessionId !== sessionId) throw new RemoteAccessError("SESSION_NOT_FOUND", "会话不可用");
+      if (current.archivedAt) throw new RemoteAccessError("SESSION_ARCHIVED", "此会话已归档，请先恢复");
+    }
     const buffer = this.agentService.peekBufferedStream(sessionId);
     const status = this.agentService.getChatStatus(sessionId);
     const pendingAsks = getPendingAskSnapshots(sessionId);
@@ -167,8 +193,25 @@ export class SessionCoordinator {
 
   async requireSession(projectId: string, sessionId: string, includePreview = true) {
     const project = this.requireProject(projectId);
-    const session = await getSessionInfo(sessionId, project.path, includePreview);
-    if (!session) throw new RemoteAccessError("SESSION_NOT_FOUND", "会话不存在或不属于当前项目");
-    return { project, session };
+    const projectPath = project.path;
+    const deny = (error: unknown): never => {
+      if (error instanceof RemoteAccessError) throw error;
+      throw new RemoteAccessError("SESSION_NOT_FOUND", "会话不可用");
+    };
+    const guard = await sessionGuard({ projectId, projectPath }, sessionId,
+      () => this.agentService.findActiveChat(sessionId), () => this.ensureProject(projectId, projectPath)).catch(deny);
+    const check = () => {
+      try { guard(); } catch (error) { deny(error); }
+    };
+    const session = await getSessionInfo(sessionId, projectPath, includePreview);
+    check();
+    if (!session || session.sessionId !== sessionId) throw new RemoteAccessError("SESSION_NOT_FOUND", "会话不可用");
+    return {
+      project, session, check,
+      checkActive: () => {
+        check();
+        if (isSessionArchived(sessionId)) throw new RemoteAccessError("SESSION_ARCHIVED", "此会话已归档，请先恢复");
+      },
+    };
   }
 }

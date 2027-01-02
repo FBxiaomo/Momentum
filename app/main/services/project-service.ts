@@ -6,6 +6,7 @@ import { app, shell } from "electron";
 import { Store } from "./store";
 import {initializeProjectRules,discoverProjectRules,initialProjectRuleOwnership,applyInitialProjectProfile,assertInitialProjectRules,finishInitialProjectProfile,initialProjectProfileContent,restoreInitialProjectRules,type ProjectRuleOwnership} from "./project-rule-files";
 import {lockConfigDirectory} from "./native-config-storage";
+import { ConfigProtectionError, readProtectedJsonOrThrow } from "./config-protection";
 import {listActiveChatProjectIds, listOpenProjectIds} from "./window-manager";
 import { canonicalPolicyPath } from "./permission/access-policy";
 import { closeRunJsonWatchers, hasRunningProjectProcess } from "./process-service";
@@ -13,16 +14,9 @@ import { relocateProjectSessions } from "./project-session-relocation";
 import { withSessionCreationLock } from "./session-permission-gate";
 import { t } from "./ui-language";
 import { resolveHome, emHome } from "../utils/paths";
-// 会话目录工具用静态导入：本模块只依赖 pi-sdk 的**类型**（运行时零负担），比 `require` 更可靠
-// —— `update()` 是同步入口，原先用 `require("./pi-session")`，而 require 在测试环境解析不了，
-// 导致这段路径「测不到」，2026-09-20 的 mkdir 副作用缺陷正是这样溜过去的。
-import {
-  ensureSessionManagerClass,
-  getPiSessionDir,
-  isEmptyDirShell,
-  moveSessionDir,
-  tryGetPiSessionDir,
-} from "./pi-session-dir";
+import { ensureSessionManagerClass } from "./pi-session-dir";
+import { planProjectHistory } from "./project-session-files";
+import { inspectProjectSession } from "./project-session-ownership";
 
 interface Project {
   id: string;
@@ -50,32 +44,39 @@ function getTemplateDir(): string {
   return path.resolve(__dirname, "..", "..", "..", "template");
 }
 
-/**
- * 会话目录改名的**延后补偿**。
- *
- * `ProjectService.update()` 是同步入口（改项目路径的记录更新），不能 await 启动期的
- * 「SDK 预热 + 旧目录迁移」（首次 dynamic import SDK 冷启实测 7~10 秒）。而路径变更后会话目录名按
- * **新** cwd 编码，旧目录不会自己跟过来——若预热未完成时直接跳过，这次路径变更会让历史会话
- * 在新路径下**永久不可见**（正是本次会话目录对齐要修的那类现象），且启动期的旧目录迁移也补不了
- * （它按会话文件首行 cwd 重算目录名，文件里的 cwd 仍是旧值）。
- * 故此处把改名挂到预热完成之后补做；预热失败只记日志（下次路径变更会再触发一次）。
- */
-function deferSessionDirRename(oldCwd: string, newCwd: string): void {
-  void (async () => {
-    const { moveSessionDir, primeSessionManagerClass } = await import("./pi-session-dir");
-    try {
-      await primeSessionManagerClass();
-    } catch (e) {
-      console.warn("[project] 会话目录延后改名未执行（SDK 预热失败）:", (e as Error).message);
-      return;
-    }
-    try {
-      const action = moveSessionDir(oldCwd, newCwd);
-      if (action !== "noop") console.log(`[project] 会话目录已延后${action === "moved" ? "改名" : "并入"}：${oldCwd} → ${newCwd}`);
-    } catch (e) {
-      console.warn("[project] 会话目录延后改名失败:", (e as Error).message);
-    }
-  })();
+function readProjectsForMutation(store: Store): Project[] {
+  // 不把 Store 的显示用空数组回退当作可写项目表。G03 的事务保护仍由 Store 提供。
+  const file = path.join(store.getDataDir(), "projects.json");
+  const projects = readProtectedJsonOrThrow(file, {
+    dataDir: store.getDataDir(),
+    validate(value: unknown): Project[] | undefined {
+      const data = value as { projects?: Project[]; migration?: { schemaVersion?: number } } | null;
+      if ((data?.migration?.schemaVersion ?? 1) > 1) throw new ConfigProtectionError("unsupported_version", file, "项目表版本不受支持，未修改原件");
+      if (!Array.isArray(data?.projects)) return undefined;
+      const ids = new Set<string>();
+      for (const row of data.projects) {
+        if (!row || typeof row.id !== "string" || !row.id || ids.has(row.id) || typeof row.path !== "string" ||
+            !path.isAbsolute(resolveHome(row.path))) return undefined;
+        ids.add(row.id);
+      }
+      return data.projects;
+    },
+  });
+  if (!projects) throw new ConfigProtectionError("unreadable", file, "项目表缺失，未执行更改");
+  return projects;
+}
+
+function assertNoUnverifiedLegacyHistory(projectPath: string): void {
+  const encoded = projectPath.split(/[:/\\]/).join("-");
+  const dir = path.join(emHome(), "projects", encoded);
+  if (fs.lstatSync(dir, { throwIfNoEntry: false })) throw new Error("Legacy session ownership cannot be verified; its files were preserved");
+}
+
+function assertUnoccupiedProjectPath(projects: Project[], id: string, target: string): void {
+  const canonical = canonicalPolicyPath(resolveHome(target), process.cwd());
+  if (projects.some(other => other.id !== id && path.relative(canonicalPolicyPath(resolveHome(other.path), process.cwd()), canonical) === "")) {
+    throw new Error(t("messages.projectRelocationOccupied"));
+  }
 }
 
 /** lastOpenedAt → 时间戳。缺失/非法（旧数据、手改过的 json）一律当 0 排到最后，避免 NaN 打乱顺序 */
@@ -213,7 +214,7 @@ export class ProjectService {
   }
 
   create(opts: { name: string; path: string; directoryName?: string; kind?: "blank" }): Project {
-    const projects = this.store.getProjects();
+    const projects = readProjectsForMutation(this.store);
     const basePath = resolveHome(opts.path);
     const directoryName = opts.directoryName ?? opts.name;
     // 名称含路径分隔符会解析成嵌套目录（用户可能从翻译/粘贴带入）——先拒绝再解析
@@ -343,7 +344,7 @@ export class ProjectService {
       throw new Error("This project is open in a window. Leave the project before removing it.");
     }
     if (this.deletingProjects.has(id)) throw new Error(t("messages.projectRemovalInProgress"));
-    const project = this.store.getProjects().find(p => p.id === id);
+    const project = readProjectsForMutation(this.store).find(p => p.id === id);
     if (expectedPath !== undefined && project?.path !== expectedPath) {
       throw new Error(t("messages.projectRelocationChanged"));
     }
@@ -353,12 +354,28 @@ export class ProjectService {
     let releaseRuntime: (() => void) | undefined;
     let reservedPath: string | undefined;
     try {
+      await ensureSessionManagerClass();
+      const metadata = await import("./session-service");
+      const checkHistory = () => {
+        const projects = readProjectsForMutation(this.store);
+        if (projects.find(p => p.id === id)?.path !== project.path) throw new Error(t("messages.projectRelocationChanged"));
+        assertUnoccupiedProjectPath(projects, id, project.path);
+        assertNoUnverifiedLegacyHistory(project.path);
+        const plan = planProjectHistory({ projectPath: project.path });
+        if (plan.owned.length) metadata.assertSessionMetadataWritable();
+        return plan;
+      };
+      checkHistory();
+      let moveProjectToTrash: (() => Promise<void>) | undefined;
       if (expectedPath !== undefined) {
         const target = getProjectTrashPath(project.path);
         const original = path.resolve(resolveHome(project.path));
         const matches = (directory: string) => containsPath(original, path.resolve(resolveHome(directory)))
           || containsPath(target, canonicalPolicyPath(resolveHome(directory), target));
         const assertIdle = () => {
+          if (readProjectsForMutation(this.store).some(p => p.id !== id && matches(p.path))) {
+            throw new Error(t("messages.projectRelocationOccupied"));
+          }
           const active = new Set(listActiveChatProjectIds());
           if (active.has(id) || this.store.getProjects().some(p => active.has(p.id) && matches(p.path))) {
             throw new Error(t("project.deleteOpen"));
@@ -379,53 +396,40 @@ export class ProjectService {
         this.trashingPaths.set(target, matches);
         reservedPath = target;
         releaseRuntime = runtime?.reserve(matches);
-        // Startup prewarm must finish before deleting the associated transcript directory.
-        await ensureSessionManagerClass();
         assertUnchanged();
         assertIdle();
         await runtime?.releaseIdle(matches);
         await closeRunJsonWatchers(matches);
         assertUnchanged();
         assertIdle();
-        await shell.trashItem(target);
+        moveProjectToTrash = async () => { assertUnchanged(); assertIdle(); await shell.trashItem(target); };
       }
-      await this.cleanupProjectAssociations(project);
-      const projects = this.store.getProjects().filter(p => p.id !== id);
-      this.store.saveProjects(projects);
+      await withSessionCreationLock(async () => {
+        const plan = checkHistory();
+        if (listOpenProjectIds().includes(id) && expectedPath === undefined) throw new Error("Project still open");
+        await moveProjectToTrash?.();
+        // 附属容器先于其主记录回收；始终为每个会话逐项处理，不回收整个编码桶。
+        const main = new Map(plan.owned.map(session => [session.file, session]));
+        for (const source of [...plan.files.filter(file => !main.has(file)), ...main.keys()]) {
+          const owner = main.get(source) ?? plan.owned.find(s => path.basename(source) === s.sessionId);
+          if (!owner) throw new Error("Session ownership changed");
+          const current = inspectProjectSession({ projectPath: project.path }, owner.sessionId);
+          if (!current.ok || current.session.file !== owner.file) throw new Error("Session ownership changed");
+          await shell.trashItem(source);
+        }
+        if (plan.owned.length) {
+          const release = lockConfigDirectory(emHome());
+          try { metadata.cleanupOwnedSessionMetadata(plan.owned); }
+          finally { release(); }
+        }
+        const projects = readProjectsForMutation(this.store).filter(p => p.id !== id);
+        this.store.saveProjects(projects);
+      });
     } finally {
       releaseRuntime?.();
       if (reservedPath) this.trashingPaths.delete(reservedPath);
       this.deletingProjects.delete(id);
     }
-  }
-
-  private async cleanupProjectAssociations(project: Project): Promise<void> {
-    // 清理 Pi 会话元数据（cache/pinned/archived/titles）→ session-types
-    const { cleanupProjectSessions } = await import("./session-service");
-    const sids = cleanupProjectSessions(project.path);
-    if (sids.length > 0) {
-      const { removeSessionTypes } = await import("./agent-service");
-      removeSessionTypes(sids);
-    }
-    // Pi 会话目录 → 废纸篓。注意 getPiSessionDir 是经 SessionManager 向 SDK 取路径的，
-    // 副作用是会把该目录 mkdir 出来——空目录（项目从未聊过/会话已清空）直接回收，不塞废纸篓。
-    // 用不抛的 tryGet：启动期 SDK 预热未完成时取不到目录，此时**跳过会话目录处理**即可，
-    // 不能让「删除项目」整条失败（项目记录照删，残留的会话目录留待下次启动清理）。
-    const sessionDir = tryGetPiSessionDir(project.path);
-    if (!sessionDir) {
-      console.warn("[project] 会话目录未就绪（SDK 预热中），删除项目时跳过会话目录处理:", project.path);
-    } else if (isEmptyDirShell(sessionDir)) {
-      try {
-        fs.rmdirSync(sessionDir);
-      } catch { /* 被占用则保留空目录，无数据损失 */ }
-    } else {
-      await shell.trashItem(sessionDir);
-    }
-    // 旧 Claude SDK 遗留目录（v0.7.2 起不再产生，兜底清理）
-    const sdkProjectsDir = path.join(emHome(), "projects");
-    const encodedPath = project.path.replace(/[:/\\]/g, "-");
-    const sdkDir = path.join(sdkProjectsDir, encodedPath);
-    if (fs.existsSync(sdkDir)) await shell.trashItem(sdkDir);
   }
 
   get(id: string): (Project & { exists: boolean; canResumeCreation: boolean }) | undefined {
@@ -450,7 +454,7 @@ export class ProjectService {
     const target = initial.path;
     const check = (): void => {
       if (this.deletingProjects.has(id)) throw new Error(t("messages.projectRemovalInProgress"));
-      const projects = this.store.getProjects();
+      const projects = readProjectsForMutation(this.store);
       const project = projects.find(item => item.id === id);
       if (project?.path !== expectedPath || hasProjectDirectory(expectedPath)) {
         throw new Error(t("messages.projectRelocationChanged"));
@@ -474,6 +478,7 @@ export class ProjectService {
     await ensureSessionManagerClass();
     return withSessionCreationLock(async () => {
       check();
+      assertNoUnverifiedLegacyHistory(expectedPath);
       return relocateProjectSessions(id, expectedPath, target, () => {
         check();
         const updated = this.store.updateProject(id, { path: target });
@@ -488,44 +493,22 @@ export class ProjectService {
     if (patch_.path !== undefined && this.deletingProjects.has(id)) {
       throw new Error(t("messages.projectRemovalInProgress"));
     }
-    const project = this.store.getProjects().find((p) => p.id === id);
+    const projects = readProjectsForMutation(this.store);
+    const project = projects.find(p => p.id === id);
     if (!project) return undefined;
-
-    // 规范化路径后再比较和存储
-    const patch: { name?: string; path?: string } = { ...patch_ };
-    if (patch.path) patch.path = path.resolve(patch.path);
-
-    // 路径变更 → 迁移 SDK session 目录
-    if (patch.path && patch.path !== project.path) {
-      // Pi SDK 会话目录(agent/sessions/<路径编码>)——v0.7.2 起会话落盘于此
-      // 用不抛的 tryGet（本函数是同步入口，不能 await 启动期的「SDK 预热 + 旧目录迁移」），
-      // 搬迁本身交给 moveSessionDir —— 它内部处置「算路径即 mkdir」的副作用，调用方自己写
-      // 「算两个路径 + 判 existsSync」会因新目录刚被 mkdir 而**整段跳过且不报错**（实测踩过）。
-      // 注意这里**不吞** moveSessionDir 的 fs 错误：会话目录搬迁是路径变更的一部分，真搬不动
-      // （权限/跨设备）就让这次变更整体失败、用户可重试——静默放过等于历史会话在新路径下消失。
-      // （删项目不同：那里项目都要没了，跳过会话侧处理才是对的，故用 tryGet 兜底。）
-      if (tryGetPiSessionDir(project.path) && tryGetPiSessionDir(patch.path)) {
-        moveSessionDir(project.path, patch.path);
-      } else {
-        // 预热未完成：旧目录不会自己跟到新路径下（新目录名按新 cwd 编码）→ 挂到预热完成后补做，
-        // 否则这次路径变更会让历史会话在新路径下**永久不可见**。
-        deferSessionDirRename(project.path, patch.path);
-      }
-      // 旧 Claude SDK 遗留目录(v0.7.2 起不再产生,兜底清理)
-      const sdkDir = path.join(emHome(), "projects");
-      const oldEncoded = project.path.replace(/[:/\\]/g, "-");
-      const newEncoded = patch.path.replace(/[:/\\]/g, "-");
-      const oldDir = path.join(sdkDir, oldEncoded);
-      const newDir = path.join(sdkDir, newEncoded);
-      if (fs.existsSync(oldDir) && !fs.existsSync(newDir)) {
-        fs.renameSync(oldDir, newDir);
-      }
-    }
-
-    const updated = this.store.updateProject(id, patch);
-    if (!updated) return undefined;
-
-    return { ...updated, exists: fs.existsSync(updated.path) };
+    const patch = { ...patch_ };
+    if (patch.path !== undefined) patch.path = path.resolve(resolveHome(patch.path));
+    const commit = () => {
+      const updated = this.store.updateProject(id, patch);
+      if (!updated) throw new Error(t("messages.projectRelocationChanged"));
+      return { ...updated, exists: fs.existsSync(updated.path) };
+    };
+    if (!patch.path || path.relative(project.path, patch.path) === "") return commit();
+    assertUnoccupiedProjectPath(projects, id, project.path);
+    assertUnoccupiedProjectPath(projects, id, patch.path);
+    assertNoUnverifiedLegacyHistory(project.path);
+    if (listActiveChatProjectIds().includes(id)) throw new Error(t("project.deleteOpen"));
+    return relocateProjectSessions(id, project.path, patch.path, commit);
   }
 
   /** Check directory conflicts and locate an interrupted creation even without a renderer draft. */
@@ -580,9 +563,10 @@ export class ProjectService {
       throw new Error("不能直接打开系统内部 workspace 目录");
     }
 
+    const projects = readProjectsForMutation(this.store);
     const targetKeys = new Set([pathKey(resolved), pathKey(canonical)]);
     // 已有记录的：更新 lastOpenedAt 并返回（Windows 忽略大小写避免重复登记）
-    const existing = this.store.getProjects().find((p) => {
+    const existing = projects.find((p) => {
       if (targetKeys.has(pathKey(p.path))) return true;
       try {
         return targetKeys.has(pathKey(fs.realpathSync.native(p.path)));
@@ -605,7 +589,6 @@ export class ProjectService {
       status: "setup",
       description: "",
     };
-    const projects = this.store.getProjects();
     projects.push(project);
     this.store.saveProjects(projects);
     let warning:string|undefined;
@@ -616,100 +599,43 @@ export class ProjectService {
     return { ...project, exists: true, isNew: true,...(warning?{warning}:{}) };
   }
 
-  /** 重命名项目：复制→更新记录→写清理任务。由调用方负责 app.relaunch/quit */
+  /** 不再登记按路径整桶删除的启动任务，也不修改 npm 包名。 */
   async rename(oldDir: string, newName: string): Promise<{ ok: boolean; error?: string }> {
-    const parentDir = path.dirname(oldDir);
-    const newDir = path.join(parentDir, newName);
-
-    if (path.basename(oldDir) === newName) return { ok: false, error: "新名称与当前名称相同" };
-    if (fs.existsSync(newDir)) return { ok: false, error: `目标目录已存在: ${newDir}` };
-    if (!fs.existsSync(oldDir)) return { ok: false, error: `项目目录不存在: ${oldDir}` };
-
-    const newSessDir = path.join(emHome(), "projects",
-      newDir.replace(/[:\\/]/g, "-"));
-
-    // 失败时清理半成品
-    const cleanup = () => {
-      try { if (fs.existsSync(newDir)) fs.rmSync(newDir, { recursive: true, force: true }); } catch { /* best effort */ }
-      try { if (fs.existsSync(newSessDir)) fs.rmSync(newSessDir, { recursive: true, force: true }); } catch { /* best effort */ }
-    };
-
-    try {
-      const { cp } = await import("node:fs/promises");
-
-      // 复制项目目录
-      await cp(oldDir, newDir, { recursive: true });
-
-      // 复制 SDK session
-      const oldSessDir = path.join(emHome(), "projects",
-        oldDir.replace(/[:\\/]/g, "-"));
-      if (fs.existsSync(oldSessDir)) {
-        await cp(oldSessDir, newSessDir, { recursive: true });
-      }
-
-      // Pi SDK 会话目录(v0.7.2 起会话落盘 ~/.momentum/agent/sessions/<路径编码>)
-      // ——必须一并复制，否则重命名后历史会话在新路径下不可见。
-      // 这里用「复制」而非搬迁：旧目录留给下面的清理任务删（源目录此时还在用）。
-      // ⚠️ 目标目录会被 getPiSessionDir 顺手 mkdir 出来 → 必须先清空壳再复制，
-      //    直接判 `!existsSync(新目录)` 恒为假、**根本不会复制**（实测踩过）。
-      // 这是 async 流程，先 await 就绪门再取目录（拿到确定结果）；取不到只跳过这一段，
-      // **不把整条重命名流程判失败**（目录已复制完成，会话目录问题不该回滚用户的重命名）。
-      let oldPiSessDir: string | undefined;
-      try {
-        await ensureSessionManagerClass();
-        oldPiSessDir = getPiSessionDir(oldDir);
-        const newPiSessDir = getPiSessionDir(newDir);
-        if (fs.existsSync(oldPiSessDir) && fs.readdirSync(oldPiSessDir).length > 0) {
-          if (isEmptyDirShell(newPiSessDir)) fs.rmdirSync(newPiSessDir);
-          await cp(oldPiSessDir, newPiSessDir, { recursive: true });
-        }
-      } catch (e) {
-        console.warn("[project] 重命名项目时会话目录未迁移（历史会话可能需重新指定路径）:", (e as Error).message);
-      }
-
-      // 更新 projects.json
-      const projectsPath = path.join(emHome(), "projects.json");
-      if (fs.existsSync(projectsPath)) {
-        const data = JSON.parse(fs.readFileSync(projectsPath, "utf-8"));
-        const found = (data.projects as Array<Record<string, unknown>>).find((prj) => {
-          const p1 = String(prj.path || "").replace(/\/+$/, "");
-          const p2 = oldDir.replace(/\/+$/, "");
-          return p1 === p2 || p1 === oldDir;
-        });
-        if (found) {
-          found.name = newName;
-          found.path = newDir;
-          found.lastOpenedAt = new Date().toISOString();
-        }
-        fs.writeFileSync(projectsPath, JSON.stringify(data, null, 2));
-      }
-
-      // 更新新目录下 package.json 的 name
-      const newPkgPath = path.join(newDir, "package.json");
-      if (fs.existsSync(newPkgPath)) {
-        try {
-          const pkg = JSON.parse(fs.readFileSync(newPkgPath, "utf-8"));
-          if (pkg.name && pkg.name !== newName) {
-            pkg.name = newName;
-            fs.writeFileSync(newPkgPath, JSON.stringify(pkg, null, 2) + "\n");
-          }
-        } catch { /* skip */ }
-      }
-
-      // 写清理任务
-      const cleanFile = path.join(emHome(), ".cleanup-pending.json");
-      const cleanTask = { oldDir, oldSessionDir: oldSessDir, oldPiSessionDir: oldPiSessDir, timestamp: Date.now() };
-      const cleanTasks = fs.existsSync(cleanFile)
-        ? (() => { try { return JSON.parse(fs.readFileSync(cleanFile, "utf-8")); } catch { return []; } })()
-        : [];
-      cleanTasks.push(cleanTask);
-      fs.writeFileSync(cleanFile, JSON.stringify(cleanTasks, null, 2));
-
-      return { ok: true };
-    } catch (e) {
-      cleanup();
-      return { ok: false, error: `复制失败: ${(e as Error).message}` };
+    if (!newName.trim() || newName === "." || newName === ".." || /[\\/]/u.test(newName)) {
+      return { ok: false, error: "Invalid project directory name" };
     }
+    const source = path.resolve(oldDir);
+    const target = path.join(path.dirname(source), newName);
+    if (path.relative(source, target) === "") return { ok: false, error: "Project directory name did not change" };
+    try {
+      await ensureSessionManagerClass();
+      return await withSessionCreationLock(async () => {
+        const projects = readProjectsForMutation(this.store);
+        const project = projects.find(p => path.relative(resolveHome(p.path), source) === "");
+        if (!project || !fs.lstatSync(source, { throwIfNoEntry: false })?.isDirectory() || fs.lstatSync(target, { throwIfNoEntry: false })) {
+          throw new Error(t("messages.projectRelocationChanged"));
+        }
+        assertUnoccupiedProjectPath(projects, project.id, source);
+        assertUnoccupiedProjectPath(projects, project.id, target);
+        if (projects.some(p => p.id !== project.id && containsPath(source, path.resolve(resolveHome(p.path))))) {
+          throw new Error(t("messages.projectRelocationOccupied"));
+        }
+        if (listActiveChatProjectIds().includes(project.id) || hasRunningProjectProcess(cwd => containsPath(source, cwd))) {
+          throw new Error(t("messages.projectTrashBusy"));
+        }
+        assertNoUnverifiedLegacyHistory(source);
+        return relocateProjectSessions(project.id, source, target, () => {
+          fs.renameSync(source, target);
+          try {
+            if (!this.store.updateProject(project.id, { name: newName, path: target })) throw new Error(t("messages.projectRelocationChanged"));
+          } catch (error) {
+            fs.renameSync(target, source);
+            throw error;
+          }
+          return { ok: true };
+        });
+      });
+    } catch (error) { return { ok: false, error: (error as Error).message }; }
   }
 
   private copyTemplate(targetDir: string, projectName: string): void {

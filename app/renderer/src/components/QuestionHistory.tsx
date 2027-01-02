@@ -99,6 +99,12 @@ export function QuestionHistory({ action, sessionId, messages, scrollContainer, 
     return [...selected].sort((a, b) => a - b).map(idx => ({ ...questions[idx]!, idx }));
   }, [questions, activeId]);
   const questionIndexById = useMemo(() => new Map(questions.map((entry, idx) => [entry.msg.id, idx])), [questions]);
+  const hasQuestions = questions.length > 0;
+  // 通过 ref 读取最新提问列表，避免流式更新时反复解绑重绑滚动容器的 5 个事件监听器
+  const questionsRef = useRef(questions);
+  const questionIndexByIdRef = useRef(questionIndexById);
+  questionsRef.current = questions;
+  questionIndexByIdRef.current = questionIndexById;
 
   // 默认高亮最新一条用户提问；随消息列表变化同步兜底
   const latestId = questions.length > 0 ? questions[questions.length - 1]!.msg.id : null;
@@ -112,14 +118,17 @@ export function QuestionHistory({ action, sessionId, messages, scrollContainer, 
 
   // 跟随对话滚动同步当前阅读到的提问刻度
   useEffect(() => {
-    if (!scrollContainer || questions.length === 0) return;
+    if (!scrollContainer || !hasQuestions) return;
     let rafId = 0;
     const syncActive = () => {
       rafId = 0;
       if (performance.now() < jumpUntil.current) return;
+      const currentQuestions = questionsRef.current;
+      const currentIndexById = questionIndexByIdRef.current;
+      if (currentQuestions.length === 0) return;
       const distFromBottom = scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight;
       if (distFromBottom < 24) {
-        setActiveId(questions[questions.length - 1]!.msg.id);
+        setActiveId(currentQuestions[currentQuestions.length - 1]!.msg.id);
         return;
       }
       const containerRect = scrollContainer.getBoundingClientRect();
@@ -128,15 +137,15 @@ export function QuestionHistory({ action, sessionId, messages, scrollContainer, 
       let firstVisible: number | null = null;
       for (const row of scrollContainer.querySelectorAll<HTMLElement>("[data-reader-row]")) {
         const id = Number(row.dataset.readerRow);
-        const questionIndex = questionIndexById.get(id);
+        const questionIndex = currentIndexById.get(id);
         if (questionIndex === undefined) continue;
         if (!row) continue;
         const rect = row.getBoundingClientRect();
         if (firstVisible === null && rect.bottom >= containerRect.top) {
-          firstVisible = questions[questionIndex]!.msg.id;
+          firstVisible = currentQuestions[questionIndex]!.msg.id;
         }
         if (rect.top <= thresholdY) {
-          matched = questions[questionIndex]!.msg.id;
+          matched = currentQuestions[questionIndex]!.msg.id;
         }
       }
       const next = matched ?? firstVisible;
@@ -154,16 +163,17 @@ export function QuestionHistory({ action, sessionId, messages, scrollContainer, 
       scrollContainer.removeEventListener("scroll", onScroll);
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [scrollContainer, questions, questionIndexById]);
+  }, [scrollContainer, hasQuestions]);
 
-  // 最新在上（抽屉搜索列表）；有搜索词时按正文过滤（大小写不敏感）
+  // 最新在上（抽屉搜索列表）；抽屉关闭时短路返回空数组，避免流式更新期间反复复制与反转列表
   const list = useMemo(() => {
+    if (!open) return [];
     if (searchHistory) return result && result !== "failed" ? result.items : [];
     const q = query.trim().toLowerCase();
     const base = questions.map(item => item.msg).reverse();
     if (!q) return base;
     return base.filter(msg => (msg.text || "").toLowerCase().includes(q));
-  }, [questions, query, searchHistory, result]);
+  }, [open, questions, query, searchHistory, result]);
 
   // 无蒙版抽屉：点击抽屉外区域关闭
   const drawerRef = useRef<HTMLDivElement | null>(null);

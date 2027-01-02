@@ -18,6 +18,8 @@ export interface ThinkingEffortSliderProps {
   ariaDescribedBy?: string;
   /** 紧凑模式（用于输入栏弹层） */
   compact?: boolean;
+  /** 手机输入卡内拖动时保留编辑器焦点，避免键盘收起挤走滑轨。 */
+  keepEditorFocus?: boolean;
 }
 
 export function ThinkingEffortSlider(props: ThinkingEffortSliderProps): JSX.Element {
@@ -33,6 +35,7 @@ export function DiscreteSlider({
   id,
   ariaDescribedBy,
   compact = false,
+  keepEditorFocus = false,
   variant = "range",
   numericValues = false,
 }: ThinkingEffortSliderProps & { variant?: "effort" | "range"; numericValues?: boolean }): JSX.Element {
@@ -99,7 +102,7 @@ export function DiscreteSlider({
     if (pointerIdRef.current !== null || (e.button !== 0 && e.pointerType === "mouse")) return;
     e.preventDefault();
     const track = trackRef.current;
-    track?.focus();
+    if (!keepEditorFocus || !(document.activeElement instanceof HTMLTextAreaElement)) track?.focus();
     track?.setPointerCapture?.(e.pointerId);
 
     pointerIdRef.current = e.pointerId;

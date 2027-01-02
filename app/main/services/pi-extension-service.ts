@@ -1,3 +1,4 @@
+import { readSharedSettings, writeSharedSettings } from "./protected-em-settings";
 /** Read-only discovery of extensions configured in native Pi. No module is imported here. */
 import fs from "node:fs";
 import os from "node:os";
@@ -8,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { satisfies, validRange } from "semver";
 import { emHome } from "../utils/paths";
 import { readExternalField, writeExternalField } from "./em-settings-schema";
-import { atomicWrite, lockConfigDirectory } from "./native-config-storage";
+import { lockConfigDirectory } from "./native-config-storage";
 import type { ResolvedResource } from "@earendil-works/pi-coding-agent";
 
 export interface PiExtensionInfo {
@@ -466,11 +467,11 @@ export async function setPiExtensionApproved(id: string, fingerprintValue: strin
   const release = lockConfigDirectory(settingsDir);
   try {
     const file = approvalsFile(settingsDir);
-    const data = readSettings(file);
+    const data = readSharedSettings(file);
     const approvals = readApprovals(settingsDir);
     if (enabled) approvals[id] = fingerprintValue;
     else delete approvals[id];
     writeExternalField(data, "approvedPiExtensions", approvals);
-    atomicWrite(file, JSON.stringify(data, null, 2) + "\n");
+    writeSharedSettings(file, data);
   } finally { release(); }
 }

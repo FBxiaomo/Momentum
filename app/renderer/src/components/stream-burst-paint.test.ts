@@ -4,7 +4,6 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect,it,vi } from "vitest";
 import { TextBlockView } from "./ChatBlocks";
-import { burstFrame, packetWindow, planProseBurst } from "./stream-burst-paint";
 
 function fixture(reduced=false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
@@ -18,59 +17,75 @@ function fixture(reduced=false) {
     render:(text:string,streaming=true,tail=true)=>act(()=>root.render(createElement(TextBlockView,{block:{kind:"text",text,keyPrefix:"row"},streaming,tail}))),
     close:()=>{act(()=>root.unmount());host.remove();vi.restoreAllMocks();vi.unstubAllGlobals();}};
 }
-it("spreads bursts across a bounded number of frames and never delays the final text",()=>{
-  const f=fixture(), original="开头", a=original+"连续输出测试".repeat(12), b=a+"END";
+it("coalesces same-frame packets into one complete snapshot without replaying characters", () => {
+  const f = fixture(), original = "开头", a = original + "连续输出测试".repeat(12), b = a + "END";
   try {
-    f.render(original);f.render(a);f.render(b);expect(f.frames.size).toBe(1);
-    f.paint();const first=f.host.textContent!.trim();expect(first.length).toBeGreaterThan(original.length);expect(first.length).toBeLessThan(b.length);expect(b.startsWith(first)).toBe(true);
+    f.render(original);
+    const paragraph = f.host.querySelector("p");
+    f.render(a);
+    f.render(b);
+    expect(f.frames.size).toBe(1);
+    expect(f.host.textContent).toBe(original);
     f.paint();
-    expect(f.host.textContent!.trim().length).toBeGreaterThan(first.length);
-    expect(f.host.textContent!.trim().length).toBeLessThan(b.length);
-    for(let i=0;i<7;i++)f.paint();
-    expect(f.host.textContent!.trim()).toBe(b);expect(f.frames.size).toBe(0);
-    f.render(b+"另一大段".repeat(15));f.paint();expect(f.frames.size).toBe(1);
-    const done=b+"最终修订";f.render(done,false,false);expect(f.host.textContent!.trim()).toBe(done);
-    expect(f.frames.size).toBe(0);expect(f.host.querySelector(".stream-tail-fade")).toBeNull();
+    expect(f.host.textContent).toBe(b);
+    expect(f.host.querySelector("p")).toBe(paragraph);
+    expect(f.frames.size).toBe(0);
+
+    f.render(b + "另一大段".repeat(15));
+    expect(f.frames.size).toBe(1);
+    const done = b + "最终修订";
+    f.render(done, false, false);
+    expect(f.host.textContent!.trim()).toBe(done);
+    expect(f.frames.size).toBe(0);
+    expect(f.host.querySelector(".stream-tail-fade")).toBeNull();
   } finally { f.close(); }
 });
-it("paces small batches without replacing the paragraph, and accepts corrections immediately",()=>{
-  const f=fixture(), a="自然语言", b=a+"连续均匀地展示文字";
+
+it("shows whole small appends and accepts corrections before the next frame", () => {
+  const f = fixture(), a = "自然语言", b = a + "连续均匀地展示文字";
   try {
-    f.render(a);const paragraph=f.host.querySelector("p");f.render(b);
-    for(let i=0;i<3;i++){
-      f.paint();expect(f.host.querySelector("p")).toBe(paragraph);
-      expect(f.host.textContent!.length).toBeLessThan(b.length);
-      expect(b.startsWith(f.host.textContent!)).toBe(true);
+    f.render(a);
+    const paragraph = f.host.querySelector("p");
+    f.render(b);
+    f.paint();
+    expect(f.host.querySelector("p")).toBe(paragraph);
+    expect(f.host.textContent).toBe(b);
+    expect(f.frames.size).toBe(0);
+    f.render(b + "尚未显示");
+    f.render("重新开始");
+    expect(f.host.textContent).toBe("重新开始");
+    expect(f.frames.size).toBe(0);
+  } finally { f.close(); }
+});
+
+it("never builds a backlog under sustained load", () => {
+  const f = fixture();
+  try {
+    let latest = "开始";
+    f.render(latest);
+    for (let i = 0; i < 30; i++) {
+      latest += "保持顺序";
+      f.render(latest);
+      f.paint();
+      expect(f.host.textContent).toBe(latest);
+      expect(f.frames.size).toBe(0);
     }
-    f.render("重新开始");expect(f.host.textContent!.trim()).toBe("重新开始");expect(f.frames.size).toBe(0);
-  }finally{f.close()}
+  } finally { f.close(); }
 });
-it("honors elapsed time, falls back after stalls and delivers the latest snapshot under sustained load",()=>{
-  expect(packetWindow(70,15)).toBeLessThan(50);
-  expect(packetWindow(70,2000)).toBe(76);
-  const target="一段连续更新的文字";
-  const plan=planProseBurst("一",target,10,100)!;
-  expect(burstFrame(plan,25).length).toBeLessThan(burstFrame(plan,70).length);
-  expect(burstFrame(plan,300)).toBe(target);
-  const f=fixture();
+
+it("paints paragraph and Markdown boundaries as received without an intermediate marker", () => {
+  const f = fixture(), start = "前文。";
   try {
-    let latest="开始";f.render(latest);
-    for(let i=0;i<30;i++){ latest+="保持顺序";f.render(latest);f.paint();expect(latest.startsWith(f.host.textContent!)).toBe(true); }
-    for(let i=0;i<9;i++)f.paint();
-    expect(f.host.textContent!.trim()).toBe(latest);expect(f.frames.size).toBe(0);
-  }finally{f.close()}
+    for (const [line, rendered] of [["- 列表", "列表"], ["1. 列表", "列表"], ["标题\n---", "标题"], ["## 标题", "标题"]] as const) {
+      f.render(start);
+      f.render(start + "\n\n" + line);
+      f.paint();
+      expect(f.host.querySelector(".chat-markdown-part:last-child")?.textContent?.trim()).toBe(rendered);
+      expect(f.frames.size).toBe(0);
+    }
+  } finally { f.close(); }
 });
-it("paces paragraphs without spending a frame on whitespace or splitting structural lines", () => {
-  const start = "前文。";
-  const target = start + "\r\n\r\n下一段继续输出。  ";
-  const plan = planProseBurst(start, target, 0, packetWindow(150, 150))!;
-  expect(burstFrame(plan, 0)).toBe(start + "\r\n\r\n下");
-  expect(burstFrame(plan, 150)).toBe(target);
-  for (const line of ["- 列表", "1. 列表", "    code", "标题\n---", "|表|格|", "## 标题"]) {
-    expect(planProseBurst(start, start + "\n\n" + line, 0, 150)).toBeUndefined();
-    expect(planProseBurst(start + "\n", start + "\n" + line, 0, 150)).toBeUndefined();
-  }
-});
+
 it("settles a mid-paragraph interruption immediately without a pending replay", () => {
   const f = fixture(), start = "第一段。", target = start + "\n\n第二段内容继续增长。";
   try {
@@ -80,10 +95,12 @@ it("settles a mid-paragraph interruption immediately without a pending replay", 
     const parts = f.host.querySelectorAll(".chat-markdown-part");
     expect(parts).toHaveLength(2);
     expect(parts[0]?.textContent?.trim()).toBe(start);
-    expect(parts[1]?.textContent).toMatch(/^第/);
-    expect(f.host.textContent).not.toContain("继续增长");
+    expect(parts[1]?.textContent?.trim()).toBe("第二段内容继续增长。");
+    f.render(target + "尚未显示");
+    expect(f.frames.size).toBe(1);
     f.render(target, false, false);
     expect(f.host.textContent).toContain("第二段内容继续增长。");
+    expect(f.host.textContent).not.toContain("尚未显示");
     expect(f.frames.size).toBe(0);
   } finally { f.close(); }
 });
@@ -185,10 +202,17 @@ it("paints a long fence closure and corrections before the next coalescing windo
   }
 });
 
-it("does not split a grapheme, interpolate a rewrite, an open fence, or a large pasted snapshot",()=>{
-  const tail="👩🏽‍💻".repeat(9);const prefix="前言";const staged=burstFrame(planProseBurst(prefix,prefix+tail,0,80)!,0);
-  expect(staged.length).toBeLessThan((prefix+tail).length);expect([...new Intl.Segmenter(undefined,{granularity:"grapheme"}).segment(staged.slice(prefix.length))].every(x=>x.segment==="👩🏽‍💻")).toBe(true);
-  for (const [a,b] of [[prefix,"改写"],["```text\n","```text\n"+"a".repeat(30)],[prefix,prefix+"x".repeat(300)],[prefix,prefix+"x".repeat(28)+"\n# 标题"]])expect(planProseBurst(a!,b!,0,80)).toBeUndefined();
+it("never synthesizes half a grapheme, a fence fragment or an intermediate pasted snapshot", () => {
+  const f = fixture();
+  try {
+    for (const [prefix, append] of [["前言", "👩🏽‍💻".repeat(9)], ["前言", "x".repeat(300)], ["```text\n", "a".repeat(30)]] as const) {
+      f.render(prefix);
+      f.render(prefix + append);
+      f.paint();
+      expect(f.host.textContent).toContain(append);
+      expect(f.frames.size).toBe(0);
+    }
+  } finally { f.close(); }
 });
 
 it("does not close or reopen an already-open HTML preview when streamed text after its fence freezes or finalizes",async()=>{

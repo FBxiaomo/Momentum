@@ -436,7 +436,9 @@ export async function createWindow(hash?: string, isMain = false, background = f
         }
         return wechatController.runAssistantTurn(prompt, { projectPath, sessionId: target.sessionId });
       },
-      notifyWechat: (text) => wechatController.notifyLatestPeer(text),
+      notifyWechat: (targetKey, notice) => wechatController.notifyScheduled(targetKey, notice),
+      listWechatTargets: () => wechatController.notificationTargets(),
+      resolveWechatTarget: (targetKey) => wechatController.resolveNotificationTarget(targetKey),
     });
     registerMlinIpc();
     registerMlinLocalRuntime(path.join(emHome(), "mlin-local-runtime.sqlite"), rendererEntry(), managed);
@@ -505,33 +507,6 @@ export async function createWindow(hash?: string, isMain = false, background = f
       if (first) sender.once("destroyed", () => removeDesktopSessions(sender.id, release));
     });
     ipcMain.handle("tab:restore", () => tabBackup);
-
-    // NOTE: Orphan SDK session cleanup removed — will be replaced
-    // with a proper session detection/management UI in a future update.
-
-    // Process pending rename cleanup tasks (from project:rename-exec)
-    const cleanFile = path.join(emHome(), ".cleanup-pending.json");
-    if (fs.existsSync(cleanFile)) {
-      try {
-        const tasks = JSON.parse(fs.readFileSync(cleanFile, "utf-8")) as Array<{
-          oldDir: string; oldSessionDir: string; oldPiSessionDir?: string; timestamp: number;
-        }>;
-        for (const task of tasks) {
-          try {
-            if (task.oldDir && fs.existsSync(task.oldDir)) {
-              fs.rmSync(task.oldDir, { recursive: true, force: true });
-            }
-            if (task.oldSessionDir && fs.existsSync(task.oldSessionDir)) {
-              fs.rmSync(task.oldSessionDir, { recursive: true, force: true });
-            }
-            if (task.oldPiSessionDir && fs.existsSync(task.oldPiSessionDir)) {
-              fs.rmSync(task.oldPiSessionDir, { recursive: true, force: true });
-            }
-          } catch { /* skip broken tasks */ }
-        }
-        fs.rmSync(cleanFile);
-      } catch { /* corrupted file, delete it */ try { fs.rmSync(cleanFile); } catch { /* ignore */ } }
-    }
   }
 
   desktopTray ??= new DesktopTray({

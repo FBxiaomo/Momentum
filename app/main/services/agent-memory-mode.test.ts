@@ -15,7 +15,9 @@ it("keeps first-turn memory off across the temporary SDK identity and does not o
   const session={sessionId:"real-sdk-session",model,thinkingLevel:"off",isStreaming:false,abort:async()=>{},getAvailableThinkingLevels:()=>["off"],getContextUsage:()=>({tokens:0,contextWindow:100_000,percent:0})};
   vi.spyOn(sessions,"createPiSession").mockResolvedValue(session as never);
   vi.spyOn(sessions,"resumePiSession").mockResolvedValue(session as never);
-  vi.spyOn(sessions,"listPiSessions").mockResolvedValue([{id:session.sessionId,path:path.join(root,"fake.jsonl")} as never]);
+  vi.stubEnv("PI_CODING_AGENT_DIR", path.join(root, "agent"));
+  const { ensureSessionManagerClass } = await import("./pi-session-dir");
+  const Manager = await ensureSessionManagerClass();
   vi.spyOn(sessions,"disposePiSession").mockResolvedValue();
   const store=new Store(root);service=new AgentService(store);
   vi.spyOn(service,"getModel").mockResolvedValue(model);vi.spyOn(service,"buildExtraTools").mockResolvedValue({tools:[],canUseTool:async()=>({behavior:"allow"}),memoryInstalled:false});
@@ -25,6 +27,13 @@ it("keeps first-turn memory off across the temporary SDK identity and does not o
   expect(cache.readCache(session.sessionId)?.memoryMode).toBe("off");
   store.saveSettings({...store.getSettings(),memory:{enabled:true,background:false}});
   expect(service.memory.canRecord(session.sessionId)).toBe(false);
+  const directory = Manager.create(root).getSessionDir();
+  fs.mkdirSync(directory, { recursive: true });
+  const timestamp = new Date().toISOString();
+  const header = { type: "session", version: 3, id: session.sessionId, cwd: root, timestamp };
+  const message = { type: "message", id: "first", parentId: null, timestamp,
+    message: { role: "user", content: "first", timestamp: Date.now() } };
+  fs.writeFileSync(path.join(directory, "history.jsonl"), JSON.stringify(header) + "\n" + JSON.stringify(message) + "\n");
   service.activeChats.clear();
   await service.sendMessage(root,"resume",session.sessionId,"standard",{} as never,undefined,undefined,"off",undefined,undefined,"record");
   expect(cache.readCache(session.sessionId)?.memoryMode).toBe("off");

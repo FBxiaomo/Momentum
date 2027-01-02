@@ -25,6 +25,7 @@ import {
   saveCredentials,
 } from "./wechat-ilink/store";
 import { ILINK_BASE_URL } from "./wechat-ilink/types";
+import type { MlinWechatNotice } from "../../shared/mlin";
 import { WechatChannelService, type WechatChannelStatus } from "./wechat-channel-service";
 
 /** 登录过程的对外状态（与 login.ts 的 LoginPhase 对齐，但只暴露界面需要的部分）。 */
@@ -329,10 +330,10 @@ export class WechatController {
     return this.service.runAssistantTurn(projectPath, text, target?.sessionId);
   }
 
-  /** 向最近活跃的微信私聊对象推送消息（例如定时任务结果摘要）。 */
-  async notifyLatestPeer(text: string): Promise<boolean> {
-    if (!this.service) return false;
-    return this.service.notifyLatestPeer(text);
+  notificationTargets() { return this.service?.notificationTargets() ?? []; }
+  resolveNotificationTarget(key: string) { return this.service?.resolveNotificationTarget(key); }
+  async notifyScheduled(key: string, notice: MlinWechatNotice) {
+    return this.service?.notifyScheduled(key, notice) ?? "blocked";
   }
 
   squadTarget() { return this.service?.squadTarget(); }

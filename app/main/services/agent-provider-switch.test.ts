@@ -43,6 +43,7 @@ function chatOf(provider: string, currentModel: string) {
   let boundModel = { provider, id: currentModel };
   return {
     chatId: "chat-1",
+    projectPath: process.cwd(),
     sessionId: "session-1",
     provider,
     currentModel,

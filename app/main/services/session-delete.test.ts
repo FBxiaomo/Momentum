@@ -6,10 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createComposerDraftStore } from "./composer-drafts";
 
 let sessionDir = "";
-vi.mock("./pi-session", () => ({
-  listPiSessions: (cwd: string) => SessionManager.list(cwd, sessionDir),
-  getPiSessionDir: () => sessionDir,
-  tryGetPiSessionDir: () => sessionDir,
+vi.mock("./pi-session-dir", () => ({
+  ensureSessionManagerClass: async () => SessionManager,
+  getPiSessionDirectoryPath: () => sessionDir,
 }));
 vi.mock("./ipc-broadcast", () => ({ broadcast: vi.fn() }));
 
@@ -38,7 +37,7 @@ describe("deleteSession", () => {
     const id = "custom.session-1", main = record(id);
     const subDir = path.join(sessionDir, id, "subagents");
     mkdirSync(subDir, { recursive: true });
-    writeFileSync(path.join(subDir, "child.jsonl"), "{}");
+    writeFileSync(path.join(subDir, "child.jsonl"), JSON.stringify({ type: "session", version: 3, id: "child", cwd: project }));
     const sibling = path.join(sessionDir, "sibling.jsonl");
     writeFileSync(sibling, "unrelated");
     const drafts = createComposerDraftStore();
@@ -78,14 +77,14 @@ describe("deleteSession", () => {
     expect(readFileSync(sibling, "utf-8")).toBe(unrelated);
   });
 
-  it("removes a child-directory symlink without following it to other data", async () => {
+  it("refuses a child-directory symlink and preserves the main and linked files", async () => {
     const id = "custom-id", main = record(id);
     const outside = path.join(root, "unrelated");
     mkdirSync(outside, { recursive: true });
     writeFileSync(path.join(outside, "keep"), "safe");
     symlinkSync(outside, path.join(sessionDir, id), process.platform === "win32" ? "junction" : "dir");
-    await service.deleteSession(id, project);
-    expect(existsSync(main)).toBe(false);
+    await expect(service.deleteSession(id, project)).rejects.toThrow("ownership");
+    expect(existsSync(main)).toBe(true);
     expect(readFileSync(path.join(outside, "keep"), "utf-8")).toBe("safe");
   });
 });

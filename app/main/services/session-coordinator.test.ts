@@ -5,6 +5,15 @@ import type { AgentService } from "./agent-service";
 import type { ProjectService } from "./project-service";
 
 vi.mock("./agent-service", () => ({ getPendingAskSnapshots: (sessionId?: string) => sessionId ? [] : [{ sessionId: "run" }] }));
+vi.mock("./pi-session-dir", () => ({ ensureSessionManagerClass: async () => undefined }));
+vi.mock("./project-session-ownership", () => ({
+  inspectProjectHistory: () => ({
+    owned: ["archived", "recent", "active", "run", "visible", "s"].map(sessionId => ({ sessionId })),
+  }),
+  inspectProjectSession: (_scope: unknown, sessionId: string) => ({
+    ok: true, session: { sessionId, file: sessionId + ".jsonl" },
+  }),
+}));
 vi.mock("./window-manager", () => ({ listOpenProjectIds: () => ["project-1"] }));
 vi.mock("./session-service", () => ({
   getSessionInfo: vi.fn(),
@@ -19,7 +28,7 @@ describe("手机归档", () => {
   it("只取归档标题，恢复前拒绝打开正文", async () => {
     const coordinator = new SessionCoordinator(
       { getListed: () => ({ id: "project", path: "/tmp/title-only" }) } as unknown as ProjectService,
-      {} as AgentService,
+      { findActiveChat: () => undefined } as unknown as AgentService,
     );
     const archived = { sessionId: "archived", title: "旧会话", archivedAt: 50, lastMessage: "private content" };
     vi.mocked(listSessions).mockResolvedValueOnce([
@@ -45,7 +54,7 @@ describe("远程快照 usage", () => {
     vi.mocked(getSessionMessages).mockResolvedValue([nativeEntry] as Awaited<ReturnType<typeof getSessionMessages>>);
     const coordinator = new SessionCoordinator(
       { getListed: () => ({ id: "project-1", path: "/tmp/p", exists: true }) } as unknown as ProjectService,
-      { getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService,
+      { findActiveChat: () => undefined, getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService,
     );
 
     const snapshot = await coordinator.getSessionSnapshot("project-1", "s");
@@ -68,7 +77,7 @@ describe("远程快照 usage", () => {
     vi.mocked(getSessionMessages).mockResolvedValue(entries as Awaited<ReturnType<typeof getSessionMessages>>);
     const coordinator = new SessionCoordinator(
       { getListed: () => ({ id: "project-1", path: "/tmp/p", exists: true }) } as unknown as ProjectService,
-      { getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService,
+      { findActiveChat: () => undefined, getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService,
     );
     const compact = await coordinator.getSessionSnapshot("project-1", "s", true);
     const full = await coordinator.getSessionSnapshot("project-1", "s");
@@ -91,7 +100,7 @@ describe("远程快照 usage", () => {
       {type: "tool_progress", output:"large trace"}];
     const c = new SessionCoordinator(
       {getListed: () => ({id:"p",path:"/tmp/p",exists:true})} as unknown as ProjectService,
-      {getChatStatus: () => "running", getThinkingInfo: () => null, peekBufferedStream: () => buffer} as unknown as AgentService);
+      {findActiveChat: () => undefined, getChatStatus: () => "running", getThinkingInfo: () => null, peekBufferedStream: () => buffer} as unknown as AgentService);
     const first = await c.getSessionSnapshot("p","s",true,48);
     expect(first.history).toEqual({hasEarlier:true, pageable:true});
     expect(first.messages.map(m=>m.uuid)).toEqual(all.slice(-48).map(m=>m.uuid));
@@ -134,7 +143,7 @@ describe("手机会话列表", () => {
         getListed: () => ({ id: "project-1", path: "/tmp/p", exists: true }),
         list: () => [{ id: "project-1", name: "Project", status: "setup", exists: true }],
       } as unknown as ProjectService,
-      { getChatStatus: (id: string) => id === "run" ? "running" : "idle" } as unknown as AgentService,
+      { findActiveChat: () => undefined, getChatStatus: (id: string) => id === "run" ? "running" : "idle" } as unknown as AgentService,
     );
     expect(await coordinator.listProjectSessions("project-1", true)).toEqual([
       { sessionId: "run", title: "running", updatedAt: 2, status: "running", awaitingInput: true },
@@ -152,7 +161,7 @@ describe("手机会话列表", () => {
     const getListed = vi.fn((id: string) => id === known.id ? known : undefined);
     const coordinator = new SessionCoordinator(
       { getListed, list: () => [known] } as unknown as ProjectService,
-      { getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService,
+      { findActiveChat: () => undefined, getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService,
     );
     vi.mocked(listSessions).mockResolvedValue([{
       sessionId: "visible", title: "Visible", createdAt: 1, updatedAt: 2, messageCount: 1,

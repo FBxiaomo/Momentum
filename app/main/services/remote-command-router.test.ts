@@ -52,6 +52,7 @@ function asPaired(router: RemoteCommandRouter, command: RemoteCommandEnvelope) {
 
 function createRouter() {
   const requireSession = vi.fn(async () => ({
+    check: vi.fn(),
     project: { path: "/tmp/project" },
     session: { sessionId: "session-1" },
   }));
@@ -82,7 +83,7 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     const activateSession = vi.fn(async (): Promise<string | null> => "chat-1");
     const setModel = vi.fn(async () => {});
     const sendMessage = vi.fn(async () => ({ sessionId: "session-1", chatId: "chat" }));
-    const requireSession = vi.fn(async () => ({ project: { path: "/tmp/project" }, session: { archivedAt: 0 } }));
+    const requireSession = vi.fn(async () => ({ check: vi.fn(), project: { path: "/tmp/project" }, session: { archivedAt: 0 } }));
     const router = new RemoteCommandRouter(
       { requireProject: () => ({ path: "/tmp/project" }), requireSession } as unknown as SessionCoordinator,
       { getModelThinkingSupport, activateSession, setModel, sendMessage, getChatStatus } as unknown as AgentService,
@@ -163,7 +164,7 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
   });
   it("requires explicit restoration before a paired phone can mutate an archived conversation", async () => {
     const { router, requireSession, sendMessage, setModel, activateSession } = setup();
-    requireSession.mockResolvedValue({ project: { path: "/tmp/project" }, session: { archivedAt: 100 } });
+    requireSession.mockResolvedValue({ check: vi.fn(), project: { path: "/tmp/project" }, session: { archivedAt: 100 } });
     for (const request of [switchToOther(), envelope("session.send", { text: "hello" }),
       envelope("session.steer", { text: "hello" }), envelope("session.setPermission", { mode: "full" }),
       envelope("session.setThinking", { level: "high" }), envelope("session.file.read", { id: "file", offset: 0 })]) {
@@ -191,7 +192,8 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     await router.handle("phone", command, () => true);
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(sendMessage).toHaveBeenCalledWith("/tmp/project", "hello", null, "auto-review", "mobile",
-      { model: "private-model", provider: "hidden" }, undefined, undefined, undefined, undefined);
+      { model: "private-model", provider: "hidden" }, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, false, undefined, expect.any(Function));
   });
   it("preserves the provider and real thinking choice for a new draft send", async () => {
     const { router, sendMessage } = setup();
@@ -199,7 +201,8 @@ describe("RemoteCommandRouter · authorized mobile model menu", () => {
     delete command.sessionId;
     await asPaired(router, command);
     expect(sendMessage).toHaveBeenCalledWith("/tmp/project", "hello", null, "standard", "mobile",
-      { model: "qa", provider: "active" }, undefined, "high", undefined, undefined);
+      { model: "qa", provider: "active" }, undefined, "high", undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, false, undefined, expect.any(Function));
   });
 });
 
@@ -211,7 +214,7 @@ describe("RemoteCommandRouter · chat permissions", () => {
     const sendMessage = vi.fn(async (..._args: unknown[]) => ({ sessionId: "session-1", chatId: "chat" }));
     const project = { path: "/tmp/project" };
     const router = new RemoteCommandRouter(
-      { requireProject: () => project, requireSession: async () => ({ project }), getSessionSnapshot: async () => ({ cache: null }) } as unknown as SessionCoordinator,
+      { requireProject: () => project, requireSession: async () => ({ project, check: vi.fn() }), getSessionSnapshot: async () => ({ cache: null }) } as unknown as SessionCoordinator,
       { sendMessage, getChatStatus: () => "idle" } as unknown as AgentService,
       { getSettings: () => ({ chatPermissionMode: saved }) } as unknown as Store,
     );
@@ -396,7 +399,7 @@ describe("RemoteCommandRouter · 独立浏览项目", () => {
   });
 
   it("keeps mobile presence independent from message subscriptions and supports leaving", async () => {
-    const router = routerWith({ requireSession: vi.fn(async () => ({ session: { sessionId: "view-session" } })) as never });
+    const router = routerWith({ requireSession: vi.fn(async () => ({ check: vi.fn(), session: { sessionId: "view-session" } })) as never });
     const command = envelope("session.view", { viewerId: "viewer-1" });
     command.sessionId = "view-session";
     await expect(asPaired(router, command)).resolves.toEqual({ ok: true });

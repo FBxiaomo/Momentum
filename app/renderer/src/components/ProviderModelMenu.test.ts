@@ -68,6 +68,29 @@ it("allows returning from an empty provider without modifying the session", asyn
   expect(choose).not.toHaveBeenCalled();
 });
 
+it("keeps one list viewport across directory changes and leaves composition keys to the search input", async () => {
+  act(() => {
+    useSettingsStore.setState({ apiProviders: { current: "A", configs: {
+      A: provider("A", Array.from({ length: 10 }, (_, i) => String(i))), B: provider("B", ["shared"]),
+    } } });
+  });
+  const list = host.querySelector(".model-thinking-list");
+  const search = host.querySelector("input")!;
+  search.focus();
+  const key = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  Object.defineProperty(key, "keyCode", { value: 229 });
+  act(() => { search.dispatchEvent(key); });
+  expect(document.activeElement).toBe(search);
+  expect(key.defaultPrevented).toBe(false);
+  await click(".provider-switch");
+  expect(host.querySelector('[role="group"]')).toBe(list);
+  act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true })); });
+  expect(host.querySelector('[role="group"]')).toBe(list);
+  await click(".provider-switch");
+  expect(host.querySelector('[role="listbox"]')).toBe(list);
+  expect(choose).not.toHaveBeenCalled();
+});
+
 it("shows the session's own model names and selection without changing global settings", async () => {
   await act(async () => root.render(createElement(ProviderModelMenu, {
     chatModel: "shared", providerId: "B", onModelChange: choose, onReselect: close, children: createElement("footer"),

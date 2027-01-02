@@ -8,11 +8,11 @@
  * 污染真实 ~/.momentum/agent/sessions（CLAUDE.md 测试纪律：真实文件系统判定须隔离/注入）。
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { getPiSessionDir, moveSessionDir, primeSessionManagerClass, tryGetPiSessionDir } from "./pi-session-dir";
+import { getPiSessionDir, getPiSessionDirectoryPath, primeSessionManagerClass, tryGetPiSessionDir } from "./pi-session-dir";
 
 let tmpAgentDir: string;
 let originalAgentDir: string | undefined;
@@ -122,57 +122,10 @@ describe("tryGetPiSessionDir（同步调用点兜底，不抛）", () => {
   });
 });
 
-describe("moveSessionDir（项目改路径/改名时的会话目录搬迁）", () => {
-  // 每个用例用独立 cwd（目录名由 cwd 编码而来，互不干扰）
-  let caseRoot: string;
-  beforeEach(() => {
-    caseRoot = fs.mkdtempSync(path.join(os.tmpdir(), "move-session-dir-"));
-  });
-  afterEach(() => {
-    fs.rmSync(caseRoot, { recursive: true, force: true });
-  });
-
-  it("目标不存在（或只是算路径时建出的空壳）→ 整体改名，文件到达新目录、旧目录消失", () => {
-    const fromCwd = path.join(caseRoot, "from");
-    const toCwd = path.join(caseRoot, "to");
-    const fromDir = getPiSessionDir(fromCwd);
-    fs.writeFileSync(path.join(fromDir, "s1.jsonl"), "a\n");
-    // getPiSessionDir(toCwd) 的 mkdir 副作用：目标目录此刻已被建出（空壳）
-    expect(getPiSessionDir(toCwd)).toBeTruthy();
-
-    expect(moveSessionDir(fromCwd, toCwd)).toBe("moved");
-    expect(fs.readFileSync(path.join(getPiSessionDir(toCwd), "s1.jsonl"), "utf-8")).toBe("a\n");
-    expect(fs.existsSync(fromDir)).toBe(false);
-  });
-
-  it("目标已有内容 → 并入：同名保留目标那份，其余搬入，旧目录删除", () => {
-    const fromCwd = path.join(caseRoot, "from2");
-    const toCwd = path.join(caseRoot, "to2");
-    const fromDir = getPiSessionDir(fromCwd);
-    const toDir = getPiSessionDir(toCwd);
-    fs.writeFileSync(path.join(fromDir, "same.jsonl"), "旧\n");
-    fs.writeFileSync(path.join(fromDir, "only-old.jsonl"), "补\n");
-    fs.writeFileSync(path.join(toDir, "same.jsonl"), "新\n");
-
-    expect(moveSessionDir(fromCwd, toCwd)).toBe("merged");
-    expect(fs.readFileSync(path.join(toDir, "same.jsonl"), "utf-8")).toBe("新\n"); // 不覆盖既有
-    expect(fs.existsSync(path.join(toDir, "only-old.jsonl"))).toBe(true);
-    expect(fs.existsSync(fromDir)).toBe(false);
-  });
-
-  it("源目录为空（刚被 mkdir 出来的空壳）→ noop，并回收空壳不留垃圾", () => {
-    const fromCwd = path.join(caseRoot, "from3");
-    const toCwd = path.join(caseRoot, "to3");
-    const fromDir = getPiSessionDir(fromCwd); // 只为建出空壳
-
-    expect(moveSessionDir(fromCwd, toCwd)).toBe("noop");
-    expect(fs.existsSync(fromDir)).toBe(false);
-  });
-
-  it("同一个 cwd → noop（不自我搬迁）", () => {
-    const cwd = path.join(caseRoot, "same-cwd");
-    fs.writeFileSync(path.join(getPiSessionDir(cwd), "s.jsonl"), "x\n");
-    expect(moveSessionDir(cwd, cwd)).toBe("noop");
-    expect(fs.existsSync(path.join(getPiSessionDir(cwd), "s.jsonl"))).toBe(true);
-  });
+it("resolves the SDK bucket without creating it", () => {
+  const cwd = path.join(os.tmpdir(), "g01-only-resolve", "unique-project");
+  const directory = getPiSessionDirectoryPath(cwd);
+  expect(fs.existsSync(directory)).toBe(false);
+  expect(getPiSessionDir(cwd)).toBe(directory);
+  expect(fs.existsSync(directory)).toBe(true);
 });

@@ -152,7 +152,9 @@ async function saveReleaseDownload(
       await handle.close();
     }
     // Retain the OS's Internet-origin checks when the user opens the file.
+    signal?.throwIfAborted();
     await markInternetDownload(temporary, url);
+    signal?.throwIfAborted();
     await fs.promises.link(temporary, destination);
     return destination;
   } finally {
@@ -186,7 +188,7 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
   const lookup = createReleaseLookup(fetch, apiUrl, mirrorUrl, status => record("check.mirror", undefined, status));
   let allowedAsset: string | undefined;
   let remainingAssetRequests = 0;
-  let downloadedFile: string | undefined;
+  let downloaded: { file: string; size: number; sha256: string } | undefined;
 
   const launchInstaller = async (file: string): Promise<boolean> => {
     if (!mockOrigin && path.extname(file).toLowerCase() === ".exe") {
@@ -237,7 +239,7 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
     skipped: version => loadSkippedVersions(skipFile(!!mockOrigin)).has(version),
     rememberSkip: version => saveSkippedVersion(skipFile(!!mockOrigin), version),
     download: async (release, progress, signal) => {
-      downloadedFile = undefined;
+      downloaded = undefined;
       const asset = selectDownload(release, mockOrigin ? "win32" : process.platform, mockOrigin ? "x64" : process.arch, {
         portable: !mockOrigin && (!!process.env.PORTABLE_EXECUTABLE_FILE
           || (process.platform === "win32" && !fs.existsSync(path.join(path.dirname(app.getPath("exe")), `Uninstall ${PRODUCT_NAME}.exe`)))),
@@ -256,7 +258,9 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
         record(source === "github" ? "download.github" : "download.proxy");
         progress({ source, percent: 0, bytesPerSecond: 0 });
         try {
-          downloadedFile = await saveReleaseDownload(fetch, release, asset, target, p => progress({ ...p, source }), directory, signal);
+          const file = await saveReleaseDownload(fetch, release, asset, target, p => progress({ ...p, source }), directory, signal);
+          signal.throwIfAborted();
+          downloaded = { file, size: asset.size, sha256: asset.sha256 };
           record("download.verified");
           return;
         } catch (error) {
@@ -269,9 +273,13 @@ function createUpdater(mockOrigin: string | undefined): UpdateController {
       }
     },
     install: async () => {
-      if (!downloadedFile || !fs.existsSync(downloadedFile)) return false;
+      if (!downloaded) return false;
+      const { file, size, sha256 } = downloaded;
       try {
-        return await launchInstaller(downloadedFile);
+        // 下载目录里的文件可能在用户确认前被替换，打开前按同一份官方元数据复验。
+        const info = await fs.promises.lstat(file);
+        if (!info.isFile() || info.size !== size || await fileChecksum(file) !== sha256) return false;
+        return await launchInstaller(file);
       } catch {
         return false;
       }

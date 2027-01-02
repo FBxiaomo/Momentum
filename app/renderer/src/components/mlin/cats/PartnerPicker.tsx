@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { botDesign, type BotDesign } from "@shared/mlin-bot";
 import { uiText } from "../../../lib/i18n";
 import { setCharacterStyle, useCatId } from "../../../stores/mlin-launcher-layout";
 import { toast } from "../../ui/Toast";
+import { Modal } from "../../ui/Modal";
+import { useLayerPresence } from "../../ui/use-layer-presence";
 import { CatVisual } from "./CatVisual";
 import { BotVisual } from "./BotVisual";
 import { CAT_GESTURES, DEFAULT_BOT, GESTURES, isCat, PET_IDS, type CatId, type PetId } from "./cat-state";
@@ -28,13 +30,28 @@ function PartnerPreview({ id }: { id: CatId | typeof DEFAULT_BOT }) {
   </button>;
 }
 
-export function PartnerPicker({ model, compact = false }: { model?: string; compact?: boolean }) {
+export function PartnerDialog({ open, onClose, title, model, children }: {
+  open: boolean; onClose: () => void; title: string; model?: string; children?: ReactNode;
+}) {
+  const overlay = useRef<HTMLDivElement>(null);
+  const presence = useLayerPresence(open ? true : null, overlay);
+  if (!presence.value) return null;
+  return <Modal open={open} overlayRef={overlay} onClose={onClose} overlayClassName="bg-black/35 p-4">
+    <section role="dialog" aria-modal="true" aria-label={title} className="mlin-cat-picker">
+      <button type="button" className="mlin-picker-close" aria-label={uiText("common.close")} onClick={onClose}>×</button>
+      <PartnerPicker key={presence.cycle} model={model} active={open} />
+      {children}
+    </section>
+  </Modal>;
+}
+
+export function PartnerPicker({ model, compact = false, active = true }: { model?: string; compact?: boolean; active?: boolean }) {
   const bots = useBots();
   const selected = useCatId();
   const current = bots.find(item => item.id === selected);
   const [editing, setEditing] = useState<SavedBot | "new" | null>(null);
   if (editing) return <BotEditor existing={editing === "new" ? undefined : editing}
-    model={model} back={() => setEditing(null)} />;
+    model={model} active={active} back={() => setEditing(null)} />;
   return <div className="mlin-partners">
     {!compact && <div className="mlin-partner-current">
       {selected === DEFAULT_BOT || isCat(selected)
@@ -66,7 +83,7 @@ export function PartnerPicker({ model, compact = false }: { model?: string; comp
   </div>;
 }
 
-function BotEditor({ existing, model, back }: { existing?: SavedBot; model?: string; back: () => void }) {
+function BotEditor({ existing, model, back, active }: { existing?: SavedBot; model?: string; back: () => void; active: boolean }) {
   const [design, setDesign] = useState(existing?.design);
   const [name, setName] = useState(existing?.design.name ?? "");
   const [previous, setPrevious] = useState<BotDesign>();
@@ -82,7 +99,8 @@ function BotEditor({ existing, model, back }: { existing?: SavedBot; model?: str
     request.current = null;
     if (id) void window.electronAPI?.mlin?.cancelBot(id).catch(() => {});
   }
-  useEffect(() => cancel, []);
+  // 关闭即取消生成，不等退场画面卸载。
+  useEffect(() => active ? cancel : undefined, [active]);
   async function generate() {
     if (!prompt.trim() || request.current) return;
     const requestId = crypto.randomUUID();

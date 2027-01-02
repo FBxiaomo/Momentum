@@ -177,6 +177,39 @@ it("does not construct or mount replay for closed history, including when other 
   expect(slices).toHaveBeenCalledTimes(1);
   expect(container.querySelector(".execution-transcript")).toBeNull();
 });
+it("reverses an unfinished fold in place and ignores completion from the interrupted exit", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const messages = fixture(false), turn = buildTurnPresentations(messages, false).get(0)!;
+  await act(async () => root.render(createElement(CompletedExecution, {
+    id: "reverse:1", sessionId: "reverse", messages, turn, renderSystemMessage: () => null,
+  })));
+  const heading = container.querySelector<HTMLButtonElement>(".execution-turn-time")!;
+  const panel = container.querySelector<HTMLElement>(".execution-fold")!;
+  let settle!: () => void;
+  const finished = new Promise<void>(resolve => { settle = resolve; });
+  Object.defineProperty(panel, "getAnimations", { value: () => [{ finished }] });
+
+  await act(async () => heading.click());
+  expect(heading.getAttribute("aria-expanded")).toBe("true");
+  const transcript = panel.querySelector(".execution-transcript")!;
+  const group = transcript.querySelector<HTMLButtonElement>(".execution-process-toggle")!;
+  await act(async () => group.click());
+  expect(group.getAttribute("aria-expanded")).toBe("true");
+  await act(async () => heading.click());
+  expect(heading.getAttribute("aria-expanded")).toBe("false");
+  expect(panel.hasAttribute("inert")).toBe(true);
+  expect(transcript.isConnected).toBe(true);
+  await act(async () => heading.click());
+  await act(async () => settle());
+  expect(heading.getAttribute("aria-expanded")).toBe("true");
+  expect(panel.hasAttribute("inert")).toBe(false);
+  expect(panel.querySelector(".execution-transcript")).toBe(transcript);
+  expect(group.isConnected).toBe(true);
+  expect(group.getAttribute("aria-expanded")).toBe("true");
+  await act(async () => heading.click());
+  expect(transcript.isConnected).toBe(false);
+});
+
 it("resets record disclosures when reopening a group and resets every group when reopening the turn",async()=>{
   const messages=fixture(false);
   messages[0]!.entries!.push({kind:"thinking",text:"remembered thought",timestamp:0},call("next"),result("next"));

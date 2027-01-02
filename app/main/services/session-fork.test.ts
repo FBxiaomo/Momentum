@@ -8,6 +8,7 @@ let dir: string;
 let failTranscriptWrite = false;
 vi.mock("./pi-session-dir", () => ({
   ensureSessionManagerClass: async () => SessionManager,
+  getPiSessionDirectoryPath: () => dir,
   getPiSessionDir: () => dir,
   tryGetPiSessionDir: () => dir,
   isEmptyDirShell: () => false,

@@ -18,12 +18,23 @@ import path from "node:path";
 import { isSafeSessionId } from "../../shared/session-id";
 import { emHome } from "../utils/paths";
 import {
+  ConfigProtectionError,
+  inspectProtectedJson,
+  writeProtectedJson,
+} from "./config-protection";
+import { lockConfigDirectory } from "./native-config-storage";
+import {
   createDefaultMlinConfig,
   DEFAULT_MLIN_NAME,
   DEFAULT_MLIN_PERSONA,
   DEFAULT_MLIN_RULES,
   type MlinConfig,
   type MlinConfigPatch,
+  type MlinNotificationFeedback,
+  type MlinWechatBinding,
+  type MlinWechatNotice,
+  type MlinWechatNoticeResult,
+  type MlinWechatTarget,
   type MlinSchedule,
   type MlinScheduleInput,
   type MlinScheduleTarget,
@@ -118,6 +129,13 @@ function sanitizeTarget(value: unknown): MlinScheduleTarget | undefined {
   return { sessionId, ...(typeof projectId === "string" && projectId ? { projectId } : {}) };
 }
 
+function sanitizeWechatBinding(value: unknown): MlinWechatBinding | undefined {
+  if (!value || typeof value !== "object") return;
+  const { targetKey, content } = value as Partial<MlinWechatBinding>;
+  if (typeof targetKey !== "string" || !/^[0-9a-f]{64}$/.test(targetKey) || content !== "fixed_status") return;
+  return { targetKey, content };
+}
+
 function sanitizeSchedule(raw: unknown): MlinSchedule | null {
   if (!raw || typeof raw !== "object") return null;
   const item = raw as Record<string, unknown>;
@@ -128,6 +146,7 @@ function sanitizeSchedule(raw: unknown): MlinSchedule | null {
   const kind = item.kind === "once" || item.kind === "daily" ? item.kind : "interval";
   const runAt = typeof item.runAt === "number" && Number.isFinite(item.runAt) ? item.runAt : undefined;
   const target = sanitizeTarget(item.target);
+  if (item.target !== undefined && !target) return null;
   if (kind === "once" && runAt === undefined) return null;
   const intervalMinutes = typeof item.intervalMinutes === "number" && Number.isFinite(item.intervalMinutes)
     ? Math.max(MIN_INTERVAL_MINUTES, Math.floor(item.intervalMinutes))
@@ -135,6 +154,11 @@ function sanitizeSchedule(raw: unknown): MlinSchedule | null {
   const dailyTime = parseDailyTime(typeof item.dailyTime === "string" ? item.dailyTime : undefined)
     ? String(item.dailyTime).trim()
     : "09:00";
+  let wechatNotify: MlinWechatBinding | undefined;
+  if (item.wechatNotify !== undefined) {
+    wechatNotify = item.notifyWechat === true ? sanitizeWechatBinding(item.wechatNotify) : undefined;
+    if (!wechatNotify) return null;
+  }
   return {
     id,
     title,
@@ -148,6 +172,7 @@ function sanitizeSchedule(raw: unknown): MlinSchedule | null {
     enabled: item.enabled !== false && (item.target === undefined || Boolean(target)) &&
       (item.managed !== true || (item.target === undefined && item.notifyWechat !== true && typeof item.managedGeneration === "string")),
     notifyWechat: item.notifyWechat === true,
+    ...(wechatNotify && { wechatNotify }),
     createdAt: typeof item.createdAt === "number" && Number.isFinite(item.createdAt) ? item.createdAt : Date.now(),
     ...(typeof item.lastRunAt === "number" && Number.isFinite(item.lastRunAt) ? { lastRunAt: item.lastRunAt } : {}),
     ...(item.lastStatus === "success" || item.lastStatus === "failed" ? { lastStatus: item.lastStatus } : {}),
@@ -155,44 +180,81 @@ function sanitizeSchedule(raw: unknown): MlinSchedule | null {
   };
 }
 
-function readConfigFromDisk(): MlinConfig {
-  const defaults = createDefaultMlinConfig();
-  let filePath = getMlinConfigPath();
-  if (!fs.existsSync(filePath)) {
-    // 旧版 molin-config.json 只读兼容：避免更名后丢失既有助理配置与主会话绑定。
-    const legacyPath = path.join(emHome(), "molin-config.json");
-    if (fs.existsSync(legacyPath)) filePath = legacyPath;
+function normalizeMlinConfig(raw: unknown): MlinConfig | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const source = raw as Record<string, unknown>;
+  if (source.schedules !== undefined && !Array.isArray(source.schedules)) return undefined;
+  const schedules: MlinSchedule[] = [];
+  for (const entry of source.schedules ?? []) {
+    const sanitized = sanitizeSchedule(entry);
+    // 单个损坏计划也按结构错误保护原件，不能静默丢弃后在下次保存时覆盖。
+    if (!sanitized) return undefined;
+    const {
+      id: _id, title: _title, prompt: _prompt, kind: _kind, intervalMinutes: _interval, dailyTime: _daily, runAt: _runAt,
+      target: _target, enabled: _enabled, notifyWechat: _notify, wechatNotify: _wechatNotify, managed: _managed,
+      managedGeneration: _generation, managedSince: _since, managedCursor: _cursor, createdAt: _createdAt, lastRunAt: _lastRunAt,
+      lastStatus: _lastStatus, lastSummary: _lastSummary, ...unknown
+    } = entry as Record<string, unknown>;
+    void [_id, _title, _prompt, _kind, _interval, _daily, _runAt, _target, _enabled, _notify, _wechatNotify, _managed, _generation, _since, _cursor, _createdAt, _lastRunAt, _lastStatus, _lastSummary];
+    schedules.push({ ...unknown, ...sanitized } as MlinSchedule);
   }
-  try {
-    if (!fs.existsSync(filePath)) return defaults;
-    const raw = JSON.parse(fs.readFileSync(filePath, "utf-8")) as Partial<MlinConfig> | null;
-    if (!raw || typeof raw !== "object") return defaults;
-    const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : DEFAULT_MLIN_NAME;
-    const persona = typeof raw.persona === "string" ? raw.persona : DEFAULT_MLIN_PERSONA;
-    const rules = typeof raw.rules === "string" ? raw.rules : DEFAULT_MLIN_RULES;
-    const primarySessionId = typeof raw.primarySessionId === "string" && raw.primarySessionId.trim()
-      ? raw.primarySessionId.trim()
-      : null;
-    const schedules = Array.isArray(raw.schedules)
-      ? raw.schedules.map(sanitizeSchedule).filter((s): s is MlinSchedule => s !== null)
-      : [];
-    return { name, persona, rules, primarySessionId, schedules, ...(typeof raw.managedIdentity === "string" && {managedIdentity:raw.managedIdentity}) };
-  } catch {
-    return defaults;
-  }
+  const name = typeof source.name === "string" && source.name.trim() ? source.name.trim() : DEFAULT_MLIN_NAME;
+  const persona = typeof source.persona === "string" ? source.persona : DEFAULT_MLIN_PERSONA;
+  const rules = typeof source.rules === "string" ? source.rules : DEFAULT_MLIN_RULES;
+  const primarySessionId = typeof source.primarySessionId === "string" && source.primarySessionId.trim()
+    ? source.primarySessionId.trim()
+    : null;
+  return {
+    ...source,
+    name,
+    persona,
+    rules,
+    primarySessionId,
+    schedules,
+    ...(typeof source.managedIdentity === "string" && { managedIdentity: source.managedIdentity }),
+  } as MlinConfig;
 }
 
-function writeConfigAtomic(config: MlinConfig): void {
-  const filePath = getMlinConfigPath();
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tempPath, JSON.stringify(config, null, 2), "utf-8");
-  fs.renameSync(tempPath, filePath);
+function mlinProtectionOptions() {
+  return { dataDir: emHome(), validate: normalizeMlinConfig, fallback: createDefaultMlinConfig };
+}
+
+interface MlinConfigState {
+  config: MlinConfig;
+  sourcePath: string;
+  sha256?: string;
+  error?: ConfigProtectionError;
+}
+
+function readConfigState(): MlinConfigState {
+  const currentPath = getMlinConfigPath();
+  const current = inspectProtectedJson(currentPath, mlinProtectionOptions());
+  if (!current.ok) return { config: createDefaultMlinConfig(), sourcePath: currentPath, error: current.error };
+  if (current.state === "present") return { config: current.value, sourcePath: currentPath, sha256: current.sha256 };
+  // 旧版 molin-config.json 只读兼容：避免了更名后丢失既有助理配置与主会话绑定。
+  const legacyPath = path.join(emHome(), "molin-config.json");
+  const legacy = inspectProtectedJson(legacyPath, mlinProtectionOptions());
+  if (!legacy.ok) return { config: createDefaultMlinConfig(), sourcePath: legacyPath, error: legacy.error };
+  if (legacy.state === "present") return { config: legacy.value, sourcePath: legacyPath, sha256: legacy.sha256 };
+  return { config: current.value ?? createDefaultMlinConfig(), sourcePath: currentPath };
+}
+
+function readConfigFromDisk(): MlinConfig {
+  const state = readConfigState();
+  if (state.error) throw state.error;
+  return state.config;
+}
+
+function concurrentConfigError(filePath: string): ConfigProtectionError {
+  return new ConfigProtectionError("concurrent_change", filePath, "配置已被其他程序修改，请重新加载后再保存");
 }
 
 /** 供系统提示词构建读取的轻量接口：拼出 Mlin 助理专属身份与规则段落。 */
 export function buildMlinSystemPromptSection(): string {
-  const config = readConfigFromDisk();
+  // 只读展示可退回默认人设，不写盘且不替代配置保护。
+  let config: MlinConfig;
+  try { config = readConfigFromDisk(); }
+  catch { config = createDefaultMlinConfig(); }
   const name = config.name || DEFAULT_MLIN_NAME;
   const parts: string[] = [
     `## 助理身份（${name}）`,
@@ -213,8 +275,11 @@ export interface MlinServiceDeps {
   managed?: MlinManagedBridge;
   /** 执行一轮 Mlin 对话（由主进程注入，复用与微信一致的会话执行链路）。 */
   executeScheduledPrompt?: (prompt: string, target?: MlinScheduleTarget) => Promise<string>;
-  /** 可选：将定时任务结果推送给微信最近活跃的对话方。 */
-  notifyWechat?: (text: string) => Promise<boolean>;
+  /** 固定状态只由可信通道解析目标并发送，业务层不能传入任意正文。 */
+  notifyWechat?: (targetKey: string, notice: MlinWechatNotice) => Promise<MlinWechatNoticeResult>;
+  /** 可信微信通道当前可确认的目标；不接受渲染层提供的联系人。 */
+  listWechatTargets?: () => MlinWechatTarget[];
+  resolveWechatTarget?: (targetKey: string) => MlinWechatTarget | undefined;
   /** 状态变更回调，用于向渲染进程广播 `mlin:status-changed`。 */
   onStatusChange?: (status: MlinStatus) => void;
   log?: (message: string) => void;
@@ -223,12 +288,28 @@ export interface MlinServiceDeps {
 }
 
 export class MlinService {
-  private config: MlinConfig;
+  private config: MlinConfig = createDefaultMlinConfig();
+  private configSourcePath = getMlinConfigPath();
+  private configSha256: string | undefined;
+  private configError: ConfigProtectionError | undefined;
   private runningScheduleId: string | null = null;
+  private notificationFeedback: MlinNotificationFeedback | undefined;
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly deps: MlinServiceDeps = {}) {
-    this.config = readConfigFromDisk();
+    // 配置损坏时保留可启动状态与只读诊断；所有写入在 assertConfigAvailable 阻断。
+    this.applyConfigState(readConfigState());
+  }
+
+  private applyConfigState(state: MlinConfigState): void {
+    this.config = state.config;
+    this.configSourcePath = state.sourcePath;
+    this.configSha256 = state.sha256;
+    this.configError = state.error;
+  }
+
+  private assertConfigAvailable(): void {
+    if (this.configError) throw this.configError;
   }
 
   private now(): number {
@@ -239,8 +320,44 @@ export class MlinService {
     this.deps.onStatusChange?.(this.getStatus());
   }
 
+  private writeConfigProtected(): void {
+    this.assertConfigAvailable();
+    const release = lockConfigDirectory(emHome());
+    try {
+      const target = getMlinConfigPath();
+      const legacy = path.join(emHome(), "molin-config.json");
+      if (this.configSourcePath === legacy) {
+        const previous = inspectProtectedJson(legacy, mlinProtectionOptions());
+        if (!previous.ok) throw previous.error;
+        if (previous.state !== "present" || previous.sha256 !== this.configSha256) throw concurrentConfigError(legacy);
+        const current = inspectProtectedJson(target, mlinProtectionOptions());
+        if (!current.ok) throw current.error;
+        if (current.state === "present") throw concurrentConfigError(target);
+        this.configSha256 = writeProtectedJson(target, this.config, mlinProtectionOptions());
+        this.configSourcePath = target;
+        return;
+      }
+      const current = inspectProtectedJson(target, mlinProtectionOptions());
+      if (!current.ok) throw current.error;
+      if (current.state === "present") {
+        if (this.configSha256 === undefined || current.sha256 !== this.configSha256) throw concurrentConfigError(target);
+        this.configSha256 = writeProtectedJson(target, this.config, mlinProtectionOptions(), current.sha256);
+      } else {
+        if (this.configSha256 !== undefined) throw concurrentConfigError(target);
+        this.configSha256 = writeProtectedJson(target, this.config, mlinProtectionOptions());
+      }
+    } finally {
+      release();
+    }
+  }
+
   private save(): void {
-    try { writeConfigAtomic(this.config); } catch(error) { this.config = readConfigFromDisk(); throw error; }
+    try {
+      this.writeConfigProtected();
+    } catch (error) {
+      this.applyConfigState(readConfigState());
+      throw error;
+    }
     this.notifyStatus();
   }
 
@@ -271,11 +388,16 @@ export class MlinService {
     return {
       workspacePath: this.ensureWorkspace(),
       config: this.getConfig(),
+      ...(this.configError && { configError: this.configError.toDiagnostic() }),
       runningScheduleId: this.runningScheduleId,
+      wechatTargets: (this.deps.listWechatTargets?.() ?? []).filter(target =>
+        /^[0-9a-f]{64}$/.test(target.key) && typeof target.label === "string" && target.label.length > 0 && target.label.length <= 128),
+      ...(this.notificationFeedback && { notificationFeedback: { ...this.notificationFeedback } }),
     };
   }
 
   updateConfig(patch: MlinConfigPatch): MlinStatus {
+    this.assertConfigAvailable();
     const prior = [this.config.name,this.config.persona,this.config.rules].join("\u0000");
     if (typeof patch.name === "string") {
       const trimmed = patch.name.trim();
@@ -299,6 +421,7 @@ export class MlinService {
   }
 
   setPrimarySessionId(sessionId: string | null): MlinStatus {
+    this.assertConfigAvailable();
     const normalized = typeof sessionId === "string" && sessionId.trim() ? sessionId.trim() : null;
     if (this.config.primarySessionId === normalized) return this.getStatus();
     this.config.primarySessionId = normalized;
@@ -311,9 +434,22 @@ export class MlinService {
     return this.setPrimarySessionId(null);
   }
 
+  private confirmWechatTarget(rawKey: unknown): MlinWechatBinding {
+    if (typeof rawKey !== "string" || !/^[0-9a-f]{64}$/.test(rawKey)) {
+      throw new Error("请选择当前已连接的微信收件人并重新确认通知");
+    }
+    const target = this.deps.resolveWechatTarget?.(rawKey);
+    if (!target || target.key !== rawKey) {
+      throw new Error("微信收件人或当前账号已变化，请重新确认通知");
+    }
+    // 目前只开放固定状态；不保存渲染层提供的标签、原始标识或令牌。
+    return { targetKey: rawKey, content: "fixed_status" };
+  }
+
   // ── 定时任务管理 ────────────────────────────────────────────────
 
   addSchedule(input: MlinScheduleInput): MlinStatus {
+    this.assertConfigAvailable();
     assertManagedScope(input);
     const title = input.title.trim();
     const prompt = input.prompt.trim();
@@ -323,6 +459,10 @@ export class MlinService {
     const timing = scheduleTiming(input);
     const target = sanitizeTarget(input.target);
     if (input.target !== undefined && !target) throw new Error("定时任务的目标会话无效");
+    const wechatNotify = !input.managed && input.notifyWechat === true
+      ? this.confirmWechatTarget(input.wechatNotifyTarget)
+      : undefined;
+    if (input.managed && input.notifyWechat) assertManagedScope(input);
     const schedule: MlinSchedule = {
       id: randomUUID(),
       title,
@@ -332,7 +472,8 @@ export class MlinService {
       ...(target && { target }),
       ...(input.managed === true && {managed:true,managedGeneration:randomUUID(),managedSince:this.now()}),
       enabled: input.enabled,
-      notifyWechat: input.notifyWechat,
+      notifyWechat: input.notifyWechat === true,
+      ...(wechatNotify && { wechatNotify }),
       createdAt: this.now(),
     };
     this.config.schedules.unshift(schedule);
@@ -341,15 +482,30 @@ export class MlinService {
   }
 
   updateSchedule(id: string, patch: Partial<MlinScheduleInput>): MlinStatus {
+    this.assertConfigAvailable();
     const position = this.config.schedules.findIndex(schedule => schedule.id === id);
     const prior = this.config.schedules[position];
     if (!prior) throw new Error("未找到指定的定时任务");
     if (this.runningScheduleId === id) throw new Error("请等待本次定时任务完成");
-    const {title:pt,prompt:pp,kind:pk,dailyTime:pd,intervalMinutes:pi,runAt:pr,target:patchTarget,enabled:pe,notifyWechat:pw,managed:pm} = patch;
+    const {title:pt,prompt:pp,kind:pk,dailyTime:pd,intervalMinutes:pi,runAt:pr,target:patchTarget,enabled:pe,notifyWechat:pw,managed:pm,wechatNotifyTarget} = patch;
     if (prior.managed && pm !== undefined && pm !== true) throw Error("托管任务不能切换回旧执行器。");
     const merged = { ...prior, ...Object.fromEntries(Object.entries({title:pt,prompt:pp,kind:pk,dailyTime:pd,intervalMinutes:pi,runAt:pr,enabled:pe,notifyWechat:pw,managed:pm}).filter(([,v])=>v!==undefined)),
       ...(Object.hasOwn(patch,"target") && {target:patchTarget}) };
     assertManagedScope(merged);
+    let wechatNotify = prior.notifyWechat ? prior.wechatNotify : undefined;
+    if (Object.hasOwn(patch, "notifyWechat") || Object.hasOwn(patch, "wechatNotifyTarget")) {
+      if (merged.notifyWechat) {
+        if (Object.hasOwn(patch, "notifyWechat") && patch.notifyWechat === true && wechatNotifyTarget === undefined) {
+          throw new Error("请选择当前已连接的微信收件人并重新确认通知");
+        }
+        wechatNotify = Object.hasOwn(patch, "wechatNotifyTarget")
+          ? this.confirmWechatTarget(wechatNotifyTarget)
+          : wechatNotify;
+        if (!wechatNotify) throw new Error("请选择当前已连接的微信收件人并重新确认通知");
+      } else {
+        wechatNotify = undefined;
+      }
+    }
     if (prior.managed && prior.managedCursor !== undefined) {
       const state = this.deps.managed?.getOccurrence(runKey(prior,prior.managedCursor))?.status;
       if ((state === "running" || state === "result_unknown") && !(Object.keys(patch).length === 1 && patch.enabled === false)) throw Error("正在执行或结果未知；不能通过编辑重新提交该动作。");
@@ -362,16 +518,20 @@ export class MlinService {
     const rearmed = merged.kind === "once" && (prior.kind !== "once" || prior.runAt !== merged.runAt || (merged.enabled && !prior.enabled));
     this.config.schedules[position] = {
       ...merged, title, prompt, target,
+      ...(wechatNotify ? { wechatNotify } : { wechatNotify: undefined }),
       ...(merged.managed === true && !(prior.managed && patch.enabled===false && Object.keys(patch).length===1) && {managedGeneration:randomUUID(),managedSince:this.now(),managedCursor:undefined}),
       runAt: undefined, dailyTime: undefined, intervalMinutes: undefined,
       ...timing,
       ...(rearmed && { lastRunAt: undefined, lastStatus: undefined, lastSummary: undefined }),
     };
+    if (this.config.schedules[position]?.managed) delete this.config.schedules[position]!.wechatNotify;
+    if (this.notificationFeedback?.scheduleId === id) this.notificationFeedback = undefined;
     this.save();
     return this.getStatus();
   }
 
   removeSchedule(id: string): MlinStatus {
+    this.assertConfigAvailable();
     const previous = this.config.schedules.find(s=>s.id===id);
     if(previous?.managed && previous.managedCursor !== undefined && this.deps.managed?.getOccurrence(runKey(previous,previous.managedCursor))?.status === "running") throw Error("正在执行，无法撤回已发送的模型请求。");
     const before = this.config.schedules.length;
@@ -434,6 +594,7 @@ export class MlinService {
 
   /** 手动或到期触发单条定时任务。 */
   async runScheduleNow(id: string): Promise<MlinStatus> {
+    this.assertConfigAvailable();
     const schedule = this.config.schedules.find((s) => s.id === id);
     if (!schedule) throw new Error("未找到指定的定时任务");
     if (schedule.managed) { this.feedManaged(schedule,true); return this.getStatus(); }
@@ -455,6 +616,12 @@ export class MlinService {
       this.notifyStatus();
     }
 
+    const authorizedTarget = schedule.notifyWechat && schedule.wechatNotify?.content === "fixed_status"
+      ? schedule.wechatNotify.targetKey
+      : undefined;
+    if (!schedule.notifyWechat && this.notificationFeedback?.scheduleId === schedule.id) {
+      this.notificationFeedback = undefined;
+    }
     const formattedPrompt = `[Mlin 定时任务：${schedule.title}]\n${schedule.prompt}`;
     try {
       const reply = schedule.target
@@ -464,24 +631,50 @@ export class MlinService {
       schedule.lastRunAt = this.now();
       schedule.lastStatus = "success";
       schedule.lastSummary = summary;
-      this.deps.log?.(`定时任务「${schedule.title}」执行成功`);
-
-      if (schedule.notifyWechat && this.deps.notifyWechat) {
-        const pushText = `【${this.config.name} 定时提醒 · ${schedule.title}】\n${reply.trim() || "已完成执行"}`;
-        await this.deps.notifyWechat(pushText).catch((error: unknown) => {
-          this.deps.logError?.("定时任务微信推送失败", error);
-        });
-      }
+      this.deps.log?.(`定时任务 ${schedule.id} 执行成功`);
+      await this.deliverWechatNotice(schedule, "completed", authorizedTarget);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       schedule.lastRunAt = this.now();
       schedule.lastStatus = "failed";
       schedule.lastSummary = reason.slice(0, SUMMARY_MAX_CHARS);
-      this.deps.logError?.(`定时任务「${schedule.title}」执行失败`, error);
+      this.deps.logError?.(`定时任务 ${schedule.id} 执行失败`);
+      await this.deliverWechatNotice(schedule, "failed", authorizedTarget);
     } finally {
       this.runningScheduleId = null;
       this.save();
     }
     return this.getStatus();
+  }
+
+  private async deliverWechatNotice(
+    schedule: MlinSchedule,
+    notice: MlinWechatNotice,
+    authorizedTarget: string | undefined,
+  ): Promise<void> {
+    if (!schedule.notifyWechat) return;
+    const record = (outcome: MlinWechatNoticeResult): void => {
+      this.notificationFeedback = { scheduleId: schedule.id, outcome, at: this.now() };
+      this.notifyStatus();
+    };
+    const current = this.config.schedules.find(item => item.id === schedule.id);
+    const binding = current?.wechatNotify;
+    // 入队时确认的目标或内容范围若被替换，即使新目标已获授权也不沿用本次执行的通知授权。
+    if (!authorizedTarget || current !== schedule || binding?.targetKey !== authorizedTarget || binding.content !== "fixed_status") {
+      record("blocked");
+      return;
+    }
+    const resolved = this.deps.resolveWechatTarget?.(authorizedTarget);
+    if (!resolved || resolved.key !== authorizedTarget || !this.deps.notifyWechat) {
+      record("blocked");
+      return;
+    }
+    try {
+      const result = await this.deps.notifyWechat(authorizedTarget, notice);
+      record(result === "accepted" || result === "failed" ? result : "failed");
+    } catch {
+      this.deps.logError?.("定时任务固定状态通知失败");
+      record("failed");
+    }
   }
 }

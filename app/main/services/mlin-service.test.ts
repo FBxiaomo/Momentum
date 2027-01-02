@@ -99,14 +99,17 @@ describe("MlinService", () => {
     expect(isScheduleDue({ ...dailyTask, lastRunAt: at0900 }, nextDay0900)).toBe(true);
   });
 
-  it("定时任务执行成功后记录摘要，并在勾选 notifyWechat 时推送微信", async () => {
+  it("定时任务执行成功后记录摘要，仅向明确确认的收件人发送固定状态", async () => {
     const executeScheduledPrompt = vi.fn(async (_prompt: string) => "今日共有 3 项待办已完成。");
-    const notifyWechat = vi.fn(async (_text: string) => true);
+    const targetKey = "a".repeat(64);
+    const notifyWechat = vi.fn(async (_key: string, _notice: "completed" | "failed") => "accepted" as const);
     let clock = new Date(2026, 5, 10, 8, 0, 0).getTime();
 
     const service = new MlinService({
       executeScheduledPrompt,
       notifyWechat,
+      resolveWechatTarget: (key) => key === targetKey ? { key, label: "mas…ked" } : undefined,
+      listWechatTargets: () => [{ key: targetKey, label: "mas…ked" }],
       now: () => clock,
     });
     service.addSchedule({
@@ -116,6 +119,7 @@ describe("MlinService", () => {
       dailyTime: "09:00",
       enabled: true,
       notifyWechat: true,
+      wechatNotifyTarget: targetKey,
     });
 
     // 08:50 未到期
@@ -128,13 +132,15 @@ describe("MlinService", () => {
     await service.tickSchedules();
     expect(executeScheduledPrompt).toHaveBeenCalledTimes(1);
     expect(executeScheduledPrompt.mock.calls[0]?.[0]).toContain("每日晨报");
-    expect(notifyWechat).toHaveBeenCalledTimes(1);
-    expect(notifyWechat.mock.calls[0]?.[0]).toContain("今日共有 3 项待办已完成。");
+    expect(notifyWechat).toHaveBeenCalledExactlyOnceWith(targetKey, "completed");
+    expect(JSON.stringify(notifyWechat.mock.calls)).not.toContain("今日共有");
+    expect(service.getStatus().notificationFeedback).toMatchObject({ outcome: "accepted" });
 
     const updated = service.getConfig().schedules[0]!;
     expect(updated.lastStatus).toBe("success");
     expect(updated.lastRunAt).toBe(clock);
     expect(updated.lastSummary).toContain("今日共有 3 项待办已完成。");
+    expect(updated.wechatNotify).toEqual({ targetKey, content: "fixed_status" });
   });
 
   it("一次性任务只自动执行一次，重启后保留所选目标会话及执行记录", async () => {

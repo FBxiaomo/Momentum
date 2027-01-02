@@ -246,7 +246,7 @@ describe("当前会话可见的文件", () => {
   it("router allows only a paired and currently authorized App in the owning non-archived conversation", async () => {
     const id = attach("menu.md", "当前会话");
     const session = { archivedAt: 0 };
-    const requireSession = vi.fn(async () => ({ project: { path: root }, session }));
+    const requireSession = vi.fn(async () => ({ project: { path: root }, session, check: vi.fn() }));
     const router = new RemoteCommandRouter({ requireSession, requireProject: () => ({ path: root }) } as unknown as SessionCoordinator,
       {} as AgentService, {} as Store);
     const command: RemoteCommandEnvelope = {

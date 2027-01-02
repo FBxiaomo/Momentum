@@ -1,4 +1,3 @@
-import {readWorkspaceBinding} from "./project-workspace-bindings";
 import { usesRequestScheduler } from "./request-recovery";
 import { projectModelContext } from "./model-context";
 /**
@@ -35,7 +34,8 @@ import type { HumanAction } from "./background-shell/human-action";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
 import { getSettingsManager, getModelRuntime } from "./pi-init";
-import { findListedSessionFile } from "./session-file-lookup";
+import { readSessionOwnershipHeader } from "./session-file-lookup";
+import { inspectProjectHistory, inspectProjectSession, resolveProjectSession } from "./project-session-ownership";
 import { readSessionTodos } from "./session-todos";
 import { appendLiveSessionTodos, AUTO_COMPACTION_FOCUS } from "./compaction-handoff";
 import { Store } from "./store";
@@ -419,8 +419,11 @@ export async function resumePiSession(opts: PiSessionOptions): Promise<AgentSess
     throw new Error("resumeSessionFile is required for resume");
   }
   const SM = await ensureSessionManagerClass();
-  const sessionDir = getPiSessionDir(opts.ownerRoot ?? opts.cwd);
-  const sessionManager = SM.open(opts.resumeSessionFile, sessionDir, opts.cwd);
+  const header = readSessionOwnershipHeader(opts.resumeSessionFile);
+  const owner = header && inspectProjectSession({ projectPath: opts.ownerRoot ?? opts.cwd }, header.id);
+  if (!owner?.ok || path.relative(owner.session.file, opts.resumeSessionFile) !== "" ||
+      path.relative(owner.session.workspacePath, opts.cwd) !== "") throw new Error("Session ownership unavailable");
+  const sessionManager = SM.open(owner.session.file, owner.session.directory, opts.cwd);
   return buildSessionWithDraft(opts, sessionManager);
 }
 
@@ -443,15 +446,18 @@ async function buildSessionWithDraft(opts: PiSessionOptions, sessionManager: Ses
 
 
 export async function findPiSessionFile(cwd: string, id: string) {
-  const SM = await ensureSessionManagerClass();
-  const dir = getPiSessionDir(cwd);
-  return findListedSessionFile(dir, cwd, id, () => SM.list(cwd, dir),readWorkspaceBinding(cwd,id)?.directory);
+  const ownership = await resolveProjectSession({ projectPath: cwd }, id);
+  return ownership.ok ? ownership.session.file : undefined;
 }
 
 export async function listPiSessions(cwd: string) {
   const SM = await ensureSessionManagerClass();
-  const sessionDir = getPiSessionDir(cwd);
-  return SM.list(cwd, sessionDir);
+  const scope = { projectPath: cwd };
+  const initial = inspectProjectHistory(scope);
+  if (!initial.owned.length) return [];
+  const rows = await SM.list(cwd, initial.directory);
+  const owned = new Map(inspectProjectHistory(scope).owned.map(item => [item.file, item.sessionId]));
+  return rows.filter(row => owned.get(row.path) === row.id);
 }
 
 const closingSessions = new WeakMap<AgentSession, Promise<void>>();

@@ -16,6 +16,7 @@ type Health = {
   navigated: Set<WebContents>;
   timeout: NodeJS.Timeout;
   grace?: NodeJS.Timeout;
+  commit?: ReturnType<UiPatchStore["commit"]>;
 };
 type Preparation = {
   ticket: string;
@@ -106,7 +107,7 @@ export class UiPatchRuntime {
     const changed = () => { this.epoch++; };
     changed();
     if (this.assets.revision && !this.health && this.pages.size === 1) this.monitor();
-    this.health?.waiting.add(page);
+    this.waitForPaint(page);
     page.on("before-input-event", changed);
     page.on("before-mouse-event", (_event, input) => {
       if (input.type !== "mouseMove" && input.type !== "mouseEnter" && input.type !== "mouseLeave") changed();
@@ -118,7 +119,7 @@ export class UiPatchRuntime {
       const trial = this.health;
       if (trial && this.trusted(page)) {
         trial.navigated.add(page);
-        trial.waiting.add(page);
+        this.waitForPaint(page);
       }
     });
     page.on("did-fail-load", (_event, code, _description, _url, main) => {
@@ -221,22 +222,49 @@ export class UiPatchRuntime {
     };
   }
 
+  private waitForPaint(page: WebContents) {
+    const trial = this.health;
+    if (!trial) return;
+    // 新窗口和再次导航都要重新观察完整的首屏宽限期。
+    if (trial.commit && this.uncommitted) this.store.interruptCommit();
+    clearTimeout(trial.grace);
+    trial.grace = undefined;
+    trial.waiting.add(page);
+  }
+
   private maybeHealthy(trial: Health) {
     if (trial.waiting.size || !trial.navigated.size || trial.grace) return;
-    trial.grace = setTimeout(async () => {
-      trial.grace = undefined;
-      if (trial !== this.health || trial.waiting.size || !trial.navigated.size) return;
+    const grace = setTimeout(async () => {
+      if (trial !== this.health || trial.grace !== grace) return;
       try {
-        if (this.uncommitted) await this.store.commit(trial.revision);
+        // 提交要逐项复验磁盘资源。期间若加入窗口，继续监视它，避免重复提交。
+        if (this.uncommitted) {
+          trial.commit ??= this.store.commit(trial.revision);
+          const pending = trial.commit;
+          if (await pending === false) {
+            if (trial.commit === pending) trial.commit = undefined;
+            if (trial === this.health && trial.grace === grace) {
+              trial.grace = undefined;
+              this.maybeHealthy(trial);
+            }
+            return;
+          }
+        }
         if (trial !== this.health) return;
         this.uncommitted = false;
+        if (trial.grace !== grace || trial.waiting.size || !trial.navigated.size) return;
         this.clearHealth();
         record("patch.active", undefined, trial.revision);
-      } catch (error) { warn(error); await this.rollback(); }
+      } catch (error) {
+        warn(error);
+        if (trial === this.health) await this.rollback();
+      }
     }, 1_500).unref();
+    trial.grace = grace;
   }
 
   private clearHealth() {
+    if (this.health?.commit && this.uncommitted) this.store.interruptCommit();
     clearTimeout(this.health?.timeout);
     clearTimeout(this.health?.grace);
     this.health = undefined;

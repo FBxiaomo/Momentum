@@ -31,7 +31,7 @@
 .sq-mark { display: grid; place-items: center; width: 52px; height: 52px; margin-inline: auto; border-radius: 18px; background: var(--md-selected); color: var(--md-on-selected); }
 .sq-message { align-self: flex-end; width: fit-content; max-width: 94%; text-align: end; }
 .sq-message > .sq-text {
-  width: fit-content; margin: 5px 0 3px auto; padding: 10px 16px; border-radius: 16px 16px 4px 16px;
+  width: fit-content; margin: 5px 0 3px auto; padding: 10px 16px; border-radius: 16px;
   background: var(--color-surface-alt); text-align: start; font-size: var(--text-body);
 }
 .sq-message[data-group-target] > .sq-text { outline: 2px solid var(--color-accent-border-strong); }

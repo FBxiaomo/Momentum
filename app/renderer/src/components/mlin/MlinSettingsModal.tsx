@@ -51,7 +51,10 @@ export function MlinSettingsModal({
   const [schedKind, setSchedKind] = useState<MlinScheduleKind>("daily");
   const [schedDailyTime, setSchedDailyTime] = useState("09:00");
   const [schedInterval, setSchedInterval] = useState("60");
-  const [schedNotifyWechat, setSchedNotifyWechat] = useState(true);
+  const [schedNotifyWechat, setSchedNotifyWechat] = useState(false);
+  const [schedNotifyTarget, setSchedNotifyTarget] = useState("");
+  const [editingNotifyId, setEditingNotifyId] = useState<string | null>(null);
+  const [notifyTargetDraft, setNotifyTargetDraft] = useState("");
   const [schedRunAt, setSchedRunAt] = useState("");
   const [targetProject, setTargetProject] = useState("");
   const [targetSession, setTargetSession] = useState("");
@@ -77,6 +80,15 @@ export function MlinSettingsModal({
     }).catch(() => {});
     return () => { active = false; };
   }, [open, showAddForm, targetPath]);
+
+  useEffect(() => {
+    if (!open || tab !== "schedules") return;
+    let active = true;
+    void window.electronAPI?.mlin?.getStatus().then(next => {
+      if (active) onStatusUpdated(next);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [open, tab, onStatusUpdated]);
 
   useEffect(() => {
     if (!status) return;
@@ -130,6 +142,7 @@ export function MlinSettingsModal({
         target: targetSession ? { projectId: targetProject || undefined, sessionId: targetSession } : undefined,
         enabled: true,
         notifyWechat: schedNotifyWechat,
+        ...(schedNotifyWechat ? { wechatNotifyTarget: schedNotifyTarget } : {}),
       });
       onStatusUpdated(next);
       setSchedTitle("");
@@ -137,6 +150,8 @@ export function MlinSettingsModal({
       setSchedRunAt("");
       setTargetProject("");
       setTargetSession("");
+      setSchedNotifyWechat(false);
+      setSchedNotifyTarget("");
       setShowAddForm(false);
       toast(uiText("ui.Mlin.scheduleAdded"));
     } catch (error) {
@@ -144,7 +159,38 @@ export function MlinSettingsModal({
     } finally {
       setBusy(false);
     }
-  }, [schedTitle, schedPrompt, schedKind, schedDailyTime, schedInterval, schedNotifyWechat, schedRunAt, targetProject, targetSession, onStatusUpdated]);
+  }, [schedTitle, schedPrompt, schedKind, schedDailyTime, schedInterval, schedNotifyWechat, schedNotifyTarget, schedRunAt, targetProject, targetSession, onStatusUpdated]);
+
+  const handleConfirmNotify = useCallback(async (id: string) => {
+    const mlinApi = window.electronAPI?.mlin;
+    if (!mlinApi || !notifyTargetDraft) return;
+    setBusy(true);
+    try {
+      onStatusUpdated(await mlinApi.updateSchedule(id, { notifyWechat: true, wechatNotifyTarget: notifyTargetDraft }));
+      setEditingNotifyId(null);
+      setNotifyTargetDraft("");
+      toast(uiText("ui.Mlin.savedNotice"));
+    } catch (error) {
+      toast(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }, [notifyTargetDraft, onStatusUpdated]);
+
+  const handleDisableNotify = useCallback(async (id: string) => {
+    const mlinApi = window.electronAPI?.mlin;
+    if (!mlinApi) return;
+    setBusy(true);
+    try {
+      onStatusUpdated(await mlinApi.updateSchedule(id, { notifyWechat: false }));
+      setEditingNotifyId(null);
+      setNotifyTargetDraft("");
+    } catch (error) {
+      toast(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }, [onStatusUpdated]);
 
   const handleToggleSchedule = useCallback(async (id: string, enabled: boolean) => {
     const mlinApi = window.electronAPI?.mlin;
@@ -202,7 +248,12 @@ export function MlinSettingsModal({
   const primarySessionId = status?.config.primarySessionId ?? null;
   const workspacePath = status?.workspacePath ?? "";
   const schedules = status?.config.schedules ?? [];
+  const wechatTargets = status?.wechatTargets ?? [];
+  const configBlocked = Boolean(status?.configError);
   const runningScheduleId = status?.runningScheduleId ?? null;
+  const notifyFeedbackText = (outcome: "accepted" | "blocked" | "failed") => uiText(
+    outcome === "accepted" ? "ui.Mlin.notifyWechatAccepted" : outcome === "blocked" ? "ui.Mlin.notifyWechatBlocked" : "ui.Mlin.notifyWechatFailed",
+  );
 
   return (
     <div className="no-drag fixed inset-0 z-dialog bg-black/40 flex items-center justify-center modal-overlay" onMouseDown={onClose}>
@@ -245,6 +296,11 @@ export function MlinSettingsModal({
         )}
 
         <div className="flex-1 min-h-0 overflow-y-auto px-4 pt-1 pb-5 space-y-3">
+          {status?.configError && (
+            <div role="alert" className="rounded-[var(--radius-lg)] bg-warning-bg text-warning px-3 py-2 text-xs leading-relaxed">
+              {uiText("ui.Mlin.configProtectionError", { fileName: status.configError.fileName, code: status.configError.code })}
+            </div>
+          )}
           {tab === "wechat" && (
             <>
               <div className="rounded-[var(--radius-lg)] border border-border bg-surface-alt p-3 space-y-1.5">
@@ -279,7 +335,7 @@ export function MlinSettingsModal({
                 <div className="text-[length:var(--text-2xs)] text-text-muted">{uiText("ui.Mlin.schedulesHint")}</div>
                 <button
                   type="button"
-                  disabled={apiUnavailable}
+                  disabled={apiUnavailable || configBlocked || busy}
                   onClick={() => setShowAddForm((v) => !v)}
                   className="px-2.5 py-1 rounded-full btn-accent text-[length:var(--text-2xs)] font-medium shrink-0 disabled:opacity-50 transition-colors"
                 >
@@ -343,6 +399,7 @@ export function MlinSettingsModal({
                         setTargetSession("");
                         setSessions([]);
                         setSchedNotifyWechat(false);
+                        setSchedNotifyTarget("");
                       }}>
                         <option value="">Mlin</option>
                         {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
@@ -359,14 +416,37 @@ export function MlinSettingsModal({
                     <input
                       type="checkbox"
                       checked={schedNotifyWechat}
-                      onChange={(e) => setSchedNotifyWechat(e.target.checked)}
+                      disabled={busy || configBlocked || !wechatTargets.length}
+                      onChange={(e) => {
+                        setSchedNotifyWechat(e.target.checked);
+                        if (!e.target.checked) setSchedNotifyTarget("");
+                      }}
                     />
                     <span>{uiText("ui.Mlin.notifyWechatLabel")}</span>
                   </label>
+                  {schedNotifyWechat && (
+                    <div className="space-y-1.5 text-[length:var(--text-2xs)] text-text-secondary">
+                      <label className="block">
+                        {uiText("ui.Mlin.notifyWechatTargetLabel")}
+                        <select
+                          className="mt-1 w-full px-2 py-1 rounded-[var(--radius-lg)] bg-surface border border-border text-xs text-text-primary"
+                          value={schedNotifyTarget}
+                          onChange={event => setSchedNotifyTarget(event.target.value)}
+                        >
+                          <option value="">{uiText("ui.Mlin.notifyWechatChooseTarget")}</option>
+                          {wechatTargets.map(target => <option key={target.key} value={target.key}>{target.label}</option>)}
+                        </select>
+                      </label>
+                      <div>{uiText("ui.Mlin.notifyWechatFixedHint")}</div>
+                    </div>
+                  )}
+                  {!wechatTargets.length && (
+                    <div className="text-[length:var(--text-2xs)] text-text-muted">{uiText("ui.Mlin.notifyWechatNoTargets")}</div>
+                  )}
                   <div className="flex justify-end">
                     <button
                       type="button"
-                      disabled={busy || !schedTitle.trim() || !schedPrompt.trim() || (schedKind === "once" && !schedRunAt) || (!!targetProject && !targetSession)}
+                      disabled={busy || configBlocked || !schedTitle.trim() || !schedPrompt.trim() || (schedKind === "once" && !schedRunAt) || (!!targetProject && !targetSession) || (schedNotifyWechat && !schedNotifyTarget)}
                       onClick={() => void handleAddSchedule()}
                       className="px-3 py-1.5 rounded-full btn-accent text-xs font-medium disabled:opacity-50 transition-colors"
                     >
@@ -384,6 +464,8 @@ export function MlinSettingsModal({
                 <div className="space-y-2">
                   {schedules.map((item) => {
                     const isRunning = runningScheduleId === item.id;
+                    const notifyTargetAvailable = !!item.wechatNotify && wechatTargets.some(target => target.key === item.wechatNotify?.targetKey);
+                    const editingNotify = editingNotifyId === item.id;
                     return (
                       <div key={item.id} className="rounded-[var(--radius-lg)] border border-border bg-surface-alt p-3 space-y-2">
                         <div className="flex items-start justify-between gap-2">
@@ -399,7 +481,7 @@ export function MlinSettingsModal({
                           </div>
                           <Toggle
                             checked={item.enabled}
-                            disabled={busy}
+                            disabled={busy || configBlocked}
                             ariaLabel={item.title}
                             onChange={enabled => void handleToggleSchedule(item.id, enabled)}
                           />
@@ -407,6 +489,75 @@ export function MlinSettingsModal({
                         <div className="text-[length:var(--text-2xs)] text-text-secondary line-clamp-2 whitespace-pre-wrap">
                           {item.prompt}
                         </div>
+                        {item.notifyWechat && !editingNotify && (
+                          <div className="rounded-[var(--radius-lg)] border border-border bg-surface px-2.5 py-2 flex items-start justify-between gap-2 text-[length:var(--text-2xs)]">
+                            <div className={item.wechatNotify && notifyTargetAvailable ? "text-text-secondary" : "text-warning"}>
+                              {item.wechatNotify
+                                ? notifyTargetAvailable
+                                  ? `${wechatTargets.find(target => target.key === item.wechatNotify?.targetKey)?.label ?? ""} · ${uiText("ui.Mlin.notifyWechatBound")}`
+                                  : uiText("ui.Mlin.notifyWechatUnavailable")
+                                : uiText("ui.Mlin.notifyWechatLegacyPaused")}
+                            </div>
+                            {!item.managed && (
+                              <button
+                                type="button"
+                                disabled={busy || configBlocked}
+                                onClick={() => {
+                                  setEditingNotifyId(item.id);
+                                  setNotifyTargetDraft(item.wechatNotify && wechatTargets.some(target => target.key === item.wechatNotify?.targetKey) ? item.wechatNotify.targetKey : "");
+                                }}
+                                className="text-accent hover:underline shrink-0 disabled:opacity-50"
+                              >
+                                {uiText(item.wechatNotify ? "ui.Mlin.notifyWechatEdit" : "ui.Mlin.notifyWechatReconfirm")}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {editingNotify && (
+                          <div className="rounded-[var(--radius-lg)] border border-border bg-surface px-2.5 py-2 space-y-1.5 text-[length:var(--text-2xs)] text-text-secondary">
+                            <select
+                              className="w-full px-2 py-1 rounded-[var(--radius-lg)] bg-surface border border-border text-xs text-text-primary"
+                              aria-label={uiText("ui.Mlin.notifyWechatTargetLabel")}
+                              value={notifyTargetDraft}
+                              onChange={event => setNotifyTargetDraft(event.target.value)}
+                            >
+                              <option value="">{uiText("ui.Mlin.notifyWechatChooseTarget")}</option>
+                              {wechatTargets.map(target => <option key={target.key} value={target.key}>{target.label}</option>)}
+                            </select>
+                            <div>{uiText("ui.Mlin.notifyWechatFixedHint")}</div>
+                            {!wechatTargets.length && <div className="text-text-muted">{uiText("ui.Mlin.notifyWechatNoTargets")}</div>}
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <button type="button" disabled={busy || configBlocked} onClick={() => { setEditingNotifyId(null); setNotifyTargetDraft(""); }} className="px-2 py-1 rounded-full border border-border bg-surface text-text-secondary disabled:opacity-50">
+                                {uiText("common.cancel")}
+                              </button>
+                              <button type="button" disabled={busy || configBlocked || !notifyTargetDraft} onClick={() => void handleConfirmNotify(item.id)} className="px-2 py-1 rounded-full btn-accent font-medium disabled:opacity-50">
+                                {uiText("ui.Mlin.notifyWechatConfirmSave")}
+                              </button>
+                              {item.notifyWechat && (
+                                <button type="button" disabled={busy || configBlocked} onClick={() => void handleDisableNotify(item.id)} className="px-2 py-1 rounded-full border border-border bg-surface text-text-secondary disabled:opacity-50">
+                                  {uiText("ui.Mlin.notifyWechatDisable")}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                        {!item.notifyWechat && !item.managed && !editingNotify && (
+                          <div>
+                            <button
+                              type="button"
+                              disabled={busy || configBlocked || !wechatTargets.length}
+                              onClick={() => { setEditingNotifyId(item.id); setNotifyTargetDraft(""); }}
+                              className="text-[length:var(--text-2xs)] text-text-secondary hover:text-accent disabled:opacity-50"
+                            >
+                              {uiText("ui.Mlin.notifyWechatChange")}
+                            </button>
+                          </div>
+                        )}
+                        {status?.notificationFeedback?.scheduleId === item.id && (
+                          <div className={`text-[length:var(--text-2xs)] ${status.notificationFeedback.outcome === "accepted" ? "text-text-muted" : "text-warning"}`}>
+                            {notifyFeedbackText(status.notificationFeedback.outcome)}
+                          </div>
+                        )}
                         {item.lastRunAt && (
                           <div className={`text-[length:var(--text-2xs)] ${item.lastStatus === "failed" ? "text-danger" : "text-text-muted"}`}>
                             {uiText("ui.Mlin.lastRunAt", { time: new Date(item.lastRunAt).toLocaleString() })}
@@ -416,7 +567,7 @@ export function MlinSettingsModal({
                         <div className="flex items-center justify-end gap-2 pt-0.5">
                           <button
                             type="button"
-                            disabled={busy || Boolean(runningScheduleId)}
+                            disabled={busy || configBlocked || Boolean(runningScheduleId)}
                             onClick={() => void handleRunSchedule(item.id)}
                             className="text-[length:var(--text-2xs)] text-accent hover:underline disabled:opacity-50"
                           >
@@ -424,7 +575,7 @@ export function MlinSettingsModal({
                           </button>
                           <button
                             type="button"
-                            disabled={busy}
+                            disabled={busy || configBlocked}
                             onClick={() => void handleDeleteSchedule(item.id)}
                             className="text-[length:var(--text-2xs)] text-text-secondary hover:text-danger disabled:opacity-50"
                           >
@@ -492,7 +643,7 @@ export function MlinSettingsModal({
               <div className="flex justify-end pt-1">
                 <button
                   type="button"
-                  disabled={busy || apiUnavailable}
+                  disabled={busy || apiUnavailable || configBlocked}
                   onClick={() => void handleSavePersona()}
                   className="px-3.5 py-1.5 rounded-full btn-accent text-xs font-medium disabled:opacity-50 transition-colors"
                 >

@@ -7,10 +7,12 @@ import { MAI_OUTLINE } from "./mlin/cats/art/mai";
 import { useMlinLauncherDrag } from "./useMlinLauncherDrag";
 import { setCharacterDocked, setCharacterHidden, useMlinLauncherLayout } from "../stores/mlin-launcher-layout";
 import { toast } from "./ui/Toast";
+import { useLayerPresence } from "./ui/use-layer-presence";
 import { companionGestures, gestureDuration, isDog, type PetGesture } from "./mlin/cats/cat-state";
 import { MlinAppearanceModal } from "./mlin/MlinAppearanceModal";
 import { SeasonalDockOverlay } from "./mlin/seasonal/scenes/SeasonalDockOverlay";
 import "./mlin.css";
+import "./mlin-state.css";
 
 interface MlinLauncherProps {
   /** 助理名称（来自 Mlin 配置） */
@@ -50,6 +52,7 @@ export function MlinLauncher({
     visible && !layout.docked,
     () => toast(uiText("ui.Mlin.layoutSaveFailed")),
   );
+  const dock = useLayerPresence(visible ? true : null, drag.area);
 
   const [wink, setWink] = useState(0);
   const [interaction, setInteraction] = useState<{ gesture: PetGesture; style: typeof layout.style }>();
@@ -187,8 +190,8 @@ export function MlinLauncher({
         )}
       </div>
 
-      {visible && createPortal(
-        <div className="mlin-dock" ref={drag.area}>
+      {dock.value && createPortal(
+        <div className="mlin-dock" ref={drag.area} {...dock.layerProps}>
           <button
             ref={companionRef}
             type="button"
@@ -201,7 +204,7 @@ export function MlinLauncher({
             {...(layout.docked ? {} : drag.handlers)}
             aria-label={uiText(hint, { v0: rowLabel })}
             title={uiText(hint, { v0: name })}
-            data-paused={!!contextMenu || appearanceOpen || !!interaction || undefined}
+            data-paused={!visible || !!contextMenu || appearanceOpen || !!interaction || undefined}
             aria-haspopup="menu"
             onClick={interact}
             onContextMenu={e => onContextMenu(e, true)}
@@ -219,7 +222,7 @@ export function MlinLauncher({
         document.body,
       )}
 
-      {contextMenu && createPortal(
+      {createPortal(
         <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />,
         document.body,
       )}

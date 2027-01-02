@@ -31,7 +31,7 @@ import { withGitMutationLock } from "./services/git-commit-lock";
 import { existingWorkspacePath as registeredWorkspacePath } from "./services/history-workspaces";
 import { bundledWindowsToolchain, ensureGitBinary } from "./services/windows-toolchain";
 import { checkpointDir, interruptedTasks } from "./services/task/checkpoint";
-import { getPiSessionDir } from "./services/pi-session-dir";
+import { getPiSessionDir, ensureSessionManagerClass } from "./services/pi-session-dir";
 import { undoRecordedChanges, getTurnFileChangeDetails, listTurnFileChanges } from "./services/turn-file-changes";
 import { chatDelivery, handleChatFileClick } from "./services/chat-delivery";
 import { chatFileLinkActions } from "../shared/chat-file-link";
@@ -48,7 +48,7 @@ import os from "os";
 import { randomUUID } from "node:crypto";
 import { ProjectService,creationSessionReady } from "./services/project-service";
 import { FileService } from "./services/file-service";
-import { AgentService, getDesignSessionIds, respondAsk } from "./services/agent-service";
+import { AgentService, getDesignSessionIds, getPendingAskSnapshots, respondAsk } from "./services/agent-service";
 import { Store } from "./services/store";
 import { broadcast, broadcastDesktop } from "./services/ipc-broadcast";
 import { getNativeConfig, setNativeRuntimeReadyNotifier } from "./services/native-config";
@@ -60,6 +60,10 @@ import { windowsDraftKey } from "./services/sandbox/windows-draft-prewarm";
 import { refreshWindowsWorkerIdleTimers } from "./services/sandbox/windows-execution-manager";
 import { WINDOWS_SANDBOX_ENABLED } from "../shared/windows-sandbox";
 import { createWindowsDraftHandlers } from "./services/sandbox/windows-draft-ipc";
+import { ownedSessionRows, sessionGuard, type SessionGuard } from "./services/session-permission-gate";
+import { findUniqueSessionProject, sessionProjectPath, type ProjectSessionScope } from "./services/project-session-ownership";
+import { getMlinWorkspaceDir, isMlinWorkspace } from "./services/mlin-service";
+import { isPrivateMlinCaller } from "./services/mlin-runtime-ipc";
 import { applySessionPermissionTransition } from "./services/session-permission-transition";
 import { normalizePermissionMode } from "./services/permission/execution-context";
 import { installDependencies, fixUserns } from "./services/provisioning/run";
@@ -72,7 +76,7 @@ import { guard, expectPayload, pathString, nonEmptyString } from "./ipc-validati
 import { execShell } from "./services/shell-service";
 import { pathHitsAny, protectedCredentialPaths } from "./services/permission/access-policy";
 import { backgroundShellRegistry } from "./services/background-shell/registry";
-import { getRunningSummary } from "./services/task/registry";
+import { getRunningSummary, resolveParentSessionId, getOwnedSessionIds } from "./services/task/registry";
 import { readShellLogTail } from "./services/shell-log";
 import { getWindowProjectId, isProjectOpenInAnotherWindow, isWorkspaceWindow, listOpenProjectIds, setWindowActiveChat } from "./services/window-manager";
 import { detectGit } from "./utils/git-detector";
@@ -127,7 +131,7 @@ import {
   unarchiveSession,
   setLiveSessionLookup,
 } from "./services/session-service";
-import { readCache, writeClientCache, deleteCache } from "./services/session-cache";
+import { readCache, writeClientCache, resetClientCache } from "./services/session-cache";
 import { listIssues, addIssue, setStatus, updateIssue, deleteIssue } from "./services/issue-service";
 import { getPins, setPins } from "./services/pin-service";
 import type { IssueStatus } from "./services/issue-service";
@@ -255,14 +259,17 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   const newDraftKey = z.string().regex(/^(?:workspace|project:.+)$/u);
   const sessionDraftKey = z.string().regex(/^session:.+$/u);
   const draftKey = z.union([newDraftKey, sessionDraftKey]);
-  ipcMain.handle("composer-draft:read", (_event, key: unknown) => drafts.read(draftKey.parse(key)));
+  ipcMain.handle("composer-draft:read", (event, input: unknown) => {
+    const key = draftKey.parse(input);
+    return key.startsWith("session:") ? sessionCall(event, key.slice(8), () => drafts.read(key)) : drafts.read(key);
+  });
   ipcMain.handle("composer-draft:save", (_event, payload: unknown) => {
     const { key, text } = z.object({ key: draftKey, text: z.string() }).parse(payload);
-    return drafts.save(key, text);
+    return key.startsWith("session:") ? sessionCall(_event, key.slice(8), () => drafts.save(key, text)) : drafts.save(key, text);
   });
   ipcMain.handle("composer-draft:move", (_event, payload: unknown) => {
     const { from, to } = z.object({ from: newDraftKey, to: sessionDraftKey }).parse(payload);
-    return drafts.move(from, to);
+    return sessionCall(_event, to.slice(8), () => drafts.move(from, to));
   });
 
   const accountUsage = createProviderUsageService({
@@ -298,7 +305,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     if (!request || typeof request.providerId !== "string") return {ok:false,reason:"unsupported"};
     return accountUsage.query(request.providerId, request.force === true, request.cachedOnly === true);
   });
-  registerMemoryIpc(agentService.memory);
+  registerMemoryIpc(agentService.memory, desktopSession);
   const squad = registerSquadIpc(projectService, agentService, async () => {
     const repository = await getNativeConfig(store);
     const runtime = await repository.getRuntime();
@@ -352,7 +359,12 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     sessionMode: sessionId => readCache(sessionId)?.permissionMode,
     hasSessionPrewarm: sessionId => agentService.hasSandboxPrewarm(sessionId),
   });
-  ipcMain.handle("sandbox:prepare-draft", (event, input: unknown) => sandboxDraft.prepare(event.sender, input));
+  ipcMain.handle("sandbox:prepare-draft", async (event, input: unknown) => {
+    const { projectPath, sessionId } = expectPayload(z.object({ projectPath: pathString, sessionId: z.string().optional() }), input);
+    if (sessionId && !sessionId.startsWith("__new_")) (await desktopSession(event, sessionId, projectPath)).guard();
+    else desktopScope(event, projectPath);
+    return sandboxDraft.prepare(event.sender, input);
+  });
   ipcMain.handle("sandbox:cancel-draft", (event, input: unknown) => sandboxDraft.cancel(event.sender, input));
 
   // 沙盒「关闭运行」开关的读取器接线：用注入的读取函数而非缓存字段，设置一改即生效
@@ -516,27 +528,51 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   }
   async function previewReadRoot(event:Electron.IpcMainInvokeEvent,file:string){
     const grant=previewGrants.get(event.sender)?.get(p.resolve(file));
-    if(!grant||grant.expires<Date.now()||!chatWorkspaceRoot(event,grant.owner))return projectRootContaining(file);
-    try{return await resolveSessionWorkspacePath(grant.owner,grant.sid)}catch{return null}
+    if (!grant) {
+      const root = projectRootContaining(file);
+      return root && chatWorkspaceRoot(event, root);
+    }
+    if (grant.expires < Date.now() || !chatWorkspaceRoot(event, grant.owner)) return null;
+    try {
+      const { guard } = await desktopSession(event, grant.sid, grant.owner);
+      const root = await resolveSessionWorkspacePath(grant.owner, grant.sid);
+      guard();
+      return root;
+    } catch { return null; }
   }
   ipcMain.handle("file:chatDelivery", async(event, payload: unknown) => {
     const input=expectPayload(deliveryQuery,payload),owner=chatWorkspaceRoot(event,input.project);if(!owner)return null;
+    const session = input.sessionId && await desktopSession(event, input.sessionId, owner);
     const root=await resolveSessionWorkspacePath(owner,input.sessionId);
     if(!chatWorkspaceRoot(event,input.project))return null;
+    if (session) session.guard();
     const result=await chatDelivery(root,input.path,input.action,fileService,shell);
     if(result&&input.action==="inspect")rememberPreview(event,owner,input.sessionId,root,result.path);
     return result;
   });
   ipcMain.handle("file:openChatFileLink", async(event, payload: unknown) => {
     const input=expectPayload(chatLinkQuery,payload),owner=chatWorkspaceRoot(event,input.project);if(!owner)return null;
+    const session = input.sessionId && await desktopSession(event, input.sessionId, owner);
     const root=await resolveSessionWorkspacePath(owner,input.sessionId);
     if(!chatWorkspaceRoot(event,input.project))return null;
+    if (session) session.guard();
     const result=await handleChatFileClick(root,input.path,fileService,shell,input.action);
     if(result?.kind==="preview")rememberPreview(event,owner,input.sessionId,root,result.path);
     return result;
   });
-  ipcMain.handle("file:readTree", guard(z.object({ dirPath: pathString }).loose(), async (data) =>
-    fileService.readTree(projectRootContaining(data.dirPath) ?? "", data.dirPath)));
+  function fileAccess(event: Electron.IpcMainInvokeEvent, target: string) {
+    const root = projectRootContaining(target);
+    if (!root) throw Error("项目不可用");
+    const { check } = desktopScope(event, root);
+    return { root, check };
+  }
+  ipcMain.handle("file:readTree", async (event, input) => {
+    const { dirPath } = expectPayload(z.object({ dirPath: pathString }), input);
+    const { root, check } = fileAccess(event, dirPath);
+    const tree = await fileService.readTree(root, dirPath);
+    check();
+    return tree;
+  });
   ipcMain.handle("file:previewDocument",async(event,payload:unknown)=>{
     const {filePath}=expectPayload(z.object({filePath:pathString}),payload);
     return fileService.previewDocument(await previewReadRoot(event,filePath),filePath);
@@ -545,25 +581,123 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     const {filePath,textOnly}=expectPayload(z.object({filePath:pathString,textOnly:z.boolean().optional()}),payload);
     return fileService.readContent(await previewReadRoot(event,filePath),filePath,textOnly);
   });
-  ipcMain.handle("file:writeContent", guard(z.object({ filePath: pathString, content: z.string(), expectedHash: z.string().regex(/^[a-f0-9]{64}$/) }).loose(), (data) => {
-    const baseDir = projectRootContaining(data.filePath) ?? "";
-    return fileService.writeContent(baseDir, data.filePath, data.content, data.expectedHash, () => {
-      if (!baseDir || projectRootContaining(data.filePath) !== baseDir) throw new Error("项目目录已变更或不可用，请重新打开项目后重试");
-    });
-  }));
-  ipcMain.handle("file:createFile", guard(z.object({ filePath: pathString, content: z.string().optional() }).loose(), (data) => {
-    const baseDir = projectRootContaining(data.filePath) ?? "";
-    return fileService.createFile(baseDir, data.filePath, data.content ?? "", () => {
-      if (!baseDir || projectRootContaining(data.filePath) !== baseDir) throw new Error("项目目录已变更或不可用，请重新打开项目后重试");
-    });
-  }));
-  ipcMain.handle("file:createFolder", guard(z.object({ dirPath: pathString }).loose(), (data) =>
-    fileService.createFolder(projectRootContaining(data.dirPath) ?? "", data.dirPath)));
+  ipcMain.handle("file:writeContent", (event, input) => {
+    const data = expectPayload(z.object({ filePath: pathString, content: z.string(), expectedHash: z.string().regex(/^[a-f0-9]{64}$/) }), input);
+    const { root, check } = fileAccess(event, data.filePath);
+    return fileService.writeContent(root, data.filePath, data.content, data.expectedHash, check);
+  });
+  ipcMain.handle("file:createFile", (event, input) => {
+    const data = expectPayload(z.object({ filePath: pathString, content: z.string().optional() }), input);
+    const { root, check } = fileAccess(event, data.filePath);
+    return fileService.createFile(root, data.filePath, data.content ?? "", check);
+  });
+  ipcMain.handle("file:createFolder", (event, input) => {
+    const { dirPath } = expectPayload(z.object({ dirPath: pathString }), input);
+    return fileService.createFolder(fileAccess(event, dirPath).root, dirPath);
+  });
 
   registerTodoIpc(ipcMain, () => store.getSettings().defaultProjectDir || "~/MomentumProject");
 
+  // 路由是窗口的项目身份。侧栏跨项目列摘要和管理标题，不能借此取得正文、缓存或工具权限。
+  const sidebar = new WeakMap<Electron.WebContents, Map<string, ProjectSessionScope>>();
+  const routes = new WeakMap<Electron.WebContents, { id?: string; revision: number }>();
+  function windowRoute(sender: Electron.WebContents, windowId: number) {
+    const known = routes.get(sender);
+    if (known) return known;
+    const state = { id: getWindowProjectId(windowId), revision: 0 };
+    const invalidate = () => {
+      state.id = getWindowProjectId(windowId);
+      state.revision++;
+      sidebar.delete(sender);
+    };
+    // window-manager 先同步路由。A → B → A 后旧请求也不能重新生效。
+    sender.on("did-navigate", invalidate);
+    sender.on("did-navigate-in-page", (_event, _url, main) => {
+      if (main && state.id !== getWindowProjectId(windowId)) invalidate();
+    });
+    routes.set(sender, state);
+    return state;
+  }
+  function desktopScope(event: Electron.IpcMainInvokeEvent, requested?: string, summary = false) {
+    const sender = event.sender, win = BrowserWindow.fromWebContents(sender);
+    if (!win || !event.senderFrame || event.senderFrame !== sender.mainFrame) throw Error("会话不可用");
+    const state = windowRoute(sender, win.id);
+    const revision = state.revision;
+    const route = getWindowProjectId(win.id);
+    const privateHost = isPrivateMlinCaller(event);
+    const root = requested === undefined ? undefined : sessionProjectPath(pathString.parse(requested));
+    const workspace = () => p.resolve(resolveHome(store.getSettings().defaultProjectDir || "~/MomentumProject"), "workspace");
+    let scope: ProjectSessionScope;
+    if (privateHost || isMlinWorkspace(root)) {
+      scope = { projectPath: getMlinWorkspaceDir() };
+    } else {
+      const projectId = summary && root && root !== workspace()
+        ? projectService.list().find(row => row.exists && sessionProjectPath(row.path) === root)?.id
+        : route;
+      const project = projectId ? projectService.get(projectId) : undefined;
+      scope = project ? { projectId, projectPath: sessionProjectPath(project.path) } : { projectPath: workspace() };
+    }
+    const check = () => {
+      if (win.isDestroyed() || sender.isDestroyed() || !event.senderFrame || event.senderFrame !== sender.mainFrame
+        || state.revision !== revision || getWindowProjectId(win.id) !== route || (privateHost ? !isPrivateMlinCaller(event) : !isWorkspaceWindow(win))
+        || (root !== undefined && root !== scope.projectPath)) throw Error("会话不可用");
+      if (scope.projectId) {
+        const current = projectService.get(scope.projectId);
+        if (!current?.exists || sessionProjectPath(current.path) !== scope.projectPath) throw Error("会话不可用");
+      } else if (!isMlinWorkspace(scope.projectPath) && (route || scope.projectPath !== workspace())) {
+        throw Error("会话不可用");
+      }
+    };
+    check();
+    return { scope, check };
+  }
+
+  async function desktopSession(event: Electron.IpcMainInvokeEvent, id: string, requested?: string, manage = false): Promise<ProjectSessionScope & { guard: SessionGuard }> {
+    if (typeof id !== "string" || !isSafeSessionId(id)) throw Error("会话不可用");
+    const granted = manage && sidebar.get(event.sender)?.get(id);
+    const context = desktopScope(event, requested ?? (granted ? granted.projectPath : undefined), !!granted);
+    if (granted && (granted.projectId !== context.scope.projectId || granted.projectPath !== context.scope.projectPath)) {
+      throw Error("会话不可用");
+    }
+    // 主窗口也可打开 Mlin 标签。仅 Mlin 自己的会话能用该空间，专用窗口不能切到普通项目。
+    if (requested === undefined && !granted && !isMlinWorkspace(context.scope.projectPath)) {
+      await ensureSessionManagerClass();
+      context.check();
+      const live = agentService.findActiveChat(id);
+      if (isMlinWorkspace(live?.projectPath ?? findUniqueSessionProject(id))) {
+        return desktopSession(event, id, getMlinWorkspaceDir());
+      }
+    }
+    const guard = await sessionGuard(context.scope, id, () => agentService.findActiveChat(id), context.check, true);
+    return { ...context.scope, guard };
+  }
+
+  async function sessionCall<T>(event: Electron.IpcMainInvokeEvent, id: string, action: (check: SessionGuard, root: string) => T,
+    requested?: string, manage = false) {
+    const { guard, projectPath } = await desktopSession(event, id, requested, manage);
+    guard();
+    return action(guard, projectPath);
+  }
+
+  async function sessionList(event: Electron.IpcMainInvokeEvent, requested: string, includePreview?: boolean, design = false) {
+    const { scope, check } = desktopScope(event, requested, includePreview === false);
+    await ensureSessionManagerClass();
+    check();
+    const rows = design ? await listDesignSessions(scope.projectPath) : await listSessions(scope.projectPath, { includePreview });
+    check();
+    const owned = ownedSessionRows(scope, rows, id => agentService.findActiveChat(id));
+    if (includePreview === false && scope.projectId) {
+      const grants = sidebar.get(event.sender) ?? new Map<string, ProjectSessionScope>();
+      for (const [id, previous] of grants) if (previous.projectId === scope.projectId) grants.delete(id);
+      for (const item of owned) grants.set(item.sessionId, scope);
+      sidebar.set(event.sender, grants);
+    }
+    return owned;
+  }
+
   // agent:*
   ipcMain.handle("agent:runWorker", (event, { projectPath, prompt }) => {
+    desktopScope(event, projectPath);
     bindPiExtensionWindow(projectPath, event.sender.id);
     return agentService.runWorker(projectPath, prompt, BrowserWindow.fromWebContents(event.sender) ?? undefined);
   });
@@ -571,6 +705,11 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     // 打断（chat 与 worker 统一处理）：abort 当前回合，保留会话/run 注册表。
     // clearQueue（停止按钮 / 重发前兜底）丢弃未投递的插话；rewind（仅停止按钮）在本轮
     // 无产出时把分支退回本轮起点，让该消息退出上下文；返回 rewound 供页面同步裁剪气泡
+    const owner = agentService.desktopRunOwner(runId);
+    if (!owner) return { rewound: false };
+    if ("sessionId" in owner) (await desktopSession(_e, owner.sessionId, owner.projectPath)).guard();
+    else desktopScope(_e, owner.projectPath);
+    if (agentService.desktopRunOwner(runId) !== owner) throw Error("任务已变更");
     const result = await agentService.abort(runId, { clearQueue: clearQueue === true, rewind: rewind === true, allowContinue: allowContinue === true });
     if (result.rewound) {
       broadcastDesktop("squad:changed", { kind: "source" });
@@ -583,6 +722,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   // target="prompt"：把传入条目当「某条回答」，由主进程沿 parentId 定位所属提问并撤回它，
   // 返回 promptEntryId 供渲染层找到那条提问气泡复用重发
   ipcMain.handle("agent:rewindToNode", async (_e, { sessionId, entryId, target, projectPath }: { sessionId: string; entryId: string; target?: "entry" | "prompt"; projectPath?: string }) => {
+    (await desktopSession(_e, sessionId, projectPath)).guard();
     const result = await agentService.rewindToNode(sessionId, entryId, { target, projectPath });
     if (result.ok) {
       broadcastDesktop("squad:changed", { kind: "source" });
@@ -594,33 +734,38 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   // ——与 agent:rewindToNode 的级联撤回是轻/重两档。inContext=false 移出、true 用原内容恢复
   // （撤销），两者都返回 {ok} | {ok:false,error}，error 文案可直接给用户看且不改动会话状态
   ipcMain.handle("agent:setEntryInContext", async (_e, { sessionId, entryId, inContext, projectPath }: { sessionId: string; entryId: string; inContext: boolean; projectPath?: string }) => {
+    (await desktopSession(_e, sessionId, projectPath)).guard();
     return await agentService.setEntryInContext(sessionId, entryId, inContext === true, projectPath);
   });
   ipcMain.handle("agent:imageRetryCandidates", async (_e, { sessionId, failedEntryId, projectPath }: { sessionId: string; failedEntryId: string; projectPath?: string }) => {
+    (await desktopSession(_e, sessionId, projectPath)).guard();
     return await agentService.getImageRetryCandidates(sessionId, failedEntryId, projectPath);
   });
   ipcMain.handle("agent:contextImageStats", async (_e, { sessionId, projectPath }: { sessionId: string; projectPath?: string }) => {
+    (await desktopSession(_e, sessionId, projectPath)).guard();
     return await agentService.getContextImageStats(sessionId, projectPath);
   });
   ipcMain.handle("agent:removeContextImages", async (_e, { sessionId, selectedEntryIds, projectPath }: { sessionId: string; selectedEntryIds: string[]; projectPath?: string }) => {
+    (await desktopSession(_e, sessionId, projectPath)).guard();
     return await agentService.removeContextImages(sessionId, selectedEntryIds, projectPath);
   });
   ipcMain.handle("agent:prepareImageRetry", async (_e, { sessionId, failedEntryId, selectedEntryIds, omitCurrentImages, projectPath }: { sessionId: string; failedEntryId: string; selectedEntryIds: string[]; omitCurrentImages: boolean; projectPath?: string }) => {
+    (await desktopSession(_e, sessionId, projectPath)).guard();
     return await agentService.prepareImageRetry(sessionId, failedEntryId, selectedEntryIds, omitCurrentImages === true, projectPath);
   });
   ipcMain.handle("agent:chatStatus", (_e, { sessionId }) => {
-    return agentService.getChatStatus(sessionId);
+    return sessionCall(_e, sessionId, () => agentService.getChatStatus(sessionId));
   });
   // 忙碌态兜底查询：渲染层 busy 由事件驱动，事件丢失时会卡在忙碌态——定时问主进程要真相源
   //（busy=本进程登记的占用态，唯一判据；sdkIdle 只用于日志排查，见 AgentService.getBusyState）
   ipcMain.handle("agent:busyState", (_e, { sessionId }) => {
-    return agentService.getBusyState(sessionId);
+    return sessionCall(_e, sessionId, () => agentService.getBusyState(sessionId));
   });
   ipcMain.handle("agent:getBufferedStream", (_e, { sessionId }) => {
-    return agentService.getBufferedStream(sessionId);
+    return sessionCall(_e, sessionId, () => agentService.getBufferedStream(sessionId));
   });
-  ipcMain.handle("agent:getThinkingLevels", (_e, { sessionId }) => agentService.getThinkingInfo(sessionId));
-  ipcMain.handle("sandbox:session-status", (_e, { sessionId }) => agentService.getSandboxPrewarm(sessionId));
+  ipcMain.handle("agent:getThinkingLevels", (_e, { sessionId }) => sessionCall(_e, sessionId, () => agentService.getThinkingInfo(sessionId)));
+  ipcMain.handle("sandbox:session-status", (_e, { sessionId }) => sessionCall(_e, sessionId, () => agentService.getSandboxPrewarm(sessionId)));
   ipcMain.handle("agent:getModelThinkingSupport", async (_e, { modelId, provider, intrinsic }) => await agentService.getModelThinkingSupport(modelId, provider, intrinsic === true));
   // 按模型 id 查定义（窗口/输出等静态值，无需会话）：同名模型按会话供应商区分。
   // 用于聊天页打开即显示上下文窗口——窗口是模型属性，不该等会话/广播
@@ -638,7 +783,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     return { name: model.name, contextWindow: model.contextWindow, maxTokens: model.maxTokens };
   });
   ipcMain.handle("agent:setModel", (_e, { sessionId, model, provider }) => {
-    return agentService.setModel(sessionId, model, provider);
+    return sessionCall(_e, sessionId, check => agentService.setModel(sessionId, model, provider, check));
   });
   function registerUploads(event: Electron.IpcMainInvokeEvent, sessionId: string, text: unknown, projectPath?: string) {
     try {
@@ -652,13 +797,22 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   }
 
   ipcMain.handle("agent:sendMessage", async (event, { projectPath, message, sessionId, permissionMode, model, provider, images, thinkingLevel, systemPayload, tabId, memoryMode, workspaceKey, workspaceProjectId }) => {
+    const ready = creationSessionReady(projectService, projectPath, sessionId, systemPayload);
+    const sessionCheck = sessionId != null ? (await desktopSession(event, sessionId, projectPath)).guard
+      : desktopScope(event, projectPath, !!ready).check;
+    if (ready) {
+      const project = projectService.get(systemPayload.details.creationProjectId);
+      if (!project?.exists || sessionProjectPath(project.path) !== sessionProjectPath(projectPath)
+        || project.creationRules?.revision !== systemPayload.details.creationRevision) throw Error("新建项目配置已变化");
+    }
+    sessionCheck();
     record("ipc.send", traceFor(sessionId)?.trace, event.sender.id);
     if(workspaceKey!==undefined && (sessionId || typeof workspaceKey!=="string" || !/^[a-f0-9]{64}$/.test(workspaceKey) || p.relative(historyRoot(event, workspaceProjectId),p.resolve(resolveHome(projectPath)))!==""))throw Error("Invalid first-send workspace");
     bindPiExtensionWindow(projectPath, event.sender.id);
     try {
       const draftKey = typeof tabId === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(tabId) ? windowsDraftKey(event.sender.id, tabId) : undefined;
       const window = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-      const result = await agentService.sendMessage(projectPath, message, sessionId ?? null, permissionMode, window, provider && model ? { provider, model } : model, images, thinkingLevel, systemPayload, tabId, memoryMode === undefined ? undefined : z.enum(["record", "use", "off"]).parse(memoryMode),creationSessionReady(projectService,projectPath,sessionId,systemPayload),draftKey, data => { if (!event.sender.isDestroyed()) event.sender.send("agent:sandbox-preparation", data); },undefined,false,workspaceKey);
+      const result = await agentService.sendMessage(projectPath, message, sessionId ?? null, permissionMode, window, provider && model ? { provider, model } : model, images, thinkingLevel, systemPayload, tabId, memoryMode === undefined ? undefined : z.enum(["record", "use", "off"]).parse(memoryMode),ready, draftKey, data => { if (!event.sender.isDestroyed()) event.sender.send("agent:sandbox-preparation", data); }, undefined, false, workspaceKey, sessionCheck);
       if (!isHiddenMessage(systemPayload)) registerUploads(event, result.sessionId, message, projectPath);
       if (!isHiddenMessage(systemPayload)) broadcast("agent:stream", {
         type: "user_message",
@@ -675,27 +829,50 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
       throw e;
     }
   });
-  ipcMain.handle("agent:stop-delegation", (_e, { delegationId, taskIndex }) =>
-    agentService.stopDelegationTask(delegationId, taskIndex),
-  );
-  ipcMain.handle("agent:delegations", (_e, { sessionId }: { sessionId: string }) =>
-    agentService.getRunningDelegationsSnapshot(sessionId),
-  );
-  ipcMain.handle("agent:stop-shell", (_e, { shellId }) => {
-    // 渲染层按钮点停止 → 用户 UI 路径:来源记 user,停止通知文案显示「已由用户中止」
-    backgroundShellRegistry.stop(String(shellId ?? ""), "user");
+  // 子任务的归属沿用委派注册表，只允许所属主会话控制。
+  function backgroundOwner(id?: string) {
+    if (!id) throw Error("后台任务不可用");
+    const parent = getRunningSummary().tasks.find(row => row.sessionId && getOwnedSessionIds(row.sessionId).has(id));
+    return resolveParentSessionId(parent?.sessionId ?? id);
+  }
+  ipcMain.handle("agent:stop-delegation", (event, { delegationId, taskIndex }) => {
+    const task = getRunningSummary().tasks.find(row => row.delegationId === delegationId && row.index === taskIndex);
+    if (!task) throw Error("后台任务不可用");
+    return sessionCall(event, backgroundOwner(task.sessionId), () => agentService.stopDelegationTask(delegationId, taskIndex));
   });
-  // 运行态快照:渲染层挂载/刷新时主动拉取一次——广播只在状态变化时发，
-  // 刷新后不重播（agent:delegation-count / agent:shell-count），不拉取会导致胶囊与状态栏空白
-  ipcMain.handle("agent:running-state", () => ({
-    runningSessionIds: agentService.getRunningSessionIds(),
-    delegations: getRunningSummary(),
-    shells: backgroundShellRegistry.list().map((s) => ({
-      id: s.id, command: s.command, startedAt: s.startedAt, status: s.status, logPath: s.logPath, sessionId: s.sessionId,
-    })),
-  }));
-  ipcMain.handle("agent:steer", (_e, { sessionId, text, images, tabId }) => {
-    void agentService.steer(sessionId, text, images).then(() => {
+  ipcMain.handle("agent:delegations", (_e, { sessionId }: { sessionId: string }) =>
+    sessionCall(_e, sessionId, () => agentService.getRunningDelegationsSnapshot(sessionId)),
+  );
+  ipcMain.handle("agent:stop-shell", (event, { shellId }) => {
+    const task = backgroundShellRegistry.list().find(row => row.id === shellId);
+    if (!task) throw Error("后台任务不可用");
+    return sessionCall(event, backgroundOwner(task.sessionId), () => {
+      if (!backgroundShellRegistry.list().includes(task)) throw Error("后台任务不可用");
+      backgroundShellRegistry.stop(task.id, "user");
+    });
+  });
+  ipcMain.handle("agent:running-state", async event => {
+    const { scope, check } = desktopScope(event);
+    await ensureSessionManagerClass();
+    check();
+    const running = agentService.getRunningSessionIds();
+    const tasks = getRunningSummary().tasks.filter(task => task.sessionId);
+    const shells = backgroundShellRegistry.list().filter(shell => shell.sessionId);
+    const ids = new Set([...running, ...tasks.map(t => backgroundOwner(t.sessionId)), ...shells.map(s => backgroundOwner(s.sessionId))]);
+    const allowed = new Set(ownedSessionRows(scope, [...ids].map(sessionId => ({ sessionId })),
+      id => agentService.findActiveChat(id)).map(row => row.sessionId));
+    const visible = tasks.filter(task => allowed.has(backgroundOwner(task.sessionId)));
+    return {
+      runningSessionIds: running.filter(id => allowed.has(id)),
+      delegations: { count: new Set(visible.map(t => t.delegationId)).size, tasks: visible },
+      shells: shells.filter(s => allowed.has(backgroundOwner(s.sessionId))).map(({ id, command, startedAt, status, logPath, sessionId }) =>
+        ({ id, command, startedAt, status, logPath, sessionId })),
+    };
+  });
+  ipcMain.handle("agent:steer", async (_e, { sessionId, text, images, tabId }) => {
+    const { guard } = await desktopSession(_e, sessionId);
+    guard();
+    void agentService.steer(sessionId, text, images, guard).then(() => {
       registerUploads(_e, sessionId, text);
       broadcast("agent:stream", {
         type: "user_message",
@@ -711,7 +888,8 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
       broadcast("agent:stream", { type: "error", sessionId, message: "插话发送失败，请重试", canRetry: true });
     });
   });
-  ipcMain.handle("agent:followUp", (_e, { sessionId, text }) => {
+  ipcMain.handle("agent:followUp", async (_e, { sessionId, text }) => {
+    (await desktopSession(_e, sessionId)).guard();
     void agentService.followUp(sessionId, text).catch((err: unknown) => {
       const raw = err instanceof Error ? err.message : String(err);
       console.error(`[ipc] agent:followUp 失败 sessionId=${sessionId}:`, raw);
@@ -727,39 +905,47 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     })),
     images: z.array(z.object({ type: z.literal("image"), data: z.string(), mimeType: z.string() })).optional(),
   }).refine(draft => draft.text.trim() || draft.attaches.length > 0);
-  ipcMain.handle("agent:queue-message", (_e, payload: unknown) => {
+  ipcMain.handle("agent:queue-message", async (_e, payload: unknown) => {
     const { sessionId, draft, id } = z.object({ sessionId: chatQueueSessionId, draft: chatQueueDraft, id: z.uuid().optional() }).parse(payload);
-    const accepted = agentService.enqueueChatMessage(sessionId, draft, id);
+    const { guard } = await desktopSession(_e, sessionId);
+    const accepted = agentService.enqueueChatMessage(sessionId, draft, id, guard);
     if (accepted) registerUploads(_e, sessionId, draft.prompt);
     return accepted;
   });
-  ipcMain.handle("agent:read-chat-queue", (_e, sessionId: unknown) => agentService.getChatQueue(chatQueueSessionId.parse(sessionId)));
+  ipcMain.handle("agent:read-chat-queue", (_e, input: unknown) => {
+    const id = chatQueueSessionId.parse(input);
+    return sessionCall(_e, id, () => agentService.getChatQueue(id));
+  });
   ipcMain.handle("agent:chat-queue-action", (_e, payload: unknown) => {
     const { sessionId, id, action } = z.object({
       sessionId: chatQueueSessionId, id: z.uuid(), action: z.enum(["guide", "edit", "delete"]),
     }).parse(payload);
-    return agentService.actOnQueuedMessage(sessionId, id, action);
+    return sessionCall(_e, sessionId, () => agentService.actOnQueuedMessage(sessionId, id, action));
   });
   ipcMain.handle("agent:compact", async (_e, { sessionId }) => {
-    await agentService.compact(sessionId);
+    await sessionCall(_e, sessionId, () => agentService.compact(sessionId));
   });
   // 按需激活会话（重启后未发过消息的会话不在主进程活跃列表，打开会话时需先恢复）
   ipcMain.handle("agent:activate", async (event, { sessionId, projectPath }) => {
-    bindPiExtensionWindow(projectPath, event.sender.id);
-    return agentService.activateSession(sessionId, projectPath);
+    return sessionCall(event, sessionId, (guard, root) => {
+      bindPiExtensionWindow(root, event.sender.id);
+      return agentService.activateSession(sessionId, root, guard);
+    }, projectPath);
   });
   ipcMain.handle("agent:setThinkingLevel", (_e, { sessionId, level }) => {
-    agentService.setThinkingLevel(sessionId, level);
+    return sessionCall(_e, sessionId, () => agentService.setThinkingLevel(sessionId, level));
   });
   ipcMain.handle("agent:cycleModel", async (_e, { sessionId, direction }) => {
-    await agentService.cycleModel(sessionId, direction);
+    await sessionCall(_e, sessionId, () => agentService.cycleModel(sessionId, direction));
   });
   ipcMain.handle("agent:setActiveTools", (_e, { sessionId, toolNames }) => {
-    agentService.setActiveTools(sessionId, toolNames);
+    return sessionCall(_e, sessionId, () => agentService.setActiveTools(sessionId, toolNames));
   });
   ipcMain.handle("agent:ask-response", (_e, { requestId, answers }) => {
     // ask_user 的回答：answers 为 null/空 = 用户取消（ask-closed 由 respondAsk 广播）
-    return respondAsk(requestId, answers);
+    const ask = getPendingAskSnapshots().find(row => row.requestId === requestId);
+    if (!ask) return null;
+    return sessionCall(_e, ask.sessionId, () => respondAsk(requestId, answers));
   });
   ipcMain.handle("agent:getPiProviders", async () => {
     const { getPiProviders } = await import("./services/pi-init");
@@ -774,18 +960,28 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     return getPiProviderInfo(providerName, store);
   });
   ipcMain.handle("agent:sessionStats", async (_e, { sessionId, projectPath }) => {
-    return agentService.getSessionStats(sessionId, projectPath);
+    return sessionCall(_e, sessionId, async (check, root) => {
+      const stats = await agentService.getSessionStats(sessionId, root);
+      check();
+      return stats;
+    }, projectPath);
   });
-  ipcMain.handle("agent:killChat", (_e, { chatId }) => agentService.killChat(chatId));
+  ipcMain.handle("agent:killChat", async (event, { chatId }) => {
+    const chat = agentService.desktopRunOwner(chatId, true);
+    if (!chat || !("sessionId" in chat)) return;
+    (await desktopSession(event, chat.sessionId, chat.projectPath)).guard();
+    if (agentService.desktopRunOwner(chatId, true) !== chat) throw Error("任务已变更");
+    return agentService.killChat(chatId);
+  });
   // 关闭 tab 回收:保留 2 分钟后 kill(重开时 cancel)
   ipcMain.handle("agent:reclaim-chat", (_e, { sessionId }) => {
-    agentService.reclaimChat(sessionId);
+    return sessionCall(_e, sessionId, () => agentService.reclaimChat(sessionId));
   });
   ipcMain.handle("agent:cancel-reclaim", (_e, { sessionId }) => {
-    agentService.cancelReclaim(sessionId);
+    return sessionCall(_e, sessionId, () => agentService.cancelReclaim(sessionId));
   });
   ipcMain.handle("agent:kill-session", (_e, { sessionId }) => {
-    return agentService.killSession(sessionId);
+    return sessionCall(_e, sessionId, () => agentService.killSession(sessionId));
   });
 
   // skill:*
@@ -933,15 +1129,22 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   ipcMain.handle("process:checkPort", (_e, { port }) => checkPort(port));
   ipcMain.handle("process:killPort", (_e, { port }) => killPort(port));
   ipcMain.handle("conv:list", (_e, { projectPath, includePreview }) =>
-    listSessions(projectPath, { includePreview }));
-  ipcMain.handle("conv:listDesign", (_e, { projectPath }) => listDesignSessions(projectPath));
-  ipcMain.handle("conv:get", (_e, { id, projectPath }) => getSessionInfo(id, projectPath));
+    sessionList(_e, projectPath, includePreview));
+  ipcMain.handle("conv:listDesign", (_e, { projectPath }) => sessionList(_e, projectPath, true, true));
+  ipcMain.handle("conv:get", (_e, { id, projectPath }) => sessionCall(_e, id, async (check, root) => {
+    const info = await getSessionInfo(id, root);
+    check();
+    return info;
+  }, projectPath));
   ipcMain.handle("conv:design-sessions", () => getDesignSessionIds());
   ipcMain.handle("conv:messages", async (_e, { id, projectPath }) => {
     const trace = traceFor(id)?.trace;
     const started = performance.now();
     try {
-      const messages = await getSessionMessages(id, projectPath);
+      const access = await desktopSession(_e, id, projectPath);
+      access.guard();
+      const messages = await getSessionMessages(id, access.projectPath);
+      access.guard();
       record("history.load", trace, Math.round(performance.now() - started));
       return messages;
     } catch (error) {
@@ -960,10 +1163,13 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     };
     const root = currentRoot();
     if (!root || root !== p.resolve(resolveHome(projectPath)) || !isSafeSessionId(sessionId)) return;
+    const access = await desktopSession(event, sessionId, root);
+    access.guard();
     const chat = agentService.findActiveChat(sessionId);
     const manager = chat?.session && chat.sessionId === sessionId && chat.projectPath === root
       ? chat.session.sessionManager
       : await openProjectSessionManager(sessionId, root);
+    access.guard();
     if (currentRoot() === root) return manager;
   };
   ipcMain.handle("project-deliveries:list", async (event, payload: unknown): Promise<ProjectDeliveryPage> => {
@@ -1205,6 +1411,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     if (projectId && !project?.exists) return { ok: false, reason: "source-unavailable" };
     const settings = store.getSettings();
     const cwd = project?.path ?? p.resolve(resolveHome(settings.defaultProjectDir), "workspace");
+    (await desktopSession(event, id, cwd)).guard();
     const binding=readWorkspaceBinding(p.resolve(resolveHome(cwd)),id);
     const result=await forkSession(id, entryId, cwd, title => title
       ? t("sessions.branchTitle", { title })
@@ -1224,18 +1431,23 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
   // 日志在 <项目>/.momentum/shell-logs/ 内——路径须在项目根内(防任意文件读取)。空串/缺省按无内容处理
   // 尾部读取实现与远程命令 shell.readLog 共用（services/shell-log.ts），只有路径校验这一层不同：
   //   这里路径来自渲染层→需项目根包含校验；手机那边只传 shellId，路径由 registry 给，天然受控。
-  ipcMain.handle("shell:read-log", guard(z.object({ logPath: z.string().max(4096) }).loose(), ({ logPath }) => {
-    if (!logPath || !fs.existsSync(logPath) || !projectRootContaining(logPath)) return { content: "", truncated: false };
+  const logQuery = z.object({ logPath: z.string().max(4096) }).loose();
+  ipcMain.handle("shell:read-log", (event, payload) => {
+    const { logPath } = expectPayload(logQuery, payload);
+    const root = projectRootContaining(logPath);
+    if (!logPath || !root || !chatWorkspaceRoot(event, root)) return { content: "", truncated: false };
     return readShellLogTail(logPath);
-  }));
-  // shell:reveal-in-folder — 在文件夹中显示日志文件(不打开文件);路径须在项目根内
-  ipcMain.handle("shell:reveal-in-folder", guard(z.object({ logPath: z.string().max(4096) }).loose(), ({ logPath }) => {
-    if (!logPath || !fs.existsSync(logPath) || !projectRootContaining(logPath)) return;
-    shell.showItemInFolder(logPath);
-  }));
+  });
+  ipcMain.handle("shell:reveal-in-folder", (event, payload) => {
+    const { logPath } = expectPayload(logQuery, payload);
+    const root = projectRootContaining(logPath);
+    if (logPath && root && chatWorkspaceRoot(event, root) && fs.existsSync(logPath)) shell.showItemInFolder(logPath);
+  });
   ipcMain.handle("conv:rename", (_e, { id, title, projectPath }) => {
-    agentService.onSessionRenamed(id);
-    return renameSession(id, title, projectPath);
+    return sessionCall(_e, id, (_check, root) => {
+      agentService.onSessionRenamed(id);
+      return renameSession(id, title, root);
+    }, projectPath, true);
   });
   ipcMain.handle("conv:autoName", async (event, input: unknown) => {
     const { id, projectPath } = expectPayload(z.object({ id: nonEmptyString.max(256), projectPath: pathString }), input);
@@ -1246,12 +1458,16 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
       !projectService.list().some(project => project.exists !== false && p.resolve(resolveHome(project.path)) === root))) {
       return { ok: false, reason: "failed" };
     }
-    const result = await autoNameSession(id, root, () => agentService.getNamingBackend(id));
+    const { guard } = await desktopSession(event, id, root, true);
+    guard();
+    const result = await autoNameSession(id, root, () => { guard(); return agentService.getNamingBackend(id); });
     if (result.ok) agentService.onSessionRenamed(id);
     return result;
   });
   ipcMain.handle("conv:delete", async (_e, { id, projectPath, clearMemories = false }) => {
     if (typeof clearMemories !== "boolean") throw new Error("Invalid memory deletion choice");
+    const { guard } = await desktopSession(_e, id, projectPath);
+    guard();
     // Step 1: gracefully interrupt and kill the chat
     const chat = agentService.findActiveChat(id);
     if (chat) await agentService.killChat(chat.chatId);
@@ -1259,6 +1475,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     //   delete the session file. Without the delay the SDK may
     //   recreate an empty file from a still-alive file descriptor.
     await new Promise((r) => setTimeout(r, 150));
+    guard();
     const deleted = await deleteSession(id, projectPath);
     const owner = projectService.list().find(project => p.resolve(resolveHome(project.path)) === p.resolve(resolveHome(projectPath)));
     if (owner) squad.detach(owner.id, id);
@@ -1266,20 +1483,24 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     catch(error) { throw new Error(`会话记录已删除，但记忆关联更新未完成，请在记忆设置检查：${(error as Error).message}`); }
     return deleted;
   });
-  ipcMain.handle("conv:togglePin", (_e, { id }) => togglePin(id));
-  ipcMain.handle("conv:archiveSession", (_e, { sessionId }) => { archiveSession(sessionId); });
-  ipcMain.handle("conv:unarchiveSession", (_e, { sessionId }) => { unarchiveSession(sessionId); });
-  ipcMain.handle("pin:get", (_e, { sessionId }) => getPins(sessionId));
-  ipcMain.handle("pin:set", (_e, { sessionId, pins }) => { setPins(sessionId, pins); });
-  ipcMain.handle("session-cache:read", (_e, { sessionId }) => readCache(sessionId));
-  ipcMain.handle("session-cache:write", async (_e, { sessionId, data }) => {
+  ipcMain.handle("conv:togglePin", (event, { id }) => sessionCall(event, id, () => togglePin(id), undefined, true));
+  ipcMain.handle("conv:archiveSession", (event, { sessionId }) =>
+    sessionCall(event, sessionId, () => archiveSession(sessionId), undefined, true));
+  ipcMain.handle("conv:unarchiveSession", (event, { sessionId }) =>
+    sessionCall(event, sessionId, () => unarchiveSession(sessionId)));
+  ipcMain.handle("pin:get", (event, { sessionId }) => sessionCall(event, sessionId, () => getPins(sessionId)));
+  ipcMain.handle("pin:set", (event, { sessionId, pins }) => sessionCall(event, sessionId, () => setPins(sessionId, pins)));
+  ipcMain.handle("session-cache:read", (event, { sessionId }) => sessionCall(event, sessionId, () => readCache(sessionId)));
+  ipcMain.handle("session-cache:write", async (event, { sessionId, data }) => {
+    const { guard } = await desktopSession(event, sessionId);
+    guard();
     // 权限模式变更走会话创建互斥锁（session-permission-gate）：与 sendMessage 的「创建+登记」
     // 串行化——创建期间到达的切档提交排队到会话登记之后，schedulePermissionToolRebuild
     // 不再因「会话尚未登记」落空；reload 内已开始的扩展加载按提交前的模式完成，随后关闭。
     if (data && typeof data === "object" && !Array.isArray(data) && (data as { permissionMode?: unknown }).permissionMode !== undefined) {
       const previous = readCache(sessionId)?.permissionMode;
       try {
-        await applySessionPermissionTransition(sessionId, data, agentService);
+        await applySessionPermissionTransition(sessionId, data, agentService, guard);
       } finally {
         const current = readCache(sessionId)?.permissionMode;
         if (current !== previous) broadcast("agent:permission-mode-changed", { sessionId, mode: normalizePermissionMode(current) });
@@ -1288,7 +1509,7 @@ export function registerIpcHandlers({ projectService, fileService, agentService,
     }
     writeClientCache(sessionId, data);
   });
-  ipcMain.handle("session-cache:delete", (_e, { sessionId }) => { deleteCache(sessionId); });
+  ipcMain.handle("session-cache:delete", (event, { sessionId }) => sessionCall(event, sessionId, () => resetClientCache(sessionId)));
 
   ipcMain.handle("git:detect", () => detectGit());
   ipcMain.handle("node:detect", () => detectNode());

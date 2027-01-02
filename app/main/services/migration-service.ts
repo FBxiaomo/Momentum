@@ -24,24 +24,25 @@ import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
+import { pipeline } from "node:stream/promises";
 // archiver 8.0 是 ESM 风格导出 class(ZipArchive)——主进程是 CJS bundle,用 require 取运行时
 const { ZipArchive } = require("archiver") as {
   ZipArchive: new (opts?: Record<string, unknown>) => {
     pipe: (w: NodeJS.WritableStream) => void;
     file: (p: string, opts: { name: string }) => void;
+    append: (data: Buffer, opts: { name: string }) => void;
     on: (e: string, cb: (err?: Error) => void) => void;
     finalize: () => Promise<void>;
   };
 };
 /** unzipper 的 zip 条目(类型局部定义,@types/unzipper 命名空间与 require 运行时不一致) */
-interface ZipEntry {
+interface ZipEntry extends NodeJS.ReadableStream {
   path: string;
   type: "Directory" | "File";
   autodrain: () => void;
-  pipe: (w: NodeJS.WritableStream) => void;
-  on: (e: string, cb: (d: Buffer) => void) => void;
 }
 const unzipper = require("unzipper") as {
+  Open: { buffer(data: Buffer): Promise<{ files: Array<{ path: string; type: string; uncompressedSize: number; buffer(): Promise<Buffer> }> }> };
   Parse: () => NodeJS.ReadWriteStream & {
     on(e: "entry", cb: (entry: ZipEntry) => void): NodeJS.ReadWriteStream;
     on(e: "error", cb: (err: Error) => void): NodeJS.ReadWriteStream;
@@ -51,7 +52,10 @@ const unzipper = require("unzipper") as {
 };
 import { networkService } from "./network-service";
 import { broadcast } from "./ipc-broadcast";
-import { tryGetPiSessionDir } from "./pi-session";
+import { ensureSessionManagerClass, getPiSessionDir, getPiSessionDirectoryPath } from "./pi-session-dir";
+import { assertSessionIdAvailable, inspectProjectHistory, type OwnedProjectSession } from "./project-session-ownership";
+import { headerBelongsToProject, journalEntries, parseSessionOwnershipHeader, sessionIdKey } from "./session-file-lookup";
+import { rewriteSessionLocation } from "./project-session-relocation";
 import { emHome } from "../utils/paths";
 
 // ── 常量 ──
@@ -59,6 +63,21 @@ const CHUNK_SIZE = 256 * 1024; // 256KB/块
 const MAX_TRANSFER_SIZE = 500 * 1024 * 1024; // 单次传输上限 500MB
 /** 迁移缓存目录(接收端 zip 落位,恢复成功才删) */
 const MIGRATION_CACHE_DIR = path.join(emHome(), "migration-cache");
+const sessionPrefix = ".momentum-session/";
+const simpleName = (name: unknown): name is string => typeof name === "string" && name !== "." && name !== ".." &&
+  name.length > 0 && !/[\\/:*?"<>|\x00-\x1f]/u.test(name) && !/[. ]$/u.test(name) &&
+  !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(name);
+
+function snapshotSession(owner: OwnedProjectSession): Buffer {
+  if (!fs.lstatSync(owner.file).isFile()) throw new Error("Session journal changed");
+  const content = fs.readFileSync(owner.file, "utf8");
+  const header = parseSessionOwnershipHeader(content);
+  if (header?.id !== owner.sessionId || !headerBelongsToProject(header, owner.projectPath, owner.bound ? owner.workspacePath : undefined)) {
+    throw new Error("Session ownership changed before packing");
+  }
+  // 传输不携带本机工作树绑定；把已证明归属的主会话表示成源项目的历史。
+  return Buffer.from(rewriteSessionLocation(content, owner.projectPath));
+}
 
 /** 扫描到的单个文件(带大小 + 排除标记——排除项可见但默认不勾选) */
 export interface ScanFileItem {
@@ -321,6 +340,16 @@ class MigrationService extends EventEmitter {
   /** 扫描项目:按全局忽略规则(内置默认 + 用户编辑)收集全部文件(带 excluded 标记) + 全部主会话 jsonl(含名称/时间,不含 subagents/) */
   scanProject(projectPath: string): ScanResult {
     const root = path.resolve(projectPath);
+    const canonicalRoot = fs.realpathSync(root);
+    const dataDir = fs.realpathSync(emHome());
+    const sessionRoot = path.dirname(getPiSessionDirectoryPath(root));
+    const inside = (parent: string, dir: string) => {
+      const relative = path.relative(parent, dir);
+      return relative === "" || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep));
+    };
+    if ([dataDir, sessionRoot].some(dir => inside(dir, canonicalRoot) || inside(canonicalRoot, dir))) {
+      throw new Error("Project export cannot include host session or configuration storage");
+    }
     const files: ScanFileItem[] = [];
     const ignoreRules = parseIgnoreRules(readIgnoreFileRaw());
     const isExcluded = (rel: string): boolean =>
@@ -330,6 +359,7 @@ class MigrationService extends EventEmitter {
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
       for (const e of entries) {
         const rel = prefix ? `${prefix}/${e.name}` : e.name;
+        if (!prefix && e.name.toLowerCase() === sessionPrefix.slice(0, -1)) continue;
         const excluded = isExcluded(rel);
         const full = path.join(dir, e.name);
         if (e.isDirectory()) {
@@ -342,23 +372,9 @@ class MigrationService extends EventEmitter {
       }
     };
     walk(root, "");
-    // 全部主会话(编码目录根下 jsonl,不含 subagents/ 子会话)——按修改时间倒序(最新在前)
-    const sessions: SessionItem[] = [];
-    // 本方法同步（迁移面板的扫描入口）：用不抛的 tryGet，未预热时按「无会话」处理，
-    // 不让异常逃出去（那会让整块扫描失败）。读目录本身失败仍由下面的 catch 兜住。
-    const dir = tryGetPiSessionDir(root);
-    if (dir) {
-      try {
-        const names = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort();
-        for (const name of names) {
-          const abs = path.join(dir, name);
-          let mtime = 0;
-          try { mtime = fs.statSync(abs).mtimeMs; } catch { continue; }
-          sessions.push({ file: name, name: extractSessionName(abs) || name, mtime });
-        }
-        sessions.sort((a, b) => b.mtime - a.mtime);
-      } catch { /* 无会话 */ }
-    }
+    const sessions: SessionItem[] = inspectProjectHistory({ projectPath: root }).owned.map(owner => ({
+      file: path.basename(owner.file), name: extractSessionName(owner.file) || path.basename(owner.file), mtime: fs.lstatSync(owner.file).mtimeMs,
+    })).sort((a, b) => b.mtime - a.mtime);
     const noneExcluded = files.filter((f) => !f.excluded);
     return {
       files,
@@ -383,14 +399,16 @@ class MigrationService extends EventEmitter {
 
     // 1. 统一扫描 + 按选中清单过滤
     this.emit("send-progress", { transferId: "", sent: 0, total: 0, phase: "scanning" });
-    const scan = this.scanProject(projectPath);
+    let scan: ScanResult;
+    try { await ensureSessionManagerClass(); scan = this.scanProject(projectPath); }
+    catch (e) { return { ok: false, error: `无法核验项目会话：${(e as Error).message}` }; }
     const selectedFiles = selection
       ? scan.files.filter((f) => selection.files.includes(f.relPath))
       : scan.files;
     const selectedSessions = selection
       ? scan.sessions.filter((s) => selection.sessions.includes(s.file))
       : scan.sessions;
-    if (selectedFiles.length === 0) return { ok: false, error: "未选择可迁移文件——请确认勾选内容" };
+    if (selectedFiles.length === 0 && selectedSessions.length === 0) return { ok: false, error: "未选择可迁移文件——请确认勾选内容" };
 
     // 2. 打包 zip(仅选中文件 + 选中会话,前缀 .momentum-session/ 区分,接收端识别)
     const transferId = `t${Date.now()}-${this.nextId++}`;
@@ -399,29 +417,27 @@ class MigrationService extends EventEmitter {
     const safeName = projectName.replace(/[\\/:*?"<>|]/g, "_").trim() || "migrated-project";
     const zipName = `${safeName}-${transferId}.zip`;
     const zipPath = path.join(MIGRATION_CACHE_DIR, zipName);
-    // 会话目录：本方法 async，先 await 就绪门（SDK 预热 + 旧目录迁移）再取，拿确定结果。
-    // 取不到就**明确报错**、不静默少打包会话——下面的「会话文件缺失即失败」硬校验同理，
-    // 静默漏掉会让用户以为迁移是完整的。
-    let sessionDir: string;
+    const snapshots: Array<{ name: string; data: Buffer }> = [];
     try {
-      const { getPiSessionDir, ensureSessionManagerClass } = await import("./pi-session-dir");
-      await ensureSessionManagerClass();
-      sessionDir = getPiSessionDir(path.resolve(projectPath));
+      const history = inspectProjectHistory({ projectPath: path.resolve(projectPath) });
+      if (!selection && history.unknown.length) throw new Error("Session ownership incomplete");
+      if (selection && new Set(selection.sessions).size !== selectedSessions.length) throw new Error("Selected session missing or not owned");
+      const byName = new Map(history.owned.map(owner => [path.basename(owner.file), owner]));
+      let bytes = 0;
+      for (const { file } of selectedSessions) {
+        const owner = byName.get(file);
+        if (!owner || !simpleName(file)) throw new Error("Selected session missing or not owned");
+        bytes += fs.lstatSync(owner.file).size;
+        if (bytes > MAX_TRANSFER_SIZE) throw new Error("Session data exceeds transfer size");
+        snapshots.push({ name: file, data: snapshotSession(owner) });
+      }
     } catch (e) {
-      return { ok: false, error: `会话目录未就绪（SDK 加载中），请稍后重试：${(e as Error).message}` };
-    }
-    // 完整性校验:选中会话已声明但文件缺失 → 打包失败(不静默跳过)
-    const missingSessions = selectedSessions.filter((s) => {
-      const sessionAbs = path.join(sessionDir, s.file);
-      return !fs.existsSync(sessionAbs);
-    });
-    if (missingSessions.length > 0) {
-      return { ok: false, error: `会话文件缺失: ${missingSessions.map((s) => s.file).join(", ")}——打包失败` };
+      return { ok: false, error: `会话记录无法安全打包：${(e as Error).message}` };
     }
     this.emit("send-progress", { transferId, sent: 0, total: 0, phase: "packing" });
     try {
       fs.mkdirSync(MIGRATION_CACHE_DIR, { recursive: true });
-      await this.buildZip(selectedFiles, selectedSessions.map((s) => s.file), zipPath, sessionDir);
+      await this.buildZip(selectedFiles, snapshots, zipPath);
     } catch (e) {
       return { ok: false, error: `打包失败: ${(e as Error).message}` };
     }
@@ -497,28 +513,21 @@ class MigrationService extends EventEmitter {
   }
 
   /** 打包 zip:选中的项目文件(相对项目根) + 选中的会话文件(前缀 .momentum-session/) */
-  private buildZip(files: ScanFileItem[], sessionFiles: string[], zipPath: string, sessionDir: string): Promise<void> {
+  private buildZip(files: ScanFileItem[], sessions: Array<{ name: string; data: Buffer }>, zipPath: string): Promise<void> {
     return new Promise((resolve, reject) => {
-      const output = fs.createWriteStream(zipPath);
+      const output = fs.createWriteStream(zipPath, { flags: "wx" });
       const archive = new ZipArchive({ zlib: { level: 6 } });
       output.on("close", () => resolve());
+      output.on("error", reject);
       archive.on("error", (e?: Error) => reject(e ?? new Error("zip 打包失败")));
       archive.pipe(output);
       // 项目文件:相对项目根
       for (const f of files) {
         archive.file(f.absPath, { name: f.relPath });
       }
-      // 会话文件:.momentum-session/ 前缀(接收端识别并恢复)
-      // sessionDir 由调用方（prepareAndTransfer）在等待就绪门后取好传入——本函数在 Promise
-      // executor（同步回调）里跑，自己取不了目录；编码必须是真实项目路径算出的那份，
-      // 用 projectName 会解析成当前工作目录、文件找不到（实测踩坑）
-      for (const name of sessionFiles) {
-        const sessionAbs = path.join(sessionDir, name);
-        if (fs.existsSync(sessionAbs)) {
-          archive.file(sessionAbs, { name: `.momentum-session/${name}` });
-        }
-      }
-      void archive.finalize();
+      // 会话使用已通过归属检查的字节快照，而非让归档器稍后再按路径打开。
+      for (const { name, data } of sessions) archive.append(data, { name: sessionPrefix + name });
+      void archive.finalize().catch(reject);
     });
   }
 
@@ -619,12 +628,9 @@ class MigrationService extends EventEmitter {
     const t = this.pending.get(transferId);
     if (!t) return { ok: false, error: "迁移请求不存在或已过期" };
     const safeName = t.manifest.projectName.replace(/[\\/:*?"<>|]/g, "_").trim() || "migrated-project";
-    const targetPath = path.join(parentPath, safeName);
-    try {
-      fs.mkdirSync(targetPath, { recursive: true });
-    } catch (e) {
-      return { ok: false, error: `无法创建项目目录: ${(e as Error).message}` };
-    }
+    if (!simpleName(safeName)) return { ok: false, error: "目标项目文件夹名称无效" };
+    const targetPath = path.resolve(parentPath, safeName);
+    if (fs.lstatSync(targetPath, { throwIfNoEntry: false })) return { ok: false, error: "目标项目文件夹已存在" };
     t.targetPath = targetPath;
     networkService.sendToDevice(t.peerId, { type: "transfer-accept", transferId });
     if (t.completeArrived) {
@@ -674,10 +680,20 @@ class MigrationService extends EventEmitter {
     }
 
     // 2. 写入 EM 缓存目录(恢复成功才删)
+    let incoming: Array<{ name: string; id: string; content: string }>;
+    try {
+      if (!simpleName(t.manifest.zipName) || !t.manifest.zipName.endsWith(".zip")) throw new Error("Invalid archive name");
+      incoming = await this.inspectIncomingSessions(zipBuf, t.manifest, t.targetPath);
+    } catch (e) {
+      const failures = [`无法验证迁入会话：${(e as Error).message}`];
+      broadcast("migration:failed", { transferId, failures });
+      networkService.sendToDevice(t.peerId, { type: "transfer-failed", transferId, failures });
+      return;
+    }
     const cacheZip = path.join(MIGRATION_CACHE_DIR, t.manifest.zipName);
     try {
       fs.mkdirSync(MIGRATION_CACHE_DIR, { recursive: true });
-      fs.writeFileSync(cacheZip, zipBuf);
+      fs.writeFileSync(cacheZip, zipBuf, { flag: "wx", mode: 0o600 });
     } catch (e) {
       broadcast("migration:failed", { transferId, failures: [`缓存写入失败: ${(e as Error).message}`] });
       networkService.sendToDevice(t.peerId, { type: "transfer-failed", transferId, failures: ["缓存写入失败"] });
@@ -689,6 +705,7 @@ class MigrationService extends EventEmitter {
     const extractFailures: string[] = [];
     let extractedCount = 0;
     try {
+      fs.mkdirSync(t.targetPath);
       extractedCount = await this.extractZip(cacheZip, t.targetPath, extractFailures);
     } catch (e) {
       extractFailures.push(`解压失败: ${(e as Error).message}`);
@@ -702,12 +719,12 @@ class MigrationService extends EventEmitter {
     broadcast("migration:stage", { transferId, stage: "session" });
     let sessionRestoredCount = 0;
     try {
-      sessionRestoredCount = await this.restoreSessionsFromZip(cacheZip, t.targetPath);
+      if (extractFailures.length === 0) sessionRestoredCount = this.restoreVerifiedSessions(t.targetPath, incoming);
     } catch (e) {
       console.error("[migration] 会话恢复失败:", (e as Error).message);
     }
     // 完整性:zip 里声明了会话但恢复数量不符 → 解包失败
-    if (t.manifest.sessionFiles.length > 0 && sessionRestoredCount !== t.manifest.sessionFiles.length) {
+    if (sessionRestoredCount !== incoming.length) {
       extractFailures.push(`会话恢复不完整: 预期 ${t.manifest.sessionFiles.length} 个,实际恢复 ${sessionRestoredCount} 个`);
     }
 
@@ -745,17 +762,19 @@ class MigrationService extends EventEmitter {
   /** 解压 zip 到目标目录(路径安全:拒绝绝对路径/../ 穿越条目)。返回解压的项目文件数 */
   private async extractZip(zipPath: string, targetDir: string, failures: string[]): Promise<number> {
     let fileCount = 0;
+    const writes: Promise<void>[] = [];
     await new Promise<void>((resolve, reject) => {
       fs.createReadStream(zipPath)
+        .on("error", reject)
         .pipe(unzipper.Parse())
         .on("entry", (entry: ZipEntry) => {
           const rel = entry.path.replace(/\\/g, "/");
           // 跳过 .momentum-session/(会话单独恢复)与非法路径
-          if (rel.startsWith(".momentum-session/")) {
+          if (rel.toLowerCase().startsWith(sessionPrefix)) {
             entry.autodrain();
             return;
           }
-          if (rel.startsWith("/") || rel.includes("..")) {
+          if (path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel) || rel.includes(":") || rel.includes("..")) {
             entry.autodrain();
             failures.push(`非法路径: ${rel}`);
             return;
@@ -768,72 +787,83 @@ class MigrationService extends EventEmitter {
           }
           fileCount++;
           fs.mkdirSync(path.dirname(dest), { recursive: true });
-          entry.pipe(fs.createWriteStream(dest));
+          writes.push(pipeline(entry, fs.createWriteStream(dest, { flags: "wx" }))
+            .catch(error => { failures.push(`项目文件写入失败: ${(error as Error).message}`); }));
         })
         .on("error", (e) => reject(e))
         .on("close", () => resolve());
     });
+    await Promise.all(writes);
     return fileCount;
   }
 
-  /** 从 zip 恢复全部会话:读取 .momentum-session/*.jsonl → 改写 cwd → 放入全局 sessions 目录。返回恢复成功数量 */
-  private async restoreSessionsFromZip(zipPath: string, projectPath: string): Promise<number> {
-    let restoredCount = 0;
-    // 会话目录：本方法 async，先 await 就绪门再取（消息回调是同步上下文，取不了目录）。
-    // 取不到则返回 0：回执里的 sessionRestoredCount 会体现出来，用户可重发；
-    // 不把异常抛出去中断整个接收流程（项目文件已解压完成）。
-    let targetSessionDir: string;
-    try {
-      const { getPiSessionDir, ensureSessionManagerClass } = await import("./pi-session-dir");
-      await ensureSessionManagerClass();
-      targetSessionDir = getPiSessionDir(path.resolve(projectPath));
-    } catch (e) {
-      console.warn("[migration] 会话目录未就绪，本次未恢复会话:", (e as Error).message);
-      return 0;
+  /** 先核验全部会话条目，只接受清单列出的主会话，不从 zip 路径推断身份。 */
+  private async inspectIncomingSessions(zip: Buffer, manifest: MigrationManifest, projectPath: string) {
+    const expected = new Set(manifest.sessionFiles.map(sessionIdKey));
+    if (expected.size !== manifest.sessionFiles.length || manifest.sessionFiles.some(name => !simpleName(name) || !name.endsWith(".jsonl"))) {
+      throw new Error("Invalid session manifest");
     }
-    await new Promise<void>((resolve) => {
-      fs.createReadStream(zipPath)
-        .pipe(unzipper.Parse())
-        .on("entry", (entry: ZipEntry) => {
-          const rel = entry.path.replace(/\\/g, "/");
-          if (rel.startsWith(".momentum-session/") && rel.endsWith(".jsonl")) {
-            const chunks: Buffer[] = [];
-            entry.on("data", (d: Buffer) => chunks.push(d));
-            entry.on("end", () => {
-              try {
-                const buf = Buffer.concat(chunks);
-                // 恢复成功 = 落盘 + 验证(文件存在且首行 cwd 为项目路径)——不满足不算成功
-                if (this.restoreSession(buf, rel.split("/").pop()!, projectPath, targetSessionDir)) restoredCount++;
-              } catch { /* 恢复失败 */ }
-            });
-          } else {
-            entry.autodrain();
-          }
-        })
-        .on("close", () => resolve());
-    });
-    return restoredCount;
+    const archive = await unzipper.Open.buffer(zip);
+    const records: Array<{ name: string; id: string; content: string }> = [];
+    const ids = new Set<string>();
+    let bytes = 0;
+    for (const entry of archive.files) {
+      const rel = entry.path.replace(/\\/g, "/");
+      if (!rel.toLowerCase().startsWith(sessionPrefix)) continue;
+      const name = rel.slice(sessionPrefix.length);
+      if (rel !== sessionPrefix + name || !simpleName(name) || entry.type !== "File" || !expected.delete(sessionIdKey(name))) {
+        throw new Error("Unexpected session archive entry");
+      }
+      bytes += entry.uncompressedSize;
+      if (bytes > MAX_TRANSFER_SIZE) throw new Error("Session data exceeds transfer size");
+      const content = (await entry.buffer()).toString("utf8");
+      const header = parseSessionOwnershipHeader(content, true);
+      const origin = manifest.originPath;
+      const rules = /^[A-Za-z]:[\\/]|^\\\\/u.test(origin) ? path.win32 : path.posix;
+      if (!header?.cwd || !rules.isAbsolute(origin) || !rules.isAbsolute(header.cwd) || rules.relative(origin, header.cwd) !== "" || ids.has(sessionIdKey(header.id))) {
+        throw new Error("Session source identity does not match the archive");
+      }
+      ids.add(sessionIdKey(header.id));
+      records.push({ name, id: header.id, content });
+    }
+    if (expected.size) throw new Error("Session archive entries are missing");
+    if (records.length) {
+      await ensureSessionManagerClass();
+      this.checkIncomingDestination(projectPath, records);
+    }
+    return records;
   }
 
-  /** 会话恢复:改写首行 cwd 为项目路径 → 写入全局 sessions 编码目录（目录由调用方取好传入——
-      本函数在消息回调的同步上下文里跑，自己 await 不了就绪门）。
-      返回 true 仅当:文件成功写入 且 存在 且 首行 cwd 正确(硬性保证会话文件有) */
-  private restoreSession(content: Buffer, fileName: string, projectPath: string, sessionDir: string): boolean {
-    const lines = content.toString("utf-8").split("\n").filter((l) => l.trim());
-    if (lines.length === 0) return false;
-    const first = JSON.parse(lines[0]!);
-    first.cwd = projectPath;
-    lines[0] = JSON.stringify(first);
-    const dest = path.join(sessionDir, fileName);
-    fs.mkdirSync(sessionDir, { recursive: true });
-    fs.writeFileSync(dest, lines.join("\n") + "\n");
-    // 验证落盘 + cwd 正确(JSON.parse 比较——字符串 includes 会被反斜杠转义误判,
-    // Windows 路径 D:\x → 文件里是 D:\\x,includes 匹配不上 → 文件在了却报失败,实测踩坑)
+  private checkIncomingDestination(projectPath: string, records: Array<{ name: string; id: string }>) {
+    const dir = getPiSessionDirectoryPath(projectPath);
+    journalEntries(path.dirname(dir));
+    journalEntries(dir);
+    for (const { name, id } of records) {
+      if (fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })) throw new Error("Session file already exists");
+      assertSessionIdAvailable(projectPath, id);
+    }
+  }
+
+  private restoreVerifiedSessions(projectPath: string, records: Array<{ name: string; id: string; content: string }>): number {
+    if (!records.length) return 0;
+    this.checkIncomingDestination(projectPath, records);
+    const dir = getPiSessionDir(projectPath);
+    const written: string[] = [];
     try {
-      const written = JSON.parse(fs.readFileSync(dest, "utf-8").split("\n")[0]!);
-      return fs.existsSync(dest) && written.cwd === projectPath;
-    } catch {
-      return false;
+      for (const { name, content } of records) {
+        // 迁入会话不继承这台机上可能残留的旧 ID 权限、草稿或标题记录。
+        const id = crypto.randomUUID();
+        assertSessionIdAvailable(projectPath, id);
+        const file = path.join(dir, name);
+        const data = rewriteSessionLocation(content, projectPath, undefined, id);
+        const fd = fs.openSync(file, "wx", 0o600);
+        written.push(file);
+        try { fs.writeFileSync(fd, data); } finally { fs.closeSync(fd); }
+      }
+      return written.length;
+    } catch (error) {
+      for (const file of written) fs.rmSync(file, { force: true });
+      throw error;
     }
   }
 

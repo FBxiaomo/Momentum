@@ -110,7 +110,12 @@ export class RemoteCommandRouter {
     if (access.app && result.session?.archivedAt) {
       throw Object.assign(new Error("此会话已归档，请先恢复"), { code: "SESSION_ARCHIVED" });
     }
-    return result;
+    const guard = () => {
+      access.check();
+      if (access.app && result.checkActive) result.checkActive();
+      else result.check();
+    };
+    return { ...result, guard };
   }
 
   private resolveChoice(model: string, requested: unknown, access: Access): string {
@@ -148,7 +153,7 @@ export class RemoteCommandRouter {
     }
     if (name === "session.view") {
       const { viewerId } = z.object({ viewerId: z.string().min(1).max(80).regex(/^[a-zA-Z0-9-]+$/) }).parse(command.payload.data);
-      if (command.sessionId) await this.activeSession(requireProjectId(command), command.sessionId, access);
+      if (command.sessionId) (await this.activeSession(requireProjectId(command), command.sessionId, access)).guard();
       setMobileView(deviceId, viewerId, command.sessionId ?? null, command.connectionId, command.sequence);
       return { ok: true };
     }
@@ -212,6 +217,7 @@ export class RemoteCommandRouter {
       // 第一片绑定项目和已有会话。后续片逐次核对绑定，在真正发送前再检查一次会话。
       if (sessionId && data.files !== undefined) {
         const result = await this.activeSession(projectId, sessionId, access);
+        result.guard();
         if (result.project.path !== root) throw Object.assign(new Error("项目已变更，请重新选择"), { code: "PROJECT_NOT_FOUND" });
       }
       access.check();
@@ -221,10 +227,11 @@ export class RemoteCommandRouter {
       if (!access.app) throw Object.assign(new Error("请使用已授权的 App 查看文件"), { code: "UNSUPPORTED_COMMAND" });
       const projectId = requireProjectId(command);
       const sessionId = requireSessionId(command);
-      const { project } = await this.activeSession(projectId, sessionId, access);
+      const { project, guard } = await this.activeSession(projectId, sessionId, access);
+      guard();
       const owner = { projectId, sessionId, root: project.path };
-      const chunk = await this.files.read(owner, deviceId, command.connectionId, command.payload.data, access.check, download);
-      access.check();
+      const chunk = await this.files.read(owner, deviceId, command.connectionId, command.payload.data, guard, download);
+      guard();
       if (this.coordinator.requireProject(projectId).path !== owner.root)
         throw Object.assign(new Error("此项目已变更，请重新选择"), { code: "PROJECT_NOT_FOUND" });
       return chunk;
@@ -245,17 +252,17 @@ export class RemoteCommandRouter {
     }
     if (name === "session.send") return this.send(command, deviceId, access);
     if (name === "session.steer") return this.steer(command, deviceId, access);
-    if (name === "session.abort") return this.abort(command);
+    if (name === "session.abort") return this.abort(command, access);
     if (name === "session.setModel") return this.setModel(command, access);
     if (name === "session.setThinking") return this.setThinking(command, access);
     if (name === "session.setPermission") return this.setPermission(command, access);
-    if (name === "session.answerAsk") return this.answerAsk(command);
-    if (name === "session.rename") return this.rename(command);
-    if (name === "session.pin") return this.pin(command);
+    if (name === "session.answerAsk") return this.answerAsk(command, access);
+    if (name === "session.rename") return this.rename(command, access);
+    if (name === "session.pin") return this.pin(command, access);
     if (name === "session.archive") return this.archive(command, access);
-    if (name === "shell.stop") return this.stopShell(command);
-    if (name === "shell.readLog") return this.readShellLog(command);
-    if (name === "delegation.stop") return this.stopDelegation(command);
+    if (name === "shell.stop") return this.stopShell(command, access);
+    if (name === "shell.readLog") return this.readShellLog(command, access);
+    if (name === "delegation.stop") return this.stopDelegation(command, access);
     if (name === "capability.models") return this.models(access, dataObject(command).scope === "configured");
     throw Object.assign(new Error(`不支持的命令：${name}`), { code: "UNSUPPORTED_COMMAND" });
   }
@@ -268,7 +275,14 @@ export class RemoteCommandRouter {
     if (staged && (!access.app || !access.uploads || data.attachments !== undefined)) unsupportedUpload();
     const resumed = command.sessionId ? await this.activeSession(projectId, command.sessionId, access) : undefined;
     const project = resumed?.project ?? this.coordinator.requireProject(projectId);
-    access.check();
+    const originalPath = project.path;
+    const guard = resumed?.guard ?? (() => {
+      access.check();
+      if (this.coordinator.requireProject(projectId).path !== originalPath) {
+        throw Object.assign(new Error("项目已变更，请重新选择"), { code: "PROJECT_NOT_FOUND" });
+      }
+    });
+    guard();
     // 旧手机不认识自动审查，续聊只能继承会话权限。修改权限统一走显式命令。
     const bound = command.sessionId ? readCache(command.sessionId) : undefined;
     const requested = remotePermissionModeSchema.optional().parse(data.permissionMode);
@@ -302,9 +316,10 @@ export class RemoteCommandRouter {
       model,
       attached.images.length ? attached.images : undefined,
       typeof data.thinkingLevel === "string" ? data.thinkingLevel : undefined,
-      undefined,
-      undefined,
+      undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, false, undefined, guard,
     );
+    guard();
     bindMobileUploads(projectId, result.sessionId, attached.details);
     broadcast("agent:stream", {
       type: "user_message",
@@ -320,13 +335,15 @@ export class RemoteCommandRouter {
   private async steer(command: RemoteCommandEnvelope, deviceId: string, access: Access): Promise<{ ok: true }> {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    await this.activeSession(projectId, sessionId, access);
+    const { guard } = await this.activeSession(projectId, sessionId, access);
+    guard();
     const data = dataObject(command);
     const text = textSchema.parse(data.text);
     const attached = saveRemoteAttachments(data.attachments);
     if (!text && attached.markers.length === 0) throw Object.assign(new Error("消息或附件不能为空"), { code: "INVALID_COMMAND" });
     const agentText = [...attached.markers, ...(text ? [text] : [])].join("\n");
-    await this.agentService.steer(sessionId, agentText, attached.images.length ? attached.images : undefined);
+    await this.agentService.steer(sessionId, agentText, attached.images.length ? attached.images : undefined, guard);
+    guard();
     bindMobileUploads(projectId, sessionId, attached.details);
     broadcast("agent:stream", {
       type: "user_message",
@@ -338,10 +355,11 @@ export class RemoteCommandRouter {
     return { ok: true };
   }
 
-  private async abort(command: RemoteCommandEnvelope): Promise<{ ok: true }> {
+  private async abort(command: RemoteCommandEnvelope, access: Access): Promise<{ ok: true }> {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    await this.coordinator.requireSession(projectId, sessionId);
+    const { guard } = await this.activeSession(projectId, sessionId, access);
+    guard();
     const result = await this.agentService.abort(sessionId, { clearQueue: true, rewind: true });
     if (result?.stopTimedOut) throw Object.assign(new Error("停止未确认完成，请稍后重试"), { code: "ABORT_TIMEOUT" });
     return { ok: true };
@@ -350,11 +368,12 @@ export class RemoteCommandRouter {
   private async setModel(command: RemoteCommandEnvelope, access: Access) {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    const { project } = await this.activeSession(projectId, sessionId, access);
+    const { project, guard: checkSession } = await this.activeSession(projectId, sessionId, access);
     const data = dataObject(command);
     const model = z.string().min(1).max(200).parse(data.model);
     const provider = this.resolveChoice(model, data.provider, access);
     const guard = () => {
+      checkSession();
       if (this.resolveChoice(model, data.provider, access) !== provider) unsupportedModel();
       if (this.agentService.getChatStatus(sessionId) === "running") {
         throw Object.assign(new Error("请等当前回复结束后再切换模型"), { code: "SESSION_BUSY" });
@@ -378,11 +397,11 @@ export class RemoteCommandRouter {
   private async setThinking(command: RemoteCommandEnvelope, access: Access) {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    const { project } = await this.activeSession(projectId, sessionId, access);
+    const { project, guard: checkSession } = await this.activeSession(projectId, sessionId, access);
     const level = z.string().min(1).max(32).parse(dataObject(command).level);
-    access.check();
+    checkSession();
     const active = await this.agentService.activateSession(sessionId, project.path).catch(modelUnavailable);
-    access.check();
+    checkSession();
     if (active === null) modelUnavailable();
     if (this.agentService.getChatStatus(sessionId) === "running") throw Error("请等当前回复结束后再调整思考强度");
     const supported = this.agentService.getThinkingInfo(sessionId)?.available;
@@ -408,9 +427,9 @@ export class RemoteCommandRouter {
   private async setPermission(command: RemoteCommandEnvelope, access: Access) {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    await this.activeSession(projectId, sessionId, access);
+    const { guard: checkSession } = await this.activeSession(projectId, sessionId, access);
     const guard = () => {
-      access.check();
+      checkSession();
       if (this.agentService.getChatStatus(sessionId) === "running") throw Error("请等任务结束后再调整权限");
     };
     guard();
@@ -421,10 +440,11 @@ export class RemoteCommandRouter {
     return { ok: true, permissionMode: mode };
   }
 
-  private async answerAsk(command: RemoteCommandEnvelope): Promise<{ ok: true }> {
+  private async answerAsk(command: RemoteCommandEnvelope, access: Access): Promise<{ ok: true }> {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    await this.coordinator.requireSession(projectId, sessionId);
+    const { guard } = await this.activeSession(projectId, sessionId, access);
+    guard();
     const data = dataObject(command);
     const requestId = z.string().uuid().parse(data.requestId);
     if (!getPendingAskSnapshots(sessionId).some((ask) => ask.requestId === requestId)) {
@@ -440,8 +460,9 @@ export class RemoteCommandRouter {
 
   /** 停止后台命令——与桌面端 ShellBar 的停止按钮同一条底层（registry.stop）。
    *  破坏性操作，先按会话归属校验：只有该会话（或其名下子会话）拥有的后台命令能被停。 */
-  private async stopShell(command: RemoteCommandEnvelope): Promise<{ ok: true }> {
-    const sessionId = await this.requireOwnedSession(command);
+  private async stopShell(command: RemoteCommandEnvelope, access: Access): Promise<{ ok: true }> {
+    const { sessionId, guard } = await this.requireOwnedSession(command, access);
+    guard();
     const shellId = z.string().min(1).max(128).parse(dataObject(command).shellId);
     const owned = getOwnedSessionIds(sessionId);
     const target = backgroundShellRegistry.list().find((shell) => shell.id === shellId);
@@ -458,8 +479,9 @@ export class RemoteCommandRouter {
    * 归属校验与 shell.stop 完全同一条：只能读本会话（含其子会话）发起过的命令。
    * **只接受 shellId，不回传本机日志路径**——手机不需要它，多暴露一份本机路径没有收益。
    */
-  private async readShellLog(command: RemoteCommandEnvelope): Promise<{ content: string; truncated: boolean }> {
-    const sessionId = await this.requireOwnedSession(command);
+  private async readShellLog(command: RemoteCommandEnvelope, access: Access): Promise<{ content: string; truncated: boolean }> {
+    const { sessionId, guard } = await this.requireOwnedSession(command, access);
+    guard();
     const shellId = z.string().min(1).max(128).parse(dataObject(command).shellId);
     const owned = getOwnedSessionIds(sessionId);
     const target = backgroundShellRegistry.list().find((shell) => shell.id === shellId);
@@ -470,8 +492,9 @@ export class RemoteCommandRouter {
   }
 
   /** 停止委派中的单个任务——与桌面端 AgentBar 的停止按钮同一条底层（stopDelegationTask）。 */
-  private async stopDelegation(command: RemoteCommandEnvelope): Promise<{ ok: true }> {
-    const sessionId = await this.requireOwnedSession(command);
+  private async stopDelegation(command: RemoteCommandEnvelope, access: Access): Promise<{ ok: true }> {
+    const { sessionId, guard } = await this.requireOwnedSession(command, access);
+    guard();
     const data = dataObject(command);
     const delegationId = z.string().uuid().parse(data.delegationId);
     const taskIndex = z.number().int().min(0).parse(data.taskIndex);
@@ -488,30 +511,36 @@ export class RemoteCommandRouter {
   /** 破坏性命令的前置校验：项目可访问 + 该会话确实属于该项目，返回会话 ID（归属比对基准）。
    *  用 getOwnedSessionIds 而不是直接 `===`：停子会话里的后台命令/委派也应被允许
    *  （与停命令工具、权限收紧「谁拥有谁」同一口径），同时子会话控制不了父会话。 */
-  private async requireOwnedSession(command: RemoteCommandEnvelope): Promise<string> {
+  private async requireOwnedSession(command: RemoteCommandEnvelope, access: Access) {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    await this.coordinator.requireSession(projectId, sessionId);
-    return sessionId;
+    const { guard } = await this.activeSession(projectId, sessionId, access);
+    guard();
+    return { sessionId, guard };
   }
 
-  private async rename(command: RemoteCommandEnvelope): Promise<{ ok: true }> {
+  private async rename(command: RemoteCommandEnvelope, access: Access): Promise<{ ok: true }> {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    const { project } = await this.coordinator.requireSession(projectId, sessionId);
+    const { project, guard } = await this.activeSession(projectId, sessionId, access);
+    guard();
     const title = z.string().trim().min(1).max(200).parse(dataObject(command).title);
-    await renameSession(sessionId, title, project.path);
+    await renameSession(sessionId, title, project.path, undefined, guard);
+    guard();
     broadcast("session:list-changed", { projectId, sessionId, action: "renamed" });
     return { ok: true };
   }
 
-  private async pin(command: RemoteCommandEnvelope): Promise<{ ok: true }> {
+  private async pin(command: RemoteCommandEnvelope, access: Access): Promise<{ ok: true }> {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    const { project } = await this.coordinator.requireSession(projectId, sessionId);
+    const { project, guard } = await this.activeSession(projectId, sessionId, access);
+    guard();
     const desired = z.boolean().parse(dataObject(command).pinned);
     const current = await getSessionInfo(sessionId, project.path);
-    if (!!current?.pinnedAt !== desired) togglePin(sessionId);
+    guard();
+    if (!current || current.sessionId !== sessionId) throw Object.assign(new Error("会话不可用"), { code: "SESSION_NOT_FOUND" });
+    if (!!current.pinnedAt !== desired) togglePin(sessionId);
     broadcast("session:list-changed", { projectId, sessionId, action: desired ? "pinned" : "unpinned" });
     return { ok: true };
   }
@@ -519,8 +548,9 @@ export class RemoteCommandRouter {
   private async archive(command: RemoteCommandEnvelope, access: Access): Promise<{ ok: true }> {
     const projectId = requireProjectId(command);
     const sessionId = requireSessionId(command);
-    await this.coordinator.requireSession(projectId, sessionId, false);
+    const { check } = await this.coordinator.requireSession(projectId, sessionId, false);
     access.check();
+    check();
     const archived = z.boolean().parse(dataObject(command).archived);
     if (archived && access.app && this.agentService.getChatStatus(sessionId) === "running") {
       throw Object.assign(new Error("执行中的会话暂不能归档"), { code: "SESSION_BUSY" });

@@ -29,7 +29,6 @@ describe("LiveStatusText 进出场状态", () => {
 
     state = liveStatusReducer(state, { type: "sync", ...phase });
     expect(state.layers.map(layer => [layer.text, layer.serif, layer.phase])).toEqual([
-      ["正在查看文件", false, "exit"],
       ["正在搜索网页", false, "exit"],
       ["进行中", true, "idle"],
     ]);
@@ -38,6 +37,24 @@ describe("LiveStatusText 进出场状态", () => {
     expect(state.layers.every(layer => layer.phase === "exit")).toBe(true);
     state = liveStatusReducer(state, { type: "settle-exit", key: state.layers.at(-1)!.key });
     expect(state.layers.some(layer => layer.phase === "idle")).toBe(false);
+  });
+
+  it("中断退场时复用原节点，过期回调不会移除已恢复的状态词", () => {
+    let state = initialLiveStatusState(phase);
+    state = liveStatusReducer(state, { type: "sync", ...action });
+    state = liveStatusReducer(state, { type: "sync", ...phase });
+    expect(state.layers.map(layer => [layer.key, layer.phase])).toEqual([[0, "idle"], [1, "exit"]]);
+    expect(liveStatusReducer(state, { type: "settle-exit", key: 0 })).toBe(state);
+    state = liveStatusReducer(state, { type: "sync", text: "", serif: true });
+    state = liveStatusReducer(state, { type: "sync", ...phase });
+    expect(state.layers.map(layer => [layer.key, layer.phase])).toEqual([[0, "idle"], [1, "exit"]]);
+    state = liveStatusReducer(state, { type: "settle-exit", key: 1 });
+    expect(state.layers).toEqual([{ ...phase, key: 0, phase: "idle" }]);
+    for (let i = 0; i < 100; i++) {
+      state = liveStatusReducer(state, { type: "sync", text: String(i), serif: false });
+      expect(state.layers).toHaveLength(2);
+      expect(state.layers[1]).toMatchObject({ text: String(i), phase: "idle" });
+    }
   });
 
   it("文案相同但字形不同（动作回退到阶段词）也会换新层", () => {

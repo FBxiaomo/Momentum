@@ -1,3 +1,4 @@
+import { assertSupportedEmVersion, validateEmSettings } from "./protected-em-settings";
 import { readPredictionModel, type PredictionModel } from "../../shared/composer-prediction";
 import { readPerformanceMode, type PerformanceMode } from "../../shared/performance-profile";
 import { parseMemorySettings, type MemorySettings } from "../../shared/memory";
@@ -12,7 +13,11 @@ import type { ProviderConfig, ApiProvidersData } from "../../shared/platform-pre
 import { resolveHome, emHome } from "../utils/paths";
 import { dropLegacyEncryptedApiKeys, dropLegacyEncryptedProviderKeys } from "./settings-legacy";
 import { LEGACY_PERMISSION_MODE_ALIASES, type PermissionMode } from "./permission/execution-context";
-import { atomicWrite, lockConfigDirectory } from "./native-config-storage";
+import { lockConfigDirectory } from "./native-config-storage";
+import {
+  ConfigProtectionError, inspectProtectedJson, listRecoveryPoints, readProtectedJsonOrThrow,
+  recoverProtectedJson, writeProtectedJson, type ProtectedJsonOptions, type RecoverySource,
+} from "./config-protection";
 import { hasWebFetchKey, type WebAccessChange, type WebAccessSettings } from "../../shared/web-access";
 import { EM_PATH, SETTINGS_FIELDS, PROJECTED_FIELDS, WEB_ACCESS_KEY_PATHS, apiKeysFromDisk, readWebAccessSettings, applyApiKeysToDisk, deletePath, flattenEmSettings, getPath, setPath } from "./em-settings-schema";
 
@@ -246,10 +251,14 @@ export function registerNativeSettingsView(dataDir: string, read: () => NativeSe
 export function readPerformanceModeFast(baseDir?: string): PerformanceMode {
   try {
     const filePath = path.join(baseDir ?? DATA_DIR, "em-settings.json");
-    const data = readCachedJson(filePath) as Record<string, unknown> | undefined;
-    if (!data) return "auto";
+    if (!fs.existsSync(filePath)) return "auto";
+    const text = fs.readFileSync(filePath, "utf-8");
+    const data: unknown = JSON.parse(text);
+    if (!isRecord(data)) return "auto";
+    assertSupportedEmVersion(data, filePath);
     return readPerformanceMode(getPath(data, EM_PATH.appearancePerformanceMode) ?? data.performanceMode);
   } catch {
+    // 性能巡检不是配置消费方；损坏由正式读写入口阻断并报告，巡检不抛未捕获异常。
     return "auto";
   }
 }
@@ -270,29 +279,31 @@ function fileFingerprint(filePath: string): string | null {
   }
 }
 
-function readCachedJson(filePath: string): unknown | undefined {
+function readProtectedCached<T>(filePath: string, options: ProtectedJsonOptions<T>): T {
   const fp = fileFingerprint(filePath);
   if (!fp) {
     fileJsonCache.delete(filePath);
-    return undefined;
+    return readProtectedJsonOrThrow(filePath, options);
   }
   const hit = fileJsonCache.get(filePath);
-  // 缓存不可变的原文，每次只解析一次，调用方可独立修改任意嵌套字段。
-  if (hit?.fingerprint === fp) return JSON.parse(hit.text);
-  const text = fs.readFileSync(filePath, "utf-8");
-  const value: unknown = JSON.parse(text);
+  if (hit?.fingerprint === fp) return JSON.parse(hit.text) as T;
+  const result = inspectProtectedJson(filePath, options);
+  if (!result.ok) { fileJsonCache.delete(filePath); throw result.error; }
+  if (result.state === "missing") { fileJsonCache.delete(filePath); return result.value as T; }
   if (!hit && fileJsonCache.size >= MAX_JSON_CACHE_FILES) {
     const oldest = fileJsonCache.keys().next().value;
     if (oldest !== undefined) fileJsonCache.delete(oldest);
   }
-  fileJsonCache.set(filePath, { fingerprint: fp, text });
-  return value;
+  fileJsonCache.set(filePath, { fingerprint: fileFingerprint(filePath) ?? fp, text: result.raw });
+  return result.value;
 }
 
-function writeJson(filePath: string, value: unknown): void {
-  atomicWrite(filePath, JSON.stringify(value, null, 2));
-  // 外部进程可能紧接着替换文件，不能将写入前的内容和写入后的指纹配对。
-  fileJsonCache.delete(filePath);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isValidProjectEntry(item: unknown): item is Project {
+  return isRecord(item) && typeof item.id === "string" && typeof item.path === "string";
 }
 
 export class Store {
@@ -311,32 +322,61 @@ export class Store {
 
   getPerformanceMode(): PerformanceMode { return readPerformanceModeFast(this.dataDir); }
 
+  private projectsOptions(): ProtectedJsonOptions<{ projects: Project[] }> {
+    return {
+      dataDir: this.dataDir,
+      fallback: () => ({ projects: [] }),
+      validate: (value) => {
+        if (!isRecord(value) || !Array.isArray(value.projects) || !value.projects.every(isValidProjectEntry)) return undefined;
+        return value as unknown as { projects: Project[] };
+      },
+    };
+  }
+
+  private emSettingsOptions(): ProtectedJsonOptions<Record<string, unknown>> {
+    return {
+      dataDir: this.dataDir,
+      fallback: () => ({ ...EM_DEFAULTS }),
+      validate: validateEmSettings(this.emSettingsPath),
+    };
+  }
+
   private ensureFiles(): void {
-    // 快路径：文件都在时不加锁——Store 会被多处构造（pi-init 的默认参数、IPC 默认值），
-    // 每次构造都 lock+unlock 一次 proper-lockfile 是无谓的磁盘 IO
+    // 快路径：文件都在时不加锁；损坏文件交给读取/写入保护处理，这里绝不重建覆盖。
     if (fs.existsSync(this.projectsPath) && fs.existsSync(this.emSettingsPath)) return;
     const release = lockConfigDirectory(this.dataDir);
     try {
-      // 锁内复查（两个进程同时构造时避免 TOCTOU）
-      if (!fs.existsSync(this.projectsPath)) atomicWrite(this.projectsPath, JSON.stringify({ projects: [] }, null, 2));
-      if (!fs.existsSync(this.emSettingsPath)) atomicWrite(this.emSettingsPath, JSON.stringify(EM_DEFAULTS, null, 2));
+      // 锁内复查（两个进程同时构造时避免 TOCTOU）；仅 ENOENT 可初建，EACCES 等异常不能当缺失覆盖。
+      if (this.isMissingOnDisk(this.projectsPath)) {
+        writeProtectedJson(this.projectsPath, { projects: [] }, this.projectsOptions());
+      }
+      if (this.isMissingOnDisk(this.emSettingsPath)) {
+        writeProtectedJson(this.emSettingsPath, { ...EM_DEFAULTS }, this.emSettingsOptions());
+      }
     } finally { release(); }
   }
 
+  private isMissingOnDisk(filePath: string): boolean {
+    try { fs.accessSync(filePath); return false; }
+    catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
+  }
+
   getProjects(): Project[] {
-    try {
-      const data = readCachedJson(this.projectsPath) as { projects?: unknown } | undefined;
-      return Array.isArray(data?.projects) ? data.projects as Project[] : [];
-    } catch (e) {
-      console.error("[store] 读取 projects.json 失败:", (e as Error).message);
-      return [];
-    }
+    // 快路径保留原指纹缓存（缓存内只存已校验过的合法原文）；未命中或文件变化时走完整保护检查。
+    const data = readProtectedCached(this.projectsPath, this.projectsOptions()) as { projects: Project[] };
+    return data.projects.map((project) => ({ ...project }));
   }
 
   saveProjects(projects: Project[]): void {
     const release = lockConfigDirectory(this.dataDir);
     try {
-      writeJson(this.projectsPath, { projects });
+      // 保留 projects.json 顶层的未知字段，仅替换 projects 数组（先用严格校验读一次，杜绝损坏原件被当作普通对象写回）。
+      const current = readProtectedJsonOrThrow(this.projectsPath, this.projectsOptions()) as unknown as Record<string, unknown>;
+      const next = { ...current, projects };
+      if (!projects.every(isValidProjectEntry)) {
+        throw new ConfigProtectionError("invalid_structure", this.projectsPath, "待保存的项目记录缺少 id 或 path");
+      }
+      writeProtectedJson(this.projectsPath, next, this.projectsOptions());
     } finally { release(); }
   }
 
@@ -358,7 +398,7 @@ export class Store {
   updateWebAccessSettings(change: WebAccessChange): { settings: WebAccessSettings; availabilityChanged: boolean } {
     const release = lockConfigDirectory(this.dataDir);
     try {
-      const data: Record<string, unknown> = JSON.parse(fs.readFileSync(this.emSettingsPath, "utf-8"));
+      const data = readProtectedJsonOrThrow(this.emSettingsPath, this.emSettingsOptions());
       const previous = readWebAccessSettings(data);
       if (change.action === "select") {
         setPath(data, EM_PATH.capabilityWebFetchProvider, previous.fetchProvider);
@@ -374,7 +414,7 @@ export class Store {
       } else {
         deletePath(data, WEB_ACCESS_KEY_PATHS[change.provider]);
       }
-      writeJson(this.emSettingsPath, data);
+      writeProtectedJson(this.emSettingsPath, data, this.emSettingsOptions());
       const settings = readWebAccessSettings(data);
       const availabilityChanged = previous.provider !== settings.provider || previous.fetchProvider !== settings.fetchProvider
         || Boolean(previous.keys[previous.provider]) !== Boolean(settings.keys[settings.provider])
@@ -392,19 +432,15 @@ export class Store {
     // Speech credentials stay out of settings:get and out of the MCP environment pool.
     const release = lockConfigDirectory(this.dataDir);
     try {
-      const data: Record<string, unknown> = JSON.parse(fs.readFileSync(this.emSettingsPath, "utf-8"));
+      const data = readProtectedJsonOrThrow(this.emSettingsPath, this.emSettingsOptions());
       if (key) setPath(data, EM_PATH.capabilityVoiceApiKey, key);
       else deletePath(data, EM_PATH.capabilityVoiceApiKey);
-      writeJson(this.emSettingsPath, data);
+      writeProtectedJson(this.emSettingsPath, data, this.emSettingsOptions());
     } finally { release(); }
   }
 
   private readEmSettings(): Record<string, unknown> {
-    try {
-      const data = readCachedJson(this.emSettingsPath);
-      if (data && typeof data === "object" && !Array.isArray(data)) return data as Record<string, unknown>;
-    } catch (e) { console.error("[store] 解析 em-settings.json 失败:", (e as Error).message); }
-    return {};
+    return readProtectedCached(this.emSettingsPath, this.emSettingsOptions());
   }
 
   getSettings(): Settings {
@@ -494,10 +530,46 @@ export class Store {
    * 单开一条 project:touch IPC 等于让两个入口各写一次同一件事。
    */
   setLastProjectId(projectId: string): void {
+    // 先校验两个文件均可读合法，再落第一笔写，避免 projects.json 损坏时 lastProjectId 半写。
+    this.getProjects();
     const s = this.getSettings();
     s.lastProjectId = projectId;
     this.writeEmSettings(s);
     this.touchProject(projectId);
+  }
+
+  /** 可安全展示给界面的配置损坏状态（不抛错、不含绝对路径或文件内容）。 */
+  getConfigProtectionStatus(): Array<{
+    target: "projects" | "em-settings"; ok: boolean; kind?: string; code?: string; sha256?: string; hasLastGood: boolean;
+  }> {
+    return (["projects", "em-settings"] as const).map((target) => {
+      const result = target === "projects"
+        ? inspectProtectedJson(this.projectsPath, this.projectsOptions())
+        : inspectProtectedJson(this.emSettingsPath, this.emSettingsOptions());
+      if (result.ok) return { target, ok: true, hasLastGood: result.state === "present" };
+      return { target, ok: false, kind: result.error.kind, code: result.error.code, sha256: result.error.detail.sha256, hasLastGood: result.error.detail.hasLastGood === true };
+    });
+  }
+
+  listConfigRecoveryPoints(target: "projects" | "em-settings") {
+    // 不向调用方泄露绝对路径；用 sha256 定位副本。
+    const points = target === "projects"
+      ? listRecoveryPoints(this.projectsPath, this.projectsOptions())
+      : listRecoveryPoints(this.emSettingsPath, this.emSettingsOptions());
+    return points.map(({ kind, sha256, size, mtimeMs }) => ({ kind, sha256, size, mtimeMs }));
+  }
+
+  /** 显式恢复：持锁执行，失败不改原件；恢复成功后清掉内存缓存以便立刻读到恢复内容。 */
+  recoverConfig(target: "projects" | "em-settings", source: RecoverySource): { sha256: string } {
+    const release = lockConfigDirectory(this.dataDir);
+    try {
+      const result = target === "projects"
+        ? recoverProtectedJson(this.projectsPath, source, this.projectsOptions())
+        : recoverProtectedJson(this.emSettingsPath, source, this.emSettingsOptions());
+      fileJsonCache.delete(this.projectsPath);
+      fileJsonCache.delete(this.emSettingsPath);
+      return result;
+    } finally { release(); }
   }
 
   /** 刷新项目最近打开时间。项目已不在列表中（被删/被过滤）时静默跳过。 */
@@ -528,12 +600,7 @@ export class Store {
   private writeEmSettings(settings: Settings): void {
     const release = lockConfigDirectory(this.dataDir);
     try {
-      const dir = path.dirname(this.emSettingsPath);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      const data: Record<string, unknown> = {};
-      if (fs.existsSync(this.emSettingsPath)) {
-        Object.assign(data, JSON.parse(fs.readFileSync(this.emSettingsPath, "utf-8")));
-      }
+      const data: Record<string, unknown> = readProtectedJsonOrThrow(this.emSettingsPath, this.emSettingsOptions());
       const record = settings as unknown as Record<string, unknown>;
       for (const [field, key] of SETTINGS_FIELDS) {
         const raw = record[key];
@@ -567,7 +634,7 @@ export class Store {
       const nativeMigrated = nativeViews.has(this.dataDir)
         || (getPath(data, EM_PATH.migrationNativeVersion) ?? data.nativeConfigVersion) === 1;
       if (nativeMigrated) for (const key of PROJECTED_FIELDS) deletePath(data, key);
-      writeJson(this.emSettingsPath, data);
+      writeProtectedJson(this.emSettingsPath, data, this.emSettingsOptions());
     } finally { release(); }
   }
 

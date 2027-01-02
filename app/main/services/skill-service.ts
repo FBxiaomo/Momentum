@@ -1,3 +1,4 @@
+import { readSharedSettings, writeSharedSettings } from "./protected-em-settings";
 /**
  * Skill Service — scan, import, delete, toggle, managed writes.
  *
@@ -15,7 +16,7 @@ import path from "node:path";
 import os from "node:os";
 import { getResourcesDir, emHome } from "../utils/paths";
 import { readExternalField, writeExternalField } from "./em-settings-schema";
-import { atomicWrite, lockConfigDirectory } from "./native-config-storage";
+import { lockConfigDirectory } from "./native-config-storage";
 import { preparedWindowsRuntime, windowsRuntimeEnvironment } from "./windows-runtime";
 import { sanitizeInheritedEnvironment } from "./permission/env-sanitizer";
 
@@ -86,12 +87,9 @@ function saveHiddenSkills(list: string[]): void {
   // 内读-改-写 + 原子写（理由见 mcp-service 同名注释：双实例互相覆盖、半截 JSON 变配置损坏）
   const release = lockConfigDirectory(emHome());
   try {
-    const data: Record<string, unknown> = {};
-    if (existsSync(DISABLED_FILE)) {
-      Object.assign(data, JSON.parse(readFileSync(DISABLED_FILE, "utf-8")));
-    }
+    const data = readSharedSettings(DISABLED_FILE);
     writeExternalField(data, "hiddenSkills", list);
-    atomicWrite(DISABLED_FILE, JSON.stringify(data, null, 2));
+    writeSharedSettings(DISABLED_FILE, data);
   } finally { release(); }
 }
 

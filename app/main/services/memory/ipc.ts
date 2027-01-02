@@ -10,7 +10,10 @@ const projectIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/);
 const optionalProjectPayload = z.object({ projectId: projectIdSchema.optional() }).strict().optional();
 
 /** 设置页按作用域独立读取或编辑主记忆文档（全局 MEMORY.md 或项目 projects/<id>/MEMORY.md）。 */
-export function registerMemoryIpc(service:MemoryService):void {
+export function registerMemoryIpc(
+  service: MemoryService,
+  authorize: (event: Electron.IpcMainInvokeEvent, id: string) => Promise<{ guard: () => void }>,
+): void {
  ipcMain.handle("memory:state",()=>service.state());
  ipcMain.handle("memory:configure",(_event,payload)=>service.configure(z.object({enabled:z.boolean().optional(),background:z.boolean().optional()}).strict().parse(payload)));
  ipcMain.handle("memory:knowledge-search", async (event, input: unknown) => {
@@ -55,9 +58,21 @@ export function registerMemoryIpc(service:MemoryService):void {
    return service.saveDocument(content, hash, projectId);
  });
  // Keep stored per-chat privacy choices effective for existing sessions; no GUI mode picker.
- ipcMain.handle("memory:session-mode",(_event,payload)=>withSessionCreationLock(async()=>{
-  const input=z.object({sessionId:z.string().refine(isSafeSessionId),mode:z.enum(["record","use","off"]).optional()}).strict().parse(payload);
-  if(input.mode){service.frontActivity();writeCache(input.sessionId,{memoryMode:input.mode});broadcast("memory:changed",{session:{sessionId:input.sessionId,mode:input.mode}});}
-  return readCache(input.sessionId)?.memoryMode ?? "record";
- }));
+ ipcMain.handle("memory:session-mode", async (event, payload) => {
+   if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) throw Error("Main window required");
+   const { sessionId, mode } = z.object({
+     sessionId: z.string().refine(isSafeSessionId),
+     mode: z.enum(["record", "use", "off"]).optional(),
+   }).strict().parse(payload);
+   const { guard } = await authorize(event, sessionId);
+   return withSessionCreationLock(async () => {
+     guard();
+     if (mode) {
+       writeCache(sessionId, { memoryMode: mode });
+       service.frontActivity();
+       broadcast("memory:changed", { session: { sessionId, mode } });
+     }
+     return readCache(sessionId)?.memoryMode ?? "record";
+   });
+ });
 }

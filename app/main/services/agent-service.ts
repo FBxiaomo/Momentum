@@ -1,5 +1,5 @@
-import { bindWorkspace, readWorkspaceBinding, resolveSessionWorkspacePath } from "./project-workspace-bindings";
 import { namingBackend } from "./aux-text";
+import { bindWorkspace, resolveSessionWorkspacePath } from "./project-workspace-bindings";
 import { existingWorkspacePath } from "./history-workspaces";
 import { ensureGitBinary } from "./windows-toolchain";
 import { continuation, type ContinuationModel, type ContinuationPayload } from "../../shared/continuation";
@@ -29,7 +29,9 @@ import { resolvePerformanceProfile } from "../../shared/performance-profile";
 import { waitForAbortSettlement, settleSessionIdle } from "./abort-settlement";
 import { getNativeConfig } from "./native-config";
 import { createPiSession, resumePiSession, findPiSessionFile, disposePiSession, steerWithReceipt } from "./pi-session";
-import { createWithPermissionGate, withSessionCreationLock } from "./session-permission-gate";
+import { inspectProjectSession, sessionProjectPath } from "./project-session-ownership";
+import { getSessionInfo } from "./session-service";
+import { createWithPermissionGate, matchesActiveSession, sessionGuard, withSessionCreationLock, type SessionGuard } from "./session-permission-gate";
 import { waitForSessionPermissionTransition } from "./session-permission-transition";
 import { syncPermissionTools, toolAvailable } from "./permission/tool-availability";
 import { desktopAudience, isSessionInUse, isSessionOpenElsewhere } from "./session-visibility";
@@ -59,7 +61,7 @@ import { getWindowsSessionPrewarm, hasWindowsSessionPrewarm, stopWindowsSessionP
 import { bridgeSessionEvents, type PiChatEvent } from "./event-bridge";
 import type { AgentSession, AgentSessionEvent } from "./pi-sdk";
 import { readCache, writeCache, deleteCache } from "./session-cache";
-import { isPermissionModeTightening, normalizePermissionMode } from "./permission/execution-context";
+import { normalizePermissionMode } from "./permission/execution-context";
 import { sessionAgentTypes, saveSessionTypes, type ActiveChat, type ActiveRun } from "./agent/session-types";
 import { clearPendingAsks, getPendingAskSnapshots, respondAsk } from "./agent/pending-ask";
 import { AgentToolFactory, buildSystemPrompt } from "./agent/tools";
@@ -208,6 +210,8 @@ export class AgentService {
   /** EM 侧正在进行的回合（promptAndBridge 进行中）——steer 区分真运行 vs isStreaming 残留 */
   private activePromptSessions: Set<string> = new Set();
   private readonly chatQueue = new ChatMessageQueue();
+  private readonly queuedGuards = new WeakMap<QueuedChatMessage, SessionGuard>();
+  private readonly permissionRevisions = new WeakMap<ActiveChat, number>();
   private readonly queuedPrompts = new WeakMap<ActiveChat, QueuedChatMessage>();
   private readonly pendingQueueGuidance = new WeakMap<ActiveChat, ReturnType<AgentSession["steer"]>>();
   private readonly guidedDrafts = new WeakMap<ActiveChat, { item: QueuedChatMessage; message?: UserMessage }>();
@@ -615,7 +619,37 @@ export class AgentService {
     queuedDelivery?: QueuedChatMessage,
     requireIdle = false,
     firstWorkspaceKey?: string,
+    guard?: SessionGuard,
   ): Promise<{ chatId: string; sessionId: string }> {
+    const resolvedPath = sessionProjectPath(projectPath);
+    const project = this.store.getProjects?.().find(row => sessionProjectPath(row.path) === resolvedPath);
+    const verifyHistory = !!project || isMlinWorkspace(resolvedPath) || requireIdle;
+    const scope = { projectId: project?.id, projectPath: resolvedPath };
+    const checkProject = () => {
+      this.assertAcceptingWork(resolvedPath);
+      if (project && !this.store.getProjects().some(row => row.id === project.id && sessionProjectPath(row.path) === resolvedPath)) {
+        throw Error("项目不可用");
+      }
+    };
+    const checkOwner = resumeSessionId && verifyHistory && !(guard && origin !== "mobile")
+      ? await sessionGuard(scope, resumeSessionId, () => this.findActiveChat(resumeSessionId), checkProject, true)
+      : checkProject;
+    const check = () => {
+      guard?.();
+      checkOwner();
+      if (resumeSessionId && !matchesActiveSession(scope, resumeSessionId, this.findActiveChat(resumeSessionId))) {
+        throw Error("会话不可用");
+      }
+      if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
+    };
+    const checkDelivery = async () => {
+      check();
+      if (resumeSessionId && verifyHistory) {
+        const info = await getSessionInfo(resumeSessionId, resolvedPath, false);
+        check();
+        if (info?.archivedAt || (!info && !this.findActiveChat(resumeSessionId)?.tempSessionId)) throw Error("会话不可用");
+      }
+    };
     if (process.platform !== "win32") await waitForUserEnv();
     if (resumeSessionId) {
       await waitForSessionPermissionTransition(resumeSessionId);
@@ -623,11 +657,14 @@ export class AgentService {
       const sleeping = this.sleepingSessions.get(resumeSessionId);
       if (sleeping) await sleeping;
     }
-    this.assertAcceptingWork(projectPath);
-    if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
-    const resolvedPath = path.resolve(resolveHome(projectPath));
+    await checkDelivery();
+    if (resumeSessionId) {
+      // 续聊只接受已经显式提交的会话档位。旧端随正文携带的快照不能替代切档。
+      permissionMode = readCache(resumeSessionId)?.permissionMode ?? "readonly";
+    }
     if (firstWorkspaceKey && resumeSessionId) throw Error("An existing conversation cannot change workspace");
     const executionPath=firstWorkspaceKey ? await existingWorkspacePath(resolvedPath,firstWorkspaceKey,await ensureGitBinary()) : await resolveSessionWorkspacePath(resolvedPath,resumeSessionId);
+    check();
     this.assertAcceptingWork(executionPath);
     if (systemPayload?.customType === continuation.customType) {
       if (!resumeSessionId) throw new Error("接续需要已有会话");
@@ -638,7 +675,7 @@ export class AgentService {
       if (checkpoint !== undefined) {
         const saved = loadCheckpoint(checkpointDir(getPiSessionDir(executionPath), resumeSessionId), checkpoint);
         const cachedMode = readCache(resumeSessionId)?.permissionMode;
-        const mode = normalizePermissionMode(process.platform === "win32" ? cachedMode ?? permissionMode : permissionMode ?? cachedMode);
+        const mode = normalizePermissionMode(cachedMode ?? permissionMode);
         if (!toolAvailable("task", mode)) throw new Error("当前会话无法使用 task 恢复子代理");
         systemPayload = {
           ...continuation,
@@ -678,6 +715,7 @@ export class AgentService {
         if ((requireIdle || systemPayload?.customType === continuation.customType) && this.isSessionRunning(resumeSessionId)) {
           throw new Error("目标会话正在回复，请稍后重新执行");
         }
+        check();
         const inFlight = this.findActiveChat(resumeSessionId);
         const guidance = inFlight && this.pendingQueueGuidance.get(inFlight);
         if (guidance && inFlight?.abortController?.signal.aborted) {
@@ -687,6 +725,7 @@ export class AgentService {
         if (!queuedDelivery && inFlight?.session && !inFlight.minimal && !this.closingChats.has(inFlight.chatId)
           && !inFlight.abortController?.signal.aborted && inFlight.session.isStreaming && this.activePromptSessions.has(resumeSessionId)) {
           // 手动发送在途遇到队列刚启动的回合 → 转为插话，避免拒发或挤掉消息
+          check();
           await this.steerDuringPrompt(inFlight.session, message, images);
           return { chatId: inFlight.chatId, sessionId: inFlight.sessionId };
         }
@@ -699,25 +738,7 @@ export class AgentService {
           const settled = await waitForAbortSettlement(Promise.resolve(), inFlight.promptDone, ABORT_SETTLEMENT_TIMEOUT_MS);
           if (!settled) throw new Error("上一轮仍未结束，请稍后重试");
         }
-        // Windows mode changes are committed separately. A queued message may
-        // still carry a snapshot from a renderer that hasn't received the change.
-        if (process.platform === "win32") permissionMode = readCache(resumeSessionId)?.permissionMode ?? permissionMode;
-        if (permissionMode) {
-          const previous = readCache(resumeSessionId)?.permissionMode;
-          const before = normalizePermissionMode(previous);
-          const after = normalizePermissionMode(permissionMode);
-          if (before !== after) {
-            writeCache(resumeSessionId, { permissionMode });
-            this.refreshPermissionTools(resumeSessionId);
-            if (isPermissionModeTightening(previous, permissionMode)) await this.revokeElevatedExecution(resumeSessionId);
-            if (before === "full" || after === "full") {
-              const active = this.findActiveChat(resumeSessionId);
-              if (active) await this.killChat(active.chatId);
-            } else if (before === "readonly" || (before === "standard" && after === "auto-review")) {
-              this.schedulePermissionToolRebuild(resumeSessionId);
-            }
-          }
-        }
+        check();
         const existing = this.findActiveChat(resumeSessionId);
         if (existing?.rebuildToolsOnNextMessage && existing.session && !existing.session.isStreaming) {
           await disposePiSession(existing.session);
@@ -732,8 +753,19 @@ export class AgentService {
           this.unregisterChat(existing.chatId);
           console.log(`[agent] 丢弃按需激活的会话 ${existing.chatId}，按完整配置重建`);
         } else if (existing && existing.session) {
+          if (!readCache(resumeSessionId)) {
+            // 旧会话缺失权限记录时先恢复只读，显式切档仍走同一把创建锁。
+            await withSessionCreationLock(async () => {
+              check();
+              if (!readCache(resumeSessionId)) {
+                writeCache(resumeSessionId, { permissionMode: "readonly" });
+                this.refreshPermissionTools(resumeSessionId);
+              }
+            });
+          }
           const choice = typeof model === "object" ? model : undefined;
           await this.ensureSessionModel(existing, choice);
+          check();
           syncContinuationTools(existing.session);
           this.assertAcceptingWork();
           // 应用思考等级(prompt 前同步设置,与新建分支一致)——前端切等级不再立即 IPC,
@@ -750,7 +782,8 @@ export class AgentService {
             }
           }
           this.assertAcceptingWork();
-          if (queuedDelivery) this.checkQueuedDelivery(resumeSessionId, queuedDelivery);
+          await checkDelivery();
+          if (this.findActiveChat(resumeSessionId) !== existing || this.closingChats.has(existing.chatId)) throw Error("会话不可用");
           handoff();
           this.launchPrompt(existing.session, resumeSessionId, existing.chatId, message, existing, images, systemPayload, queuedDelivery);
           return { chatId: existing.chatId, sessionId: existing.sessionId };
@@ -759,6 +792,7 @@ export class AgentService {
 
       // 新会话
       const chatId = `chat-${++this.chatCounter}`;
+      check();
       const cached = resumeSessionId ? readCache(resumeSessionId) : null;
       const provider = typeof model === "object" ? model.provider : cached?.provider;
       const preferred = typeof model === "object" ? model.model : model ?? cached?.model;
@@ -776,14 +810,8 @@ export class AgentService {
       // 前端权限模式 → 写入会话缓存：canUseTool 每次调用实时读 readCache(sessionId)。
       // 前端在发首条消息前切的模式写的是 __new_xxx 临时缓存，主进程的 sessionId 是 randomUUID，
       // 读不到 → 新会话首条消息前切的「完全访问」会被忽略（一直按标准跑）。随发送落盘修正。
-      if (permissionMode && !(process.platform === "win32" && resumeSessionId && readCache(resumeSessionId)?.permissionMode)) {
-        const cacheId = resumeSessionId ?? newSessionId;
-        const previousMode = readCache(cacheId)?.permissionMode;
-        writeCache(resumeSessionId ?? newSessionId, { permissionMode });
-        if (isPermissionModeTightening(previousMode, permissionMode)) {
-          await this.revokeElevatedExecution(cacheId);
-        }
-      }
+      check();
+      if (permissionMode && !resumeSessionId) writeCache(newSessionId, { permissionMode: normalizePermissionMode(permissionMode) });
 
       if (memoryMode && !resumeSessionId) writeCache(newSessionId, { memoryMode });
       // 创建期间的维护可能清掉尚无SDK日志的临时缓存，保留已接受的初始选择用于真实身份落盘。
@@ -795,12 +823,39 @@ export class AgentService {
       };
 
       // 新建与恢复会话统一注入工具（历史实现恢复分支留空 → 恢复会话无 task/产品工具、无权限控制）
-      const { tools: extraTools, canUseTool } = await this.buildExtraTools(
+      const { tools: extraTools, canUseTool: authorize } = await this.buildExtraTools(
         executionPath,
         resumeSessionId ?? newSessionId,
         chatId,
         { ownerRoot: resolvedPath },
       );
+
+      // 审查期间即使档位先收紧又恢复，也不能让旧批准复活。会话存续期不依赖原始窗口仍打开。
+      const canUseTool: typeof authorize = async (...args) => {
+        const id = resolveParentSessionId(resumeSessionId ?? newSessionId);
+        const active = this.findActiveChat(id);
+        const revision = active && this.permissionRevisions.get(active);
+        const mode = readCache(id)?.permissionMode;
+        const verify = () => {
+          checkProject();
+          if (!active || active.chatId !== chatId || this.findActiveChat(id) !== active
+            || revision !== this.permissionRevisions.get(active)) throw Error("会话权限已变更");
+          if (verifyHistory) {
+            const owner = inspectProjectSession(scope, id);
+            if (!owner.ok || owner.session.workspacePath !== executionPath) throw Error("会话不可用");
+          }
+          if (!mode || readCache(id)?.permissionMode !== mode || args[2].signal.aborted) throw Error("会话权限已变更");
+        };
+        verify();
+        const decision = await authorize(...args);
+        if (decision.behavior !== "allow") return decision;
+        if (verifyHistory) {
+          const current = await getSessionInfo(id, resolvedPath, false);
+          if (!current || current.archivedAt) throw Error("会话不可用");
+        }
+        verify();
+        return { ...decision, assertExecutionCanStart: () => { verify(); decision.assertExecutionCanStart?.(); } };
+      };
 
       // 后台 shell 退出 → 结果注入主会话(临时 ID 解析为真实 ID,同 task 委派)
       // 每条 shell 通知都开回合让 Mint 回应:shell 命令是独立工作(无批次关联),
@@ -829,11 +884,13 @@ export class AgentService {
       // buildSession 内的实时门禁与下方 createWithPermissionGate 是锁失效时的纵深防御。
       const chat = await withSessionCreationLock(async (): Promise<ActiveChat> => {
         this.assertAcceptingWork();
+        check();
         const createSessionWithMode = async (modeForCreation: string | undefined): Promise<AgentSession> => {
           this.assertAcceptingWork();
           if (resumeSessionId) {
             const sessionFile = await findPiSessionFile(resolvedPath, resumeSessionId);
             this.assertAcceptingWork();
+            check();
             if (sessionFile) {
               return resumePiSession({
                 cwd: executionPath, ownerRoot: resolvedPath,
@@ -862,9 +919,7 @@ export class AgentService {
                 onShellHumanAction: shellHumanActionInject,
               });
             }
-            if (systemPayload?.customType === continuation.customType) throw new Error("找不到要接续的会话");
-            if (readWorkspaceBinding(resolvedPath,resumeSessionId)) throw Error("Workspace conversation not found");
-            console.warn(`[agent] resume NOT found: ${resumeSessionId}——将新建会话`);
+            throw new Error("找不到要接续的会话");
           }
           return createPiSession({
             cwd: executionPath, ownerRoot: resolvedPath,
@@ -901,6 +956,9 @@ export class AgentService {
           onStale: () => console.warn(`[agent] 会话创建期间权限从完全访问收紧，弃用已建会话重建 ${resumeSessionId ?? newSessionId}`),
         });
         if(this.shuttingDown){await session.abort();await disposePiSession(session);this.assertAcceptingWork();}
+
+        try { check(); }
+        catch (error) { await disposePiSession(session); throw error; }
 
         // 手机没有桌面 tab 的首条消息缓存回填。先让 SDK 对齐档位，再和真实会话一起保存。
         if (origin === "mobile") {
@@ -959,7 +1017,7 @@ export class AgentService {
           syncContinuationTools(session);
         }
         this.assertAcceptingWork();
-        if (queuedDelivery) this.checkQueuedDelivery(chat.sessionId, queuedDelivery);
+        await checkDelivery();
         handoff();
       }
       catch(error){
@@ -972,6 +1030,7 @@ export class AgentService {
       // 显示并显式传递会话选择；首次恢复绝不能先用全局默认覆盖这两个值。
       if (resumeSessionId) {
         writeCache(resumeSessionId, {
+          ...(!readCache(resumeSessionId) && permissionMode === "readonly" ? { permissionMode } : {}),
           ...(session.model ? { model: session.model.id, provider: session.model.provider } : {}),
           thinkingLevel: session.thinkingLevel,
         });
@@ -1016,6 +1075,16 @@ export class AgentService {
       }
       finishSend();
     }
+  }
+
+  /** 桌面停止按钮可携带 runId、chatId 或真实会话 ID，先按实际分派键解析归属。 */
+  desktopRunOwner(id: string, chatOnly = false) {
+    const chat = this.activeChats.get(id);
+    if (chatOnly) return chat;
+    const bySession = this.findActiveChat(id);
+    const run = this.activeRuns.get(id);
+    if ((run && (chat || bySession)) || (chat && bySession && chat !== bySession)) throw Error("任务标识冲突");
+    return run ?? bySession ?? chat;
   }
 
   findActiveChat(sessionId: string): ActiveChat | undefined {
@@ -1330,9 +1399,10 @@ export class AgentService {
     return true;
   }
 
-  async steer(sessionId: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>): Promise<void> {
+  async steer(sessionId: string, text: string, images?: Array<{ type: "image"; data: string; mimeType: string }>, guard?: SessionGuard): Promise<void> {
     // 若队列自动发送或新回合启动正在准备中，先等它完成 launchPrompt，避免抢占并挤掉在途消息
     await this.waitForSessionStart(sessionId);
+    guard?.();
     // 插话 = 软打断：Mint 响应新消息,运行中的子 Agent 继续后台执行（对齐 cc 实测行为）
     const chat = this.findActiveChat(sessionId);
     if (!chat?.session) return;
@@ -1349,6 +1419,7 @@ export class AgentService {
       }
       // 回合刚启动（preflight）或刚收尾（finally）：等待收尾确认，绝不与 activePromptSessions 并发 launchPrompt
       await Promise.race([chat.promptDone ?? Promise.resolve(), new Promise(resolve => setTimeout(resolve, 50))]);
+      guard?.();
       if (!this.activePromptSessions.has(sessionId) && !chat.session.isStreaming) {
         this.launchPrompt(chat.session, chat.sessionId, chat.chatId, text, chat, images);
         return;
@@ -1361,6 +1432,7 @@ export class AgentService {
       if (!await settleSessionIdle(chat.session, ABORT_SETTLEMENT_TIMEOUT_MS)) {
         throw new Error("会话尚未停止，请稍后重试或关闭会话后重新打开");
       }
+      guard?.();
       this.launchPrompt(chat.session, chat.sessionId, chat.chatId, text, chat, images);
       return;
     }
@@ -1456,11 +1528,13 @@ export class AgentService {
     broadcastDesktop("agent:chat-queue", { sessionId, items: this.getChatQueue(sessionId), failed });
   }
 
-  enqueueChatMessage(sessionId: string, message: ChatQueueSubmission, id?: string): boolean {
+  enqueueChatMessage(sessionId: string, message: ChatQueueSubmission, id?: string, guard?: SessionGuard): boolean {
+    guard?.();
     const chat = this.findActiveChat(sessionId);
     if (!chat?.session || this.shuttingDown || this.closingChats.has(chat.chatId)
       || chat.abortController.signal.aborted || this.isRemovingProject(chat.projectPath)) return false;
-    this.chatQueue.add(chat.sessionId, chat.projectPath, message, id);
+    const item = this.chatQueue.add(chat.sessionId, chat.projectPath, message, id);
+    if (guard && !this.queuedGuards.has(item)) this.queuedGuards.set(item, guard);
     this.publishChatQueue(chat.sessionId);
     // The renderer may have submitted just as the old run settled.
     if (!chat.promptDone && !this.activePromptSessions.has(chat.sessionId)) this.advanceChatQueue(chat.sessionId);
@@ -1516,6 +1590,7 @@ export class AgentService {
   }
 
   private checkQueuedDelivery(sessionId: string | null, item: QueuedChatMessage): void {
+    this.queuedGuards.get(item)?.();
     if (!sessionId || !this.chatQueue.owns(sessionId, item)) throw new Error("待发消息已移出队列");
   }
 
@@ -1610,16 +1685,31 @@ export class AgentService {
 
   /** 按需恢复会话为活跃 chat（重启后未发过消息的会话不在 activeChats——压缩/撤回等操作需要）。
    *  最小恢复：只加载历史 + 模型，不注入工具/系统提示、不发起对话；返回 chatId。 */
-  async activateSession(sessionId: string, projectPath: string): Promise<string | null> {
+  async activateSession(sessionId: string, projectPath: string, guard?: SessionGuard): Promise<string | null> {
+    projectPath = sessionProjectPath(projectPath);
+    if (!guard) {
+      const project = this.store.getProjects?.().find(row => sessionProjectPath(row.path) === projectPath);
+      if (project || isMlinWorkspace(projectPath)) {
+        guard = await sessionGuard({ projectPath, projectId: project?.id }, sessionId,
+          () => this.findActiveChat(sessionId), () => this.assertAcceptingWork(projectPath), true);
+      }
+    }
     const sleeping = this.sleepingSessions.get(sessionId);
     if (sleeping) await sleeping;
     this.assertAcceptingWork(projectPath);
+    guard?.();
     const existing = this.findActiveChat(sessionId);
+    if (!matchesActiveSession({ projectPath }, sessionId, existing)) return null;
     if (existing?.session) return existing.chatId;
     if (this.startingSessions.has(sessionId)) return null; // 完整会话正在启动，不能并行创建最小实例
     const pending = this.activationPromises.get(sessionId);
-    if (pending) return pending.promise;
-    const activation = this.activateSessionInner(sessionId, projectPath);
+    if (pending) {
+      if (pending.projectPath !== projectPath) return null;
+      const chatId = await pending.promise;
+      guard?.();
+      return chatId;
+    }
+    const activation = this.activateSessionInner(sessionId, projectPath, guard);
     const operation = { projectPath, promise: activation };
     this.activationPromises.set(sessionId, operation);
     try {
@@ -1629,13 +1719,14 @@ export class AgentService {
     }
   }
 
-  private async activateSessionInner(sessionId: string, projectPath: string): Promise<string | null> {
+  private async activateSessionInner(sessionId: string, projectPath: string, guard?: SessionGuard): Promise<string | null> {
     const sessionFile = await findPiSessionFile(projectPath, sessionId);
     this.assertAcceptingWork();
     if (!sessionFile) {
       console.warn(`[agent] 按需激活失败:未找到会话 ${sessionId}（${projectPath}）`);
       return null;
     }
+    guard?.();
     const cached = readCache(sessionId);
     const piModel = await this.getModel(this.store, cached?.model, cached?.provider);
     this.assertAcceptingWork();
@@ -1643,6 +1734,7 @@ export class AgentService {
     // SDK 的 summarize:false 树导航可在无模型会话上运行；真正重发时再由 sendMessage 校验模型。
     const executionPath=await resolveSessionWorkspacePath(projectPath,sessionId);
     this.assertAcceptingWork(executionPath);
+    guard?.();
     const session = await resumePiSession({
       cwd: executionPath, ownerRoot: projectPath,
       agentDir: this.getAgentDir(),
@@ -1658,6 +1750,8 @@ export class AgentService {
       finally { await disposePiSession(session); }
       this.assertAcceptingWork();
     }
+    try { guard?.(); }
+    catch (error) { await disposePiSession(session); throw error; }
     const chat: ActiveChat = {
       chatId: `chat-${++this.chatCounter}`,
       sessionId,
@@ -1693,7 +1787,9 @@ export class AgentService {
   }
 
   refreshPermissionTools(sessionId: string): void {
-    const session = this.findActiveChat(sessionId)?.session;
+    const chat = this.findActiveChat(sessionId);
+    if (chat) this.permissionRevisions.set(chat, (this.permissionRevisions.get(chat) ?? 0) + 1);
+    const session = chat?.session;
     if (!session) return;
     // A failed SDK prompt rebuild must not prevent revocation of old execution contexts.
     try { syncPermissionTools(session); }

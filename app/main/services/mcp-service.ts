@@ -1,3 +1,4 @@
+import { readSharedSettings, writeSharedSettings } from "./protected-em-settings";
 /**
  * MCP Service — EM 独立 MCP 配置(与 Claude Code 解耦)。
  *
@@ -252,14 +253,12 @@ function writeMcpApproval(projectPath: string, name: string, entry: string): voi
   // 锁要包住**整个读-改-写**：只在写那一步加锁的话，读到的旧快照照样能把别人刚写的覆盖掉
   const release = lockConfigDirectory(emHome());
   try {
-    const data: Record<string, unknown> = existsSync(emSettingsPath())
-      ? JSON.parse(readFileSync(emSettingsPath(), "utf-8"))
-      : {};
+    const data: Record<string, unknown> = readSharedSettings(emSettingsPath());
     const base = `${projectPath}::${name}`;
     const list = getApprovedMcp().filter((k) => k !== base && !k.startsWith(`${base}::`));
     list.push(entry);
     writeExternalField(data, "mcpApproved", list);
-    atomicWrite(emSettingsPath(), JSON.stringify(data, null, 2));
+    writeSharedSettings(emSettingsPath(), data);
   } finally { release(); }
 }
 
@@ -489,14 +488,12 @@ export function deleteMcpServer(
     // 同 approveMcpServer：锁包住整个读-改-写，写用原子替换
     const release = lockConfigDirectory(emHome());
     try {
-      const settings: Record<string, unknown> = existsSync(emSettingsPath())
-        ? JSON.parse(readFileSync(emSettingsPath(), "utf-8"))
-        : {};
+      const settings: Record<string, unknown> = readSharedSettings(emSettingsPath());
       const hidden = (readExternalField(settings, "hiddenMcpServers") as string[]) || [];
       // codegraph 是默认停用项：删掉配置也不该让下次启动的播种把它重新启用
       if (hidden.includes(name) && name !== "codegraph") {
         writeExternalField(settings, "hiddenMcpServers", hidden.filter((n) => n !== name));
-        atomicWrite(emSettingsPath(), JSON.stringify(settings, null, 2));
+        writeSharedSettings(emSettingsPath(), settings);
       }
     } finally { release(); }
     return { ok: true };
@@ -534,9 +531,7 @@ export function toggleMcpServer(name: string, enabled: boolean): void {
   // 同 approveMcpServer：锁包住整个读-改-写，写用原子替换
   const release = lockConfigDirectory(emHome());
   try {
-    const data: Record<string, unknown> = existsSync(emSettingsPath())
-      ? JSON.parse(readFileSync(emSettingsPath(), "utf-8"))
-      : {};
+    const data: Record<string, unknown> = readSharedSettings(emSettingsPath());
 
     let list: string[] = (readExternalField(data, "hiddenMcpServers") as string[]) || [];
     if (enabled) {
@@ -545,7 +540,7 @@ export function toggleMcpServer(name: string, enabled: boolean): void {
       if (!list.includes(name)) list.push(name);
     }
     writeExternalField(data, "hiddenMcpServers", list);
-    atomicWrite(emSettingsPath(), JSON.stringify(data, null, 2));
+    writeSharedSettings(emSettingsPath(), data);
   } finally { release(); }
 }
 
@@ -611,9 +606,7 @@ export function seedDefaultMcp(): void {
   const settingsPath = emSettingsPath();
   const release = lockConfigDirectory(emHome());
   try {
-    const settings: Record<string, unknown> = existsSync(settingsPath)
-      ? JSON.parse(readFileSync(settingsPath, "utf-8"))
-      : {};
+    const settings: Record<string, unknown> = readSharedSettings(settingsPath);
     const migration = (settings.migration ?? {}) as Record<string, unknown>;
     if (migration.codegraphDefaultOff !== true) {
       const hidden = (readExternalField(settings, "hiddenMcpServers") as string[]) || [];
@@ -621,7 +614,7 @@ export function seedDefaultMcp(): void {
         writeExternalField(settings, "hiddenMcpServers", [...hidden, "codegraph"]);
       }
       settings.migration = { ...migration, codegraphDefaultOff: true };
-      atomicWrite(settingsPath, JSON.stringify(settings, null, 2));
+      writeSharedSettings(settingsPath, settings);
     }
   } catch (e) {
     console.warn("[mcp] 初始化默认停用列表失败:", (e as Error).message);

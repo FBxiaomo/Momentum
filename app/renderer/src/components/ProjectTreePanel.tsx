@@ -14,6 +14,7 @@ import { SessionAutoNameItem, useNamingSessions } from "./SessionAutoNameItem";
 import { delegateToSquad, squadDeletionNotice } from "./squad/state";
 import { SQUAD_TASKS_ENABLED } from "./squad/availability";
 import { prefetchSessionHistory } from "../lib/session-history-cache";
+import { useTreeMotion } from "./use-tree-motion";
 
 export interface ProjectTreeItem {
   id: string;
@@ -128,6 +129,7 @@ export function ProjectTreePanel({
 
   // 长按拖动排序状态
   const listRef = useRef<HTMLDivElement>(null);
+  const captureRows = useTreeMotion(listRef, searchQuery, projects, sessionsByProject);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ projectId: string; position: "before" | "after" } | null>(null);
   const pressTimerRef = useRef<number | null>(null);
@@ -154,12 +156,13 @@ export function ProjectTreePanel({
   const pendingLists = useRef(new Map<string, { path: string; changes: SessionActivity[] }>());
   useEffect(() => sessionListActions.onActivity(event => {
     pendingLists.current.get(event.projectId)?.changes.push(event);
+    captureRows();
     setSessionsByProject(prev => {
       const rows = prev[event.projectId] ?? [];
       const next = applySessionActivity(rows, event);
       return next === rows ? prev : { ...prev, [event.projectId]: next };
     });
-  }), []);
+  }), [captureRows]);
 
   useEffect(() => {
     for (const [projectId, rows] of Object.entries(sessionsByProject)) sessionListCache.set(projectId, rows);
@@ -179,6 +182,7 @@ export function ProjectTreePanel({
       const list = await window.electronAPI.conv.list(project.path, { includePreview: false });
       if (pendingLists.current.get(project.id) !== request) return;
       const rows = request.changes.reduce<SessionEntry[]>(applySessionActivity, list);
+      captureRows();
       setSessionsByProject((prev) => ({ ...prev, [project.id]: rows }));
     } catch {
       if (pendingLists.current.get(project.id) !== request) return;
@@ -186,16 +190,20 @@ export function ProjectTreePanel({
     } finally {
       if (pendingLists.current.get(project.id) === request) pendingLists.current.delete(project.id);
     }
-  }, []);
+  }, [captureRows]);
 
   const ensureProjectSessions = useCallback((project: ProjectTreeItem) => {
     if (sessionListCache.has(project.id) || pendingLists.current.has(project.id)) return;
     void loadProjectSessions(project);
   }, [loadProjectSessions]);
 
+  const projectRead = useRef(0);
   const loadProjects = useCallback(async () => {
+    const read = ++projectRead.current;
     try {
       const list = await window.electronAPI.project.list();
+      if (read !== projectRead.current) return;
+      captureRows();
       setProjects(list);
       // 仅按本地持久化顺序稳定排列：保留已有项目的手动顺序，新项目追加到末尾，不随打开时间自动重排
       setProjectOrder((prev) => {
@@ -225,12 +233,12 @@ export function ProjectTreePanel({
         list.slice(0, 3).forEach((p) => initial.add(p.id));
         return initial;
       });
-    } catch {
-      setProjects([]);
+    } catch (error) {
+      if (read === projectRead.current) console.warn("[sidebar] 刷新项目列表失败，保留现有列表", error);
     } finally {
-      setLoadingProjects(false);
+      if (read === projectRead.current) setLoadingProjects(false);
     }
-  }, [activeProjectId]);
+  }, [activeProjectId, captureRows]);
 
   useEffect(() => {
     void loadProjects();
@@ -793,6 +801,7 @@ export function ProjectTreePanel({
                                   onChange={(e) => setEditingSession((prev) => (prev ? { ...prev, title: e.target.value } : prev))}
                                   onBlur={() => void commitRenameSession()}
                                   onKeyDown={(e) => {
+                                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                                     if (e.key === "Enter") void commitRenameSession();
                                     if (e.key === "Escape") setEditingSession(null);
                                   }}

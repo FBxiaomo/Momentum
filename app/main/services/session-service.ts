@@ -1,4 +1,4 @@
-import { forgetWorkspaceBinding,readWorkspaceBinding } from "./project-workspace-bindings";
+import { forgetWorkspaceBinding } from "./project-workspace-bindings";
 import { continuation, isHiddenMessage, isLegacyTaskResumePrompt, readContinuationModelChange } from "../../shared/continuation";
 import { toolMessageForUi } from "../../shared/tool-presentation";
 /**
@@ -19,7 +19,7 @@ import { toolMessageForUi } from "../../shared/tool-presentation";
  *     `session-pins.json` 是会话内的「内容便签（Pin）」。两者互不影响，不要合并。
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, readdirSync, rmdirSync, lstatSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { resolveHome, emHome } from "../utils/paths";
 import { deleteCache, readCache, writeCache } from "./session-cache";
@@ -29,12 +29,15 @@ import type { SessionForkResult } from "../../shared/session-fork";
 import { fallbackSessionTitle, isLegacyFallbackSessionTitle, type SessionTitleResult } from "../../shared/session-title";
 import { generateSessionTitle, type TitleBackend } from "./session-title";
 import type { ContextEditEntry } from "@earendil-works/pi-coding-agent";
-import { listPiSessions, findPiSessionFile, getPiSessionDir, tryGetPiSessionDir } from "./pi-session";
-import { ensureSessionManagerClass, isEmptyDirShell } from "./pi-session-dir";
-import { getSessionDataHelpers, getSessionManagerClass, type AgentSession } from "./pi-sdk";
+import { listPiSessions } from "./pi-session";
+import { ensureSessionManagerClass } from "./pi-session-dir";
+import { assertSessionIdAvailable, findUniqueSessionProject, inspectProjectHistory, inspectProjectSession, type OwnedProjectSession } from "./project-session-ownership";
+import { findProjectSubagent, sessionContainers } from "./project-session-files";
+import { getSessionDataHelpers, type AgentSession } from "./pi-sdk";
 import { normalizePermissionMode } from "./permission/execution-context";
 import { sessionAgentTypes, saveSessionTypes } from "./agent/session-types";
-import { atomicWrite } from "./native-config-storage";
+import { atomicWrite, lockConfigDirectory } from "./native-config-storage";
+import { readProtectedJsonOrThrow, writeProtectedJson } from "./config-protection";
 import { droppedContextIds, imageStrippedContextIds } from "./context-edit";
 import { broadcast, broadcastDesktop } from "./ipc-broadcast";
 import { compactionSummaryNotice } from "../../shared/prompts";
@@ -73,55 +76,47 @@ interface SessionMessage {
 
 // ── 工具函数 ────────────────────────────────────────
 
-function ensureDir(): void {
-  if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
+function metadataOptions<T extends string | number>(kind: "string" | "number") {
+  return {
+    dataDir: DATA_DIR,
+    fallback: (): Record<string, T> => Object.create(null),
+    validate(row: unknown): Record<string, T> | undefined {
+      if (!row || typeof row !== "object" || Array.isArray(row) || Object.values(row).some(value =>
+        typeof value !== kind || (kind === "number" && !Number.isFinite(value)))) return undefined;
+      return Object.assign(Object.create(null), row);
+    },
+  };
 }
 
-function readJson<T>(filePath: string, fallback: T): T {
-  try {
-    if (existsSync(filePath)) return JSON.parse(readFileSync(filePath, "utf-8"));
-  } catch { /* ignore */ }
-  return fallback;
+function readMetadata<T extends string | number>(file: string, kind: "string" | "number"): Record<string, T> {
+  return readProtectedJsonOrThrow(file, metadataOptions<T>(kind));
 }
 
-function writeJson(filePath: string, data: unknown): void {
-  ensureDir();
-  writeFileSync(filePath, JSON.stringify(data, null, 2));
+// 只读投影可降级；写入口必须先用严格读取，不能拿这个空值回写原件。
+function viewMetadata<T extends string | number>(file: string, kind: "string" | "number"): Record<string, T> {
+  try { return readMetadata<T>(file, kind); }
+  catch { return Object.create(null); }
 }
 
-function readPinned(): Record<string, number> {
-  return readJson(PINNED_PATH, {});
+const readPinned = () => viewMetadata<number>(PINNED_PATH, "number");
+export function isSessionArchived(id: string): boolean {
+  return Boolean(readMetadata<number>(ARCHIVED_PATH, "number")[id]);
 }
 
-function writePinned(data: Record<string, number>): void {
-  writeJson(PINNED_PATH, data);
+const readArchived = () => viewMetadata<number>(ARCHIVED_PATH, "number");
+const readTitles = () => viewMetadata<string>(TITLES_PATH, "string");
+const readSessionTypes = () => viewMetadata<string>(SESSION_TYPES_PATH, "string");
+
+function writeMetadata(file: string, data: Record<string, string | number>) {
+  writeProtectedJson(file, data, metadataOptions(file === PINNED_PATH || file === ARCHIVED_PATH ? "number" : "string"));
 }
 
-function readArchived(): Record<string, number> {
-  return readJson(ARCHIVED_PATH, {});
-}
-
-function writeArchived(data: Record<string, number>): void {
-  writeJson(ARCHIVED_PATH, data);
-}
-
-function readTitles(): Record<string, string> {
-  return readJson(TITLES_PATH, {});
-}
-
-function writeTitles(data: Record<string, string>): void {
-  writeJson(TITLES_PATH, data);
-}
-
-function clearTitleFallback(sessionId: string): void {
-  const titles = readTitles();
-  if (!(sessionId in titles)) return;
-  delete titles[sessionId];
-  try { writeTitles(titles); } catch (error) { console.warn("[session] 清理旧标题回退记录失败:", error); }
-}
-
-function readSessionTypes(): Record<string, string> {
-  return readJson(SESSION_TYPES_PATH, {});
+function requireOwnedSession(sessionId: string, projectPath?: string): OwnedProjectSession {
+  if (!isSafeSessionId(sessionId)) throw new Error("Invalid session identity");
+  const root = projectPath ?? findUniqueSessionProject(sessionId);
+  const owner = root && inspectProjectSession({ projectPath: root }, sessionId);
+  if (!owner || !owner.ok) throw new Error("Session ownership unavailable");
+  return owner.session;
 }
 
 function getDesignSessionIds(): Set<string> {
@@ -167,13 +162,17 @@ function sortSessions(list: SessionListItem[]): SessionListItem[] {
 
 // Android 文件分块、会话快照和侧栏共用原生元数据索引；归档状态仍按每次请求重新读取。
 async function currentSessionMetadata(resolved: string) {
-  const manager = await ensureSessionManagerClass();
-  const dir = getPiSessionDir(resolved);
-  return readSessionListMetadata(dir, async () => {
-    const listed = await manager.list(resolved, dir);
+  await ensureSessionManagerClass();
+  const scope = { projectPath: resolved };
+  const { owned } = inspectProjectHistory(scope);
+  const rows = await readSessionListMetadata(resolved, owned, async () => {
+    const listed = await listPiSessions(resolved);
     void completeLegacyFallbackTitles(resolved, listed);
     return listed;
   });
+  const current = new Map(inspectProjectHistory(scope).owned.map(session => [session.sessionId, session.file]));
+  const previous = new Map(owned.map(session => [session.sessionId, session.file]));
+  return rows.filter(row => current.has(row.sessionId) && current.get(row.sessionId) === previous.get(row.sessionId));
 }
 
 export async function listSessions(
@@ -191,11 +190,13 @@ export async function listSessions(
   const sessions = await listPiSessions(resolved);
   void completeLegacyFallbackTitles(resolved, sessions);
   const previews = await readSessionPreviews(sessions);
+  const owned = new Set(inspectProjectHistory({ projectPath: resolved }).owned.map(s => s.file));
   const pinned = readPinned();
   const archived = readArchived();
   const titles = readTitles();
   return sortSessions(
     sessions
+      .filter(s => owned.has(s.path))
       .map((s) => toListItem(toSessionListMetadata(s), pinned, archived, titles, previews.get(s.path)))
   );
 }
@@ -205,6 +206,7 @@ export async function listDesignSessions(projectPath: string): Promise<SessionLi
   const sessions = await listPiSessions(resolved);
   void completeLegacyFallbackTitles(resolved, sessions);
   const previews = await readSessionPreviews(sessions);
+  const owned = new Set(inspectProjectHistory({ projectPath: resolved }).owned.map(s => s.file));
   const pinned = readPinned();
   const archived = readArchived();
   const titles = readTitles();
@@ -212,7 +214,7 @@ export async function listDesignSessions(projectPath: string): Promise<SessionLi
 
   return sortSessions(
     sessions
-      .filter((s) => designIds.has(s.id))
+      .filter((s) => owned.has(s.path) && designIds.has(s.id))
       .map((s) => toListItem(toSessionListMetadata(s), pinned, archived, titles, previews.get(s.path)))
   );
 }
@@ -222,27 +224,18 @@ export async function getSessionMessages(
   projectPath: string,
   includeToolResult: boolean | "activity" = true,
 ): Promise<SessionMessage[]> {
-  const resolved = path.resolve(resolveHome(projectPath));
-  const file = await findPiSessionFile(resolved, sessionId);
-  if (!file) return [];
   try {
-    const SM = await getSessionManagerClass();
-    const mgr = SM.open(file, getPiSessionDir(resolved), resolved);
-    // includeToolResult: 主会话历史也带工具结果(前端 mapSessionMessages 按 toolCallId 关联显示)
-    return parseEntriesToMessages(mgr, sessionId, includeToolResult);
-  } catch {
-    return [];
-  }
+    const manager = await openProjectSessionManager(sessionId, projectPath);
+    return manager ? await parseEntriesToMessages(manager, sessionId, includeToolResult) : [];
+  } catch { return []; }
 }
 
-/** Open only a session that the SDK lists for this project. */
 export async function openProjectSessionManager(sessionId: string, projectPath: string) {
   if (!isSafeSessionId(sessionId)) return;
-  const resolved = path.resolve(resolveHome(projectPath));
-  const file = await findPiSessionFile(resolved, sessionId);
-  if (!file || !lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
   const Manager = await ensureSessionManagerClass();
-  return Manager.open(file, getPiSessionDir(resolved), resolved);
+  const owned = inspectProjectSession({ projectPath: path.resolve(resolveHome(projectPath)) }, sessionId);
+  if (!owned.ok) return;
+  return Manager.open(owned.session.file, owned.session.directory, owned.session.workspacePath);
 }
 
 /** 从磁盘快照派生独立会话，旧格式迁移也只在内存中进行。 */
@@ -256,11 +249,9 @@ export async function forkSession(
   if (!isSafeSessionId(sourceId)) return { ok: false, reason: "source-unavailable" };
   const cwd = path.resolve(resolveHome(projectPath));
   const [SM, { parseSessionEntries }] = await Promise.all([ensureSessionManagerClass(), getSessionDataHelpers()]);
-  const dir = getPiSessionDir(cwd);
-  const sourceFile = SM.findById(cwd, sourceId, dir);
-  if (!sourceFile || !lstatSync(sourceFile, { throwIfNoEntry: false })?.isFile()) {
-    return { ok: false, reason: "source-unavailable" };
-  }
+  const owned = inspectProjectSession({ projectPath: cwd }, sourceId);
+  if (!owned.ok) return { ok: false, reason: "source-unavailable" };
+  const { directory: dir, file: sourceFile } = owned.session;
   const entries = parseSessionEntries(readFileSync(sourceFile, "utf-8"));
   const sourceHeader = entries[0];
   if (sourceHeader?.type !== "session" || sourceHeader.id !== sourceId) {
@@ -293,6 +284,7 @@ export async function forkSession(
   manager.appendSessionInfo(title);
   const header = manager.getHeader()!;
   const sessionId = header.id;
+  assertSessionIdAvailable(cwd, sessionId);
   const file = path.join(dir, `${header.timestamp.replace(/[:.]/g, "-")}_${sessionId}.jsonl`);
   const transcript = [{ ...header, parentSession: sourceFile }, ...manager.getEntries()]
     .map(entry => JSON.stringify(entry)).join("\n") + "\n";
@@ -301,6 +293,7 @@ export async function forkSession(
   const isDesigner = sessionAgentTypes.get(sourceId) === "designer";
   writeCache(sessionId, {
     permissionMode: normalizePermissionMode(originalCache?.permissionMode ?? defaultPermissionMode) === "readonly" ? "readonly" : "standard",
+    contextUsage: 0,
     model: originalCache?.model,
     thinkingLevel: originalCache?.thinkingLevel,
     memoryMode: originalCache?.memoryMode,
@@ -355,7 +348,7 @@ function currentBranchEntries(mgr: { getEntries(): unknown[]; getLeafId(): strin
   }
   let cur = byId.get(tail.id);
   const onPath = new Set<string>();
-  while (cur) {
+  while (cur && !onPath.has(cur.id)) {
     onPath.add(cur.id);
     cur = cur.parentId ? byId.get(cur.parentId) : undefined;
   }
@@ -488,30 +481,14 @@ async function parseEntriesToMessages(mgr: { getEntries(): unknown[]; getLeafId(
   return messages;
 }
 
-/** 读取子 Agent 会话消息(前端查看 Agent 过程用)。
- *  sessionFile: 子会话 jsonl 绝对路径(executor 记录,委派进度透传)。
- *  SM.open 只传文件路径——SDK 从文件 header 的 session 条目自动读 cwd/sessionDir,
- *  无需外部传 projectPath(子会话不在 listPiSessions 可见范围)。
- *  会话 ID 从文件名尾段提取(<时间戳>_<sessionId>.jsonl)。 */
+/** 子会话只从已确认的项目与主会话定位，不直接打开请求给出的路径。 */
 export async function getSubagentMessages(sessionFile: string, projectPath?: string): Promise<SessionMessage[]> {
-  if (!sessionFile) return [];
-  const sid = path.basename(sessionFile).replace(/\.[^.]+$/, "").split("_").pop() || sessionFile;
+  if (!sessionFile || !projectPath) return [];
   try {
-    const SM = await getSessionManagerClass();
-    if (projectPath && !existsSync(sessionFile) && path.basename(path.dirname(sessionFile)) === "subagents") {
-      const parentId = path.basename(path.dirname(path.dirname(sessionFile)));
-      if (isSafeSessionId(parentId) && path.extname(sessionFile) === ".jsonl") {
-        await ensureSessionManagerClass();
-        const relocated = path.join(getPiSessionDir(projectPath), parentId, "subagents", path.basename(sessionFile));
-        if (existsSync(relocated)) sessionFile = relocated;
-      }
-    }
-    const mgr = SM.open(sessionFile);
-    // 子 Agent 过程读取需要 toolResult 消息(工具输出)——主会话历史(getSessionMessages)不需要
-    return parseEntriesToMessages(mgr, sid, true);
-  } catch {
-    return [];
-  }
+    const Manager = await ensureSessionManagerClass();
+    const child = findProjectSubagent({ projectPath }, sessionFile);
+    return child ? await parseEntriesToMessages(Manager.open(child.file), child.id, true) : [];
+  } catch { return []; }
 }
 
 export async function getSessionInfo(
@@ -532,7 +509,9 @@ export async function getSessionInfo(
   const pinned = readPinned();
   const archived = readArchived();
   const titles = readTitles();
-  return toListItem(toSessionListMetadata(info), pinned, archived, titles, await readSessionPreview(info.path));
+  const preview = await readSessionPreview(info.path);
+  const owner = inspectProjectSession({ projectPath: resolved }, sessionId);
+  return owner.ok && owner.session.file === info.path ? toListItem(toSessionListMetadata(info), pinned, archived, titles, preview) : null;
 }
 
 /**
@@ -571,24 +550,33 @@ export function setLiveSessionLookup(fn: (sessionId: string) => AgentSession | n
 
 const pendingTitles = new Map<string, AbortController>();
 
+function matchingLiveSession(owner: OwnedProjectSession) {
+  const live = liveSessionLookup?.(owner.sessionId);
+  const manager = live?.sessionManager;
+  const file = manager?.getSessionFile();
+  return file && path.relative(owner.file, file) === "" && manager?.getSessionId() === owner.sessionId &&
+    path.relative(owner.workspacePath, manager.getCwd()) === "" ? live : undefined;
+}
+
 export async function autoNameSession(
   sessionId: string, projectPath: string, getBackend: () => Promise<TitleBackend>,
   initial?: { firstMessage: string; signal: AbortSignal },
 ): Promise<SessionTitleResult> {
   if (!isSafeSessionId(sessionId)) return { ok: false, reason: "failed" };
-  if (pendingTitles.has(sessionId)) return { ok: false, reason: "busy" };
+  let owner: OwnedProjectSession;
+  try { await ensureSessionManagerClass(); owner = requireOwnedSession(sessionId, projectPath); }
+  catch { return { ok: false, reason: "failed" }; }
+  const key = owner.file;
+  if (pendingTitles.has(key)) return { ok: false, reason: "busy" };
   const controller = new AbortController();
-  pendingTitles.set(sessionId, controller);
+  pendingTitles.set(key, controller);
   const cancel = initial ? AbortSignal.any([controller.signal, initial.signal]) : controller.signal;
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(60_000)]);
   let announced = false;
   try {
-    const resolved = path.resolve(resolveHome(projectPath));
-    const manager = liveSessionLookup?.(sessionId)?.sessionManager ?? await openProjectSessionManager(sessionId, resolved);
-    const bound=readWorkspaceBinding(resolved,sessionId);
-    if (!manager || manager.getSessionId() !== sessionId || ![resolved,bound?.directory].some(dir=>dir&&path.relative(dir,manager.getCwd())==="")) {
-      return { ok: false, reason: "failed" };
-    }
+    const resolved = owner.projectPath;
+    const manager = matchingLiveSession(owner)?.sessionManager ?? await openProjectSessionManager(sessionId, resolved);
+    if (!manager) return { ok: false, reason: "failed" };
     signal.throwIfAborted();
     const alreadyNamed = () => !!manager.getSessionName() || !!readTitles()[sessionId];
     if (initial) {
@@ -611,7 +599,7 @@ export async function autoNameSession(
   } catch {
     return { ok: false, reason: cancel.aborted ? "cancelled" : "failed" };
   } finally {
-    pendingTitles.delete(sessionId);
+    pendingTitles.delete(key);
     if (announced) broadcastDesktop("agent:session-naming", { sessionId, active: false });
   }
 }
@@ -621,197 +609,125 @@ export async function renameSession(
   title: string,
   projectPath: string,
   generation?: AbortSignal,
+  guard?: () => void,
 ): Promise<void> {
-  // A later manual rename (including one from another window) always wins.
-  if (!generation) pendingTitles.get(sessionId)?.abort();
+  const Manager = await ensureSessionManagerClass();
+  guard?.();
+  const owned = requireOwnedSession(sessionId, projectPath);
+  if (!generation) pendingTitles.get(owned.file)?.abort();
   generation?.throwIfAborted();
-  // 换行会把列表项撑破，与 SDK appendSessionInfo 同口径先归一
   const clean = title.replace(/[\r\n]+/g, " ").trim();
-
-  // 有活实例 → 走 SDK 的 setSessionName：它写 session_info 条目并 emit session_info_changed
-  // （event-bridge 转成前端事件）。不另开 SessionManager 直写文件——那样 SDK 内存态与文件分叉，
-  // 也拿不到事件（原实现的问题，见待办 #55）。
-  const live = liveSessionLookup?.(sessionId);
-  if (live) {
+  const release = lockConfigDirectory(DATA_DIR);
+  try {
+    const titles = readMetadata<string>(TITLES_PATH, "string");
+    const live = matchingLiveSession(owned);
     try {
-      live.setSessionName(clean);
-      clearTitleFallback(sessionId);
-    } catch (error) {
-      // 原生会话写入失败时仍保留用户的标题；下次原生写入成功后会重新成为标题来源。
-      console.warn("[session] 原生会话改名失败，回退到标题记录:", error);
-      const titles = readTitles();
-      titles[sessionId] = clean;
-      writeTitles(titles);
-    }
-  } else {
-    // 无活实例（在列表里给未打开的会话改名）：直写文件，不为此新开一个 SessionManager 会话
-    const resolved = path.resolve(resolveHome(projectPath));
-    let written = false;
-    try {
-      const sessions = await listPiSessions(resolved);
-      const info = sessions.find((s) => s.id === sessionId);
-      if (info) {
-        const SM = await getSessionManagerClass();
-        generation?.throwIfAborted();
-        if (generation && !existsSync(info.path)) throw new Error("Session no longer exists");
-        const mgr = SM.open(info.path, getPiSessionDir(resolved), resolved);
-        mgr.appendSessionInfo(clean); // Pi 原生写入 session_info 条目
-        clearTitleFallback(sessionId);
-        written = true;
-      }
+      if (live) live.setSessionName(clean);
+      else Manager.open(owned.file, owned.directory, owned.workspacePath).appendSessionInfo(clean);
     } catch (error) {
       if (generation) throw error;
-    }
-    if (!written) {
-      if (generation) throw new Error("Session no longer exists");
-      // 找不到 Pi session 文件时回退
-      const titles = readTitles();
+      console.warn("[session] 原生会话改名失败，回退到标题记录:", error);
       titles[sessionId] = clean;
-      writeTitles(titles);
+      writeMetadata(TITLES_PATH, titles);
+      broadcast("agent:session-renamed", { sessionId, title: clean });
+      return;
     }
-  }
-
-  // 渲染层的唯一改名广播：列表项 + 已打开 tab 标题由它统一更新（见 session-list-actions.applyTitle）。
-  // 放在这里而不是各个调用处——所有改名入口（列表右键/远程命令/自动标题）与未来新增入口
-  // 都只经过本函数，漏一处就是「列表变了 tab 没变」。无活实例时没有 SDK 事件，这条广播就是唯一通知。
+    if (Object.hasOwn(titles, sessionId)) {
+      delete titles[sessionId];
+      writeMetadata(TITLES_PATH, titles);
+    }
+  } finally { release(); }
   broadcast("agent:session-renamed", { sessionId, title: clean });
 }
 
-export async function deleteSession(
-  sessionId: string,
-  projectPath: string,
-): Promise<void> {
-  // 缓存和子目录均使用该 ID，任何路径语法都必须在首次删除前拒绝。
-  if (!isSafeSessionId(sessionId)) throw new Error("Invalid session identity");
-  pendingTitles.get(sessionId)?.abort();
-  const resolved = path.resolve(resolveHome(projectPath));
-  const sessions = await listPiSessions(resolved);
-  const info = sessions.find((s) => s.id === sessionId);
-  if (info) {
-    const parent = path.resolve(path.dirname(info.path));
-    const childDir = path.resolve(parent, sessionId);
-    if (path.dirname(childDir) !== parent) throw new Error("Invalid session directory");
-    // 自定义 ID 可能与另一条 JSONL 文件同名；普通文件不是子会话容器，不能递归删除。
-    const childStat = lstatSync(childDir, { throwIfNoEntry: false });
-    if (existsSync(info.path)) rmSync(info.path, { force: true });
-    if (childStat?.isDirectory() || childStat?.isSymbolicLink()) {
-      rmSync(childDir, { recursive: true, force: true });
-    }
-    // 清理 pin/archive/title 记录
-    const pinned = readPinned();
+export function assertSessionMetadataWritable(): void {
+  readMetadata<number>(PINNED_PATH, "number");
+  readMetadata<number>(ARCHIVED_PATH, "number");
+  readMetadata<string>(TITLES_PATH, "string");
+  readMetadata<string>(SESSION_TYPES_PATH, "string");
+}
+
+/** 接受删除前已核验的会话快照，仅触碰具名会话的元数据。 */
+export function cleanupOwnedSessionMetadata(sessions: readonly OwnedProjectSession[]): void {
+  if (!sessions.length) return;
+  const pinned = readMetadata<number>(PINNED_PATH, "number");
+  const archived = readMetadata<number>(ARCHIVED_PATH, "number");
+  const titles = readMetadata<string>(TITLES_PATH, "string");
+  const types = readMetadata<string>(SESSION_TYPES_PATH, "string");
+  let typesChanged = false;
+  for (const { sessionId, projectPath, file } of sessions) {
+    pendingTitles.get(file)?.abort();
     delete pinned[sessionId];
-    writePinned(pinned);
-    const archived = readArchived();
     delete archived[sessionId];
-    writeArchived(archived);
-    const titles = readTitles();
     delete titles[sessionId];
-    writeTitles(titles);
-    // 清理缓存
+    if (Object.hasOwn(types, sessionId)) { delete types[sessionId]; typesChanged = true; }
+    sessionAgentTypes.delete(sessionId);
     deleteCache(sessionId);
-    forgetWorkspaceBinding(resolved,sessionId);
+    forgetWorkspaceBinding(projectPath, sessionId);
     createComposerDraftStore().save(`session:${sessionId}`, "");
-    // 清理本会话的执行步骤清单（.momentum/session-todos/<id>.json）——否则会话删了、清单永远留着
-    deleteSessionTodos(resolved, sessionId);
+    deleteSessionTodos(projectPath, sessionId);
   }
+  writeMetadata(PINNED_PATH, pinned);
+  writeMetadata(ARCHIVED_PATH, archived);
+  writeMetadata(TITLES_PATH, titles);
+  if (typesChanged) writeMetadata(SESSION_TYPES_PATH, types);
 }
 
-export function togglePin(id: string): boolean {
-  const pinned = readPinned();
-  let nowPinned: boolean;
-  if (pinned[id]) {
-    delete pinned[id];
-    nowPinned = false;
-  } else {
-    pinned[id] = Date.now();
-    nowPinned = true;
-  }
-  writePinned(pinned);
-  return nowPinned;
+export async function deleteSession(sessionId: string, projectPath: string): Promise<void> {
+  await ensureSessionManagerClass();
+  const owned = requireOwnedSession(sessionId, projectPath);
+  const children = sessionContainers(owned);
+  const release = lockConfigDirectory(DATA_DIR);
+  try {
+    assertSessionMetadataWritable();
+    pendingTitles.get(owned.file)?.abort();
+    for (const dir of children) rmSync(dir, { recursive: true });
+    rmSync(owned.file);
+    cleanupOwnedSessionMetadata([owned]);
+  } finally { release(); }
 }
 
-export function archiveSession(sessionId: string): void {
-  const archived = readArchived();
-  archived[sessionId] = Date.now();
-  writeArchived(archived);
-  const pinned = readPinned();
-  delete pinned[sessionId];
-  writePinned(pinned);
+/** 兼容现存只传 ID 的调用方；G04 必须传宿主解析的项目路径并做权限裁决。 */
+export function togglePin(id: string, projectPath?: string): boolean {
+  requireOwnedSession(id, projectPath);
+  const release = lockConfigDirectory(DATA_DIR);
+  try {
+    const pinned = readMetadata<number>(PINNED_PATH, "number");
+    const nowPinned = !pinned[id];
+    if (nowPinned) pinned[id] = Date.now(); else delete pinned[id];
+    writeMetadata(PINNED_PATH, pinned);
+    return nowPinned;
+  } finally { release(); }
 }
 
-export function unarchiveSession(sessionId: string): void {
-  const archived = readArchived();
-  delete archived[sessionId];
-  writeArchived(archived);
+export function archiveSession(sessionId: string, projectPath?: string): void {
+  requireOwnedSession(sessionId, projectPath);
+  const release = lockConfigDirectory(DATA_DIR);
+  try {
+    const archived = readMetadata<number>(ARCHIVED_PATH, "number");
+    const pinned = readMetadata<number>(PINNED_PATH, "number");
+    archived[sessionId] = Date.now();
+    delete pinned[sessionId];
+    writeMetadata(ARCHIVED_PATH, archived);
+    writeMetadata(PINNED_PATH, pinned);
+  } finally { release(); }
+}
+
+export function unarchiveSession(sessionId: string, projectPath?: string): void {
+  requireOwnedSession(sessionId, projectPath);
+  const release = lockConfigDirectory(DATA_DIR);
+  try {
+    const archived = readMetadata<number>(ARCHIVED_PATH, "number");
+    delete archived[sessionId];
+    writeMetadata(ARCHIVED_PATH, archived);
+  } finally { release(); }
 }
 
 export async function hasCustomTitle(sessionId: string, projectPath?: string): Promise<boolean> {
-  // 检查 Pi 原生 session_info 条目
-  const titles = readTitles();
-  if (sessionId in titles) return true;
-  // 检查 Pi SessionInfo.name（来自 session_info 条目）
-  if (projectPath) {
-    const resolved = path.resolve(resolveHome(projectPath));
-    try {
-      const sessions = await listPiSessions(resolved);
-      const info = sessions.find((s) => s.id === sessionId);
-      if (info?.name) return true;
-    } catch { /* ignore */ }
-  }
-  // 首轮完成时，避免首句截断标题抢在用户点选的自动命名之前写入。
-  return pendingTitles.has(sessionId);
-}
-
-/** 收集项目会话目录中所有 sessionId，清理对应元数据（cache/pinned/archived/titles），返回 sid 列表。
- *  供删除项目时调用；会话目录本身由调用方移废纸篓，session-types 由 agent-service 的 removeSessionTypes 清理。 */
-export function cleanupProjectSessions(projectPath: string): string[] {
-  const resolved = path.resolve(resolveHome(projectPath));
-  // getPiSessionDir 经 SDK 取默认目录，副作用是会把该目录 mkdir 出来——空目录（含"本次刚被建出"的
-  // 情况）查询完即回收，避免删项目/清理后留下空壳。
-  // 用不抛的 tryGet：本函数是同步入口，启动期 SDK 预热未完成时（约前几秒）不能因取不到目录
-  // 就把「删除项目」整条流程带崩——那种情况下本次不清理，返回空列表，元数据留待下次清理。
-  const sessionDir = tryGetPiSessionDir(resolved);
-  if (!sessionDir) {
-    console.warn("[session] 会话目录未就绪（SDK 预热中），本次跳过会话元数据清理:", projectPath);
-    return [];
-  }
-  // 空壳（含「本次算路径时刚被 mkdir 出来」的情况）直接回收，避免删项目/清理后留下空目录
-  if (isEmptyDirShell(sessionDir)) {
-    try {
-      rmdirSync(sessionDir);
-    } catch { /* 被占用则保留空目录，无数据损失 */ }
-    return [];
-  }
-
-  const sids = new Set<string>();
-  const collect = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const p = path.join(dir, entry.name);
-      if (entry.isDirectory()) collect(p);
-      else if (entry.name.endsWith(".jsonl")) {
-        const m = entry.name.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);
-        if (m) sids.add(m[0]);
-      }
-    }
-  };
-  collect(sessionDir);
-
-  const list = [...sids];
-  for (const sid of list) deleteCache(sid);
-
-  const pinned = readPinned();
-  const archived = readArchived();
-  const titles = readTitles();
-  let changed = false;
-  for (const sid of list) {
-    if (sid in pinned) { delete pinned[sid]; changed = true; }
-    if (sid in archived) { delete archived[sid]; changed = true; }
-    if (sid in titles) { delete titles[sid]; changed = true; }
-  }
-  if (changed) {
-    writePinned(pinned);
-    writeArchived(archived);
-    writeTitles(titles);
-  }
-  return list;
+  try {
+    const Manager = await ensureSessionManagerClass();
+    const owner = requireOwnedSession(sessionId, projectPath);
+    if (Object.hasOwn(readTitles(), sessionId) || pendingTitles.has(owner.file)) return true;
+    return (await Manager.list(owner.projectPath, owner.directory)).some(row => row.id === sessionId && row.path === owner.file && !!row.name);
+  } catch { return false; }
 }

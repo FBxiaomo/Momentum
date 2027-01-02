@@ -376,7 +376,7 @@ export function PinLayer({ sessionId }: PinLayerProps): JSX.Element {
   useEffect(() => {
     let cancelled = false;
     // dev server 等无 electronAPI 环境直接跳过（与 pin-store.persistPins 守卫一致）
-    if (typeof window === "undefined" || !window.electronAPI?.pin?.get) return;
+    if (sessionId.startsWith("__new_") || typeof window === "undefined" || !window.electronAPI?.pin?.get) return;
     window.electronAPI.pin.get(sessionId).then((loaded) => {
       if (!cancelled) usePinStore.getState().loadPins(sessionId, loaded);
     }).catch((e: unknown) => {

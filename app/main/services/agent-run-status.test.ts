@@ -21,6 +21,7 @@ const cacheHome = vi.hoisted(() => {
   const home = process.getBuiltinModule("node:fs").mkdtempSync(
     process.getBuiltinModule("node:path").join(process.getBuiltinModule("node:os").tmpdir(), "momentum-run-status-"));
   vi.stubEnv("MOMENTUM_HOME", home);
+  vi.stubEnv("PI_CODING_AGENT_DIR", home);
   return home;
 });
 afterAll(() => { vi.unstubAllEnvs(); rmSync(cacheHome, { recursive: true, force: true }); });
@@ -141,7 +142,7 @@ it.each(["steer", "send"] as const)("flushes pending tool arguments before the %
 
 it("starts naming on the first persisted message before the reply finishes and skips follow-ups", async () => {
   const { service, chat, session, emit } = setup(async () => {});
-  const manager = session.sessionManager;
+  const manager = session.sessionManager = SessionManager.create(cacheHome);
   chat.sessionId = manager.getSessionId();
   chat.projectPath = manager.getCwd();
   chat.firstUserMessage = "整理库存";
@@ -181,6 +182,7 @@ describe("desktop message queue", () => {
   it("launches one ordinary prompt per completed turn in queue order", async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "momentum-queue-"));
     vi.stubEnv("MOMENTUM_HOME", home);
+  vi.stubEnv("PI_CODING_AGENT_DIR", home);
     const gates: (() => void)[] = [];
     const { service, chat, session } = setup(async emit => {
       await new Promise<void>(resolve => gates.push(resolve));
@@ -353,6 +355,7 @@ describe("desktop message queue", () => {
   it("preserves both messages when manual steer races with queued auto-dispatch", async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "momentum-queue-race-"));
     vi.stubEnv("MOMENTUM_HOME", home);
+  vi.stubEnv("PI_CODING_AGENT_DIR", home);
     const gates: (() => void)[] = [];
     let releaseRebind!: () => void;
     const { service, chat, session } = setup(async emit => {
@@ -389,6 +392,7 @@ describe("desktop message queue", () => {
   it("preserves both messages when manual sendMessage races with queued auto-dispatch", async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "momentum-queue-send-race-"));
     vi.stubEnv("MOMENTUM_HOME", home);
+  vi.stubEnv("PI_CODING_AGENT_DIR", home);
     const gates: (() => void)[] = [];
     let releaseRebind!: () => void;
     const { service, chat, session } = setup(async emit => {

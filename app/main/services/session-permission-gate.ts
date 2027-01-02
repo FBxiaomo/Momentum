@@ -1,4 +1,53 @@
 import { normalizePermissionMode } from "./permission/execution-context";
+import type { ActiveChat } from "./agent/session-types";
+import { inspectProjectHistory, inspectProjectSession, sessionProjectPath, type ProjectSessionScope } from "./project-session-ownership";
+import { ensureSessionManagerClass } from "./pi-session-dir";
+
+export type SessionGuard = () => void;
+
+export function matchesActiveSession(scope: ProjectSessionScope, id: string, chat?: ActiveChat): boolean {
+  return !chat || (chat.sessionId === id && !!chat.projectPath && sessionProjectPath(chat.projectPath) === sessionProjectPath(scope.projectPath));
+}
+
+/** 列表只做一次 G01 批量裁决，不使用目录名、当前窗口或缓存推断会话归属。 */
+export function ownedSessionRows<T extends { sessionId: string }>(
+  scope: ProjectSessionScope, rows: T[], live: (id: string) => ActiveChat | undefined,
+): T[] {
+  const ids = new Set(inspectProjectHistory(scope).owned.map(row => row.sessionId));
+  return rows.filter(({ sessionId }) => ids.has(sessionId) && matchesActiveSession(scope, sessionId, live(sessionId)));
+}
+
+/** 调用者在等待前捕获窗口或项目身份。每次提交前同步复核，避免把异步查询当成永久授权。 */
+export async function sessionGuard(scope: ProjectSessionScope, id: string, live: () => ActiveChat | undefined,
+  check: SessionGuard, allowNew = false): Promise<SessionGuard> {
+  await ensureSessionManagerClass();
+  let file: string | undefined;
+  let firstChat: ActiveChat | undefined;
+  const guard = () => {
+    check();
+    const chat = live();
+    if (!matchesActiveSession(scope, id, chat)) throw Error("会话不可用");
+    const result = inspectProjectSession(scope, id);
+    if (!result.ok) {
+      // 仅宿主首发链登记的同一实例，在 SDK 尚未持久化对话时可以接收 UI 状态。
+      if (!file && allowNew && result.reason === "missing" && chat?.tempSessionId && chat.session?.sessionId === id
+        && (!firstChat || firstChat === chat) && !chat.session.sessionManager.getEntries().some(e => e.type === "message" && (e.message.role === "user" || e.message.role === "assistant"))) {
+        firstChat = chat;
+        return;
+      }
+      throw Error("会话不可用");
+    }
+    const owner = result.session;
+    const runningFile = chat?.session?.sessionManager.getSessionFile();
+    if ((file && file !== owner.file) || (runningFile && runningFile !== owner.file)
+      || (chat?.executionPath && sessionProjectPath(chat.executionPath) !== sessionProjectPath(owner.workspacePath))) {
+      throw Error("会话不可用");
+    }
+    file = owner.file;
+  };
+  guard();
+  return guard;
+}
 
 /**
  * 会话创建与权限提交的互斥锁（Pi 原生扩展集成方案 · 复查第二轮 #2）。

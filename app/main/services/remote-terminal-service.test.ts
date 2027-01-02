@@ -456,7 +456,7 @@ describe("RemoteTerminalService", () => {
     } as unknown as AgentService;
     const coordinator = { requireSession: async (pid: string, sid: string) => {
       if (pid !== "project" || !state.has(sid)) throw Error("项目或会话不可用");
-      return { project: { path: dir } };
+      return { project: { path: dir }, check: () => { if (!state.has(sid)) throw Error("会话不可用"); } };
     } } as unknown as SessionCoordinator;
     const router = new RemoteCommandRouter(coordinator, service, store);
     const server = new RemoteTerminalService((id, command, live) => router.handle(id, command, live),

@@ -1,7 +1,12 @@
-import { useLayoutEffect, type KeyboardEvent, type RefObject } from "react";
+import { useLayoutEffect, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { registerOverlay } from "../../lib/overlay-stack";
 
 export type PanelAlign = "start" | "center" | "end";
+
+/** 部分输入法在组合结束的最后一次按键只留下 229。 */
+export function isCompositionKey(event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
 
 /** 按布局尺寸定位，避免把入场动画的缩放、位移算进菜单宽高。 */
 export function useAnchoredPanel(
@@ -19,14 +24,16 @@ export function useAnchoredPanel(
     if (!open || !trigger || !popup) return;
     const listbox = popup.getAttribute("role") === "listbox";
     const limit = listbox ? 280 : Infinity;
-    // 锚点宽度做弹簧动画时冻结初始锚点矩形：内容区/滚动触发的重新定位都不会跟着宽度变化抖动
-    const frozenRect = observeAnchor ? null : trigger.getBoundingClientRect();
+    // 只冻结宽度动画影响的水平方向，输入框增高与窗口缩放仍需更新锚点。
+    let frozenRect = observeAnchor ? null : trigger.getBoundingClientRect();
     const place = (live = false) => {
-      const rect = frozenRect && !live ? frozenRect : trigger.getBoundingClientRect();
+      const bounds = trigger.getBoundingClientRect();
+      if (live && frozenRect) frozenRect = bounds;
+      const rect = frozenRect ?? bounds;
       const inset = 8;
       const gap = 6;
-      const above = Math.max(0, rect.top - gap - inset);
-      const below = Math.max(0, window.innerHeight - rect.bottom - gap - inset);
+      const above = Math.max(0, bounds.top - gap - inset);
+      const below = Math.max(0, window.innerHeight - bounds.bottom - gap - inset);
       if (listbox) {
         popup.style.minWidth = `${Math.min(rect.width, window.innerWidth - 2 * inset)}px`;
       }
@@ -39,8 +46,8 @@ export function useAnchoredPanel(
       popup.dataset.side = up ? "above" : "below";
       popup.style.setProperty("--md-origin-x", `${Math.max(0, Math.min(width, rect.left + rect.width / 2 - left))}px`);
       popup.style.left = `${left}px`;
-      popup.style.top = up ? "auto" : `${rect.bottom + gap}px`;
-      popup.style.bottom = up ? `${window.innerHeight - rect.top + gap}px` : "auto";
+      popup.style.top = up ? "auto" : `${bounds.bottom + gap}px`;
+      popup.style.bottom = up ? `${window.innerHeight - bounds.top + gap}px` : "auto";
       popup.style.maxHeight = `${Math.min(up ? above : below, limit)}px`;
     };
     place();
@@ -66,7 +73,8 @@ export function useAnchoredPanel(
 }
 
 /** 菜单和选项列表共用方向键、首尾跳转，保留原生按钮的确认行为。 */
-export function navigateMenu(event: KeyboardEvent<HTMLElement>): void {
+export function navigateMenu(event: ReactKeyboardEvent<HTMLElement>): void {
+  if (isCompositionKey(event.nativeEvent)) return;
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
   const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled, [aria-disabled="true"])'));
   if (!items.length) return;

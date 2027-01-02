@@ -12,12 +12,16 @@ function metadata(id:string) {
   return path.join(emHome(),"workspace-bindings",createHash("sha256").update(id).digest("hex")+".json");
 }
 interface Binding { root:string;key:string;directory:string;branch:string|null;deleted?:boolean }
-export function readWorkspaceBinding(root:string,id?:string|null):Binding|null {
-  if(!id)return null;
+export function getSessionWorkspaceBinding(id:string):Binding|null {
   let raw:string;try{raw=fs.readFileSync(metadata(id),"utf8")}catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return null;throw e}
   const v=JSON.parse(raw) as Binding;
   if(v?.deleted)throw Error("Conversation was deleted");
-  if(!v||typeof v.root!=="string"||path.relative(path.resolve(root),v.root)!==""||!/^[a-f0-9]{64}$/.test(v.key)||typeof v.directory!=="string")throw Error("Invalid conversation workspace");
+  if(!v||typeof v.root!=="string"||!path.isAbsolute(v.root)||!/^[a-f0-9]{64}$/.test(v.key)||typeof v.directory!=="string"||!path.isAbsolute(v.directory))throw Error("Invalid conversation workspace");
+  return v;
+}
+export function readWorkspaceBinding(root:string,id?:string|null):Binding|null {
+  const v=id ? getSessionWorkspaceBinding(id) : null;
+  if(v&&path.relative(path.resolve(root),v.root)!=="")throw Error("Invalid conversation workspace");
   return v;
 }
 export function bindWorkspace(root:string,id:string,key:string,directory:string,branch:string|null) {

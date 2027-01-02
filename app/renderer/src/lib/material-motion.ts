@@ -76,6 +76,13 @@ export function motionTiming(element: HTMLElement) {
   };
 }
 
+// 反向时先读上一次动画的呈现值，再清理旧动画。只跟踪同一视口中的两层。
+const activeAxes = new WeakMap<HTMLElement, {
+  incoming: HTMLElement;
+  outgoing?: HTMLElement;
+  settle: () => void;
+}>();
+
 export function animateSharedAxis({
   viewport, outgoing, incoming, direction, axis = "x", crossfade = true, onSettled,
 }: {
@@ -88,49 +95,73 @@ export function animateSharedAxis({
   crossfade?: boolean;
   onSettled?: () => void;
 }): (() => void) | undefined {
+  let previous = activeAxes.get(viewport);
   if (!motionAllowed(incoming)) {
+    previous?.settle();
+    previous = undefined;
     onSettled?.();
     return;
   }
   const motion = motionTiming(incoming);
-  const travel = direction * motion.distance;
+  const travel = direction * motion.distance * (crossfade ? 1 : 0.4);
   const translate = (distance: number) => axis === "x" ? `${distance}px 0px` : `0px ${distance}px`;
+  const hadPrevious = Boolean(previous);
+  const sample = (pane: HTMLElement | undefined) => {
+    if (!pane || !previous || (pane !== previous.incoming && pane !== previous.outgoing)) return;
+    const style = getComputedStyle(pane);
+    return { translate: style.translate, opacity: style.opacity };
+  };
+  const from = sample(incoming);
+  const leaving = sample(outgoing);
+  // 立即释放上一次过渡对象，避免 settle 闭包串联成无限链表并锁死已卸载的 DOM 子树
+  previous?.settle();
+  previous = undefined;
   viewport.dataset.axisMoving = "";
   if (outgoing) outgoing.dataset.axisOutgoing = "";
   incoming.dataset.axisIncoming = "";
 
   // M3 Motion Physics：位移走 Default Spatial 弹簧；需要交叉时透明度走 Default Effects / Exit（严格零过冲）
   const animations = [
-    incoming.animate([{ translate: translate(travel) }, { translate: translate(0) }], { ...motion.spatialDefault, fill: "both" }),
+    incoming.animate([{ translate: from?.translate ?? translate(hadPrevious ? travel / 2 : travel) }, { translate: translate(0) }], { ...motion.spatialDefault, fill: "both" }),
   ];
   if (crossfade) {
     animations.push(
-      incoming.animate([{ opacity: 0 }, { opacity: 1 }], { ...motion.effectsDefault, fill: "both" }),
+      incoming.animate([{ opacity: from?.opacity ?? 0 }, { opacity: 1 }], { ...motion.effectsDefault, fill: "both" }),
     );
   }
   if (outgoing) {
+    animations.push(
+      outgoing.animate([{ translate: leaving?.translate ?? translate(0) }, { translate: translate(-travel) }], { ...motion.spatialDefault, fill: "both" }),
+    );
     if (crossfade) {
       animations.push(
-        outgoing.animate([{ translate: translate(0), opacity: 1 }, { translate: translate(-travel), opacity: 0 }], { ...motion.exit, fill: "both" }),
-      );
-    } else {
-      // 不透明面板：旧页保持不透明，由新页盖住；失败/中断时立即恢复原位
-      animations.push(
-        outgoing.animate([{ translate: translate(0) }, { translate: translate(-travel) }], { ...motion.spatialDefault, fill: "both" }),
+        outgoing.animate([{ opacity: leaving?.opacity ?? 1 }, { opacity: 0 }], { ...motion.effectsFast, fill: "both" }),
       );
     }
   }
 
   let settled = false;
+  let activeViewport: HTMLElement | undefined = viewport;
+  let activeIncoming: HTMLElement | undefined = incoming;
+  let activeOutgoing: HTMLElement | undefined = outgoing;
   const settle = () => {
     if (settled) return;
     settled = true;
-    delete viewport.dataset.axisMoving;
-    if (outgoing) delete outgoing.dataset.axisOutgoing;
-    delete incoming.dataset.axisIncoming;
-    animations.forEach(animation => animation.cancel());
+    if (activeViewport) {
+      activeAxes.delete(activeViewport);
+      delete activeViewport.dataset.axisMoving;
+    }
+    if (activeOutgoing) delete activeOutgoing.dataset.axisOutgoing;
+    if (activeIncoming) delete activeIncoming.dataset.axisIncoming;
+    for (const animation of animations) animation.cancel();
+    animations.length = 0;
+    // 结算后清空元素引用，避免调用方 ref 长期持有已离开视口的面板节点
+    activeViewport = undefined;
+    activeIncoming = undefined;
+    activeOutgoing = undefined;
     onSettled?.();
   };
+  activeAxes.set(viewport, { incoming, outgoing, settle });
   void Promise.allSettled(animations.map(animation => animation.finished)).then(settle);
   return settle;
 }

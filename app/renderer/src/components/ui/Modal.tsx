@@ -1,6 +1,8 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { registerOverlay } from "../../lib/overlay-stack";
+import { isCompositionKey } from "./menu";
+import "./layer-presence.css";
 
 /**
  * 弹窗基础组件 —— 统一键盘 / 焦点行为（各弹窗原有视觉与遮罩样式经 overlayClassName 传入，保持不变）。
@@ -44,7 +46,7 @@ export function registerLocalEscape(root: HTMLElement, close: () => void): () =>
   const entry = { root, close };
   localEscapeLayers.push(entry);
   const standalone = (event: KeyboardEvent) => {
-    if (event.key === "Escape" && !topModal() && localEscapeLayers.at(-1) === entry) {
+    if (event.key === "Escape" && !isCompositionKey(event) && !topModal() && localEscapeLayers.at(-1) === entry) {
       event.preventDefault(); event.stopImmediatePropagation(); close();
     }
   };
@@ -77,6 +79,8 @@ const FOCUSABLE_SELECTOR = [
 ].join(", ");
 
 interface ModalProps {
+  /** 调用方保留退场画面时，关闭即撤销模态行为。 */
+  open?: boolean;
   /** Template galleries keep their local modal inside the themed artboard. */
   portalTarget?: HTMLElement;
   /** Esc / 遮罩点击 / 卸载统一入口（父组件通常用它卸载弹窗） */
@@ -95,6 +99,7 @@ interface ModalProps {
 }
 
 export function Modal({
+  open = true,
   portalTarget,
   onClose,
   children,
@@ -115,9 +120,10 @@ export function Modal({
   // Esc(顶层优先) + 焦点陷阱 + 遮罩按下判断 共用挂载期副作用
   const downOnOverlayRef = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = rootRef.current;
-    if (!root) return;
+    if (!open || !root) return;
+    const prev = restoreRef.current;
     openModalCount++;
     const modalId = Symbol("modal");
     const unregisterOverlay = registerOverlay(root);
@@ -155,7 +161,7 @@ export function Modal({
 
     const onKeyDown = (e: KeyboardEvent) => {
       // Capture listeners run in registration order; only the top modal owns keys.
-      if (topModal()?.id !== modalId) return;
+      if (isCompositionKey(e) || topModal()?.id !== modalId) return;
       if (e.key === "Escape") {
         const local = localEscapeLayers.slice().reverse().find((layer) => root.contains(layer.root));
         if (local) { e.preventDefault(); e.stopImmediatePropagation(); local.close(); return; }
@@ -193,16 +199,16 @@ export function Modal({
       const index = modalStack.indexOf(entry);
       if (index >= 0) modalStack.splice(index, 1);
       unregisterOverlay();
-      const prev = restoreRef.current;
       if (!wasTop) return;
       const next = topModal();
       if (prev?.isConnected && (!next || next.root.contains(prev))) prev.focus({ preventScroll: true });
       else next?.focus();
     };
-  }, [tier, rootRef]);
+  }, [open, tier, rootRef]);
 
   // 触发元素快照要在挂载副作用前取到——render 期记录即可（首帧 activeElement 即打开前的焦点）
-  if (restoreRef.current === null) {
+  if (!open) restoreRef.current = null;
+  else if (restoreRef.current === null) {
     const a = document.activeElement;
     restoreRef.current = returnFocusTo ?? (a instanceof HTMLElement ? a : null);
   }
@@ -232,7 +238,10 @@ export function Modal({
   return createPortal(
     <div
       ref={rootRef}
-      data-modal-overlay=""
+      data-modal-overlay={open ? "" : undefined}
+      data-layer-open={open}
+      inert={!open}
+      aria-hidden={!open || undefined}
       className={`no-drag fixed inset-0 flex items-center justify-center ${TIER_CLASS[tier]} ${overlayClassName}`}
       onMouseDown={
         overlayClose === "press-release" || overlayClose === "mousedown" || overlayClose === "click"

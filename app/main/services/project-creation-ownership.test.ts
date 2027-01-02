@@ -10,8 +10,8 @@ import {readProjectDesign,saveCreationProjectAssets} from "./project-design";
 vi.mock("electron",()=>({app:{isPackaged:false,getPath:()=>os.tmpdir()},shell:{trashItem:vi.fn()}}));
 const roots:string[]=[];afterEach(()=>{vi.restoreAllMocks();for(const root of roots.splice(0))fs.rmSync(root,{recursive:true,force:true});});
 function fixture(){
- const root=fs.mkdtempSync(path.join(os.tmpdir(),"em-creation-owned-"));roots.push(root);const template=path.join(root,"template"),registry=path.join(root,"projects.json");fs.mkdirSync(template);fs.writeFileSync(path.join(template,"AGENTS.md"),"# {{PROJECT_NAME}}\n\n用户基础范围。\n");fs.writeFileSync(registry,"[]");
- const store={getDataDir:()=>root,getSettings:()=>({memory:{enabled:false}}),getProjects:()=>JSON.parse(fs.readFileSync(registry,"utf8")),saveProjects:(projects:unknown)=>fs.writeFileSync(registry,JSON.stringify(projects))} as unknown as Store;
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"em-creation-owned-"));roots.push(root);const template=path.join(root,"template"),registry=path.join(root,"projects.json");fs.mkdirSync(template);fs.writeFileSync(path.join(template,"AGENTS.md"),"# {{PROJECT_NAME}}\n\n用户基础范围。\n");fs.writeFileSync(registry,JSON.stringify({ projects: [] }));
+ const store={getDataDir:()=>root,getSettings:()=>({memory:{enabled:false}}),getProjects:()=>JSON.parse(fs.readFileSync(registry,"utf8")).projects,saveProjects:(projects:unknown)=>fs.writeFileSync(registry,JSON.stringify({ projects }))} as unknown as Store;
  const service=new ProjectService(store,template),project=service.create({name:"Owned",path:root,directoryName:"project"});
  const profile=path.join(project.path,".momentum","project-profile.json"),rules=path.join(project.path,"AGENTS.md");
  const save=(text:string)=>service.saveCreationProfile(project.path,text,()=>{fs.mkdirSync(path.dirname(profile),{recursive:true});fs.writeFileSync(profile,JSON.stringify({platformSpec:text}));});

@@ -11,12 +11,14 @@ import { appEventBus } from "./app-event-bus";
 import { isPrivateMlinCaller, isPrivateMlinHost } from "./mlin-runtime-ipc";
 import type { MlinManagedAction } from "../../shared/mlin-managed-runtime";
 import { MlinService, type MlinServiceDeps } from "./mlin-service";
-import type { MlinConfigPatch, MlinScheduleInput, MlinStatus } from "../../shared/mlin";
+import type { MlinConfigPatch, MlinScheduleInput, MlinStatus, MlinWechatNotice, MlinWechatNoticeResult, MlinWechatTarget } from "../../shared/mlin";
 
 export interface MlinControllerDeps {
   managed?: MlinServiceDeps["managed"];
   executeScheduledPrompt: NonNullable<MlinServiceDeps["executeScheduledPrompt"]>;
-  notifyWechat: (text: string) => Promise<boolean>;
+  notifyWechat: (targetKey: string, notice: MlinWechatNotice) => Promise<MlinWechatNoticeResult>;
+  listWechatTargets: () => MlinWechatTarget[];
+  resolveWechatTarget: (targetKey: string) => MlinWechatTarget | undefined;
 }
 
 export class MlinController {
@@ -28,6 +30,8 @@ export class MlinController {
       managed:deps.managed,
       executeScheduledPrompt: deps.executeScheduledPrompt,
       notifyWechat: deps.notifyWechat,
+      listWechatTargets: deps.listWechatTargets,
+      resolveWechatTarget: deps.resolveWechatTarget,
       onStatusChange: (status) => this.broadcastStatus(status),
       log: (message) => console.log(`[mlin] ${message}`),
       logError: (message, error) => console.error(`[mlin] ${message}`, error ?? ""),
@@ -111,7 +115,7 @@ export class MlinController {
 export function publicMlinStatus(status:MlinStatus): MlinStatus {
   const {managedIdentity: _identity,...config} = status.config;
   void _identity;
-  return {...status,config:{...config,schedules:config.schedules.filter(s=>!s.managed)}};
+  return {...status,config:{...config,schedules:config.schedules.filter(s=>!s.managed).map(({lastSummary:_summary,...schedule})=>{void _summary;return schedule;})}};
 }
 export const mlinController = new MlinController();
 

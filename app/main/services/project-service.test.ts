@@ -19,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 
 vi.mock("electron", () => ({
-  app: { getAppPath: vi.fn(() => process.cwd()) },
+  app: { getAppPath: vi.fn(() => path.join(process.cwd(), "app")) },
   BrowserWindow: {},
   shell: { trashItem: vi.fn() },
 }));
@@ -36,6 +36,10 @@ const SDK_IMPORT_TIMEOUT_MS = 120_000;
 let tmpDir: string;
 let store: Store;
 let svc: ProjectService;
+
+function journal(cwd: string, id = "g01-session"): string {
+  return JSON.stringify({ type: "session", id, version: 3, timestamp: "2027-01-01T00:00:00.000Z", cwd }) + "\n";
+}
 
 function rec(id: string, lastOpenedAt?: string): Record<string, unknown> {
   return {
@@ -138,10 +142,7 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
     else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
   }, SDK_IMPORT_TIMEOUT_MS);
 
-  it("改项目路径：会话目录整体搬到新编码目录（此前被「算路径即 mkdir」挡住，整段静默跳过）", async () => {
-    // 回归点：getPiSessionDir(newCwd) 会把新目录建出来 → 调用方自己写的
-    // `!fs.existsSync(新目录)` 恒为假 → 搬迁被跳过且不报错（历史会话在新路径下不可见）。
-    // 现在搬迁统一走 moveSessionDir，内部按「空壳」判定处置。
+  it("改项目路径：将已确认会话搬到新编码目录并改写 cwd", async () => {
     const { getPiSessionDir, primeSessionManagerClass } = await import("./pi-session-dir");
     await primeSessionManagerClass(); // 已就绪状态：走同步搬迁路径
 
@@ -149,13 +150,13 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
     const newCwd = path.join(tmpDir, "new-cwd");
     const oldDir = getPiSessionDir(oldCwd);
     fs.mkdirSync(oldDir, { recursive: true });
-    fs.writeFileSync(path.join(oldDir, "s.jsonl"), "{}\n");
+    fs.writeFileSync(path.join(oldDir, "s.jsonl"), journal(oldCwd));
     store.saveProjects([{ ...rec("p-move"), path: oldCwd }] as never);
 
     svc.update("p-move", { path: newCwd });
 
     expect(fs.existsSync(path.join(getPiSessionDir(newCwd), "s.jsonl"))).toBe(true);
-    expect(fs.existsSync(oldDir)).toBe(false);
+    expect(fs.readdirSync(oldDir)).toEqual([]);
     expect(store.getProjects().find((p) => p.id === "p-move")!.path).toBe(newCwd);
   }, SDK_IMPORT_TIMEOUT_MS);
 
@@ -190,7 +191,7 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
     expect(resumed.getCwd()).toBe(canonical);
     expect(resumed.getEntries().some(entry => entry.type === "message")).toBe(true);
     expect(await resolveSessionSource(newHistory, child.getSessionId())).toBe(path.join(newHistory, sessionId, "subagents", path.basename(child.getSessionFile()!)));
-    expect(fs.existsSync(oldHistory)).toBe(false);
+    expect(fs.readdirSync(oldHistory)).toEqual([]);
     expect(fs.readFileSync(path.join(newPath, "AGENTS.md"), "utf8")).toBe("项目自己的规则\n");
   }, SDK_IMPORT_TIMEOUT_MS);
 
@@ -201,14 +202,14 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
     await ensureSessionManagerClass();
     const oldHistory = getPiSessionDir(oldPath);
     const newHistory = getPiSessionDir(newPath);
-    fs.writeFileSync(path.join(oldHistory, "original.jsonl"), "original\n");
+    fs.writeFileSync(path.join(oldHistory, "original.jsonl"), journal(oldPath));
     store.saveProjects([{ ...rec("original"), path: oldPath }] as never);
     const save = vi.spyOn(store, "updateProject").mockImplementationOnce(() => { throw new Error("write failed"); });
 
     await expect(svc.relocate("original", oldPath, newPath, () => {})).rejects.toThrow("write failed");
     expect(store.getProjects()[0]?.path).toBe(oldPath);
     expect(fs.readdirSync(newHistory)).toEqual([]);
-    expect(fs.readFileSync(path.join(oldHistory, "original.jsonl"), "utf8")).toBe("original\n");
+    expect(fs.readFileSync(path.join(oldHistory, "original.jsonl"), "utf8")).toBe(journal(oldPath));
 
     save.mockRestore();
     await svc.relocate("original", oldPath, newPath, () => {});
@@ -240,7 +241,7 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
     expect(store.getProjects().map(project => project.path)).toEqual([newPath, otherPath]);
   }, SDK_IMPORT_TIMEOUT_MS);
 
-  it("删除项目：会话目录未就绪（SDK 预热中）时跳过会话侧处理，项目记录照删、不抛错", async () => {
+  it("删除项目：SDK 冷启动时等待就绪后再处理项目登记", async () => {
     // 改动前 getPiSessionDir 在未预热时抛「未就绪」→ 整个删除动作连带失败
     vi.resetModules(); // 取一份未预热的新模块实例（模块级缓存是单例）
     const { ProjectService: FreshSvc } = await import("./project-service");
@@ -258,7 +259,7 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
     fs.writeFileSync(path.join(projectPath, "AGENTS.md"), "用户规则\n");
     fs.writeFileSync(path.join(projectPath, ".momentum", "run.json"), "{\"keep\":true}");
     const sessionDir = getPiSessionDir(projectPath);
-    fs.writeFileSync(path.join(sessionDir, "s.jsonl"), "{}\n");
+    fs.writeFileSync(path.join(sessionDir, "s.jsonl"), journal(projectPath));
     store.saveProjects([{ ...rec("keep-me"), path: projectPath }] as never);
 
     const priorHome = process.env.MOMENTUM_HOME;
@@ -272,16 +273,16 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
       else process.env.MOMENTUM_HOME = priorHome;
     }
 
-    // 被清走的只有该项目的对话记录目录：项目目录从未进入任何清理/回收路径
+    // 被清走的只有该项目的对话记录：项目目录从未进入任何清理/回收路径
     expect(vi.mocked(shell.trashItem).mock.calls.slice(priorCalls).map(([target]) => path.resolve(String(target))))
-      .toEqual([path.resolve(sessionDir)]);
+      .toEqual([path.resolve(sessionDir, "s.jsonl")]);
     expect(store.getProjects().some((p) => p.id === "keep-me")).toBe(false);
     expect(fs.existsSync(projectPath)).toBe(true);
     expect(fs.readFileSync(path.join(projectPath, "AGENTS.md"), "utf8")).toBe("用户规则\n");
     expect(fs.readFileSync(path.join(projectPath, ".momentum", "run.json"), "utf8")).toBe("{\"keep\":true}");
   }, SDK_IMPORT_TIMEOUT_MS);
 
-  it("改项目路径：未就绪时记录照改、不抛错（搬迁挂到预热完成后补做）", async () => {
+  it("改项目路径：未就绪时拒绝登记变更", async () => {
     vi.resetModules();
     const { ProjectService: FreshSvc } = await import("./project-service");
     const fresh = new FreshSvc(store, tmpDir);
@@ -289,11 +290,11 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
     const newCwd = path.join(tmpDir, "new-cwd2");
     store.saveProjects([{ ...rec("p-move2"), path: oldCwd }] as never);
 
-    expect(() => fresh.update("p-move2", { path: newCwd })).not.toThrow();
-    expect(store.getProjects().find((p) => p.id === "p-move2")!.path).toBe(newCwd);
+    expect(() => fresh.update("p-move2", { path: newCwd })).toThrow(/未就绪/);
+    expect(store.getProjects().find((p) => p.id === "p-move2")!.path).toBe(oldCwd);
   });
 
-  it("改项目路径：未就绪时挂起的搬迁，在预热完成后确实补做（否则历史会话永久不可见）", async () => {
+  it("改项目路径：预热前保留原件，预热完成后可显式重试", async () => {
     vi.resetModules();
     const oldCwd = path.join(tmpDir, "old-cwd3");
     const newCwd = path.join(tmpDir, "new-cwd3");
@@ -301,19 +302,19 @@ describe("会话目录就绪性 —— 同步入口的兜底与搬迁（回归�
     const { SessionManager } = await import("@earendil-works/pi-coding-agent");
     const oldDir = SessionManager.create(oldCwd).getSessionDir();
     fs.mkdirSync(oldDir, { recursive: true });
-    fs.writeFileSync(path.join(oldDir, "s.jsonl"), "{}\n");
+    fs.writeFileSync(path.join(oldDir, "s.jsonl"), journal(oldCwd));
 
     const { ProjectService: FreshSvc } = await import("./project-service");
     store.saveProjects([{ ...rec("p-move3"), path: oldCwd }] as never);
-    new FreshSvc(store, tmpDir).update("p-move3", { path: newCwd });
-
-    // 等预热（tryGet 已踢过一次后台预热）完成，再让延后补偿的 .then 跑完
+    const service = new FreshSvc(store, tmpDir);
+    expect(() => service.update("p-move3", { path: newCwd })).toThrow(/未就绪/);
+    expect(fs.readFileSync(path.join(oldDir, "s.jsonl"), "utf8")).toBe(journal(oldCwd));
     const dirMod = await import("./pi-session-dir");
     await dirMod.primeSessionManagerClass();
-    await new Promise((r) => setTimeout(r, 0));
+    service.update("p-move3", { path: newCwd });
 
     expect(fs.existsSync(path.join(dirMod.getPiSessionDir(newCwd), "s.jsonl"))).toBe(true);
-    expect(fs.existsSync(oldDir)).toBe(false);
+    expect(fs.readdirSync(oldDir)).toEqual([]);
   }, SDK_IMPORT_TIMEOUT_MS);
 });
 
@@ -549,7 +550,7 @@ describe("ProjectService.deleteCompletely", () => {
   it("trashes the complete project folder before cleaning session history and registration", async () => {
     await primeSessionManagerClass();
     const sessionDir = getPiSessionDir(projectPath);
-    fs.writeFileSync(path.join(sessionDir, "s.jsonl"), "{}\n");
+    fs.writeFileSync(path.join(sessionDir, "s.jsonl"), journal(projectPath));
     vi.mocked(shell.trashItem).mockImplementationOnce(async target => {
       expect(store.getProjects().map(p => p.id)).toEqual(["project", "other"]);
       fs.renameSync(target, path.join(tmpDir, "mock-trash"));
@@ -558,7 +559,7 @@ describe("ProjectService.deleteCompletely", () => {
     await svc.deleteCompletely("project", projectPath);
 
     expect(vi.mocked(shell.trashItem).mock.calls.map(([target]) => path.resolve(target)))
-      .toEqual([path.join(fs.realpathSync.native(tmpDir), "project"), path.resolve(sessionDir)]);
+      .toEqual([path.join(fs.realpathSync.native(tmpDir), "project"), path.resolve(sessionDir, "s.jsonl")]);
     expect(fs.existsSync(projectPath)).toBe(false);
     expect(store.getProjects().map(p => p.id)).toEqual(["other"]);
   }, SDK_IMPORT_TIMEOUT_MS);
@@ -597,7 +598,7 @@ describe("ProjectService.deleteCompletely", () => {
       store.saveProjects([{ ...rec("project"), path: aliasedTarget }] as never);
       await expect(svc.deleteCompletely("project", aliasedTarget)).rejects.toThrow();
     } finally {
-      vi.mocked(app.getAppPath).mockImplementation(() => process.cwd());
+      vi.mocked(app.getAppPath).mockImplementation(() => path.join(process.cwd(), "app"));
     }
 
     expect(shell.trashItem).not.toHaveBeenCalled();

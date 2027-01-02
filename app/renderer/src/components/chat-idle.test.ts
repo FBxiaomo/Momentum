@@ -539,11 +539,18 @@ it.each([false,true])("xMo 实时状态从工具流显示具体参数、并行�
     // A progress frame without repeated parameters retains the observed invocation.
     await emit({ type: "tool_progress", toolCallId: "command", toolName: "powershell" });
     expect(activeText()).toBe("正在运行命令 npm run build");
+    // 模拟尚未完成的 CSS 过渡，验证反向切回时沿用同一节点，旧回调不会将它卸载。
+    const commandLayer = live()!.querySelector('[data-phase="idle"]')!;
+    let settle!: () => void;
+    const finished = new Promise<void>(resolve => { settle = resolve; });
+    Object.defineProperty(commandLayer, "getAnimations", { value: () => [{ finished }] });
     await emit({ type: "tool_progress", toolCallId: "read", toolName: "read", toolArgs: { path: "src/ChatPanel.tsx" } });
     expect(activeText()).toBe("2 项并行 · 正在读取 ChatPanel.tsx");
     expect(live()?.title).toBe("2 项并行 · 正在读取 src/ChatPanel.tsx");
-    expect(live()?.querySelector('[data-phase="exit"]')).toBeTruthy();
+    expect(live()?.querySelector('[data-phase="exit"]')).toBe(commandLayer);
     await emit({ type: "tool_done", toolCallId: "read", toolName: "read" });
+    await act(async () => settle());
+    expect(live()?.querySelector('[data-phase="idle"]')).toBe(commandLayer);
     expect(activeText()).toBe("正在运行命令 npm run build");
     await emit({ type: "tool_done", toolCallId: "command", toolName: "powershell" });
     expect(activeText()).toBe("正在处理");
@@ -557,6 +564,32 @@ it.each([false,true])("xMo 实时状态从工具流显示具体参数、并行�
   } finally {
     await act(async () => settings.setLabsNewUi(original));
   }
+});
+
+it.each(["full", "lite", "reduce"] as const)("首段只在前台首次显现，追加与切回标签不会重播（%s）", async mode => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: mode === "reduce" && query.includes("reduced-motion") }));
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  useSettingsStore.getState().setPerformanceMode(mode === "lite" ? "lite" : "full");
+  const animate = vi.spyOn(HTMLElement.prototype, "animate");
+  const reveals = () => animate.mock.contexts.filter(node => node instanceof HTMLElement && node.classList.contains("chat-markdown-part"));
+  await render(true);
+  const emit = (event: Partial<StreamEvent>) => act(async () => stream({ sessionId, runId: "reveal", ...event } as StreamEvent));
+  const prose = (text: string) => emit({ type: "message", partial: true, blocks: [{ type: "text", text }] });
+  await emit({ type: "turn_start" });
+  await emit({ type: "message_start" });
+  await emit({ type: "message", partial: true, blocks: [{ type: "thinking", thinking: "检查源码" }] });
+  expect(reveals()).toHaveLength(0);
+  await prose("第一段");
+  const expected = mode === "full" ? 1 : 0;
+  expect(host.querySelector(".chat-markdown-part")?.textContent).toContain("第一段");
+  expect(reveals()).toHaveLength(expected);
+  await prose("第一段还有后续文字。");
+  await prose("第一段还有后续文字。\n\n第二段。");
+  await render(false);
+  await render(true);
+  await emit({ type: "message_start" });
+  await prose("同一轮继续。");
+  expect(reveals()).toHaveLength(expected);
 });
 
 it.each([false,true])("代码视图合并计时与执行过程，折叠时仅在头像旁显示当前命令（保留开关 %s）", async enabled => {

@@ -19,6 +19,7 @@
 import { createHash } from "node:crypto";
 import { appEventBus, type AppEvent } from "./app-event-bus";
 import type { AgentService } from "./agent-service";
+import type { MlinWechatNotice, MlinWechatNoticeResult, MlinWechatTarget } from "../../shared/mlin";
 import { normalizePermissionMode, type PermissionMode } from "./permission/execution-context";
 import { classifyFetchError, ILinkClient, ILinkHttpError, isStaleSessionRet } from "./wechat-ilink/client";
 import { fetchTrace, type FetchTrace } from "./system-proxy";
@@ -75,6 +76,11 @@ const BACKOFF_DELAY_MS = 30_000;
 const TYPING_TICKET_TTL_MS = 600_000;
 /** 等待 Agent 回合结束的兜底上限，防止回合卡死时通道永久占用。 */
 const TURN_TIMEOUT_MS = 10 * 60_000;
+/** 普通定时任务唯一允许发送的两类固定状态，不含任何任务或运行数据。 */
+const SCHEDULED_NOTICES: Record<MlinWechatNotice, string> = {
+  completed: "【Mlin 定时提醒】\n定时任务已完成。\n这是固定状态通知，不包含任务名称、指令、运行结果或回复内容。",
+  failed: "【Mlin 定时提醒】\n定时任务未能完成。\n这是固定状态通知，不包含任务名称、指令、失败原因或运行输出。",
+};
 
 export type WechatChannelStatus = {
   /** 是否已登录（内存中存在运行中的账号）。 */
@@ -137,7 +143,7 @@ export class WechatChannelService {
   private dedup: DedupState = createDedupState();
   private contentDedup = new Map<string, number>();
   private typingTicket: { value: string; expiresAt: number } | null = null;
-  /** 最近活跃的微信私聊对话方，用于定时任务结果回推。 */
+  /** 最近活跃的微信私聊对话方；仅供 Squad 本轮确认目标，不作为定时任务收件人兜底。 */
   private lastPeerId: string | null = null;
   /** 串行化队列：避免并发入站消息同时抢占同一个 Mlin 主会话。 */
   private turnChain: Promise<void> = Promise.resolve();
@@ -432,13 +438,55 @@ export class WechatChannelService {
     return this.enqueueTurn(() => this.executeTurnInWorkspace(projectPath, text, sessionId));
   }
 
-  /** 向最近活跃的微信私聊对象推送消息（定时任务摘要）；未连接或无会话上下文时返回 false。 */
-  async notifyLatestPeer(rawText: string): Promise<boolean> {
-    if (!this.running || !this.client || !this.credentials) return false;
-    const peerId = this.resolveLatestPeerId();
-    if (!peerId) return false;
-    await this.sendText(peerId, rawText);
-    return true;
+  /** 当前运行账号下已有上下文令牌的私聊，只暴露不透明键与脱敏标签。 */
+  notificationTargets(): MlinWechatTarget[] {
+    if (!this.running || !this.client || !this.credentials) return [];
+    const prefix = `${this.credentials.accountId}:`;
+    return Object.entries(this.contextTokens).flatMap(([key, token]) => {
+      if (!key.startsWith(prefix) || typeof token !== "string" || !token.trim()) return [];
+      const peerId = key.slice(prefix.length);
+      if (!peerId) return [];
+      const targetKey = this.notificationTargetKey(this.credentials!.accountId, peerId);
+      return [{
+        key: targetKey,
+        label: `${this.maskIdentity(this.credentials!.accountId)} → ${this.maskIdentity(peerId)} · #${targetKey.slice(0, 8)}`,
+      }];
+    });
+  }
+
+  resolveNotificationTarget(targetKey: string): MlinWechatTarget | undefined {
+    if (!/^[0-9a-f]{64}$/.test(targetKey)) return undefined;
+    return this.notificationTargets().find(target => target.key === targetKey);
+  }
+
+  /** 发送前重新解析当前账号、收件人与令牌；失败、失效或切换账号都不改投其他人。 */
+  async notifyScheduled(targetKey: string, notice: MlinWechatNotice): Promise<MlinWechatNoticeResult> {
+    const text = SCHEDULED_NOTICES[notice];
+    if (!text || !this.running || !this.client || !this.credentials) return "blocked";
+    const prefix = `${this.credentials.accountId}:`;
+    const target = this.notificationTargets().find(item => item.key === targetKey);
+    if (!target) return "blocked";
+    const peerId = Object.keys(this.contextTokens).find(key => {
+      if (!key.startsWith(prefix)) return false;
+      const peer = key.slice(prefix.length);
+      return peer.length > 0 && this.notificationTargetKey(this.credentials!.accountId, peer) === target.key;
+    });
+    if (!peerId) return "blocked";
+    const contextToken = this.contextTokenFor(peerId.slice(prefix.length));
+    if (!contextToken?.trim()) return "blocked";
+    const result = await this.sendChunk(peerId.slice(prefix.length), text, contextToken);
+    return result.ok ? "accepted" : "failed";
+  }
+
+  private notificationTargetKey(accountId: string, peerId: string): string {
+    return createHash("sha256")
+      .update(JSON.stringify(["momentum-wechat-notify-v1", accountId, peerId]))
+      .digest("hex");
+  }
+
+  private maskIdentity(value: string): string {
+    if (value.length <= 4) return `…${value.slice(-1)}`;
+    return `${value.slice(0, 2)}…${value.slice(-3)}`;
   }
 
   // Squad 只能向用户本轮确认过的账号和私聊发送固定状态，不能在执行中途换用另一位联系人。
@@ -446,26 +494,12 @@ export class WechatChannelService {
     const peer = this.lastPeerId;
     if (!this.running || !this.client || !this.credentials || !peer || !this.contextTokenFor(peer)) return undefined;
     const key = createHash("sha256").update(JSON.stringify([this.credentials.accountId, peer])).digest("hex");
-    const mask = (value: string) => value.length > 8 ? value.slice(0, 3) + "…" + value.slice(-4) : "…" + value.slice(-3);
-    return { key, label: mask(this.credentials.accountId) + " → " + mask(peer) };
+    return { key, label: this.maskIdentity(this.credentials.accountId) + " → " + this.maskIdentity(peer) };
   }
   async notifySquad(key: string, text: string) {
     const peer = this.lastPeerId;
     if (!peer || this.squadTarget()?.key !== key) return false;
     return (await this.sendChunk(peer, text, this.contextTokenFor(peer))).ok;
-  }
-
-  private resolveLatestPeerId(): string | null {
-    if (this.lastPeerId && this.contextTokenFor(this.lastPeerId)) return this.lastPeerId;
-    if (!this.credentials) return null;
-    const prefix = `${this.credentials.accountId}:`;
-    for (const [key, token] of Object.entries(this.contextTokens)) {
-      if (key.startsWith(prefix) && token) {
-        const peerId = key.slice(prefix.length);
-        if (peerId) return peerId;
-      }
-    }
-    return null;
   }
 
   private rememberContextToken(peerId: string, token: string): void {

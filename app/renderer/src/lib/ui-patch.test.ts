@@ -188,8 +188,8 @@ it("无项目首页或自动聚焦的空输入框在空闲后允许刷新", asyn
   expect(await prepare()).toBe(false);
 });
 
-it("关于页显示当前运行的补丁号并跟随界面语言", async () => {
-  Object.assign(window.electronAPI.app, { getVersion: async () => "1.8.0" });
+it("关于页的补丁标签只显示 patch 加编号，不随语言变化或附加悬停文案", async () => {
+  Object.assign(window.electronAPI.app, { getVersion: async () => "1.10.0-rc.2" });
   Object.assign(window.electronAPI.app.support, {
     updatePreferences: async () => ({ channel: "stable", source: "auto" }),
     diagnostics: async () => ({ bytes: 0, until: 0 }),
@@ -197,11 +197,17 @@ it("关于页显示当前运行的补丁号并跟随界面语言", async () => {
   await mount();
   await act(async () => root.render(createElement(AboutTab)));
   const labels = () => Array.from(document.querySelectorAll(".about-version-pill"), node => node.textContent);
-  expect(labels()).toEqual(["v1.8.0", "界面补丁 7"]);
+  act(() => useUiPatchRevision.setState(1));
+  expect(labels()).toEqual(["v1.10.0-rc.2", "patch1"]);
+  act(() => useUiPatchRevision.setState(2));
+  expect(labels()).toEqual(["v1.10.0-rc.2", "patch2"]);
+  expect(document.querySelector(".about-channel-tag")?.textContent).toBe("内测版");
+  expect(document.querySelector(".about-version-pill[title]")).toBeNull();
   await act(async () => { await uiI18n.changeLanguage("en"); });
-  expect(labels()).toEqual(["v1.8.0", "UI patch 7"]);
+  expect(labels()).toEqual(["v1.10.0-rc.2", "patch2"]);
+  expect(document.querySelector(".about-version-pill[title]")).toBeNull();
   act(() => useUiPatchRevision.setState(0));
-  expect(labels()).toEqual(["v1.8.0"]);
+  expect(labels()).toEqual(["v1.10.0-rc.2"]);
   await act(async () => { await uiI18n.changeLanguage("zh-CN"); });
 });
 

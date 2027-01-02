@@ -94,6 +94,36 @@ it("routes main-window activity to Mlin's private task window without duplicatin
   }
 });
 
+it("reuses the current Mlin rig and its caption when activity reverses and the performance tier changes", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const stage = (waiting: boolean) => createElement(CatStage, { sid: "active", busy: true, waiting, active: true });
+  const caption = () => host.querySelector<HTMLElement>('.mlin-cat-stage-caption [data-current="true"]');
+  try {
+    await act(async () => root.render(stage(false)));
+    const rig = host.querySelector<SVGSVGElement>(".mlin-cat-stage-pet svg")!;
+    const thinking = caption();
+    expect(thinking).toBeTruthy();
+    await act(async () => root.render(stage(true)));
+    expect(caption()).not.toBe(thinking);
+    expect(rig.dataset.activity).toBe("listening");
+    document.documentElement.dataset.perfTier = "lite";
+    await act(async () => root.render(stage(false)));
+    await vi.waitFor(() => expect(rig.dataset.reduced).toBe("true"));
+    expect(host.querySelector(".mlin-cat-stage-pet svg")).toBe(rig);
+    expect(caption()).toBe(thinking);
+    expect(rig.dataset.activity).toBe("thinking");
+    delete document.documentElement.dataset.perfTier;
+    await vi.waitFor(() => expect(rig.dataset.reduced).toBe("false"));
+  } finally {
+    await act(async () => root.unmount());
+    delete document.documentElement.dataset.perfTier;
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps the floating companion context menu pet-only and toggles composer docking", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.body.appendChild(document.createElement("div"));

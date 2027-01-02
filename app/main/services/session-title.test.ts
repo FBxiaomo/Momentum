@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -9,10 +9,12 @@ import { titleContext } from "./session-title";
 import { broadcast, broadcastDesktop } from "./ipc-broadcast";
 
 const dir = mkdtempSync(path.join(os.tmpdir(), "momentum-title-"));
+const history = path.join(dir, "sessions", "project");
+mkdirSync(history, { recursive: true });
 vi.mock("./ipc-broadcast", () => ({ broadcast: vi.fn(), broadcastDesktop: vi.fn() }));
 vi.mock("./pi-session-dir", () => ({
   ensureSessionManagerClass: async () => SessionManager,
-  getPiSessionDir: () => dir, tryGetPiSessionDir: () => dir, isEmptyDirShell: () => false,
+  getPiSessionDir: () => history, getPiSessionDirectoryPath: () => history,
 }));
 
 const model = { id: "chosen-model" } as Model<Api>;
@@ -27,7 +29,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   vi.clearAllMocks();
-  manager = SessionManager.create(dir, dir);
+  manager = SessionManager.create(dir, history);
   service.setLiveSessionLookup(() => null);
 });
 afterAll(() => {
@@ -50,7 +52,7 @@ it("names a closed session from its edited branch and persists only a title entr
     systemPrompt: expect.any(String),
     messages: [{ role: "user", content: "user: 修复商品列表\nassistant: 已定位库存问题\nuser: 同步库存", timestamp: expect.any(Number) }],
   }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
-  const reopened = SessionManager.open(manager.getSessionFile()!, dir, dir);
+  const reopened = SessionManager.open(manager.getSessionFile()!, history, dir);
   expect(reopened.getSessionName()).toBe("商品库存同步");
   expect(reopened.getEntries().slice(manager.getEntries().length)).toEqual([expect.objectContaining({ type: "session_info" })]);
   expect(broadcast).toHaveBeenCalledWith("agent:session-renamed", { sessionId: id, title: "商品库存同步" });
@@ -63,7 +65,16 @@ it("keeps the opening and recent text even for a long conversation", () => {
   expect(text.endsWith("user: latest")).toBe(true);
 });
 
+function persistHeader() {
+  const file = manager.getSessionFile()!;
+  if (!existsSync(file)) {
+    writeFileSync(file, [manager.getHeader(), ...manager.getEntries()].map(row => JSON.stringify(row)).join("\n") + "\n");
+    manager = SessionManager.open(file, history, dir);
+  }
+}
+
 function liveSession() {
+  persistHeader();
   const setSessionName = vi.fn();
   service.setLiveSessionLookup(() => ({ sessionManager: manager, setSessionName }) as never);
   return setSessionName;

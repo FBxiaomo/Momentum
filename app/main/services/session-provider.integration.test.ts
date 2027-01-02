@@ -144,7 +144,13 @@ it("recovers from 429, disconnects and empty replies without replaying tools, an
     await config.saveProviders({ ...config.view().apiProviders, current: local.id, configs: { [local.id]: local } });
     service = new AgentService(store);
     vi.spyOn(service as unknown as { buildExtraTools(): Promise<unknown> }, "buildExtraTools")
-      .mockResolvedValue({ tools: [], memoryInstalled: false });
+      .mockResolvedValue({
+        tools: [], memoryInstalled: false,
+        canUseTool: async (tool: string, input: Record<string, unknown>) =>
+          tool === "read" && input.path === "evidence.txt"
+            ? { behavior: "allow", updatedInput: input }
+            : { behavior: "deny", message: "Unexpected fixture tool" },
+      });
     const cwd = path.join(root, "project");
     const turn = async (text: string) => {
       const { sessionId } = await service!.sendMessage(cwd, text, null, "readonly", undefined, undefined, undefined, "high");

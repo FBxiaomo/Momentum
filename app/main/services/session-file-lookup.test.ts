@@ -38,22 +38,22 @@ it("does not select a foreign project or accept a path-like id as a filename", a
   expect(await findListedSessionFile(dir, cwd, "../foreign", notListed)).toBeUndefined();
 });
 
-it("uses the SDK's latest message ordering for duplicate IDs, not filename/mtime", async () => {
+it("rejects duplicate IDs without using time or filename to choose", async () => {
   const row = (time: number) => ({ type: "message", timestamp: stamp, message: { role: "user", timestamp: time, content: "test" } });
-  const latest = await journal("a", [header("dup"), row(3000)]);
+  await journal("a", [header("dup"), row(3000)]);
   await journal("z", [header("dup"), row(1500)]);
   const loaded = vi.fn(list);
-  expect(await findListedSessionFile(dir, cwd, "dup", loaded)).toBe(latest);
-  expect(loaded).toHaveBeenCalledOnce();
+  expect(await findListedSessionFile(dir, cwd, "dup", loaded)).toBeUndefined();
+  expect(loaded).not.toHaveBeenCalled();
 });
 
-it("retains SDK handling of a v1 header, unreadable prefixes, very long headers and invalid files", async () => {
+it("retains SDK handling of a v1 header, and unreadable prefixes, rejects oversized or invalid headers", async () => {
   const old = await journal("legacy", ["bad fragment", { ...header("old"), version: 1 }]);
-  const long = await journal("large", [{ ...header("long"), extra: "x".repeat(65536) }]);
+  await journal("large", [{ ...header("long"), extra: "x".repeat(65536) }]);
   await journal("invalid", ["not JSON"]);
   await journal("foreign", [header("private", path.join(dir, "elsewhere"))]);
   expect(await findListedSessionFile(dir, cwd, "old", list)).toBe(old);
-  expect(await findListedSessionFile(dir, cwd, "long", list)).toBe(long);
+  expect(await findListedSessionFile(dir, cwd, "long", list)).toBeUndefined();
   expect(await findListedSessionFile(dir, cwd, "invalid", list)).toBeUndefined();
   expect(await findListedSessionFile(dir, cwd, "private", list)).toBeUndefined();
 });

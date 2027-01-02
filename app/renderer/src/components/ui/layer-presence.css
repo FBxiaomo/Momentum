@@ -1,0 +1,29 @@
+/* 每层只有一个真实面板。关闭时留给 CSS 的这一帧已不再接受输入。 */
+:is(.md-menu, .md-floating)[data-layer-open] { animation: none; }
+[data-layer-open="false"] { pointer-events: none; opacity: 0; }
+.model-thinking-section .model-thinking-list { position: relative; animation: none; }
+/* 长列表的搜索框与底部思考档位不随每次筛选移位。 */
+.model-thinking-section .provider-search + .model-thinking-list { height: 216px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-perf-tier="lite"]) [data-layer-open] {
+    transition: opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+  }
+  html:not([data-perf-tier="lite"]) :is(.md-menu, .md-floating)[data-layer-open] {
+    transition:
+      opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast),
+      scale var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast),
+      translate var(--md-spring-spatial-fast-dur) var(--md-spring-spatial-fast);
+  }
+  :is(.md-menu, .md-floating)[data-layer-open="false"] {
+    scale: .985;
+    translate: 0 var(--md-menu-offset, -4px);
+  }
+  @starting-style {
+    html:not([data-perf-tier="lite"]) [data-layer-open="true"] { opacity: 0; }
+    html:not([data-perf-tier="lite"]) :is(.md-menu, .md-floating)[data-layer-open="true"] {
+      scale: .985;
+      translate: 0 var(--md-menu-offset, -4px);
+    }
+  }
+}

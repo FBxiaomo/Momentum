@@ -124,7 +124,7 @@ describe("已授权连接的大附件暂存", () => {
       const session: { archivedAt?: number } = {};
       const sendMessage = vi.fn(async () => ({ sessionId: "s", chatId: "chat" }));
       let allowed = true;
-      const coordinator = { requireProject: () => project, requireSession: vi.fn(async () => ({ project, session })) };
+      const coordinator = { requireProject: () => project, requireSession: vi.fn(async () => ({ project, session, check: vi.fn() })) };
       const router = new RemoteCommandRouter(coordinator as unknown as SessionCoordinator,
         { sendMessage } as unknown as AgentService, { getSettings: () => ({ chatPermissionMode: "standard" }) } as unknown as Store);
       const inbox = setup();
@@ -139,7 +139,7 @@ describe("已授权连接的大附件暂存", () => {
       };
       const commit = { attachmentUploadId: initial.uploadId };
       await expect(send("session.upload.chunk", initial, "web-user")).rejects.toMatchObject({ code: "UNSUPPORTED_UPLOAD" });
-      coordinator.requireSession.mockImplementationOnce(async () => { allowed = false; return { project, session }; });
+      coordinator.requireSession.mockImplementationOnce(async () => { allowed = false; return { project, session, check: vi.fn() }; });
       await expect(send("session.upload.chunk", initial)).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
       allowed = true;
       await expect(send("session.send", commit)).rejects.toMatchObject({ code: "INVALID_UPLOAD" });

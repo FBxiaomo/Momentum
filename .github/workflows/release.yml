@@ -12,6 +12,14 @@ on:
         description: Existing unpublished RC tag to rebuild from main after a Windows test fixture correction
         type: string
         required: false
+      finalize_run:
+        description: Approved draft only - successful Build & Release run ID on this exact tag
+        type: string
+        required: false
+      apk_receipt:
+        description: Joint only - independently verified signed APK bytes and SHA-256 (size:hex)
+        type: string
+        required: false
   push:
     tags:
       - 'v*'
@@ -26,11 +34,15 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   prepare-notes:
-    if: (startsWith(github.ref, 'refs/tags/v') && !inputs.recover_rc) || (github.ref == 'refs/heads/main' && inputs.recover_rc != '')
+    if: >-
+      (startsWith(github.ref, 'refs/tags/v') && !inputs.recover_rc) ||
+      (github.ref == 'refs/heads/main' && inputs.recover_rc != '') ||
+      (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/qa/android-apk-') &&
+       !inputs.recover_rc && !inputs.finalize_run && !inputs.apk_receipt)
     runs-on: ubuntu-latest
     outputs:
       notes: ${{ steps.extract.outputs.notes }}
@@ -43,11 +55,23 @@ jobs:
         shell: bash
         env:
           RECOVER_RC: ${{ inputs.recover_rc }}
+          FINALIZE_RUN: ${{ inputs.finalize_run }}
+          APK_RECEIPT: ${{ inputs.apk_receipt }}
+          FINALIZER: ${{ vars.MOMENTUM_RELEASE_FINALIZER }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TAG="${RECOVER_RC:-$GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF" == refs/heads/qa/android-apk-* ]]; then
+            TAG="v$(node -p 'require("./package.json").version')"
+          fi
           source=$(git rev-parse HEAD)
+          if [[ -n "$FINALIZE_RUN" ]]; then
+            [[ "$FINALIZER" == reviewed && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF_TYPE" == tag ]]
+            [[ -z "$RECOVER_RC" && "$FINALIZE_RUN" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          else
+            test -z "$APK_RECEIPT"
+          fi
           if [[ -n "$RECOVER_RC" ]]; then
             [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ ]]
             git fetch --depth=1 origin "refs/tags/$TAG"
@@ -84,6 +108,7 @@ jobs:
 
   build:
     needs: prepare-notes
+    if: ${{ !inputs.finalize_run }}
     strategy:
       fail-fast: false
       matrix:
@@ -168,71 +193,142 @@ jobs:
           compression-level: 0
           path: release-assets/*
 
-  publish:
-    needs: [prepare-notes, build]
+  # 仅在已指定唯一收尾人、显式启用 reviewed 且配置独立审批后使用。
+  # 审批备注为 publish <tag> <sha> <build_run_id> <draft_id> [<apk_bytes>:<sha256>]
+  # 联合版由移动发布负责人先核对来源、包名、递增版本码与安装签名身份。
+  approve:
+    needs: prepare-notes
+    if: github.event_name == 'workflow_dispatch' && inputs.finalize_run != ''
+    environment: release-approval
     runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo 'The publish job will verify the independent review and exact draft.'
+
+  publish:
+    needs: [prepare-notes, build, approve]
+    if: >-
+      !cancelled() && !startsWith(github.ref, 'refs/heads/qa/android-apk-') &&
+      needs.prepare-notes.result == 'success' &&
+      ((!inputs.finalize_run && needs.build.result == 'success') ||
+       (inputs.finalize_run != '' && needs.approve.result == 'success'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
     env:
       RELEASE_TAG: ${{ needs.prepare-notes.outputs.tag }}
+      SOURCE: ${{ needs.prepare-notes.outputs.source }}
+      FINALIZE_RUN: ${{ inputs.finalize_run }}
+      APK_RECEIPT: ${{ inputs.apk_receipt }}
+      CHANGELOG_NOTES: ${{ needs.prepare-notes.outputs.notes }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: refs/tags/${{ needs.prepare-notes.outputs.tag }}
       - name: Verify release source
         env:
-          SOURCE: ${{ needs.prepare-notes.outputs.source }}
-        run: test "$(git rev-parse HEAD)" = "$SOURCE"
+          GH_TOKEN: ${{ github.token }}
+          FINALIZER: ${{ vars.MOMENTUM_RELEASE_FINALIZER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          printf 'null' > "$RUNNER_TEMP/source.json"
+          printf '[]' > "$RUNNER_TEMP/reviews.json"
+          if [[ -n "$FINALIZE_RUN" ]]; then
+            [[ "$FINALIZER" == reviewed && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+            repo="repos/$GITHUB_REPOSITORY"
+            gh api "$repo/actions/runs/$FINALIZE_RUN" > "$RUNNER_TEMP/source.json"
+            jq -e --arg tag "$RELEASE_TAG" --arg sha "$SOURCE" --arg repo "$GITHUB_REPOSITORY" '
+              .repository.full_name == $repo and .path == ".github/workflows/release.yml" and
+              .head_branch == $tag and .head_sha == $sha and .status == "completed" and .conclusion == "success"
+            ' "$RUNNER_TEMP/source.json"
+            gh api "$repo/actions/runs/$FINALIZE_RUN/artifacts?per_page=100" |
+              jq -e --arg sha "$SOURCE" '
+                .total_count == 6 and all(.artifacts[]; .expired == false and .workflow_run.head_sha == $sha) and
+                ([.artifacts[].name] | sort) == ["release-linux-arm64","release-linux-x64",
+                  "release-macOS-arm64","release-macOS-x64","release-windows-arm64","release-windows-x64"]'
+            gh api "$repo/actions/runs/$GITHUB_RUN_ID/approvals" > "$RUNNER_TEMP/reviews.json"
+          fi
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
           merge-multiple: true
           path: dist-electron
+          run-id: ${{ inputs.finalize_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Verify installers and generate download links
-        env:
-          CHANGELOG_NOTES: ${{ needs.prepare-notes.outputs.notes }}
         run: GITHUB_REF_NAME="$RELEASE_TAG" node scripts/release-download-guide.cjs
 
-      - name: Upload release draft
-        id: release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.prepare-notes.outputs.tag }}
-          name: ${{ needs.prepare-notes.outputs.tag }}
-          body_path: release-notes.md
-          files: dist-electron/*
-          fail_on_unmatched_files: true
-          draft: true
-          prerelease: ${{ contains(needs.prepare-notes.outputs.tag, '-rc.') }}
-
-      - name: Verify the uploaded assets before publishing
+      - name: Verify draft, upload only missing files and enforce publication gates
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ steps.release.outputs.id }}
         shell: bash
         run: |
           set -euo pipefail
-          assets=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" --slurp)
-          expected=$(find dist-electron -maxdepth 1 -type f | wc -l)
-          jq -e --argjson expected "$expected" '[.[][] | select(.name | endswith(".apk") | not)] | length == $expected' <<< "$assets"
-          for file in dist-electron/*; do
-            size=$(stat -c %s "$file")
-            read -r sha _ < <(sha256sum "$file")
-            if ! jq -e --arg name "${file##*/}" --arg digest "sha256:$sha" --argjson size "$size" \
-              'any(.[][]; .name == $name and .state == "uploaded" and .size == $size and .digest == $digest)' \
-              <<< "$assets" > /dev/null; then
-              echo "::error::Release asset failed verification: ${file##*/}"
-              exit 1
-            fi
-          done
-
-      # 联合发布的 RC 与正式版一样保留草稿，等签名 APK 和桌面附件一起核验。
-      - name: Publish prerelease
-        if: contains(needs.prepare-notes.outputs.tag, '-rc.')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if [[ -f android/release-version.txt && "$(tr -d '[:space:]' < android/release-version.txt)" == "$RELEASE_TAG" ]]; then
-            echo "Desktop assets verified. Awaiting signed Momentum-${RELEASE_TAG#v}.apk and combined verification." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          export GITHUB_REF_NAME="$RELEASE_TAG"
+          repo="repos/$GITHUB_REPOSITORY"
+          find_draft() {
+            gh api --paginate "$repo/releases?per_page=100" --slurp |
+              jq -er --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)] |
+                if length == 0 then "missing"
+                elif length == 1 and .[0].draft == true then .[0].id
+                else error("Published or ambiguous release") end'
+          }
+          id=$(find_draft)
+          if [[ "$id" == missing ]]; then
+            test -z "$FINALIZE_RUN"
+            flags=(--verify-tag --draft --title "$RELEASE_TAG" --notes-file release-notes.md)
+            if [[ "$RELEASE_TAG" == *-rc.* ]]; then flags+=(--prerelease); fi
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}"
+            id=$(find_draft)
           fi
-          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          [[ "$id" =~ ^[1-9][0-9]*$ ]]
+          release="$repo/releases/$id"
+          # 仅从原构建取桌面产物。收尾时不可新建、覆盖或补传任何附件。
+          review() {
+            gh api "$release" > "$RUNNER_TEMP/draft.json"
+            gh api --paginate "$release/assets?per_page=100" --slurp > "$RUNNER_TEMP/assets.json"
+            jq -n --arg latest "$latest" --slurpfile draft "$RUNNER_TEMP/draft.json" \
+              --slurpfile pages "$RUNNER_TEMP/assets.json" --slurpfile run "$RUNNER_TEMP/source.json" \
+              --slurpfile approvals "$RUNNER_TEMP/reviews.json" \
+              '{release:$draft[0], assets:[$pages[0][][]], run:$run[0], approvals:$approvals[0], latest:$latest}' |
+              env -u GH_TOKEN node scripts/release-download-guide.cjs "$1"
+          }
+          latest=""
+          if [[ -z "$FINALIZE_RUN" ]]; then
+            plan=$(review --preflight)
+            mapfile -t files < <(jq -r '.missing[] | "dist-electron/" + .' <<< "$plan")
+            if (( ${#files[@]} )); then
+              gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "${files[@]}"
+            fi
+          fi
+          latest=$(gh api "$repo/releases/latest" --jq .tag_name)
+          decision=$(review --review | jq -er .decision)
+          case "$decision" in
+            draft)
+              echo "Desktop files verified. Draft $id remains unpublished. Source $SOURCE, build $GITHUB_RUN_ID." >> "$GITHUB_STEP_SUMMARY"
+              exit 0 ;;
+            prerelease) pre=true; make_latest=false ;;
+            latest) test -n "$FINALIZE_RUN"; pre=false; make_latest=true ;;
+            *) exit 1 ;;
+          esac
+          git fetch --depth=1 origin "refs/tags/$RELEASE_TAG"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$SOURCE"
+          test "$(find_draft)" = "$id"
+          test "$(gh api "$repo/releases/latest" --jq .tag_name)" = "$latest"
+          # 校验本地文件可能耗时较长。公开前再次确认草稿正文和附件没有变化。
+          gh api "$release" | jq -e --slurpfile d "$RUNNER_TEMP/draft.json" '
+            def fields: {id,tag_name,draft,prerelease,body};
+            fields == ($d[0] | fields)' > /dev/null
+          gh api --paginate "$release/assets?per_page=100" --slurp |
+            jq -e --slurpfile a "$RUNNER_TEMP/assets.json" '
+              def files: [.[][] | {id,name,state,size,digest}] | sort_by(.id);
+              files == ($a[0] | files)' > /dev/null
+          gh api --method PATCH "$release" -F draft=false -F prerelease="$pre" -f make_latest="$make_latest" --silent
+          gh api "$release" | jq -e --arg tag "$RELEASE_TAG" --argjson pre "$pre" \
+            '.tag_name == $tag and .draft == false and .prerelease == $pre and .published_at != null'
+          if [[ "$pre" == false ]]; then latest="$RELEASE_TAG"; fi
+          test "$(gh api "$repo/releases/latest" --jq .tag_name)" = "$latest"
+          echo "Published $RELEASE_TAG. Prerelease=$pre, Latest=$latest." >> "$GITHUB_STEP_SUMMARY"

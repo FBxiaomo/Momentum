@@ -119,7 +119,7 @@ export async function createListAgentsTool(sessionId: string): Promise<ToolDefin
 }
 
 /** Mint 查看子 Agent 执行过程工具（阶梯式）。 */
-export async function createReadAgentLogTool(sessionId: string): Promise<ToolDefinition> {
+export async function createReadAgentLogTool(sessionId: string, projectPath: string): Promise<ToolDefinition> {
   const defineTool = await getDefineToolFn();
   return defineTool({
     name: "read_agent_log",
@@ -162,7 +162,7 @@ export async function createReadAgentLogTool(sessionId: string): Promise<ToolDef
       const file = match.childSessionFiles[idx];
       if (!file) return { content: [{ type: "text" as const, text: `任务 ${idx} 尚未创建会话(jsonl 未生成)` }], details: undefined };
       const { getSubagentMessages } = await import("../session-service");
-      const msgs = await getSubagentMessages(file);
+      const msgs = await getSubagentMessages(file, projectPath);
       if (msgs.length === 0) return { content: [{ type: "text" as const, text: "暂无已落盘的执行内容" }], details: undefined };
 
       const blocks: Array<{ type: string; text?: string; name?: string; input?: unknown; result?: string }> = [];
@@ -389,7 +389,7 @@ export class AgentToolFactory {
       const agentTemplateTool = await createAgentTemplateTool();
       const stopAgentTool = await createStopAgentTool(sessionId);
       const listAgentsTool = await createListAgentsTool(sessionId);
-      const readAgentLogTool = await createReadAgentLogTool(sessionId);
+      const readAgentLogTool = await createReadAgentLogTool(sessionId, opts?.ownerRoot ?? projectPath);
       const allTools = [taskTool, agentTemplateTool, stopAgentTool, listAgentsTool, readAgentLogTool, ...productTools];
       if (this.host.store.getSettings().nativeAi?.imageModel) allTools.push(createImageGenerationTool(projectPath, this.host.store, canUseTool));
       allTools.push(...(await createImportTools()));

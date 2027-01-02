@@ -74,6 +74,7 @@ export class UiPatchStore {
   private readonly root: string;
   private tail = Promise.resolve();
   private cold = true;
+  private commitEpoch = 0;
 
   constructor(private readonly options: StoreOptions) {
     const scope = digest(Buffer.from(JSON.stringify([options.baseVersion, options.channel, options.publicKey])));
@@ -100,9 +101,14 @@ export class UiPatchStore {
     return next;
   }
 
-  private async save(state: State) {
+  private async save(state: State, commitEpoch?: number): Promise<void | false> {
     const temp = path.join(this.root, randomUUID() + ".tmp");
     await fs.writeFile(temp, JSON.stringify(stateSchema.parse(state)), writeOptions);
+    // 最后一次异步写入期间也可能有新窗口或退出事件。保留原有 trial 供冷启动恢复。
+    if (commitEpoch !== undefined && commitEpoch !== this.commitEpoch) {
+      await fs.unlink(temp);
+      return false;
+    }
     await fs.rename(temp, path.join(this.root, "state.json"));
   }
 
@@ -233,11 +239,16 @@ export class UiPatchStore {
     });
   }
 
-  commit(revision: number): Promise<void> {
+  interruptCommit() {
+    this.commitEpoch++;
+  }
+
+  commit(revision: number): Promise<void | false> {
+    const epoch = this.commitEpoch;
     return this.serial(async state => {
       if (!state.trial || state.pending?.revision !== revision) throw Error("No UI patch trial");
       await this.bundle(state.pending);
-      await this.save({ ...state, current: state.pending, previous: state.current, pending: null, trial: false });
+      return this.save({ ...state, current: state.pending, previous: state.current, pending: null, trial: false }, epoch);
     });
   }
 

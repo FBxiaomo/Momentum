@@ -12,6 +12,27 @@ export interface MlinScheduleTarget {
   sessionId: string;
 }
 
+export interface MlinWechatTarget {
+  /** 可信通道生成的不透明选择键，不包含原始账号或联系人标识。 */
+  key: string;
+  /** 仅用于界面辨认的脱敏标签。 */
+  label: string;
+}
+
+export type MlinWechatNotice = "completed" | "failed";
+export type MlinWechatNoticeResult = "accepted" | "blocked" | "failed";
+
+export interface MlinWechatBinding {
+  targetKey: string;
+  content: "fixed_status";
+}
+
+export interface MlinNotificationFeedback {
+  scheduleId: string;
+  outcome: MlinWechatNoticeResult;
+  at: number;
+}
+
 export interface MlinSchedule {
   id: string;
   /** 定时任务标题（供列表与推送摘要展示）。 */
@@ -27,8 +48,10 @@ export interface MlinSchedule {
   runAt?: number;
   target?: MlinScheduleTarget;
   enabled: boolean;
-  /** 执行完成后是否将结果摘要同步推送到微信（需微信已连接且存在有效会话上下文）。 */
+  /** 旧版开关保留用于识别；只有带有效 wechatNotify 授权时才允许外发。 */
   notifyWechat: boolean;
+  /** 用户明确确认的账号、收件人与内容范围；只能经主进程校验后写入。 */
+  wechatNotify?: MlinWechatBinding;
   /** Explicit, per-schedule opt in. Internal generation/cursors cannot be supplied by renderers. */
   managed?: boolean;
   managedGeneration?: string;
@@ -55,16 +78,34 @@ export interface MlinConfig {
   schedules: MlinSchedule[];
 }
 
+export interface MlinConfigDiagnostic {
+  code: string;
+  kind: string;
+  fileName: string;
+  causeCode?: string;
+  sha256?: string;
+  hasLastGood: boolean;
+}
+
 export interface MlinStatus {
   workspacePath: string;
   config: MlinConfig;
   /** 当前正在执行的定时任务 ID（空闲时为 null）。 */
+  /** 配置文件损坏或不可读时的脱敏诊断；存在时所有保存入口暂停。 */
+  configError?: MlinConfigDiagnostic;
+  /** 当前连接中可由用户明确选择的脱敏收件目标，不持久化。 */
+  wechatTargets?: MlinWechatTarget[];
+  /** 最近一次通知结果，仅本进程内有效，不视为持久化送达审计。 */
+  notificationFeedback?: MlinNotificationFeedback;
   runningScheduleId: string | null;
 }
 
 export type MlinConfigPatch = Partial<Pick<MlinConfig, "name" | "persona" | "rules">>;
 
-export type MlinScheduleInput = Omit<MlinSchedule, "id" | "createdAt" | "lastRunAt" | "lastStatus" | "lastSummary" | "managedGeneration" | "managedSince" | "managedCursor">;
+export type MlinScheduleInput = Omit<MlinSchedule, "id" | "createdAt" | "lastRunAt" | "lastStatus" | "lastSummary" | "managedGeneration" | "managedSince" | "managedCursor" | "wechatNotify"> & {
+  /** 仅在新增或明确重新确认时提供的可信目标键。 */
+  wechatNotifyTarget?: string;
+};
 
 export const DEFAULT_MLIN_NAME = "Mlin";
 

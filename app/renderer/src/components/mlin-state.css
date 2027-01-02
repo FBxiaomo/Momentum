@@ -1,0 +1,16 @@
+/* 所有状态共用一行。快速切换与反向时，浏览器直接从各自当前亮度继续。 */
+.mlin-cat-stage-caption { display: grid; place-items: center; }
+.mlin-cat-stage-caption [data-current] {
+  grid-area: 1 / 1;
+  opacity: 0;
+  white-space: nowrap;
+}
+.mlin-cat-stage-caption [data-current="true"] { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-perf-tier="lite"]) .mlin-cat-stage-caption [data-current] {
+    transition: opacity var(--md-spring-effects-fast-dur) var(--md-spring-effects-fast);
+  }
+}
+html[data-perf-tier="lite"] :is(.mlin-floating-companion[data-docked], .mlin-sidebar-pet .mai-wink) {
+  animation: none;
+}

@@ -171,6 +171,7 @@ export const usePinStore = create<PinState>((set, get) => ({
   },
 
   persistPins: (sessionId) => {
+    if (sessionId.startsWith("__new_")) return;
     // vitest 为 node 环境（window 未声明）；浏览器中 electronAPI 可能不存在（dev server），可选链容错
     if (typeof window !== "undefined") {
       window.electronAPI?.pin?.set(sessionId, get().pinsBySession[sessionId] || [])

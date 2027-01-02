@@ -9,7 +9,7 @@ import { chatFileLinkSelector } from "@shared/chat-file-link";
 import { createContext, useContext, useState, useMemo, useEffect, useLayoutEffect, useRef, memo } from "react";
 import type { Links } from "marked";
 import { chatLinkDefinitions } from "../lib/chat-markdown-lexer";
-import { burstFrame, packetWindow, planProseBurst, type ProseBurst } from "./stream-burst-paint";
+import { canBatchAppend, deferLargeCodePaint } from "./stream-burst-paint";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { knowledgeToolLabel } from "./tool-activity";
 import { useCodeToolDisclosure } from "./code-tool-disclosure";
@@ -510,7 +510,6 @@ function findStableEnd(text: string, from: number): number {
 /** 流式增量构建:冻结已稳定前缀(只 parse 一次),开放尾部每帧重 parse。
  *  cache 持有 frozen 元素(跨帧复用),disp 为当前展示内容。 */
 const LARGE_STREAM_CODE_CHARS = 8192;
-const LARGE_STREAM_CODE_INTERVAL_MS = 64;
 
 interface StreamCache { covered: number; coveredText: string; els: JSX.Element[]; largeOpenCode: boolean; references?: Links; }
 interface StreamDisp { text: string; els: JSX.Element[]; references?: Links; }
@@ -548,7 +547,7 @@ function buildStreamDisp(text: string, cache: StreamCache | null, prefix: string
   };
 }
 
-/** 只对正在增长的尾块分帧，原始消息不排队，复制、中断和结束始终能拿到完整快照。 */
+/** 每帧只绘制最新完整快照，不把一批文字拆开播放。改写、中断和结束直接结算。 */
 function BurstMarkdown({ text, prefix, tail, streaming }: { text: string; prefix: string; tail?: boolean; streaming?: boolean }): JSX.Element {
   const cacheRef = useRef<StreamCache | null>(null);
   const [disp, setDisp] = useState<StreamDisp>(() => {
@@ -561,22 +560,12 @@ function BurstMarkdown({ text, prefix, tail, streaming }: { text: string; prefix
   const latest = useRef({ text, prefix, tail, streaming });
   const raf = useRef<number | null>(null);
   const lastPaint = useRef(-Infinity);
-  const burst = useRef<ProseBurst | undefined>(undefined);
-  const cadence = useRef({ last: 0, windowMs: 76 });
   useLayoutEffect(() => {
-    const incoming = latest.current;
     latest.current = { text, prefix, tail, streaming };
-    if (incoming.text !== text) {
-      const now = performance.now();
-      const prev = cadence.current;
-      cadence.current = { last: now, windowMs: prev.last ? packetWindow(prev.windowMs, now - prev.last) : 76 };
-      burst.current = undefined;
-    }
     if (!streaming) {
       if (raf.current !== null) cancelAnimationFrame(raf.current);
       raf.current = null;
       cacheRef.current = null;
-      burst.current = undefined;
       shown.current = latest.current;
       return;
     }
@@ -584,32 +573,18 @@ function BurstMarkdown({ text, prefix, tail, streaming }: { text: string; prefix
       raf.current = null;
       const next = latest.current, old = shown.current;
       if (!next.streaming || (old.streaming && old.text === next.text && old.tail === next.tail && old.prefix === next.prefix)) return;
-      const largeOpenCode = cacheRef.current?.largeOpenCode;
-      // Coalesce updates to expensive live code before scanning the tail or
-      // building React elements. Corrections and fence boundaries paint immediately.
-      if (largeOpenCode && old.streaming && old.tail && next.tail && old.prefix === next.prefix &&
-        !document.hidden && now - lastPaint.current < LARGE_STREAM_CODE_INTERVAL_MS &&
-        next.text.startsWith(old.text) && !next.text.includes("```", old.text.length - 2)) {
+      if (cacheRef.current?.largeOpenCode && !document.hidden && deferLargeCodePaint(old, next, now - lastPaint.current)) {
         raf.current = requestAnimationFrame(paint);
         return;
       }
-      const smooth = next.tail && old.tail && old.streaming && old.prefix === next.prefix &&
-        !largeOpenCode && !document.hidden && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      if (!smooth) burst.current = undefined;
-      else burst.current ??= planProseBurst(old.text, next.text, now, cadence.current.windowMs);
-      const frameText = burst.current ? burstFrame(burst.current, now) : next.text;
-      if (frameText !== old.text || next.tail !== old.tail || old.prefix !== next.prefix || !old.streaming) {
-        const built = buildStreamDisp(frameText, old.prefix === next.prefix ? cacheRef.current : null, next.prefix, next.tail);
-        cacheRef.current = built.cache;
-        shown.current = { ...next, text: frameText };
-        lastPaint.current = now;
-        setDisp(built.disp);
-      }
-      if (frameText !== next.text) raf.current = requestAnimationFrame(paint);
-      else burst.current = undefined;
+      const built = buildStreamDisp(next.text, old.prefix === next.prefix ? cacheRef.current : null, next.prefix, next.tail);
+      cacheRef.current = built.cache;
+      shown.current = next;
+      lastPaint.current = now;
+      setDisp(built.disp);
     };
     const old = shown.current;
-    if (!old.streaming || !tail || old.prefix !== prefix || !text.startsWith(old.text) || document.hidden) {
+    if (document.hidden || !canBatchAppend(old, latest.current)) {
       if (raf.current !== null) cancelAnimationFrame(raf.current);
       paint(performance.now());
     } else if (raf.current === null && (old.text !== text || old.tail !== tail)) {
@@ -619,7 +594,6 @@ function BurstMarkdown({ text, prefix, tail, streaming }: { text: string; prefix
   useLayoutEffect(() => () => {
     if (raf.current !== null) cancelAnimationFrame(raf.current);
     raf.current = null;
-    burst.current = undefined;
   }, []);
   const full = useMemo(() => {
     if (streaming) return null;
@@ -633,7 +607,7 @@ function BurstMarkdown({ text, prefix, tail, streaming }: { text: string; prefix
   return <MarkdownReferences.Provider value={references}>{els}</MarkdownReferences.Provider>;
 }
 
-/** 文本块。tail = 流式中且本块是消息尾块（正文正在逐字增长）：末尾几个可见字符渐隐
+/** 文本块。tail = 流式中且本块是消息尾块：末尾几个可见字符渐隐
  *  （见 lib/markdown 的 fadeTailChars）。判据必须用"尾块"而不是 streaming——同一条流式消息里
  *  前面的正文块早已写完，它们同样走流式渲染，若按 streaming 加渐隐会让已完成的内容末端也发虚。 */
 export function TextBlockView({ block, streaming, tail }: { block: TextBlock; streaming?: boolean; tail?: boolean }): JSX.Element {

@@ -65,7 +65,7 @@
 .m3-switch[aria-checked="true"]:enabled:active .m3-switch-thumb { transform: translateX(16px) scale(1.1); }
 
 @supports (interpolate-size: allow-keywords) {
-  .work-chat-disclosure::details-content {
+  :root:not([data-perf-tier="lite"]) .work-chat-disclosure::details-content {
     interpolate-size: allow-keywords;
     block-size: 0; overflow: clip; opacity: 0;
     transition:
@@ -73,7 +73,7 @@
       opacity var(--md-motion-duration-exit) var(--md-motion-ease-exit),
       content-visibility var(--md-motion-duration-exit) allow-discrete;
   }
-  .work-chat-disclosure[open]::details-content {
+  :root:not([data-perf-tier="lite"]) .work-chat-disclosure[open]::details-content {
     block-size: auto; opacity: 1;
     transition:
       block-size var(--md-spring-spatial-default-dur) var(--md-spring-spatial-default),
@@ -88,6 +88,7 @@
 .msg-output-meta { line-height: 1.6; }
 
 @media (prefers-reduced-motion: reduce) {
+  .work-chat-disclosure::details-content { transition: none !important; }
   .selection-indicator[data-positioned="true"],.sidebar,.m3-switch,.m3-switch-thumb,.settings-action,.dialog-close-button {
     transition: none !important;
   }
@@ -224,16 +225,8 @@
 .completed-execution { gap: 0; }
 .completed-execution .execution-transcript { padding-block-start: var(--chat-block-gap); }
 .execution-fold { overflow: clip; }
-.execution-fold[data-exiting] {
-  animation: execution-fold-exit var(--md-motion-duration-exit) var(--md-motion-ease-exit) both;
-}
-@keyframes execution-fold-exit {
-  from { block-size: var(--execution-exit-height); }
-  to { block-size: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .execution-fold[data-exiting] { animation: none; transition: none; block-size: 0; }
-}
+/* 网格承担双向高度变化，避免收起时叠加独立的高度关键帧。 */
+:root[data-perf-tier="lite"] .execution-fold { transition: none; }
 .execution-process {
   min-width: 0;
   color: var(--color-tool-title);

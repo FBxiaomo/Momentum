@@ -28,28 +28,25 @@ export function applySessionPermissionTransition(sessionId: string, data: Partia
 async function transition(sessionId: string, data: Partial<SessionCache>, service: PermissionTransitionService, guard?: () => void): Promise<void> {
   let preparedSession: object | undefined;
   const next = data.permissionMode;
+  if (next === undefined || !["standard", "readonly", "auto-review", "full"].includes(next)) throw Error("会话权限无效");
   for (;;) {
     const step = await withSessionCreationLock(async () => {
       guard?.();
-      const previous = readCache(sessionId)?.permissionMode;
+      const previous = normalizePermissionMode(readCache(sessionId)?.permissionMode);
       const session = service.sandboxSessionIdentity(sessionId);
-      if (session && session !== preparedSession && next !== undefined &&
-          normalizePermissionMode(previous) === "standard" && normalizePermissionMode(next) !== "standard") {
+      if (session && session !== preparedSession && previous === "standard" && next !== "standard") {
         const cleanup = service.stopSandboxPrewarm(sessionId);
         void cleanup.catch(() => undefined);
         return { session, cleanup };
       }
       writeClientCache(sessionId, data);
-      if (next !== undefined && normalizePermissionMode(previous) !== normalizePermissionMode(next)) {
-        service.refreshPermissionTools(sessionId);
+      if (previous !== next) service.refreshPermissionTools(sessionId);
+      const leavingSandbox = previous === "standard" && (next === "auto-review" || next === "full");
+      const closingFull = previous === "full" && next !== "full";
+      if (leavingSandbox || closingFull || (previous === "readonly" && next !== "readonly") ||
+          (previous !== "full" && next === "full")) {
+        service.schedulePermissionToolRebuild(sessionId, closingFull);
       }
-      const leavingSandbox = next !== undefined && normalizePermissionMode(previous) === "standard" &&
-        ["auto-review", "full"].includes(normalizePermissionMode(next));
-      const closingFull = next !== undefined && normalizePermissionMode(previous) === "full" && normalizePermissionMode(next) !== "full";
-      if (leavingSandbox || closingFull || next !== undefined && (
-        normalizePermissionMode(previous) === "readonly" && normalizePermissionMode(next) !== "readonly" ||
-        normalizePermissionMode(previous) !== "full" && normalizePermissionMode(next) === "full"
-      )) service.schedulePermissionToolRebuild(sessionId, closingFull);
       return {
         tighten: isPermissionModeTightening(previous, next),
         refreshMcp: !!session && leavingSandbox,
@@ -57,7 +54,10 @@ async function transition(sessionId: string, data: Partial<SessionCache>, servic
     });
     if (!step.cleanup) {
       if (step.tighten) await service.revokeElevatedExecution(sessionId);
-      if (step.refreshMcp) await service.refreshPermissionMcp(sessionId);
+      if (step.refreshMcp) {
+        guard?.();
+        await service.refreshPermissionMcp(sessionId);
+      }
       return;
     }
     await step.cleanup;

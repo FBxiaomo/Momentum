@@ -55,4 +55,6 @@ jobs:
           ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
 
       - name: Unit tests
+        env:
+          G03_JOINT_STRICT: '1'
         run: npx vitest run

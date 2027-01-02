@@ -14,7 +14,8 @@ import { setImmediate as yieldToMain } from "node:timers/promises";
 import path from "node:path";
 import { emHome } from "../utils/paths";
 import { isSafeSessionId } from "../../shared/session-id";
-import { atomicWrite } from "./native-config-storage";
+import { lockConfigDirectory } from "./native-config-storage";
+import { inspectProtectedJson, writeProtectedJson } from "./config-protection";
 import { getSessionManagerClass } from "./pi-sdk";
 
 const CACHE_DIR = path.join(emHome(), "session-cache");
@@ -23,10 +24,12 @@ const sessionMemoryCache = new Map<string, { fingerprint: string; value: Session
 
 function statFingerprint(filePath: string): string | null {
   try {
-    const st = statSync(filePath, { bigint: true });
+    const st = lstatSync(filePath, { bigint: true });
+    if (!st.isFile()) throw Error("会话缓存不可用");
     return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   }
 }
 
@@ -43,13 +46,31 @@ export interface SessionCache {
 }
 
 function cachePath(sessionId: string): string {
-  if (!isSafeSessionId(sessionId)) throw new Error("Invalid session cache identity");
+  if (typeof sessionId !== "string" || !isSafeSessionId(sessionId)) throw new Error("Invalid session cache identity");
   return path.join(CACHE_DIR, `${sessionId}.json`);
 }
 
 function ensureDir(): void {
   if (!existsSync(CACHE_DIR)) mkdirSync(CACHE_DIR, { recursive: true });
 }
+
+const permissionModes = new Set(["standard", "readonly", "auto-review", "full", "restricted", "sandbox", "auto_review", "bypassPermissions"]);
+
+/** 旧版纯模型缓存保留 UI 值，但缺失的权限字段不能授予写权限。 */
+export const sessionCacheOptions = {
+  dataDir: emHome(),
+  validate(value: unknown): SessionCache | undefined {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return;
+    const row = value as Partial<SessionCache>;
+    if (row.permissionMode === undefined && typeof row.model === "string") row.permissionMode = "readonly";
+    if (!row.permissionMode || !permissionModes.has(row.permissionMode)) return;
+    if (row.contextUsage != null && !Number.isFinite(row.contextUsage)) return;
+    if (row.updatedAt !== undefined && !Number.isFinite(row.updatedAt)) return;
+    if ([row.provider, row.model, row.thinkingLevel].some(item => item !== undefined && typeof item !== "string")) return;
+    if (row.memoryMode !== undefined && !["record", "use", "off"].includes(row.memoryMode)) return;
+    return row as SessionCache;
+  },
+};
 
 export function readCache(sessionId: string): SessionCache | null {
   const p = cachePath(sessionId);
@@ -60,23 +81,10 @@ export function readCache(sessionId: string): SessionCache | null {
   }
   const hit = sessionMemoryCache.get(sessionId);
   if (hit && hit.fingerprint === fp) return structuredClone(hit.value);
-  const text = readFileSync(p, "utf-8");
-  let value: unknown;
-  try { value = JSON.parse(text); }
-  catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    // UI cache is recoverable; malformed contents must not break conversation startup
-    // or expose arbitrary cached text in an error message.
-    console.warn(`[session-cache] Invalid JSON; ignoring UI cache: ${p}`);
-    sessionMemoryCache.delete(sessionId);
-    return null;
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    console.warn(`[session-cache] Invalid cache object: ${p}`);
-    sessionMemoryCache.delete(sessionId);
-    return null;
-  }
-  const cache = value as SessionCache & { collaborationModeIds?: unknown; collaborationModesLocked?: unknown };
+  const result = inspectProtectedJson(p, sessionCacheOptions);
+  if (!result.ok) throw result.error;
+  if (result.state === "missing") return null;
+  const cache = result.value as SessionCache & { collaborationModeIds?: unknown; collaborationModesLocked?: unknown };
   // 已移除的协作模式选择字段：旧缓存读取时忽略，下次写入自然清理。
   delete cache.collaborationModeIds;
   delete cache.collaborationModesLocked;
@@ -89,25 +97,49 @@ export function readCache(sessionId: string): SessionCache | null {
   return cache;
 }
 
-export function writeCache(sessionId: string, data: Partial<SessionCache>): void {
-  ensureDir();
-  const existing = readCache(sessionId);
-  const merged: SessionCache = {
-    permissionMode: "standard",
-    contextUsage: 0,
-    ...existing,
-    ...data,
-    updatedAt: Date.now(),
-  };
+function updateCache(sessionId: string, data: Partial<SessionCache> | null): void {
   const target = cachePath(sessionId);
-  atomicWrite(target, JSON.stringify(merged, null, 2));
-  // 只缓存按磁盘格式读回并校验过的内容，避免把写入后被替换的文件配上旧值。
-  sessionMemoryCache.delete(sessionId);
+  const release = lockConfigDirectory(CACHE_DIR);
+  try {
+    statFingerprint(target);
+    const current = inspectProtectedJson(target, sessionCacheOptions);
+    if (!current.ok) throw current.error;
+    const existing = current.value;
+    if (!data && !existing) return;
+    const merged = {
+      permissionMode: "standard", contextUsage: null,
+      ...(data ? existing : { permissionMode: existing?.permissionMode, memoryMode: existing?.memoryMode }),
+      ...data, updatedAt: Date.now(),
+    } as SessionCache & { collaborationModeIds?: unknown; collaborationModesLocked?: unknown };
+    delete merged.collaborationModeIds;
+    delete merged.collaborationModesLocked;
+    if (!sessionCacheOptions.validate(merged)) throw Error("会话缓存参数无效");
+    writeProtectedJson(target, merged, sessionCacheOptions, current.state === "present" ? current.sha256 : undefined);
+    sessionMemoryCache.delete(sessionId);
+  } finally { release(); }
 }
 
-/** 客户端写入入口；权限模式等字段由会话权限逻辑决定。 */
-export function writeClientCache(sessionId:string,data:Partial<SessionCache>):void {
-  writeCache(sessionId,data);
+export function writeCache(sessionId: string, data: Partial<SessionCache>): void {
+  updateCache(sessionId, data);
+}
+
+/** 客户端只提交展示字段。显式切档由持锁的 transition 调用。 */
+export function writeClientCache(sessionId: string, data: Partial<SessionCache>): void {
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw Error("会话缓存参数无效");
+  const { permissionMode, thinkingLevel, contextUsage } = data;
+  const fields: Partial<SessionCache> = {};
+  if (permissionMode !== undefined) {
+    if (!["standard", "readonly", "auto-review", "full"].includes(permissionMode)) throw Error("会话权限无效");
+    fields.permissionMode = permissionMode;
+  }
+  if (thinkingLevel !== undefined) fields.thinkingLevel = thinkingLevel;
+  if (contextUsage !== undefined) fields.contextUsage = contextUsage;
+  if (Object.keys(fields).length) writeCache(sessionId, fields);
+}
+
+/** 真实删除由会话服务在删除记录后执行。 */
+export function resetClientCache(sessionId: string): void {
+  updateCache(sessionId, null);
 }
 
 export function deleteCache(sessionId: string): void {

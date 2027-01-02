@@ -1,5 +1,5 @@
 import { RoundedIcon } from "./ui/RoundedIcon";
-import { useComposerHeight, ComposerSendButton, PermissionModePicker, type PermissionMode } from "./ComposerControls";
+import { ComposerSendButton, PermissionModePicker, type PermissionMode } from "./ComposerControls";
 export type { PermissionMode } from "./ComposerControls";
 import { VoiceInputButton } from "./VoiceInputButton";
 import { useVoiceTranscript } from "../lib/use-voice-transcript";
@@ -29,6 +29,9 @@ import type { ChatQueueDraft } from "@shared/chat-message-queue";
 import { providerDisplayName } from "../lib/provider-brands";
 import { useSettingsStore } from "../stores/settings-store";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
+import { motionAllowed, motionTiming } from "../lib/material-motion";
+import { usePrefersReducedMotion } from "../lib/use-prefers-reduced-motion";
+import "./composer-layout.css";
 
 interface AttachItem { name: string; path: string; dataUrl?: string; kind: "image" | "doc"; }
 
@@ -134,8 +137,8 @@ function ModelThinkingPicker({
           <BlurMorphText text={currentThinkingLabel} />
         </span>
       </button>
-      {open && (
-        <ComposerPopover
+      <ComposerPopover
+          open={open}
           anchor={triggerRef}
           panel={panelRef}
           align="end"
@@ -148,7 +151,7 @@ function ModelThinkingPicker({
             if (reason === "escape") triggerRef.current?.focus();
           }}
         >
-          <ProviderModelMenu providerId={providerId} modelLabels={modelLabels} chatModel={chatModel}
+          {() => <ProviderModelMenu providerId={providerId} modelLabels={modelLabels} chatModel={chatModel}
             onModelChange={(model, provider, label) => {
               const change = onModelChange(
                 model,
@@ -184,9 +187,8 @@ function ModelThinkingPicker({
                 ariaLabel={uiText("ui.ChatInput.thinkingLevel")}
               />
             </div>
-          </ProviderModelMenu>
-        </ComposerPopover>
-      )}
+          </ProviderModelMenu>}
+      </ComposerPopover>
     </div>
   );
 }
@@ -194,22 +196,52 @@ function ModelThinkingPicker({
 interface AttachPreviewProps {
   attaches: AttachItem[];
   setAttaches: (a: AttachItem[] | ((prev: AttachItem[]) => AttachItem[])) => void;
+  input: React.RefObject<HTMLTextAreaElement | null>;
   /** 点击图片缩略图查看原图(自实现 ImageViewer,非系统预览);不传则缩略图不可点 */
   onPreview?: (src: string, name: string, source?: HTMLElement) => void;
 }
 
-function AttachPreview_({ attaches, setAttaches, onPreview }: AttachPreviewProps): JSX.Element {
-  const removeAttach = useCallback((idx: number, e: React.MouseEvent) => {
+const AttachPreview = memo(function AttachPreview({ attaches, setAttaches, input, onPreview }: AttachPreviewProps): JSX.Element {
+  const list = useRef<HTMLDivElement>(null);
+  const before = useRef(new Map<HTMLElement, DOMRect>());
+  const removeAttach = useCallback((item: AttachItem, e: React.MouseEvent) => {
     e.stopPropagation(); // ✕ 在缩略图点击层之上,阻止冒泡误触查看原图
-    setAttaches((prev) => prev.filter((_, i) => i !== idx));
-  }, [setAttaches]);
+    if (document.activeElement === e.currentTarget) input.current?.focus({ preventScroll: true });
+    if (list.current && motionAllowed(list.current)) {
+      for (const node of list.current.querySelectorAll<HTMLElement>(".composer-attachment")) {
+        before.current.set(node, node.getBoundingClientRect());
+      }
+    }
+    setAttaches(prev => prev.filter(file => file !== item));
+  }, [setAttaches, input]);
+
+  useIsomorphicLayoutEffect(() => {
+    const positions = before.current;
+    if (!positions.size) return;
+    before.current = new Map();
+    if (!list.current || !motionAllowed(list.current)) return;
+    // 连续删除时从缩略图当前绘制的位置接续，先批量完成测量再启动动画。
+    for (const node of positions.keys()) for (const animation of node.getAnimations()) {
+      if (animation.id === "attachment-shift") animation.cancel();
+    }
+    const moves = [...positions].filter(([node]) => node.isConnected).map(([node, from]) => {
+      const to = node.getBoundingClientRect();
+      return { node, x: from.left - to.left, y: from.top - to.top };
+    });
+    const timing = motionTiming(list.current).spatialTrack;
+    for (const { node, x, y } of moves) {
+      if (Math.abs(x) + Math.abs(y) < 1) continue;
+      node.animate([{ translate: `${x}px ${y}px` }, { translate: "0 0" }], { ...timing, id: "attachment-shift" });
+    }
+  }, [attaches]);
+
   return (
-    <div className="flex flex-wrap items-end gap-1.5">
-      {attaches.map((a, i) => a.kind === "image" && a.dataUrl ? (
+    <div ref={list} className="flex flex-wrap items-end gap-1.5">
+      {attaches.map(a => a.kind === "image" && a.dataUrl ? (
         // 图片附件:固定 64×64 容器,图片 object-contain 按最长边 64 居中显示(横图限宽/竖图限高,
         // 纵横比保持),删除按钮贴容器右上角;点击缩略图(✕ 除外)查看原图
         <div
-          key={i}
+          key={a.path}
           className="composer-attachment relative shrink-0 w-16 h-16 rounded-[var(--radius-lg)] bg-surface-alt overflow-hidden"
         >
           {onPreview ? (
@@ -221,24 +253,68 @@ function AttachPreview_({ attaches, setAttaches, onPreview }: AttachPreviewProps
           <button
             type="button"
             className="absolute top-0 right-0 z-[2] w-5 h-5 rounded-tr-[var(--radius-lg)] bg-surface-alt/95 text-text-secondary hover:text-danger transition-colors flex items-center justify-center text-[length:var(--text-11)] leading-none"
-            onClick={(e) => removeAttach(i, e)}
+            onMouseDown={event => event.preventDefault()} onClick={e => removeAttach(a, e)}
           >✕</button>
         </div>
       ) : (
         // 文档附件:与图片同款 64×64 容器,仅显示文档名(单行截断居中,无图标)
-        <div key={i} className="composer-attachment relative shrink-0 w-16 h-16 rounded-[var(--radius-lg)] bg-surface-alt overflow-hidden flex items-center justify-center px-1">
+        <div key={a.path} className="composer-attachment relative shrink-0 w-16 h-16 rounded-[var(--radius-lg)] bg-surface-alt overflow-hidden flex items-center justify-center px-1">
           <span className="truncate w-full text-center text-[length:var(--text-11)] text-text-primary leading-tight">{a.name}</span>
           <button
             type="button"
             className="absolute top-0 right-0 w-5 h-5 rounded-tr-[var(--radius-lg)] bg-surface-alt/95 text-text-secondary hover:text-danger transition-colors flex items-center justify-center text-[length:var(--text-11)] leading-none"
-            onClick={(e) => removeAttach(i, e)}
+            onMouseDown={event => event.preventDefault()} onClick={e => removeAttach(a, e)}
           >✕</button>
         </div>
       ))}
     </div>
   );
+});
+
+// 浏览器负责排版和原生光标滚动。只在内容实际增减行时调整外框，不在每次按键后重置 textarea。
+function useComposerLayout(active: boolean, owner: string, input: React.RefObject<HTMLTextAreaElement | null>) {
+  const files = useRef<HTMLDivElement>(null);
+  const reduced = usePrefersReducedMotion();
+  const lite = useSettingsStore(state => state.performanceProfile.tier === "lite");
+  useIsomorphicLayoutEffect(() => {
+    const area = input.current;
+    const text = area?.parentElement;
+    const strip = files.current;
+    if (!active || reduced || lite || !area || !text || !strip || typeof ResizeObserver === "undefined") return;
+    // 侧栏折叠/展开会逐帧改变宽度；高度未变时跳过样式与属性写入，避免无意义的布局与过渡重排。
+    let lastTextHeight = -1;
+    let lastStripHeight = -1;
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const shell = entry.target.parentElement;
+        const height = entry.borderBoxSize[0]?.blockSize;
+        if (!shell || height === undefined) continue;
+        if (entry.target === text) {
+          if (height === lastTextHeight) continue;
+          lastTextHeight = height;
+          // 在尺寸改变的这一帧选择锚点。末尾续写时保住新行，编辑开头则不裁掉光标；
+          // 过渡途中点击菜单失焦，也不在两种对齐方式间跳动。
+          const stickTail = document.activeElement === area
+            && area.value.length > 0 && area.selectionEnd === area.value.length;
+          if (shell.hasAttribute("data-tail") !== stickTail) shell.toggleAttribute("data-tail", stickTail);
+        } else {
+          if (height === lastStripHeight) continue;
+          lastStripHeight = height;
+        }
+        shell.style.setProperty("--composer-height", `${height}px`);
+      }
+    });
+    observer.observe(strip, { box: "border-box" });
+    observer.observe(text, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      strip.parentElement?.style.removeProperty("--composer-height");
+      text.parentElement?.style.removeProperty("--composer-height");
+      text.parentElement?.removeAttribute("data-tail");
+    };
+  }, [active, owner, reduced, lite, input]);
+  return files;
 }
-export const AttachPreview = memo(AttachPreview_);
 
 /** 使用率环的悬浮文案：始终带上当前模型的实际窗口，改参数后一眼能看出是否生效 */
 function ctxTip(pct: number | null, windowTokens: number | null): string {
@@ -356,7 +432,6 @@ export const ChatInput = memo(function ChatInput({
       }
     }
   };
-  const hasInlineAttaches = !busy && attaches.length > 0;
   // 上下文窗口是模型静态属性(无需会话/网络):打开页面或切模型时主动查一次并填上,
   // 这样即使没有会话、也没有 usage 广播,圆环 hover 也能显示窗口
   useEffect(() => {
@@ -391,12 +466,12 @@ export const ChatInput = memo(function ChatInput({
   const [composing, setComposing] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   useUiPatchBlocker(!draftReady || composing || voiceBusy || optimizing || attachMenuOpen);
-  const { text: prediction, dismiss } = useComposerPrediction(predictionId, sessionId,
+  const { text: prediction, dismiss, predictionLayer } = useComposerPrediction(predictionId, sessionId,
     JSON.stringify([draftKey, providerId, chatModel]), phase !== "idle" || waiting || compacting
       || hasDraft || attaches.length > 0 || attachMenuOpen || optimizing || composing, active, draftReady, predictionCache);
   // 录音及转写期间隐藏预测及其 Tab 入口，取消后仍可继续使用。
   const suggestion = voiceBusy ? "" : prediction;
-  useComposerHeight(textareaRef, input, hasInlineAttaches, !!suggestion);
+  const fileStrip = useComposerLayout(active && draftReady && !voiceBusy, draftKey, textareaRef);
   const prepareTranscript = useVoiceTranscript(textareaRef, input, draftKey, active);
   const acceptSuggestion = useCallback(() => {
     if (!suggestion || textareaRef.current?.value !== "") return;
@@ -462,7 +537,7 @@ export const ChatInput = memo(function ChatInput({
     }).catch(error => console.error("[chat] 输入消息未提交", error)).finally(() => {
       if (!accepted) pendingSubmit.current = false;
     });
-    textareaRef.current?.focus();
+    textareaRef.current?.focus({ preventScroll: true });
   }, [captureForSend, attaches.length, onSend, inputHistory]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -475,8 +550,14 @@ export const ChatInput = memo(function ChatInput({
       else { logPredictionUi(sessionId, "dismissed"); dismiss(); }
       return;
     }
-    // ↑↓ 历史导航
-    if (e.key === "ArrowUp" && !e.shiftKey) {
+    // 选区、换行和自动折行时保留原生光标移动，不用历史记录替换编辑中的全文。
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      const area = textareaRef.current;
+      if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || !area || area.selectionStart !== area.selectionEnd) return;
+      if (historyPosRef.current === -1 && input
+        && (input.includes("\n") || area.scrollHeight > Math.ceil(parseFloat(getComputedStyle(area).minHeight)))) return;
+    }
+    if (e.key === "ArrowUp") {
       e.preventDefault();
       const hist = inputHistory();
       if (hist.length === 0) return;
@@ -486,7 +567,7 @@ export const ChatInput = memo(function ChatInput({
         historyPosRef.current = next;
         setInput(hist[next]!);
       }
-    } else if (e.key === "ArrowDown" && !e.shiftKey) {
+    } else if (e.key === "ArrowDown") {
       e.preventDefault();
       const prev = historyPosRef.current - 1;
       if (prev >= 0) {
@@ -505,17 +586,21 @@ export const ChatInput = memo(function ChatInput({
   return (
     <div ref={cardRef} className="input-card" data-turn-phase={phase}>
       {/* 上半：输入框 */}
+      <div className="composer-files">
+        <div ref={fileStrip}>
+          {attaches.length > 0 && (
+            <div className="input-top-attaches">
+              <AttachPreview attaches={attaches} setAttaches={setAttaches} input={textareaRef} onPreview={onPreviewImage} />
+            </div>
+          )}
+        </div>
+      </div>
       <div className="input-top">
-        {hasInlineAttaches && (
-          <div className="input-top-attaches">
-            <AttachPreview attaches={attaches} setAttaches={setAttaches} onPreview={onPreviewImage} />
-          </div>
-        )}
         <div className="chat-input-field" ref={voiceField}>
           <textarea
             ref={textareaRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => { historyPosRef.current = -1; setInput(e.target.value); }}
             onKeyDown={handleKeyDown}
             onCompositionStart={() => { setComposing(true); dismiss(); }}
             onCompositionEnd={() => setComposing(false)}
@@ -526,7 +611,7 @@ export const ChatInput = memo(function ChatInput({
             className="chat-input"
           />
           {suggestion ? (
-            <div className="chat-input-placeholder chat-prediction">
+            <div ref={predictionLayer} className="chat-input-placeholder chat-prediction">
               <span aria-hidden="true">{suggestion}</span>
               <button type="button" aria-label={uiText("ui.ChatInput.acceptPrediction")}
                 onMouseDown={event => event.preventDefault()} onClick={acceptSuggestion}>Tab</button>
@@ -555,8 +640,7 @@ export const ChatInput = memo(function ChatInput({
           >
             <RoundedIcon name="add" size={17} />
           </button>
-          {attachMenuOpen && (
-            <ComposerPopover anchor={attachTrigger} panel={attachMenuRef} id={attachMenuId} aria-label={uiText("ui.ChatInput.attachments")}
+          <ComposerPopover open={attachMenuOpen} anchor={attachTrigger} panel={attachMenuRef} id={attachMenuId} aria-label={uiText("ui.ChatInput.attachments")}
               onDismiss={reason => { setAttachMenuOpen(false); if (reason === "escape") attachTrigger.current?.focus(); }} className="w-max min-w-28 p-1.5"
               onKeyDown={event => {
                 if (event.key === "Tab") {
@@ -566,6 +650,7 @@ export const ChatInput = memo(function ChatInput({
                 }
                 navigateMenu(event);
               }}>
+            {() => <>
               <button
                 type="button"
                 className="md-menu-item whitespace-nowrap"
@@ -582,8 +667,8 @@ export const ChatInput = memo(function ChatInput({
                 <RoundedIcon name="document" />
                 <span>{uiText("ui.ChatInput.document")}</span>
               </button>
-            </ComposerPopover>
-          )}
+            </>}
+          </ComposerPopover>
         </div>
         {showUserTodo && <TodoButton projectPath={projectPath} active={active} captureTodo={captureTodo}
           onInsert={insertTodo} draftReady={draftReady} />}
@@ -600,7 +685,7 @@ export const ChatInput = memo(function ChatInput({
           </button>
         </Tooltip>}
         {optimizationError && <span role="status" className="text-xs text-danger">{uiText("prompt.failed")}</span>}
-        <PermissionModePicker value={permissionMode} onChange={onPermissionModeChange} />
+        <PermissionModePicker value={permissionMode} onChange={onPermissionModeChange} disabled={!active} />
         {/* 后台指示器胶囊:agent/shell 按出现顺序排列,谁先出现谁靠左;按会话过滤(委派是主会话发起的) */}
         {/* ml-[7px]:补偿左侧 TodoButton 角标 badge 的向右溢出(5px+ring 2px)——胶囊与角标视觉间距对齐其他按钮的 8px */}
         {/* gap-3:胶囊之间(agent/shell 并排)间距 12px,对称生效与排列顺序无关 */}

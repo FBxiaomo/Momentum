@@ -9,31 +9,23 @@ import type { ProjectService } from "./project-service";
 import type { Store } from "./store";
 import type { RemoteCommandEnvelope, RemoteSessionFile, RemoteSessionFileChunk } from "../../shared/remote-protocol";
 
-let dir: string;
 vi.mock("electron", () => ({ BrowserWindow: { getAllWindows: () => [] } }));
 vi.mock("./window-manager", () => ({ listOpenProjectIds: () => [] }));
 vi.mock("./agent-service", () => ({ getPendingAskSnapshots: () => [], respondAsk: vi.fn() }));
 vi.mock("./ipc-broadcast", () => ({ broadcast: vi.fn() }));
-vi.mock("./pi-session-dir", () => ({
-  ensureSessionManagerClass: async () => SessionManager,
-  getPiSessionDir: () => dir,
-  tryGetPiSessionDir: () => dir,
-  isEmptyDirShell: () => false,
-}));
-
 it("从实际 SessionManager 读取项目文件、旧图与原生生成图，逐片验证归属及最新归档状态", async () => {
   const root = path.join(process.cwd(), "temp/tests", "remote-files-" + randomUUID());
   const cwd = path.join(root, "project");
-  dir = path.join(root, "sessions");
+  vi.stubEnv("PI_CODING_AGENT_DIR", path.join(root, "home", "agent"));
   fs.mkdirSync(cwd, { recursive: true });
-  fs.mkdirSync(dir);
+
   vi.stubEnv("MOMENTUM_HOME", path.join(root, "home"));
   try {
     vi.resetModules();
     const [{ SessionCoordinator }, { RemoteCommandRouter }, { archiveSession }] = await Promise.all([
       import("./session-coordinator"), import("./remote-command-router"), import("./session-service"),
     ]);
-    const manager = SessionManager.create(cwd, dir);
+    const manager = SessionManager.create(cwd);
     const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
     const image = path.join(cwd, "generated.png");
     const original = Buffer.from("中文图文".repeat(40_000));
@@ -49,8 +41,11 @@ it("从实际 SessionManager 读取项目文件、旧图与原生生成图，逐
       timestamp: Date.now(), isError: false });
     manager.appendMessage(fauxAssistantMessage("[查看](测试%20文档.md#L2)"));
     const sid = manager.getSessionId();
-    const agent = { getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService;
+    const agent = { findActiveChat: () => undefined, getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService;
     const project = { id: "project-1", name: "Fixture", status: "setup", path: cwd, exists: true };
+    const home = path.join(root, "home");
+    fs.mkdirSync(home, { recursive: true });
+    fs.writeFileSync(path.join(home, "projects.json"), JSON.stringify({ projects: [project] }));
     const projects = { getListed: (id: string) => id === project.id ? project : undefined } as unknown as ProjectService;
     const router = new RemoteCommandRouter(new SessionCoordinator(projects, agent), agent, { getSettings: () => ({ chatPermissionMode: "standard" }) } as unknown as Store);
     const request = (command: "session.snapshot" | "session.file.read", data: Record<string, unknown>): RemoteCommandEnvelope => ({

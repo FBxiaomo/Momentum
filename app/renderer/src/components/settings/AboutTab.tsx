@@ -208,7 +208,7 @@ export function AboutTab(): JSX.Element {
                   </g>
                 </svg>
                 <span className="about-version-pill">v{appVersion || "..."}</span>
-                {patchRevision > 0 && <span className="about-version-pill">{t("about.uiPatch", { revision: patchRevision })}</span>}
+                {patchRevision > 0 && <span className="about-version-pill">patch{patchRevision}</span>}
                 {isRcBuild && <span className="about-channel-tag">{t("about.rc")}</span>}
               </div>
               <p className="about-tagline">{t("about.tagline")}</p>

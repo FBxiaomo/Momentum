@@ -89,13 +89,21 @@ export async function ensureSessionManagerClass(): Promise<typeof SessionManager
  *
  * 副作用：Pi 1.8 将建目录延迟到首次写入，此处显式 mkdir，供项目搬迁和清理调用方使用。
  */
-export function getPiSessionDir(cwd: string): string {
+export function getPiSessionDirectoryPath(cwd: string): string {
   if (!_sessionManagerClass) {
     throw new Error(
       "SessionManager 类未就绪：启动期需调用 primeSessionManagerClass()（见 app/main/index.ts）",
     );
   }
-  const directory = _sessionManagerClass.create(cwd).getSessionDir();
+  return _sessionManagerClass.create(cwd).getSessionDir();
+}
+
+export function getPiSessionDir(cwd: string): string {
+  const directory = getPiSessionDirectoryPath(cwd);
+  for (const dir of [path.dirname(directory), directory]) {
+    const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) throw new Error("Session directory is not a regular directory");
+  }
   fs.mkdirSync(directory, { recursive: true });
   return directory;
 }
@@ -127,74 +135,4 @@ export function tryGetPiSessionDir(cwd: string): string | undefined {
     // 类在但算路径失败（罕见）：当作读不到，不把会话目录问题升级成调用方的失败
     return undefined;
   }
-}
-
-/**
- * 目标目录是否只是「算路径时被 mkdir 出来的空壳」。
- *
- * ⚠️ 为什么必须有这个判据：`getPiSessionDir(cwd)` **会把该目录建出来**。于是「先算新路径、再判 `!existsSync(新路径)`」这类
- * 写法**恒为假** → 搬迁整段被跳过，且不报错。实测踩过（2026-09-20 审查）：改项目路径 /
- * 重命名项目时会话目录根本没搬，历史会话在新路径下不可见——正是 CHANGELOG 声称已修的那类现象。
- * 判据：目录不存在 → false（无需清理）；存在且为空 → true（空壳，可删后整体搬）。
- */
-export function isEmptyDirShell(dir: string): boolean {
-  try {
-    return fs.existsSync(dir) && fs.readdirSync(dir).length === 0;
-  } catch {
-    return false;
-  }
-}
-
-/** 把目录内容并入目标（同名已存在则保留目标那份，不覆盖既有数据）；返回移动的文件数 */
-function mergeIntoDirectory(from: string, to: string): number {
-  fs.mkdirSync(to, { recursive: true });
-  let moved = 0;
-  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
-    const src = path.join(from, entry.name);
-    const dst = path.join(to, entry.name);
-    if (entry.isDirectory()) {
-      moved += mergeIntoDirectory(src, dst);
-    } else if (!fs.existsSync(dst)) {
-      fs.renameSync(src, dst);
-      moved++;
-    }
-  }
-  return moved;
-}
-
-/**
- * 把 `fromCwd` 的会话目录**整体搬到** `toCwd`（项目改路径/改名时用）。
- *
- * 调用方不要自己写「算两个路径 + 判 existsSync」——那套写法会被 mkdir 副作用骗（见
- * isEmptyDirShell）。两端路径一律在本函数内部计算。
- * 语义：目标为空壳 → 删壳后整体 rename（快且原子）；目标已有内容（罕见）→ 逐文件并入后删源；
- * 源不存在或为空 → 无会话可搬，直接返回 noop。抛错由调用方决定如何处置。
- */
-export function moveSessionDir(fromCwd: string, toCwd: string): "moved" | "merged" | "noop" {
-  const from = getPiSessionDir(fromCwd);
-  const to = getPiSessionDir(toCwd);
-  if (path.resolve(from) === path.resolve(to)) return "noop";
-  if (!fs.existsSync(from)) return "noop";
-  // 源目录存在但为空：本次 getPiSessionDir(from) 可能刚把它建出来，删掉空壳避免留垃圾
-  if (fs.readdirSync(from).length === 0) {
-    try {
-      fs.rmdirSync(from);
-    } catch { /* 被占用则留着，无数据损失 */ }
-    return "noop";
-  }
-  if (isEmptyDirShell(to)) {
-    try {
-      fs.rmdirSync(to);
-    } catch {
-      // 删不掉空壳（被占用）就退回并入：仍能保证会话到达新目录
-      return mergeIntoDirectory(from, to) > 0 ? "merged" : "noop";
-    }
-  }
-  if (!fs.existsSync(to)) {
-    fs.renameSync(from, to);
-    return "moved";
-  }
-  const moved = mergeIntoDirectory(from, to);
-  fs.rmSync(from, { recursive: true, force: true });
-  return moved > 0 ? "merged" : "noop";
 }

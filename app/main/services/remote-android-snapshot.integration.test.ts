@@ -1,5 +1,5 @@
 
-import { mkdirSync, rmSync } from "node:fs";
+import fs, { mkdirSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -9,31 +9,23 @@ import type { AgentService } from "./agent-service";
 import type { ProjectService } from "./project-service";
 import type { RemoteCommandEnvelope } from "../../shared/remote-protocol";
 
-let dir: string;
 vi.mock("electron", () => ({ BrowserWindow: { getAllWindows: () => [] } }));
 vi.mock("./window-manager", () => ({ listOpenProjectIds: () => [] }));
 vi.mock("./agent-service", () => ({ getPendingAskSnapshots: () => [], respondAsk: vi.fn() }));
 vi.mock("./ipc-broadcast", () => ({ broadcast: vi.fn() }));
-vi.mock("./pi-session-dir", () => ({
-  ensureSessionManagerClass: async () => SessionManager,
-  getPiSessionDir: () => dir,
-  tryGetPiSessionDir: () => dir,
-  isEmptyDirShell: () => false,
-}));
-
 it("reads the actual persisted conversation via the remote router without requiring an open window", async () => {
   const root = path.join(process.cwd(), "temp/tests", "remote-android-history-" + randomUUID());
   const cwd = path.join(root, "project");
-  dir = path.join(root, "sessions");
+  vi.stubEnv("PI_CODING_AGENT_DIR", path.join(root, "home", "agent"));
   mkdirSync(cwd, { recursive: true });
-  mkdirSync(dir);
+
   vi.stubEnv("MOMENTUM_HOME", path.join(root, "home"));
   try {
     vi.resetModules();
     const [{ SessionCoordinator }, { RemoteCommandRouter }, { Store }] = await Promise.all([
       import("./session-coordinator"), import("./remote-command-router"), import("./store"),
     ]);
-    const manager = SessionManager.create(cwd, dir);
+    const manager = SessionManager.create(cwd);
     const marker = "authorized session text";
     manager.appendMessage({ role: "user", content: marker, timestamp: Date.now() });
     for (let i = 0; i < 12; i++) {
@@ -44,8 +36,11 @@ it("reads the actual persisted conversation via the remote router without requir
     }
     manager.appendMessage(fauxAssistantMessage("final visible response"));
     const sid = manager.getSessionId();
-    const agent = { getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService;
+    const agent = { findActiveChat: () => undefined, getChatStatus: () => "idle", getThinkingInfo: () => null, peekBufferedStream: () => [] } as unknown as AgentService;
     const project = { id: "project-1", name: "Fixture", status: "setup", path: cwd, exists: true };
+    const home = path.join(root, "home");
+    fs.mkdirSync(home, { recursive: true });
+    fs.writeFileSync(path.join(home, "projects.json"), JSON.stringify({ projects: [project] }));
     const projects = { getListed: (id: string) => id === project.id ? project : undefined, list: () => [project] } as unknown as ProjectService;
     const coordinator = new SessionCoordinator(projects, agent);
     const store = new Store(path.join(root, "home"));

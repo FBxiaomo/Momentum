@@ -1,5 +1,52 @@
-import {describe,expect,it} from "vitest";
-import {CHAT_DOCK_FADE_PX,CHAT_FOLLOW_THRESHOLD_PX,createChatTailMotion,showTailButton} from "./chat-tail-motion";
+// @vitest-environment happy-dom
+import {describe,expect,it,vi} from "vitest";
+import {CHAT_DOCK_FADE_PX,CHAT_FOLLOW_THRESHOLD_PX,captureReadingAnchor,createChatTailMotion,restoreReadingAnchor,showTailButton} from "./chat-tail-motion";
+
+it("优先稳定正在操作的过程按钮，首行消失后仍能用下一条可见消息恢复原文位置", () => {
+  const scroller = document.body.appendChild(document.createElement("div"));
+  const scroll = vi.fn();
+  scroller.scrollBy = scroll;
+  const locate = (el: HTMLElement, top: number, height: number) => {
+    el.getBoundingClientRect = () => new DOMRect(0, top, 300, height);
+    Object.defineProperty(el, "offsetHeight", { configurable: true, value: height });
+  };
+  const add = (id: string, top: number) => {
+    const row = scroller.appendChild(document.createElement("div"));
+    row.dataset.readerKey = id;
+    locate(row, top, 150);
+    return row;
+  };
+  try {
+    locate(scroller, 80, 400);
+    add("0", -120);
+    const first = add("1", 30);
+    const second = add('queue:task"2', 180);
+    const button = first.appendChild(document.createElement("button"));
+    button.setAttribute("aria-controls", "step-1");
+    button.setAttribute("aria-expanded", "true");
+    locate(button, 100, 36);
+    button.focus();
+    const anchors = captureReadingAnchor(scroller, true);
+    expect(anchors).toHaveLength(3);
+    locate(button, 120, 36);
+    restoreReadingAnchor(scroller, anchors);
+    expect(scroll).toHaveBeenLastCalledWith({ top: 20, behavior: "instant" });
+    button.remove();
+    locate(first, 45, 150);
+    restoreReadingAnchor(scroller, anchors);
+    expect(scroll).toHaveBeenLastCalledWith({ top: 15, behavior: "instant" });
+    locate(first, 45, 0);
+    locate(second, 95, 150);
+    restoreReadingAnchor(scroller, anchors);
+    expect(scroll).toHaveBeenLastCalledWith({ top: -85, behavior: "instant" });
+    first.remove();
+    locate(second, 180.5, 150);
+    restoreReadingAnchor(scroller, anchors);
+    expect(scroll).toHaveBeenCalledTimes(3);
+  } finally {
+    scroller.remove();
+  }
+});
 
 describe("return to latest button (Kimi Code hysteresis)", () => {
   const viewport = { clientHeight: 600, scrollHeight: 1600, scrollTop: 1000 };

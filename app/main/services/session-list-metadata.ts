@@ -1,5 +1,5 @@
-import { readdir, stat } from "node:fs/promises";
-import path from "node:path";
+import { lstat } from "node:fs/promises";
+import type { OwnedProjectSession } from "./project-session-ownership";
 import type { SessionInfo } from "@earendil-works/pi-coding-agent";
 import { fallbackSessionTitle, isLegacyFallbackSessionTitle } from "../../shared/session-title";
 
@@ -29,18 +29,18 @@ const MAX_CACHED_PROJECTS = 24;
 const cache = new Map<string, { revision: string; rows: SessionListMetadata[] }>();
 const pending = new Map<string, Promise<SessionListMetadata[]>>();
 
-async function transcriptRevision(dir: string) {
+async function transcriptRevision(names: string[]) {
   try {
-    const names = (await readdir(dir)).filter(name => name.endsWith(".jsonl")).sort();
     const files = [];
     for (let start = 0; start < names.length; start += 32) {
       const batch = await Promise.all(names.slice(start, start + 32).map(async name => {
-        const info = await stat(path.join(dir, name));
+        const info = await lstat(name);
+        if (!info.isFile()) throw new Error("Session journal changed");
         return [name, info.size, info.mtimeMs, info.ctimeMs, info.ino];
       }));
       files.push(...batch);
     }
-    return { count: names.length, key: JSON.stringify(files) };
+    return JSON.stringify(files);
   } catch {
     return undefined;
   }
@@ -48,28 +48,32 @@ async function transcriptRevision(dir: string) {
 
 /** Reuse the SDK's metadata and retain only the data needed by the sidebar. */
 export function readSessionListMetadata(
-  dir: string,
+  projectPath: string,
+  owned: OwnedProjectSession[],
   list: () => Promise<SessionInfo[]>,
 ): Promise<SessionListMetadata[]> {
-  const existing = pending.get(dir);
+  if (!owned.length) return Promise.resolve([]);
+  const byFile = new Map(owned.map(session => [session.file, session.sessionId]));
+  const names = [...byFile.keys()].sort();
+  const scope = JSON.stringify([projectPath, names.map(file => [file, byFile.get(file)])]);
+  const existing = pending.get(scope);
   if (existing) return existing;
 
   const request = (async () => {
-    const before = await transcriptRevision(dir);
-    const cached = cache.get(dir);
-    cache.delete(dir);
-    if (cached && cached.revision === before?.key) {
-      cache.set(dir, cached);
+    const before = await transcriptRevision(names);
+    const cached = cache.get(scope);
+    cache.delete(scope);
+    if (cached && cached.revision === before) {
+      cache.set(scope, cached);
       return cached.rows;
     }
-    const rows = (await list()).map(toSessionListMetadata);
-    // A failed file read or an edit during scanning must be retried on the next request.
-    if (before && rows.length === before.count && (await transcriptRevision(dir))?.key === before.key) {
-      cache.set(dir, { revision: before.key, rows });
+    const rows = (await list()).filter(row => byFile.get(row.path) === row.id).map(toSessionListMetadata);
+    if (before && rows.length === names.length && await transcriptRevision(names) === before) {
+      cache.set(scope, { revision: before, rows });
       if (cache.size > MAX_CACHED_PROJECTS) cache.delete(cache.keys().next().value!);
     }
     return rows;
-  })().finally(() => pending.delete(dir));
-  pending.set(dir, request);
+  })().finally(() => pending.delete(scope));
+  pending.set(scope, request);
   return request;
 }

@@ -192,6 +192,68 @@ it("restores a remounted composer and isolates sibling or forked sessions and pr
   expect(storage.move).not.toHaveBeenCalled();
 });
 
+it("换行、选区与组词时保留原生光标，单行浏览多行历史后仍能返回草稿", async () => {
+  const key = "momentum_input_history";
+  const previous = localStorage.getItem(key);
+  localStorage.setItem(key, JSON.stringify(["记录一\n记录二"]));
+  try {
+    await render("session:edit");
+    input().focus();
+    await type("第一行\n第二行");
+    await pressPredictionKey("ArrowUp");
+    expect(input().value).toBe("第一行\n第二行");
+    await type("单行草稿");
+    input().setSelectionRange(1, 3);
+    await pressPredictionKey("ArrowUp");
+    expect(input().value).toBe("单行草稿");
+    expect([input().selectionStart, input().selectionEnd]).toEqual([1, 3]);
+    input().setSelectionRange(4, 4);
+    await pressPredictionKey("ArrowUp", { isComposing: true });
+    expect(input().value).toBe("单行草稿");
+    await pressPredictionKey("ArrowUp");
+    expect(input().value).toBe("记录一\n记录二");
+    await pressPredictionKey("ArrowDown");
+    expect(input().value).toBe("单行草稿");
+    expect(document.activeElement).toBe(input());
+  } finally {
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+  }
+});
+
+it("增高、状态反转和删除前项保持输入焦点、选区和余下附件的原节点", async () => {
+  const files = ["a", "b"].map(name => ({ name, path: "/files/" + name, kind: "doc" as const }));
+  const setAttaches = vi.fn();
+  const paint = (phase: "idle" | "running", attaches = files) =>
+    render("session:attachments", "project:one", { phase, attaches, setAttaches });
+  await paint("idle");
+  const area = input();
+  area.focus();
+  const readHeight = vi.fn(() => 70);
+  Object.defineProperty(area, "scrollHeight", { configurable: true, get: readHeight });
+  await type("第一行\n第二行");
+  expect(readHeight).not.toHaveBeenCalled();
+  area.setSelectionRange(1, 3);
+  const [first, second] = host.querySelectorAll<HTMLElement>(".composer-attachment");
+  const send = host.querySelector(".send-btn");
+  await paint("running");
+  expect(host.querySelector(".composer-attachment")).toBe(first);
+  await paint("idle");
+  const remove = first!.querySelector("button")!;
+  const down = new MouseEvent("mousedown", { cancelable: true, bubbles: true });
+  remove.dispatchEvent(down);
+  expect(down.defaultPrevented).toBe(true);
+  await act(async () => remove.click());
+  const remaining = setAttaches.mock.calls[0]![0](files);
+  expect(remaining).toEqual(files.slice(1));
+  await paint("running", remaining);
+  expect(host.querySelector(".composer-attachment")).toBe(second);
+  expect(host.querySelector(".send-btn")).toBe(send);
+  expect(input()).toBe(area);
+  expect(document.activeElement).toBe(area);
+  expect([area.selectionStart, area.selectionEnd]).toEqual([1, 3]);
+});
+
 it("clears accepted text for Enter and clicks, and preserves rejected text", async () => {
   await render("session:one");
   await type("第一条");
@@ -375,6 +437,30 @@ it("dismisses without taking over IME or resurrecting on empty input", async () 
   await type("");
   expect(host.querySelector(".chat-prediction")).toBeNull();
   expect(window.electronAPI.predictNext).toHaveBeenCalledOnce();
+});
+
+it("多行预测首次显示后切回不重播，Tab 直接复用原焦点和原生输入框", async () => {
+  const suggestion = "核对输入高度\n并保留光标";
+  const incoming: HTMLElement[] = [];
+  vi.spyOn(HTMLElement.prototype, "animate").mockImplementation(function (this: HTMLElement) {
+    if (this.matches(".chat-prediction")) incoming.push(this);
+    return new Animation();
+  });
+  Object.assign(window.electronAPI, { predictNext: vi.fn(async () => suggestion) });
+  const paint = (active: boolean) => render("session:predict", "project:one", { predictionId: "turn", active });
+  await paint(true);
+  const area = input();
+  expect(incoming).toHaveLength(1);
+  await paint(false);
+  await paint(true);
+  expect(host.querySelector(".chat-prediction")?.textContent).toContain(suggestion);
+  expect(incoming).toHaveLength(1);
+  area.focus();
+  await pressPredictionKey("Tab");
+  expect(host.querySelector(".chat-prediction")).toBeNull();
+  expect(area.value).toBe(suggestion);
+  expect(document.activeElement).toBe(area);
+  expect(onSend).not.toHaveBeenCalled();
 });
 
 it("切换标签和应用不中断在途预测，返回时才展示一次，忽略后不再出现", async () => {

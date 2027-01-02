@@ -1,3 +1,5 @@
+import { recoverProtectedJson } from "./config-protection";
+import { lockConfigDirectory } from "./native-config-storage";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -34,8 +36,18 @@ describe("session cache persistence boundaries", () => {
     cache.writeCache("session", { model: "fixture" });
     fs.writeFileSync(path.join(isolated.root, "session-cache", "session.json"), '{"secret-fragment');
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(cache.readCache("session")).toBeNull();
+    const file = path.join(isolated.root, "session-cache", "session.json");
+    const original = fs.readFileSync(file);
+    const failure = expect.objectContaining({ code: "CONFIG_TRUNCATED" });
+    expect(() => cache.readCache("session")).toThrowError(failure);
+    expect(() => cache.writeCache("session", { model: "replacement" })).toThrowError(failure);
+    expect(fs.readFileSync(file)).toEqual(original);
     expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-fragment");
+    const release = lockConfigDirectory(isolated.root);
+    try {
+      recoverProtectedJson(file, { kind: "last-good" }, cache.sessionCacheOptions);
+    } finally { release(); }
+    expect(cache.readCache("session")?.model).toBe("fixture");
     cache.writeCache("session", { model: "replacement" });
     expect(cache.readCache("session")?.model).toBe("replacement");
   });
@@ -71,7 +83,9 @@ describe("session cache persistence boundaries", () => {
   it("preserves the previous cache when atomic replacement fails", () => {
     cache.writeCache("session", { model: "old" });
     const rename = vi.spyOn(fs, "renameSync").mockImplementation(() => { throw new Error("replacement failed"); });
-    expect(() => cache.writeCache("session", { model: "new" })).toThrow("replacement failed");
+    expect(() => cache.writeCache("session", { model: "new" })).toThrowError(expect.objectContaining({
+      code: "CONFIG_WRITE_FAILED", message: expect.not.stringContaining("replacement failed"),
+    }));
     rename.mockRestore();
     expect(cache.readCache("session")?.model).toBe("old");
     expect(fs.readdirSync(path.join(isolated.root, "session-cache"))).toEqual(["session.json"]);

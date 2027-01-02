@@ -20,6 +20,7 @@ export class UpdateController {
   private pending: { owner?: number; result: Promise<UpdateCheckResult> } | undefined;
   private downloadAbort: AbortController | undefined;
   private downloadSeq = 0;
+  private installing = false;
 
   constructor(private readonly options: UpdateControllerOptions) {}
 
@@ -32,7 +33,7 @@ export class UpdateController {
   }
 
   get busy(): boolean {
-    return this.offer?.status === "downloading";
+    return this.installing || this.offer?.status === "downloading";
   }
 
   check(owner?: number): Promise<UpdateCheckResult> {
@@ -82,7 +83,7 @@ export class UpdateController {
   }
 
   async act(owner: number, version: string, action: UpdateAction): Promise<boolean> {
-    if (this.owner !== owner || !this.offer || !this.release || this.release.version !== version) return false;
+    if (this.installing || this.owner !== owner || !this.offer || !this.release || this.release.version !== version) return false;
     const { status } = this.offer;
     if (action === "later") {
       this.owner = undefined;
@@ -99,12 +100,18 @@ export class UpdateController {
       return true;
     }
     if (action === "install" && status === "downloaded") {
-      if (await this.options.install()) {
+      this.installing = true;
+      try {
+        if (!await this.options.install()) {
+          this.set({ status: "error" });
+          return false;
+        }
         this.owner = undefined;
         this.options.changed();
         return true;
+      } finally {
+        this.installing = false;
       }
-      return false;
     }
     if (action === "cancel" && status === "downloading") {
       this.cancelDownload();

@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useReducer } from "react";
-import { M3_SPRINGS } from "../motion/tokens";
+import { useCallback, useLayoutEffect, useReducer, useRef } from "react";
 
 export type LiveStatusPhase = "idle" | "exit";
 
@@ -29,46 +28,57 @@ export function initialLiveStatusState(initial: { text: string; serif: boolean }
     : { layers: [], nextKey: 0 };
 }
 
-/**
- * 底部状态词的进出场状态：新词入栈（CSS @starting-style 播放擦除入场），旧词先标记退场，
- * 退场过渡结束后再移除；换词时新旧层同在，由遮罩方向让新词从左侧擦入、旧词从左侧擦除。
- */
+/** 最多保留正在退出和当前两个状态词。快速回切时复用原节点，CSS 从当前透明度反向。 */
 export function liveStatusReducer(state: LiveStatusState, action: LiveStatusAction): LiveStatusState {
   if (action.type === "settle-exit") {
     if (!state.layers.some(layer => layer.key === action.key && layer.phase === "exit")) return state;
     return { ...state, layers: state.layers.filter(layer => layer.key !== action.key) };
   }
   const { text, serif } = action;
-  const visible = state.layers.filter(layer => layer.phase === "idle");
+  const visible = state.layers.find(layer => layer.phase === "idle");
   if (!text) {
-    if (!visible.length) return state;
+    if (!visible) return state;
     return { ...state, layers: state.layers.map(asExit) };
   }
-  if (visible.some(layer => layer.text === text && layer.serif === serif)) return state;
+  const existing = state.layers.find(layer => layer.text === text && layer.serif === serif);
+  if (existing?.phase === "idle") return state;
+  if (existing) {
+    // 回切时只交换状态，不改变 DOM 次序；移动节点会让浏览器重新应用入场样式。
+    return {
+      ...state,
+      layers: state.layers.map(layer => layer === existing ? { ...layer, phase: "idle" } : asExit(layer)),
+    };
+  }
+  const previous = visible ?? state.layers.at(-1);
   return {
     nextKey: state.nextKey + 1,
     layers: [
-      ...state.layers.map(asExit),
+      ...(previous ? [asExit(previous)] : []),
       { key: state.nextKey, text, serif, phase: "idle" },
     ],
   };
 }
 
 function LiveStatusLayer({ layer, onSettleExit }: { layer: LiveStatusLayer; onSettleExit: (key: number) => void }): JSX.Element {
-  useEffect(() => {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
     if (layer.phase !== "exit") return;
-    // 等退场过渡走完再卸载；略留余量，避免最后一帧前节点被移除。
-    const timer = window.setTimeout(() => onSettleExit(layer.key), M3_SPRINGS.exit.durationMs + 48);
-    return () => window.clearTimeout(timer);
+    const transitions = document.hidden ? [] : ref.current?.getAnimations?.() ?? [];
+    if (!transitions.length) { onSettleExit(layer.key); return; }
+    let current = true;
+    void Promise.allSettled(transitions.map(animation => animation.finished)).then(() => {
+      if (current) onSettleExit(layer.key);
+    });
+    return () => { current = false; };
   }, [layer.key, layer.phase, onSettleExit]);
-  return <span className="chat-live-status-layer" data-accent={layer.serif ? "serif" : "sans"} data-phase={layer.phase} aria-hidden={layer.phase === "exit" || undefined}>{layer.text}</span>;
+  return <span ref={ref} className="chat-live-status-layer" data-accent={layer.serif ? "serif" : "sans"} data-phase={layer.phase} aria-hidden={layer.phase === "exit" || undefined}>{layer.text}</span>;
 }
 
-/** 底部头像旁的状态词；分层叠加，以模糊擦除方式出现、换词与离场。 */
+/** 底部头像旁的状态词。 */
 export function LiveStatusText({ text, fullText, serif }: { text: string; fullText?: string; serif: boolean }): JSX.Element | null {
   const [state, dispatch] = useReducer(liveStatusReducer, { text, serif }, initialLiveStatusState);
   const settleExit = useCallback((key: number) => dispatch({ type: "settle-exit", key }), []);
-  useEffect(() => { dispatch({ type: "sync", text, serif }); }, [text, serif]);
+  useLayoutEffect(() => { dispatch({ type: "sync", text, serif }); }, [text, serif]);
 
   if (!state.layers.length) return null;
   return <span className="chat-live-status chat-live-status--layered" role="status" title={fullText ?? text}>
