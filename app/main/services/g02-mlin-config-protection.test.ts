@@ -136,6 +136,7 @@ describe("G02 接入 G03：Mlin 配置损坏保护", () => {
     const opts = { dataDir: home, validate: (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined };
     const points = listRecoveryPoints(file, opts);
     expect(JSON.stringify(points)).not.toContain(home);
+    for (const point of structuredClone(points)) expect(point).not.toHaveProperty("file");
     recoverProtectedJson(file, { kind: "last-good" }, opts);
     const recovered = new MlinService();
     expect(recovered.getStatus().configError).toBeUndefined();

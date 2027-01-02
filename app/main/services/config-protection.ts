@@ -329,6 +329,8 @@ export function listRecoveryPoints<T = unknown>(filePath: string, options: Prote
       } catch { /* 已被清理 */ }
     }
   } catch { /* 目录不存在 */ }
+  // 恢复逻辑需要原路径，但 JSON、对象展开和 IPC 只应携带恢复点元数据。
+  for (const point of out) Object.defineProperty(point, "file", { enumerable: false });
   return out.sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
