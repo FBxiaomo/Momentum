@@ -28,6 +28,7 @@ internal class DraftStore(app: Application, private val warn: (String) -> Unit) 
         val io = Executors.newSingleThreadExecutor { job -> Thread(job, "draft-storage") }
         const val ALIAS = "momentum-flutter-drafts-v1"
         const val LIMIT = 512 * 1024
+        const val MAX_TEXT_CHARS = 100_000
         const val COUNT = 20
         const val IV_BYTES = 12
         const val OVERHEAD = 1 + IV_BYTES + 16
@@ -90,7 +91,7 @@ internal class DraftStore(app: Application, private val warn: (String) -> Unit) 
             val item = array.getJSONObject(i)
             val ref = WorkRef(item.getString("p"), item.getString("s"))
             val text = item.getString("t")
-            require(ref.projectId.isNotBlank() && text.length <= 100_000)
+            require(ref.projectId.isNotBlank() && text.length <= MAX_TEXT_CHARS)
             fun optional(k: String) = (item.opt(k) as? String)?.takeIf { it.isNotBlank() && ref.sessionId.isEmpty() }
             SavedDraft(ref, text, item.optBoolean("pending"), optional("model"),
                 optional("provider"), optional("level"), item.optBoolean("readonly"))
@@ -109,6 +110,8 @@ internal class DraftStore(app: Application, private val warn: (String) -> Unit) 
         var bytes = OVERHEAD + 2
         var limited = false
         for (row in rows.asReversed()) {
+            // 读取上限与写入保持一致，超长条目跳过而不截断，避免写盘后导致整库草稿无法读取。
+            if (row.text.length > MAX_TEXT_CHARS) { limited = true; continue }
             val item = JSONObject().put("p", row.ref.projectId).put("s", row.ref.sessionId)
                 .put("t", row.text).put("pending", row.unconfirmed)
             if (row.ref.sessionId.isEmpty() && row.model != null) {
@@ -222,7 +225,11 @@ internal class DraftStore(app: Application, private val warn: (String) -> Unit) 
         recent.clear()
         io.execute {
             val removed = runCatching { file.delete(); !file.baseFile.exists() }.getOrDefault(false)
-            val destroyed = runCatching { keystore().deleteEntry(ALIAS) }.isSuccess
+            val destroyed = runCatching {
+                val ks = keystore()
+                if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS)
+                !ks.containsAlias(ALIAS)
+            }.getOrDefault(false)
             if (!removed || !destroyed) handler.post {
                 if (owner == null) warn("无法完全清理本机草稿，请在系统设置中清除开发版应用数据")
             }

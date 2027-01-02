@@ -242,6 +242,32 @@ def check_notice():
         shell('cmd','statusbar','collapse')
         time.sleep(.85)
 
+def check_waiting_notice():
+    def wait_for(title, number, action):
+        deadline=time.monotonic()+34
+        while time.monotonic()<deadline:
+            data=shell('dumpsys','notification','--noredact','--package',app)
+            for row in re.split(r'(?=NotificationRecord\()',data):
+                header=row.split('\n',1)[0]
+                if 'pkg='+app not in header or 'id='+str(number) not in header:continue
+                if title not in row or action not in row:continue
+                assert not any(text in row for text in ['桌面联调项目','执行中任务','休息点','散步路线'])
+                return
+            time.sleep(.85)
+        raise AssertionError("Task transition unavailable: "+title)
+    pending=tmp/'qa-task-waiting'
+    pending.touch()
+    try:
+        wait_for("需要你确认",412,"去确认")
+        shell('cmd','statusbar','expand-notifications')
+        time.sleep(1.3)
+        shot("19-waiting")
+    finally:
+        shell('cmd','statusbar','collapse')
+        pending.unlink(missing_ok=True)
+    wait_for("电脑正在处理",411,"停止提醒")
+    verify("B4 任务从执行转为待确认再恢复，提醒操作和摘要随状态切换")
+
 def supplemental(key,action):
     try:
         action()
@@ -272,6 +298,8 @@ def recording(name):
 
 def scenario():
     global stage,allow_capture
+    assert (out/"storage.txt").read_text().strip()=="B4_STORAGE_OK"
+    verify("B4 隔离设备测试通过密文、配对隔离、待核对标志、容量上限、损坏文件和撤权清理检查")
     launch()
     locate("扫描二维码")
     verify("fresh install has no example sessions")
@@ -458,6 +486,7 @@ def scenario():
     if 92<=bottom-top<=100:
         verify("six execution steps occupy a single collapsed row and expand with failure and duration")
     supplemental("notification",check_notice)
+    supplemental("waiting",check_waiting_notice)
     tap("停止")
     shot("10-confirm")
     tap("取消")
@@ -506,6 +535,20 @@ def scenario():
     assert not any('会话权限' in label(n) or '思考强度' in label(n) for n in tree())
     shot("12-mlin-answer")
     verify("Mlin requires its own desktop authorization and shows only the conversation")
+    stage="mlin-privacy"
+    tap("android.widget.EditText")
+    type_word("privatedraft")
+    locate("privatedraft",contains=True)
+    shell("input","keyevent","KEYCODE_HOME")
+    time.sleep(1.6)
+    shell("am","force-stop",app)
+    launch()
+    locate("跨端连接检查",contains=True,timeout=35)
+    tap("Mlin",last=True)
+    locate("android.widget.EditText",timeout=29)
+    assert not any("privatedraft" in label(n) for n in tree() if n.get("package")==app)
+    assert (tmp/"qa-mlin-sent").read_text().splitlines()==["sent"]
+    verify("B4 Mlin 未发文字在进程重启后消失，未向电脑发送")
     (tmp/"qa-revoke-mlin").touch()
     locate("请求电脑授权",timeout=25)
     assert not any("本机发起的助手回复" in label(n) for n in tree())

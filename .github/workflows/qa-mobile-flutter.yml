@@ -31,6 +31,27 @@ jobs:
           python3 -B android/qa/sync-icons.py --check
           cd android
           bash gradlew :app:testDebugUnitTest :app:assembleDebug -Pkotlin.compiler.execution.strategy=in-process --no-daemon
+      - name: Build an isolated storage check after the unchanged Compose regression
+        run: |
+          set -euo pipefail
+          debug=android/app/src/debug
+          test ! -e "$debug/AndroidManifest.xml"
+          mkdir -p "$debug/java/com/momentum/mobile"
+          cp mobile-flutter/android/app/src/main/kotlin/com/momentum/mobile/DraftStore.kt "$debug/java/com/momentum/mobile/"
+          cp mobile-flutter/qa/DraftChecks.kt "$debug/java/com/momentum/mobile/"
+          cat > "$debug/AndroidManifest.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <instrumentation android:name="com.momentum.mobile.DraftChecks" android:targetPackage="com.momentum.mobile.debug" />
+          </manifest>
+          XML
+          (cd android && bash gradlew :app:assembleDebug -Pkotlin.compiler.execution.strategy=in-process --no-daemon)
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/draft-probe.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: draft-probe
+          path: ${{ runner.temp }}/draft-probe.apk
+          retention-days: 1
+          if-no-files-found: error
   phone:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -61,7 +82,7 @@ jobs:
           retention-days: 4
           if-no-files-found: error
   connection:
-    needs: phone
+    needs: [phone, native]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -76,6 +97,10 @@ jobs:
         with:
           name: flutter-development
           path: ${{ runner.temp }}/phone
+      - uses: actions/download-artifact@v8
+        with:
+          name: draft-probe
+          path: ${{ runner.temp }}/storage-test
       - name: Pair through the normal Android picker and verify the desktop channel
         run: bash mobile-flutter/qa/device.sh ${{ matrix.api }}
       - name: Upload only screenshots after verification and synthetic interaction evidence

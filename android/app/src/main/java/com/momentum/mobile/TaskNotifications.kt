@@ -297,7 +297,7 @@ internal class TaskNotifications(private val app: Context, private val scope: Co
         if (Build.VERSION.SDK_INT >= 36 && used == TaskSurface.LIVE) {
             promotionCheck = scope.launch {
                 delay(450)
-                val actual = runCatching { system?.activeNotifications?.find { it.id == NOTICE_ID }?.notification?.flags }.getOrNull()
+                val actual = runCatching { system?.activeNotifications?.find { it.id == noticeId }?.notification?.flags }.getOrNull()
                 if (shown == value && actual != null && actual and Notification.FLAG_PROMOTED_ONGOING != 0)
                     status = "实时通知 · " + value.headline
             }

@@ -39,6 +39,13 @@ adb shell settings put system screen_off_timeout 1800000
 adb shell cmd uimode night no
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
+test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+adb install "$RUNNER_TEMP/storage-test/draft-probe.apk"
+storage="$(adb shell am instrument -w com.momentum.mobile.debug/com.momentum.mobile.DraftChecks)"
+printf '%s\n' "$storage" | grep -E 'B4_STORAGE|INSTRUMENTATION_CODE' || true
+grep -q 'result=B4_STORAGE_OK' <<<"$storage"
+printf 'B4_STORAGE_OK\n' > "$out/storage.txt"
+adb uninstall com.momentum.mobile.debug
 apk="$RUNNER_TEMP/phone/flutter-debug-host.apk"
 (cd "$RUNNER_TEMP/phone" && sha256sum --check SHA256SUMS)
 pkg=com.momentum.mobile.flutterdev
